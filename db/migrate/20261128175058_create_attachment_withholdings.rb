@@ -3,7 +3,7 @@ class CreateAttachmentWithholdings < ActiveRecord::Migration[7.1]
   # writes or publishes an attachment's meta reaches it, and it survives the message being deleted.
   # The attachment only carries `withheld_at`, so the serializers can tell without a query. Adding a
   # nullable column with no default does not rewrite the attachments table.
-  def change
+  def up
     create_table :attachment_withholdings do |t|
       t.integer :account_id, null: false
       t.integer :conversation_id, null: false
@@ -23,5 +23,11 @@ class CreateAttachmentWithholdings < ActiveRecord::Migration[7.1]
     add_index :attachment_withholdings, :account_id
 
     add_column :attachments, :withheld_at, :datetime
+  end
+
+  # Dropping the table would orphan the files it owns and make their old addresses servable again.
+  # Undoing this takes a decision about every withheld file, not a rollback.
+  def down
+    raise ActiveRecord::IrreversibleMigration
   end
 end

@@ -655,6 +655,20 @@ describe Messages::MessageBuilder do
           expect(message.attachments.first.meta).to include('is_recorded_audio' => true)
         end
 
+        it 'never reads a withheld blob handed over by its signed id' do
+          source = create(:message, conversation: conversation, account: account, message_type: :incoming)
+          audio = source.attachments.new(account_id: account.id, file_type: :audio)
+          audio.file.attach(io: Rails.root.join('spec/assets/sample.mp3').open, filename: 'sample.mp3', content_type: 'audio/mpeg')
+          audio.save!
+          signed_id = audio.file.blob.signed_id
+          audio.withhold!(user)
+          allow(Audio::TranscodeService).to receive(:new)
+          params[:attachments] = [signed_id]
+
+          expect { message_builder }.to raise_error(ActiveRecord::RecordInvalid)
+          expect(Audio::TranscodeService).not_to have_received(:new)
+        end
+
         it 'does not transcode non-audio attachments' do
           allow(Audio::TranscodeService).to receive(:new)
           params[:attachments] = [Rack::Test::UploadedFile.new('spec/assets/avatar.png', 'image/png')]

@@ -28,8 +28,10 @@ module WithholdableAttachment
   # The row is written directly: the upload checks of a file that is leaving (a size limit lowered
   # since) must not stop it.
   #
-  # Returns false when it was already withheld, which leaves the first record, and nil when it holds no
-  # file to withhold. Both are decided under the lock, so concurrent calls answer as sequential ones do.
+  # Returns false when it was already withheld, which leaves the first record, nil when it holds no file
+  # to withhold, and :shared when the same blob also belongs to something outside this account, since
+  # withholding refuses the blob everywhere. All decided under the lock, so concurrent calls answer as
+  # sequential ones do.
   #
   # The message is locked before the attachment, the order deleting a message takes, so the two never
   # wait on each other.
@@ -38,6 +40,7 @@ module WithholdableAttachment
       lock!
       next false if withheld?
       next nil unless withholdable?
+      next :shared if blob_held_outside_account?
 
       take_file_out(actor)
       # A new version for the message, so a snapshot of it queued earlier cannot bring the file back in
@@ -48,6 +51,14 @@ module WithholdableAttachment
   end
 
   private
+
+  # Another attachment of this account (an email forward) is this account's to lose; anything else
+  # holding the blob (another account's attachment, an avatar) is not.
+  def blob_held_outside_account?
+    ActiveStorage::Attachment.where(blob_id: file.blob.id).where.not(id: file.attachment.id).any? do |holder|
+      holder.record_type != 'Attachment' || holder.record&.account_id != account_id
+    end
+  end
 
   def take_file_out(actor)
     blob = file.attached? ? file.blob : nil

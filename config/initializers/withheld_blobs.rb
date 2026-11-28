@@ -8,7 +8,15 @@ module WithheldBlobRefusal
   extend ActiveSupport::Concern
 
   included do
-    before_action :refuse_withheld_blob
+    # Right after the blob is resolved, before a representation is processed: an old thumbnail address
+    # must not read the withheld original to make a variant.
+    if method_defined?(:set_representation, false) || private_method_defined?(:set_representation)
+      skip_before_action :set_representation
+      before_action :refuse_withheld_blob
+      before_action :set_representation
+    else
+      before_action :refuse_withheld_blob
+    end
   end
 
   private

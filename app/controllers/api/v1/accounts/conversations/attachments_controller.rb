@@ -21,12 +21,20 @@ class Api::V1::Accounts::Conversations::AttachmentsController < Api::V1::Account
   def withhold
     authorize @conversation, :withhold_attachment?
     return render json: { error: 'Only an incoming file can be withheld' }, status: :unprocessable_entity unless @message.incoming?
-    return unless @attachment.withhold!(Current.user).nil?
 
-    render json: { error: 'Only a file can be withheld' }, status: :unprocessable_entity
+    result = @attachment.withhold!(Current.user)
+    return if [true, false].include?(result)
+
+    render json: { error: withhold_refusal(result) }, status: :unprocessable_entity
   end
 
   private
+
+  def withhold_refusal(result)
+    return 'This file is also used outside this account and cannot be withheld from here' if result == :shared
+
+    'Only a file can be withheld'
+  end
 
   # Where a recording belongs to something that shows its own transcription, the text
   # written here is carried there before the message goes out again. Nothing does in the

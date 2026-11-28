@@ -249,8 +249,9 @@ class Messages::MessageBuilder
     metadata.deep_stringify_keys.transform_values { |values| cast_metadata_flags(values) }
   end
 
+  # A withheld blob is never read to make a new one: the attachment keeps it, and the validation refuses it.
   def should_transcode?(attachment)
-    @transcode_audio.present? && attachment.file_type == 'audio'
+    @transcode_audio.present? && attachment.file_type == 'audio' && !AttachmentWithholding.blob_withheld?(attachment.file.blob&.id)
   end
 
   # Returns the uploaded file only when it's a real file-like object (ActionDispatch::Http::UploadedFile,

@@ -191,4 +191,16 @@ RSpec.describe Attachment, '#withhold!' do
 
     expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
   end
+
+  it 'refuses, as :shared, a blob that another account also holds' do
+    blob = attachment.file.blob
+    other = create(:message).attachments.new(account: create(:account), file_type: :image)
+    other.account = other.message.account
+    other.file.attach(blob)
+    other.save!
+
+    expect(attachment.withhold!(admin)).to eq(:shared)
+    expect(attachment.reload).not_to be_withheld
+    expect(AttachmentWithholding.blob_servable?(blob.id)).to be(true)
+  end
 end

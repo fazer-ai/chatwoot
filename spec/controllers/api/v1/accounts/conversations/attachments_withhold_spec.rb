@@ -124,6 +124,16 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
     expect(response).to have_http_status(:not_found)
   end
 
+  it 'refuses an old thumbnail address before any variant is processed' do
+    thumb_url = attachment.thumb_url
+    withhold(admin.create_new_auth_token)
+    expect_any_instance_of(ActiveStorage::Blob).not_to receive(:open) # rubocop:disable RSpec/AnyInstance
+
+    get thumb_url
+
+    expect(response).to have_http_status(:not_found)
+  end
+
   it 'refuses an outgoing file' do
     outgoing = create(:message, conversation: conversation, account: account, inbox: inbox, message_type: :outgoing)
     file = outgoing.attachments.new(account: account, file_type: :image)
