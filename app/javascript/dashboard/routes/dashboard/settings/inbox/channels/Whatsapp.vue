@@ -275,9 +275,13 @@ const providerSelectionDescription = computed(() =>
     : t('INBOX_MGMT.ADD.WHATSAPP.SELECT_PROVIDER.DESCRIPTION')
 );
 
+// Upstream's guided manual setup creates a new inbox, so only create mode is sent there. Converting
+// stays on `whatsapp`, which renders the fork's convert-aware form when embedded signup is not offered.
 const selectProvider = providerValue => {
   const targetProvider =
-    providerValue === PROVIDER_TYPES.WHATSAPP && shouldUseManualSetup.value
+    providerValue === PROVIDER_TYPES.WHATSAPP &&
+    !isConvertMode.value &&
+    shouldUseManualSetup.value
       ? PROVIDER_TYPES.WHATSAPP_MANUAL
       : providerValue;
 

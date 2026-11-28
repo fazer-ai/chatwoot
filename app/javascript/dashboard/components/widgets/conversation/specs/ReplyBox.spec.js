@@ -1257,6 +1257,22 @@ describe('ReplyBox', () => {
       wrapper.unmount();
     });
 
+    it('puts the signature before the appended thread, so the thread still ends the reply', () => {
+      const { wrapper } = mountEmail();
+      wrapper.vm.applySignatureToMessage = text => `${text}\n\n--\nAna`;
+
+      const payload = wrapper.vm.getMessagePayload('It ships today.');
+
+      expect(payload.message.indexOf('Ana')).toBeLessThan(
+        payload.message.indexOf('> Where is my order?')
+      );
+      expect(payload.message.trim().endsWith('> Where is my order?')).toBe(
+        true
+      );
+      expect(payload.contentAttributes).toEqual({ email_quote_appended: true });
+      wrapper.unmount();
+    });
+
     it('marks the reply as unquoted when the agent removed the thread', () => {
       const { wrapper } = mountEmail();
       wrapper.vm.isQuoteRemoved = true;

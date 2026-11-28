@@ -658,7 +658,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
   describe 'POST /api/v1/accounts/{account.id}/conversations/:conversation_id/messages/:id/retry' do
     let(:message) do
       create(:message, account: account, message_type: :outgoing, status: :failed,
-                       content_attributes: { external_error: 'error', to_emails: ['vendor@example.com'] })
+                       content_attributes: { external_error: 'error', to_emails: ['vendor@example.com'], email_quote_appended: false })
     end
 
     context 'when it is an unauthenticated user' do
@@ -684,6 +684,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
         expect(message.reload.status).to eq('sent')
         expect(message.content_attributes['external_error']).to be_nil
         expect(message.content_attributes['to_emails']).to eq(['vendor@example.com'])
+        expect(message.content_attributes['email_quote_appended']).to be(false)
       end
 
       # The endpoint answering 200 was never the point: what the agent asked for is the message

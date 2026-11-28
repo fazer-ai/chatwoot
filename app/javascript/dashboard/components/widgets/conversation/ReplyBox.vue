@@ -1546,11 +1546,12 @@ export default {
       return multipleMessagePayload;
     },
     getMessagePayload(message) {
-      const messageWithQuote = this.getMessageWithQuotedEmailText(message);
-      let finalMessage = messageWithQuote;
-      if (!this.isPrivate) {
-        finalMessage = this.applySignatureToMessage(finalMessage);
-      }
+      // The signature belongs to the reply, so it goes before the appended thread: after it, the
+      // thread no longer ends the message and transcripts cannot tell it apart from the reply.
+      const signedMessage = this.isPrivate
+        ? message
+        : this.applySignatureToMessage(message);
+      const finalMessage = this.getMessageWithQuotedEmailText(signedMessage);
 
       let messagePayload = {
         conversationId: this.currentChat.id,
@@ -1562,7 +1563,7 @@ export default {
       // transcripts never strip a quote the agent wrote.
       if (this.isAnEmailChannel && !this.isPrivate) {
         messagePayload.contentAttributes = {
-          email_quote_appended: messageWithQuote !== message,
+          email_quote_appended: finalMessage !== signedMessage,
         };
       }
       messagePayload = this.setReplyToInPayload(messagePayload);
