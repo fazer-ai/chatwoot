@@ -589,6 +589,30 @@ describe('#mutations', () => {
     });
   });
 
+  describe('#REMOVE_WITHHELD_ATTACHMENTS', () => {
+    it('drops a listed file once an update marks it withheld, whatever the status', () => {
+      const state = {
+        attachments: {
+          1: [
+            { id: 1, message_id: 9, data_url: 'a.png' },
+            { id: 2, message_id: 9, data_url: 'b.png' },
+          ],
+        },
+      };
+
+      mutations[types.REMOVE_WITHHELD_ATTACHMENTS](state, {
+        conversation_id: 1,
+        status: 'read',
+        attachments: [
+          { id: 1, data_url: '', withheld: true },
+          { id: 2, data_url: 'b.png' },
+        ],
+      });
+
+      expect(state.attachments[1].map(a => a.id)).toEqual([2]);
+    });
+  });
+
   describe('#ADD_CONVERSATION_ATTACHMENTS', () => {
     it('add conversation attachments', () => {
       const state = {
@@ -620,29 +644,6 @@ describe('#mutations', () => {
       expect(state.attachments[1]).toEqual([
         { id: 1, message_id: 9, created_at: 1_700_000_000, sender },
       ]);
-    });
-
-    it('drops a listed file from the gallery once an update marks it withheld', () => {
-      const state = {
-        allConversations: [{ id: 1 }],
-        attachments: {
-          1: [
-            { id: 1, message_id: 9, data_url: 'a.png' },
-            { id: 2, message_id: 9, data_url: 'b.png' },
-          ],
-        },
-      };
-      const message = {
-        conversation_id: 1,
-        status: 'sent',
-        attachments: [
-          { id: 1, message_id: 9, data_url: '', withheld: true },
-          { id: 2, message_id: 9, data_url: 'b.png' },
-        ],
-      };
-
-      mutations[types.ADD_CONVERSATION_ATTACHMENTS](state, message);
-      expect(state.attachments[1].map(a => a.id)).toEqual([2]);
     });
 
     it('never adds a withheld file', () => {

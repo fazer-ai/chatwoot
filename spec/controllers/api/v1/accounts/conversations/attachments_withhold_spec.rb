@@ -4,7 +4,7 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
   let(:account) { create(:account) }
   let(:inbox) { create(:inbox, account: account) }
   let(:conversation) { create(:conversation, inbox: inbox, account: account) }
-  let(:message) { create(:message, conversation: conversation, account: account, inbox: inbox) }
+  let(:message) { create(:message, conversation: conversation, account: account, inbox: inbox, message_type: :incoming) }
   let(:attachment) do
     attachment = message.attachments.new(account: account, file_type: :image)
     attachment.file.attach(io: Rails.root.join('spec/assets/avatar.png').open, filename: 'avatar.png', content_type: 'image/png')
@@ -25,7 +25,8 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
     withhold(admin.create_new_auth_token)
 
     expect(response).to have_http_status(:success)
-    expect(response.parsed_body).to include('id' => attachment.id, 'withheld' => true, 'data_url' => '')
+    expect(response.parsed_body).to include('id' => attachment.id, 'withheld' => true, 'data_url' => '', 'meta' => {})
+    expect(response.parsed_body['withheld_record']).to include('by_type' => 'User', 'by_id' => admin.id, 'blob_id' => blob.id)
     expect(attachment.reload.file).not_to be_attached
     expect(blob.service.exist?(blob.key)).to be(true)
   end
@@ -91,5 +92,26 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
       expect(response).to have_http_status(:unauthorized)
       expect(attachment.reload.file).to be_attached
     end
+  end
+
+  it 'stops serving the address handed out before the file was withheld' do
+    old_url = attachment.file_url
+    withhold(admin.create_new_auth_token)
+
+    get old_url
+
+    expect(response).to have_http_status(:not_found)
+  end
+
+  it 'refuses an outgoing file' do
+    outgoing = create(:message, conversation: conversation, account: account, inbox: inbox, message_type: :outgoing)
+    file = outgoing.attachments.new(account: account, file_type: :image)
+    file.file.attach(io: Rails.root.join('spec/assets/avatar.png').open, filename: 'avatar.png', content_type: 'image/png')
+    file.save!
+
+    withhold(admin.create_new_auth_token, message_id: outgoing.id, id: file.id)
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(file.reload.file).to be_attached
   end
 end

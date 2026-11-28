@@ -51,6 +51,12 @@ export default {
       const { status = '' } = this.message;
       return status === 'in_progress';
     },
+    // A file the team withheld has no address left, so it gets no bubble.
+    visibleAttachments() {
+      return (this.message.attachments || []).filter(
+        attachment => !attachment.withheld
+      );
+    },
     showTextBubble() {
       const { message } = this;
       return !!message.content;
@@ -128,12 +134,12 @@ export default {
               :widget-color="widgetColor"
             />
             <div
-              v-if="hasAttachments"
+              v-if="visibleAttachments.length"
               class="chat-bubble has-attachment user"
               :style="{ backgroundColor: widgetColor }"
             >
               <div
-                v-for="attachment in message.attachments"
+                v-for="attachment in visibleAttachments"
                 :key="attachment.id"
               >
                 <ImageBubble

@@ -4,6 +4,7 @@ import Message from '../Message.vue';
 import ImageBubble from '../bubbles/Image.vue';
 import TextBubble from '../bubbles/Text/Index.vue';
 import WithheldAttachmentBubble from '../bubbles/WithheldAttachment.vue';
+import RichMessageBubble from '../bubbles/RichMessage.vue';
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }));
 vi.mock('vue-router', () => ({
@@ -33,7 +34,7 @@ vi.mock('dashboard/composables/useAccount', () => ({
   useAccount: () => ({ accountId: ref(1), currentAccount: ref({}) }),
 }));
 
-const mountWith = attachments =>
+const mountWith = (attachments, extra = {}) =>
   shallowMount(Message, {
     props: {
       id: 1,
@@ -45,6 +46,7 @@ const mountWith = attachments =>
       content: null,
       sender: { id: 2, type: 'contact', name: 'Contato' },
       senderType: 'Contact',
+      ...extra,
     },
     global: { mocks: { $t: key => key } },
   });
@@ -75,5 +77,38 @@ describe('Message with a withheld file', () => {
     const wrapper = mountWith([{ id: 8, fileType: 'image', dataUrl: 'b.png' }]);
 
     expect(wrapper.findComponent(ImageBubble).exists()).toBe(true);
+  });
+
+  it('keeps the caption in the text bubble, where its translation lives', () => {
+    const wrapper = mountWith(
+      [{ id: 7, fileType: 'image', dataUrl: '', withheld: true }],
+      { content: 'look at this' }
+    );
+
+    expect(wrapper.findComponent(TextBubble).exists()).toBe(true);
+    expect(wrapper.findComponent(WithheldAttachmentBubble).exists()).toBe(
+      false
+    );
+  });
+
+  it('replaces the file of a shared story too', () => {
+    const wrapper = mountWith(
+      [{ id: 7, fileType: 'image', dataUrl: '', withheld: true }],
+      { contentAttributes: { imageType: 'story_mention' } }
+    );
+
+    expect(wrapper.findComponent(WithheldAttachmentBubble).exists()).toBe(true);
+  });
+
+  it('keeps a rich card whole when its header file is withheld', () => {
+    const wrapper = mountWith(
+      [{ id: 7, fileType: 'image', dataUrl: '', withheld: true }],
+      {
+        content: 'Card body',
+        contentAttributes: { rich: { header: { type: 'image' } } },
+      }
+    );
+
+    expect(wrapper.findComponent(RichMessageBubble).exists()).toBe(true);
   });
 });

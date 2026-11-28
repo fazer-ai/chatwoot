@@ -638,6 +638,7 @@ const actions = {
 
   updateMessage({ commit, dispatch, rootGetters, state }, message) {
     commit(types.ADD_MESSAGE, message);
+    commit(types.REMOVE_WITHHELD_ATTACHMENTS, message);
 
     const contactInfoRequest =
       message.content_attributes?.whatsapp_contact_info;

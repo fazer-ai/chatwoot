@@ -96,15 +96,18 @@ const state = reactive({
   ccEmails: [],
   bccEmails: [],
   message: '',
-  attachedFiles: attachments.value.map(attachment => ({
-    forwardedAttachmentId: attachment.id,
-    thumb: attachment.thumbUrl,
-    resource: {
-      id: `forwarded-${attachment.id}`,
-      name: attachmentName(attachment),
-      type: attachment.fileType,
-    },
-  })),
+  // A withheld file has nothing left to forward.
+  attachedFiles: attachments.value
+    .filter(attachment => !attachment.withheld)
+    .map(attachment => ({
+      forwardedAttachmentId: attachment.id,
+      thumb: attachment.thumbUrl,
+      resource: {
+        id: `forwarded-${attachment.id}`,
+        name: attachmentName(attachment),
+        type: attachment.fileType,
+      },
+    })),
 });
 
 const emailMeta = contentAttributes.value?.email ?? {};

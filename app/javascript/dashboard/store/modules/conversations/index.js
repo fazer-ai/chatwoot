@@ -267,14 +267,7 @@ export const mutations = {
     }
 
     const id = message.conversation_id;
-    // A file withheld after it was listed leaves the gallery: the update carries it marked, and
-    // the copy already in the store still holds the address it had.
-    const withheldIds = message.attachments
-      .filter(attachment => attachment.withheld)
-      .map(attachment => attachment.id);
-    const existingAttachments = (_state.attachments[id] || []).filter(
-      attachment => !withheldIds.includes(attachment.id)
-    );
+    const existingAttachments = _state.attachments[id] || [];
 
     const attachmentsToAdd = message.attachments
       .filter(attachment => !attachment.withheld)
@@ -295,6 +288,20 @@ export const mutations = {
 
     // replace the attachments in the store
     _state.attachments[id] = [...existingAttachments, ...attachmentsToAdd];
+  },
+
+  // A file withheld after it was listed leaves the gallery. The update carries it marked, whatever
+  // the delivery status, and the copy already in the store still holds the address it had.
+  [types.REMOVE_WITHHELD_ATTACHMENTS](_state, message) {
+    const withheldIds = (message.attachments || [])
+      .filter(attachment => attachment.withheld)
+      .map(attachment => attachment.id);
+    const existing = _state.attachments[message.conversation_id];
+    if (!withheldIds.length || !existing) return;
+
+    _state.attachments[message.conversation_id] = existing.filter(
+      attachment => !withheldIds.includes(attachment.id)
+    );
   },
 
   [types.DELETE_CONVERSATION_ATTACHMENTS](_state, message) {

@@ -109,7 +109,7 @@ class Attachment < ApplicationRecord
   end
 
   def with_attached_file?
-    [:image, :audio, :video, :file].include?(file_type.to_sym)
+    !withheld? && [:image, :audio, :video, :file].include?(file_type.to_sym)
   end
 
   private

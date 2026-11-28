@@ -986,6 +986,12 @@ describe Messages::MessageBuilder do
           expect(message_builder.attachments).to be_empty
         end
 
+        it 'leaves out a withheld attachment' do
+          forwarded_attachment.withhold!(user)
+
+          expect(message_builder.attachments).to be_empty
+        end
+
         it 'raises when the forwarded message belongs to another conversation' do
           params[:content_attributes] = { forwarded_message_id: create(:message, account: account).id }.to_json
 

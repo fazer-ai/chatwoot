@@ -278,7 +278,10 @@ class Messages::MessageBuilder
     return [] if forwarded_message_id.blank?
 
     forwarded_message = @conversation.messages.find(forwarded_message_id)
-    forwarded_message.attachments.where(id: @params[:forwarded_attachment_ids]).map { |attachment| attachment.file.blob }
+    # A withheld file has no blob on `file` any more, and must not travel in a forward either.
+    forwarded_message.attachments.where(id: @params[:forwarded_attachment_ids]).filter_map do |attachment|
+      attachment.file.blob if attachment.file.attached?
+    end
   end
 
   def validate_forward

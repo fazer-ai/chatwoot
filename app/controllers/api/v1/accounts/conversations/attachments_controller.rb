@@ -14,10 +14,15 @@ class Api::V1::Accounts::Conversations::AttachmentsController < Api::V1::Account
 
   # Takes the file out of the conversation without deleting it (see Attachment#withhold!). A repeated
   # call answers the same record and sends no second update.
+  # Takes an inbound file out of the conversation without deleting it (see Attachment#withhold!). The
+  # message update goes out from the touch inside it, with the new version, and a repeated call answers
+  # the same record and sends nothing. An outgoing file is refused: it may still be on its way to the
+  # channel, and the send needs it.
   def withhold
     authorize @conversation, :withhold_attachment?
-    @attachment.message.send_update_event if @attachment.withhold!(Current.user)
-    render :update
+    return render json: { error: 'Only an incoming file can be withheld' }, status: :unprocessable_entity unless @message.incoming?
+
+    @attachment.withhold!(Current.user)
   end
 
   private
