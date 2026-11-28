@@ -51,6 +51,30 @@ RSpec.describe Attachment, '#withhold!' do
     expect(blob.service.exist?(blob.key)).to be(true)
   end
 
+  it 'keeps the stored object from a purge that loaded the old blob before the withholding' do
+    blob = ActiveStorage::Blob.find(attachment.file.blob.id)
+    attachment.withhold!(admin)
+
+    blob.purge
+
+    expect(blob.service.exist?(blob.key)).to be(true)
+    expect(attachment.withholding.file.blob.download).to be_present
+  end
+
+  it 'deletes derived objects only after the commit' do
+    blob = attachment.file.blob
+    variant_key = blob.variant(resize_to_limit: [8, 8]).processed.image.blob.key
+
+    ActiveRecord::Base.transaction do
+      attachment.withhold!(admin)
+      expect(blob.service.exist?(variant_key)).to be(true)
+      raise ActiveRecord::Rollback
+    end
+
+    expect(blob.service.exist?(variant_key)).to be(true)
+    expect(ActiveStorage::VariantRecord.where(blob_id: blob.id)).to exist
+  end
+
   it 'refuses the withheld blob to a record of any other model' do
     attachment.withhold!(admin)
     blob = attachment.withholding.file.blob
@@ -234,17 +258,21 @@ RSpec.describe Attachment, '#withhold!' do
   context 'when a withholding already holds the blob' do
     def held_by(withholding_account)
       blob = attachment.file.blob
-      record = AttachmentWithholding.create!(account: withholding_account, conversation_id: 0, message_id: 0, attachment_id: 0,
+      record = AttachmentWithholding.create!(account: withholding_account, conversation_id: 0, message_id: 0, attachment_id: 0, blob_id: blob.id,
                                              withheld_by: admin, original_file_type: :image)
       ActiveStorage::Attachment.create!(name: 'file', record: record, blob: blob)
       blob
     end
 
-    it 'withholds when that withholding is of the same account' do
+    it 'withholds when that withholding is of the same account, and retires the old id for both' do
       blob = held_by(account)
 
       expect(attachment.withhold!(admin)).to be(true)
-      expect(AttachmentWithholding.where(blob_id: blob.id, attachment_id: attachment.id)).to exist
+      expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
+      kept = attachment.withholding.file.blob
+      expect(kept.key).to eq(blob.key)
+      expect(AttachmentWithholding.where(account: account).map { |w| w.file.blob.id }).to all(eq(kept.id))
+      expect(AttachmentWithholding.where(account: account).pluck(:blob_id)).to all(eq(kept.id))
     end
 
     it 'refuses, as :shared, when it is of another account' do

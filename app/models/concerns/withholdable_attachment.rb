@@ -77,23 +77,36 @@ module WithholdableAttachment
   # Every address ever handed out for the file names its blob by id (a signed id), so the blob row is
   # replaced by a new one pointing at the same stored object: same key, same checksum, no byte moves.
   # From the commit on, no old address resolves, on this code, on a process still running the previous
-  # release, or after a rollback of the app. Thumbnails and previews made from the file are derived
-  # content and are deleted. A blob another withholding still holds keeps its row.
+  # release, or after a rollback of the app. Withholdings of this account that already held the blob
+  # (the only other holders #withhold! lets through) move to the new row too, so the old id is retired
+  # in every case. Thumbnails and previews made from the file are derived content: their rows go now,
+  # their stored objects after the commit, so a rollback leaves nothing half deleted.
   def reidentified(blob)
-    shared = ActiveStorage::Attachment.where(blob_id: blob.id).where.not(id: file.attachment.id).exists?
+    holders = ActiveStorage::Attachment.where(blob_id: blob.id).where.not(id: file.attachment.id)
+    held_by = holders.pluck(:name, :record_type, :record_id)
+    holders.delete_all
     file.detach
-    return blob if shared
-
-    attributes = blob.attributes.except('id')
     drop_derived_files(blob)
+    attributes = blob.attributes.except('id')
     ActiveStorage::Blob.where(id: blob.id).delete_all
-    ActiveStorage::Blob.create!(attributes)
+    ActiveStorage::Blob.create!(attributes).tap { |kept| move_holders(held_by, blob, kept) }
+  end
+
+  def move_holders(held_by, blob, kept)
+    held_by.each do |name, record_type, record_id|
+      ActiveStorage::Attachment.create!(name: name, record_type: record_type, record_id: record_id, blob: kept)
+    end
+    AttachmentWithholding.where(blob_id: blob.id).update_all(blob_id: kept.id) # rubocop:disable Rails/SkipsModelValidations
   end
 
   def drop_derived_files(blob)
-    blob.variant_records.each { |variant| variant.image.purge }
+    derived = ActiveStorage::Attachment.where(record_type: ActiveStorage::VariantRecord.name, record_id: blob.variant_records.select(:id))
+                                       .or(ActiveStorage::Attachment.where(record_type: ActiveStorage::Blob.name, record_id: blob.id))
+    derived_blobs = ActiveStorage::Blob.where(id: derived.select(:blob_id)).to_a
+    derived.delete_all
     ActiveStorage::VariantRecord.where(blob_id: blob.id).delete_all
-    blob.preview_image.purge if blob.preview_image.attached?
+    ActiveStorage::Blob.where(id: derived_blobs.map(&:id)).delete_all
+    ActiveRecord.after_all_transactions_commit { derived_blobs.each(&:delete) }
   end
 
   def create_withholding_record(actor, kept, original)

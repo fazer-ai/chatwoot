@@ -14,6 +14,8 @@ class SlackUploadsController < ApplicationController
 
   def set_blob
     @blob = ActiveStorage::Blob.find_by(key: params[:blob_key])
+    # A withheld file keeps its storage key, and this lookup goes by key: it must not reach it.
+    @blob = nil if @blob && AttachmentWithholding.blob_withheld?(@blob.id)
   end
 
   def blob_url
