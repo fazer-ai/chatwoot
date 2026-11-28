@@ -2005,11 +2005,14 @@ RSpec.describe 'Inboxes API', type: :request do
     end
 
     # Not knowing is not a warning: Meta answering nothing about the configuration says nothing
-    # about where this number is routed.
-    it 'is false when Meta did not answer the configuration' do
+    # about where this number is routed, so the flag is left out and the card shows no warning.
+    it 'is left out when Meta did not answer the configuration' do
       stub_health(nil)
 
-      expect(routing_answer).to be(false)
+      get "/api/v1/accounts/#{account.id}/inboxes/#{whatsapp_inbox.id}/health",
+          headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body).not_to have_key('routed_by_app_callback_only')
     end
   end
 
