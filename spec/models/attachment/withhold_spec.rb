@@ -198,4 +198,27 @@ RSpec.describe Attachment, '#withhold!' do
     expect(attachment.reload).not_to be_withheld
     expect(AttachmentWithholding.blob_servable?(blob.id)).to be(true)
   end
+
+  context 'when a withholding already holds the blob' do
+    def held_by(withholding_account)
+      blob = attachment.file.blob
+      record = AttachmentWithholding.create!(account: withholding_account, conversation_id: 0, message_id: 0, attachment_id: 0,
+                                             withheld_by: admin, original_file_type: :image)
+      ActiveStorage::Attachment.create!(name: 'file', record: record, blob: blob)
+      blob
+    end
+
+    it 'withholds when that withholding is of the same account' do
+      blob = held_by(account)
+
+      expect(attachment.withhold!(admin)).to be(true)
+      expect(AttachmentWithholding.where(blob_id: blob.id, attachment_id: attachment.id)).to exist
+    end
+
+    it 'refuses, as :shared, when it is of another account' do
+      held_by(create(:account))
+
+      expect(attachment.withhold!(admin)).to eq(:shared)
+    end
+  end
 end
