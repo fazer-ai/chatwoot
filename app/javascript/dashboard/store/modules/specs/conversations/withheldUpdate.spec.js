@@ -202,3 +202,56 @@ describe('withholding learned from snapshots and delayed conversation events', (
     ).toEqual(expect.objectContaining({ id: 5, withheld: true, meta: {} }));
   });
 });
+
+describe('provider payloads and the gallery endpoint', () => {
+  it('applies a list whose preview carries a null attachment', () => {
+    const state = {
+      allConversations: [],
+      selectedChatId: 1,
+      attachments: {},
+      withheldAttachmentIds: { 2: [5] },
+    };
+
+    mutations.SET_ALL_CONVERSATION(state, [
+      {
+        id: 2,
+        messages: [{ id: 9, conversation_id: 2, attachments: [null] }],
+        last_non_activity_message: {
+          id: 9,
+          conversation_id: 2,
+          attachments: [null],
+        },
+      },
+    ]);
+
+    expect(state.allConversations).toHaveLength(1);
+  });
+
+  it('remembers a file the gallery endpoint returned withheld', () => {
+    const state = {
+      allConversations: [{ id: 2, messages: [] }],
+      selectedChatId: 1,
+      attachments: {},
+      withheldAttachmentIds: {},
+    };
+
+    mutations.SET_ALL_ATTACHMENTS(state, {
+      id: 2,
+      data: [{ id: 5, withheld: true, data_url: '' }],
+    });
+    mutations.SET_PREVIOUS_CONVERSATIONS(state, {
+      id: 2,
+      data: [
+        {
+          id: 9,
+          conversation_id: 2,
+          attachments: [{ id: 5, data_url: 'old.png' }],
+        },
+      ],
+    });
+
+    expect(state.allConversations[0].messages[0].attachments[0]).toEqual(
+      expect.objectContaining({ id: 5, withheld: true, data_url: '' })
+    );
+  });
+});

@@ -12,19 +12,18 @@ import { CONTENT_TYPES } from 'dashboard/components-next/message/constants.js';
 const withoutWithheld = (_state, conversationId, attachments = []) => {
   const withheldIds = _state.withheldAttachmentIds?.[conversationId] || [];
   return attachments.filter(
-    attachment => !attachment.withheld && !withheldIds.includes(attachment.id)
+    attachment =>
+      attachment && !attachment.withheld && !withheldIds.includes(attachment.id)
   );
 };
 
-// A copy of a message fetched before a file was withheld still carries the file. Every message that
-// enters the store goes through here, so a stale list, page or snapshot shows the withheld note instead.
-const markKnownWithholdings = (_state, conversationId, messages) => {
-  if (!Array.isArray(messages)) return messages;
-  // A copy that already shows a file withheld teaches the store too, so an older copy arriving after
-  // it (a list request still in flight) cannot restore the file before the cable update comes.
-  const seen = messages.flatMap(message =>
-    (message?.attachments || []).filter(a => a.withheld).map(a => a.id)
-  );
+// A copy that already shows a file withheld teaches the store, so an older copy arriving after it (a
+// list request still in flight) cannot restore the file before the cable update comes. Providers can
+// send null entries (a Slack upload with no file type), which are skipped.
+const learnWithheld = (_state, conversationId, attachments) => {
+  const seen = (attachments || [])
+    .filter(attachment => attachment?.withheld)
+    .map(attachment => attachment.id);
   const known = _state.withheldAttachmentIds?.[conversationId] || [];
   if (seen.some(id => !known.includes(id))) {
     _state.withheldAttachmentIds = {
@@ -32,12 +31,28 @@ const markKnownWithholdings = (_state, conversationId, messages) => {
       [conversationId]: [...new Set([...known, ...seen])],
     };
   }
+};
+
+const isKnownWithheld = (withheldIds, attachment) =>
+  Boolean(attachment) &&
+  !attachment.withheld &&
+  withheldIds.includes(attachment.id);
+
+// A copy of a message fetched before a file was withheld still carries the file. Every message that
+// enters the store goes through here, so a stale list, page or snapshot shows the withheld note instead.
+const markKnownWithholdings = (_state, conversationId, messages) => {
+  if (!Array.isArray(messages)) return messages;
+  learnWithheld(
+    _state,
+    conversationId,
+    messages.flatMap(message => message?.attachments || [])
+  );
   const withheldIds = _state.withheldAttachmentIds?.[conversationId] || [];
   if (!withheldIds.length) return messages;
   return messages.map(message => {
     if (
-      !message?.attachments?.some(
-        a => !a.withheld && withheldIds.includes(a.id)
+      !message?.attachments?.some(attachment =>
+        isKnownWithheld(withheldIds, attachment)
       )
     ) {
       return message;
@@ -45,7 +60,7 @@ const markKnownWithholdings = (_state, conversationId, messages) => {
     return {
       ...message,
       attachments: message.attachments.map(attachment =>
-        !attachment.withheld && withheldIds.includes(attachment.id)
+        isKnownWithheld(withheldIds, attachment)
           ? {
               id: attachment.id,
               message_id: attachment.message_id,
@@ -251,6 +266,7 @@ export const mutations = {
     }
   },
   [types.SET_ALL_ATTACHMENTS](_state, { id, data }) {
+    learnWithheld(_state, id, data);
     _state.attachments[id] = withoutWithheld(_state, id, data);
   },
   [types.SET_MISSING_MESSAGES](_state, { id, data }) {
