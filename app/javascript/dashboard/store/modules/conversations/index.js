@@ -19,16 +19,33 @@ const withoutWithheld = (_state, conversationId, attachments = []) => {
 // A copy of a message fetched before a file was withheld still carries the file. Every message that
 // enters the store goes through here, so a stale list, page or snapshot shows the withheld note instead.
 const markKnownWithholdings = (_state, conversationId, messages) => {
+  if (!Array.isArray(messages)) return messages;
+  // A copy that already shows a file withheld teaches the store too, so an older copy arriving after
+  // it (a list request still in flight) cannot restore the file before the cable update comes.
+  const seen = messages.flatMap(message =>
+    (message?.attachments || []).filter(a => a.withheld).map(a => a.id)
+  );
+  const known = _state.withheldAttachmentIds?.[conversationId] || [];
+  if (seen.some(id => !known.includes(id))) {
+    _state.withheldAttachmentIds = {
+      ..._state.withheldAttachmentIds,
+      [conversationId]: [...new Set([...known, ...seen])],
+    };
+  }
   const withheldIds = _state.withheldAttachmentIds?.[conversationId] || [];
-  if (!withheldIds.length || !Array.isArray(messages)) return messages;
+  if (!withheldIds.length) return messages;
   return messages.map(message => {
-    if (!message?.attachments?.some(a => withheldIds.includes(a.id))) {
+    if (
+      !message?.attachments?.some(
+        a => !a.withheld && withheldIds.includes(a.id)
+      )
+    ) {
       return message;
     }
     return {
       ...message,
       attachments: message.attachments.map(attachment =>
-        withheldIds.includes(attachment.id)
+        !attachment.withheld && withheldIds.includes(attachment.id)
           ? {
               id: attachment.id,
               message_id: attachment.message_id,
@@ -46,15 +63,20 @@ const markKnownWithholdings = (_state, conversationId, messages) => {
 };
 
 const withKnownWithholdings = (_state, conversation) => {
-  if (!conversation?.messages) return conversation;
-  const messages = markKnownWithholdings(
-    _state,
-    conversation.id,
-    conversation.messages
-  );
-  return messages === conversation.messages
-    ? conversation
-    : { ...conversation, messages };
+  if (!conversation) return conversation;
+  const preview = conversation.last_non_activity_message;
+  const [markedPreview] = preview
+    ? markKnownWithholdings(_state, conversation.id, [preview])
+    : [preview];
+  const messages = conversation.messages
+    ? markKnownWithholdings(_state, conversation.id, conversation.messages)
+    : conversation.messages;
+  if (messages === conversation.messages && markedPreview === preview) {
+    return conversation;
+  }
+  const marked = { ...conversation, messages };
+  if (preview) marked.last_non_activity_message = markedPreview;
+  return marked;
 };
 
 const state = {
@@ -500,7 +522,9 @@ export const mutations = {
       const { conversationType } = _state.conversationFilters || {};
       const { MENTION, PARTICIPATING } = wootConstants.CONVERSATION_TYPE;
       if (![MENTION, PARTICIPATING].includes(conversationType)) {
-        _state.allConversations.push(conversation);
+        _state.allConversations.push(
+          withKnownWithholdings(_state, conversation)
+        );
       }
     }
   },

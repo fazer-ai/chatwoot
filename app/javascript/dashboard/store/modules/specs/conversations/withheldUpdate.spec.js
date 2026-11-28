@@ -118,3 +118,87 @@ describe('a stale copy arriving after a file was withheld', () => {
     expectWithheld(state.allConversations[0].messages[0].attachments[0]);
   });
 });
+
+describe('withholding learned from snapshots and delayed conversation events', () => {
+  const original = () => ({
+    id: 5,
+    message_id: 9,
+    file_type: 'audio',
+    data_url: 'old.ogg',
+    meta: { transcribed_text: 'what was said' },
+  });
+  const freshState = () => ({
+    allConversations: [],
+    selectedChatId: 1,
+    attachments: {},
+    withheldAttachmentIds: {},
+  });
+
+  it('marks a conversation a delayed conversation.updated inserts', () => {
+    const state = freshState();
+    mutations.REMOVE_WITHHELD_ATTACHMENTS(state, {
+      conversation_id: 2,
+      attachments: [{ id: 5, withheld: true }],
+    });
+
+    mutations.UPDATE_CONVERSATION(state, {
+      id: 2,
+      messages: [{ id: 9, conversation_id: 2, attachments: [original()] }],
+    });
+
+    expect(state.allConversations[0].messages[0].attachments[0]).toEqual(
+      expect.objectContaining({ id: 5, withheld: true, data_url: '' })
+    );
+  });
+
+  it('remembers a file a fresh response showed withheld, against an older list arriving later', () => {
+    const state = freshState();
+    mutations.SET_ALL_CONVERSATION(state, [
+      {
+        id: 2,
+        messages: [
+          {
+            id: 9,
+            conversation_id: 2,
+            attachments: [{ id: 5, withheld: true, data_url: '' }],
+          },
+        ],
+      },
+    ]);
+
+    mutations.SET_ALL_CONVERSATION(state, [
+      {
+        id: 2,
+        messages: [{ id: 9, conversation_id: 2, attachments: [original()] }],
+      },
+    ]);
+
+    expect(state.allConversations[0].messages[0].attachments[0]).toEqual(
+      expect.objectContaining({ id: 5, withheld: true, data_url: '' })
+    );
+  });
+
+  it('marks the list preview message, not only the seed messages', () => {
+    const state = freshState();
+    mutations.REMOVE_WITHHELD_ATTACHMENTS(state, {
+      conversation_id: 2,
+      attachments: [{ id: 5, withheld: true }],
+    });
+
+    mutations.SET_ALL_CONVERSATION(state, [
+      {
+        id: 2,
+        messages: [{ id: 10, conversation_id: 2, message_type: 2 }],
+        last_non_activity_message: {
+          id: 9,
+          conversation_id: 2,
+          attachments: [original()],
+        },
+      },
+    ]);
+
+    expect(
+      state.allConversations[0].last_non_activity_message.attachments[0]
+    ).toEqual(expect.objectContaining({ id: 5, withheld: true, meta: {} }));
+  });
+});
