@@ -49,13 +49,13 @@ const classToApply = computed(() => {
 // A withheld file has nothing left to show, so it gets no chip, and one line says how many were.
 const allAttachments = computed(() => {
   const attachments = Array.isArray(props.attachments) ? props.attachments : [];
-  return attachments.filter(attachment => !attachment.withheld);
+  return attachments.filter(attachment => !attachment?.withheld);
 });
 
 const hasWithheld = computed(
   () =>
     Array.isArray(props.attachments) &&
-    props.attachments.some(attachment => attachment.withheld)
+    props.attachments.some(attachment => attachment?.withheld)
 );
 
 const mediaAttachments = computed(() => {

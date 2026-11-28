@@ -389,7 +389,7 @@ export const mutations = {
   [types.REMOVE_WITHHELD_ATTACHMENTS](_state, message) {
     const id = message.conversation_id;
     const withheldIds = (message.attachments || [])
-      .filter(attachment => attachment.withheld)
+      .filter(attachment => attachment?.withheld)
       .map(attachment => attachment.id);
     if (!withheldIds.length) return;
 

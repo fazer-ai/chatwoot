@@ -412,7 +412,7 @@ const componentToRender = computed(() => {
   if (
     Array.isArray(props.attachments) &&
     props.attachments.length > 0 &&
-    props.attachments.every(attachment => attachment.withheld)
+    props.attachments.every(attachment => attachment?.withheld)
   ) {
     if (props.contentAttributes?.rich) return RichMessageBubble;
     return props.content ? TextBubble : WithheldAttachmentBubble;

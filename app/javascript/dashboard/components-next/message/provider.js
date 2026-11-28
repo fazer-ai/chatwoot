@@ -136,7 +136,7 @@ export function useMessageContext() {
   const filteredCurrentChatAttachments = computed(() => {
     const attachments = currentChatAttachments.value.filter(
       attachment =>
-        !attachment.withheld &&
+        !attachment?.withheld &&
         [
           ATTACHMENT_TYPES.IMAGE,
           ATTACHMENT_TYPES.VIDEO,

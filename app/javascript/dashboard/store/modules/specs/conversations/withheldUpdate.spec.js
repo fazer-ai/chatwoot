@@ -255,3 +255,21 @@ describe('provider payloads and the gallery endpoint', () => {
     );
   });
 });
+
+describe('a withholding update with a null provider attachment', () => {
+  it('records the withheld file and skips the null entry', () => {
+    const state = {
+      allConversations: [],
+      selectedChatId: 1,
+      attachments: {},
+      withheldAttachmentIds: {},
+    };
+
+    mutations.REMOVE_WITHHELD_ATTACHMENTS(state, {
+      conversation_id: 2,
+      attachments: [null, { id: 5, withheld: true }],
+    });
+
+    expect(state.withheldAttachmentIds[2]).toEqual([5]);
+  });
+});

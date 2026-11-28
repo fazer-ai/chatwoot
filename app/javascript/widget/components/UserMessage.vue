@@ -54,7 +54,7 @@ export default {
     // A file the team withheld has no address left, so it gets no bubble.
     visibleAttachments() {
       return (this.message.attachments || []).filter(
-        attachment => !attachment.withheld
+        attachment => !attachment?.withheld
       );
     },
     showTextBubble() {

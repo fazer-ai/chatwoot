@@ -270,3 +270,4 @@ app/models/concerns/withholdable_attachment.rb: Omit withheld files from transcr
 app/javascript/dashboard/store/modules/conversations/index.js: Apply newly learned markers to the selected thread  # deferred to #1023 (PR#1022 r22)
 app/javascript/dashboard/store/modules/conversations/index.js: Evict shared files when a snapshot reveals a withholding  # deferred to #1023 (PR#1022 r22)
 app/javascript/dashboard/store/modules/conversations/index.js: Normalize previews on existing conversation updates  # deferred to #1023 (PR#1022 r22)
+app/javascript/dashboard/store/modules/conversations/index.js: Remove null attachments before storing messages and previews  # deferred to #1023 (PR#1022 r24): null entries come from a provider (Slack text/plain upload) and predate this PR; every withheld check is null-safe now
