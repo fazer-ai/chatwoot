@@ -76,8 +76,18 @@ module WithholdableAttachment
     record = create_withholding_record(actor, kept, blob)
     ActiveStorage::Attachment.create!(name: 'file', record: record, blob: kept)
     # rubocop:disable Rails/SkipsModelValidations
-    update_columns(withheld_at: Time.current, file_type: :fallback, meta: {}, external_url: nil, updated_at: Time.current)
+    update_columns(withheld_at: record.created_at, file_type: :fallback, meta: withheld_marker(record), external_url: nil,
+                   updated_at: Time.current)
     # rubocop:enable Rails/SkipsModelValidations
+  end
+
+  # The row itself says it was withheld, by whom and which file, so a reader of the table needs no join.
+  # Nothing about the content is kept here (that went to the record), and no payload carries this meta:
+  # #withheld_event_data answers {} for it.
+  def withheld_marker(record)
+    { 'withheld_at' => record.created_at.utc.iso8601(3),
+      'withheld_by' => { 'type' => record.withheld_by_type, 'id' => record.withheld_by_id },
+      'original_blob_id' => record.original_blob_id, 'original_blob_checksum' => record.checksum }
   end
 
   # Every address ever handed out for the file names its blob by id (a signed id), so the blob row is
@@ -129,10 +139,11 @@ module WithholdableAttachment
   # content back. The state is read from the database, not from this instance, which may predate it,
   # and under the row lock, so a withholding still in flight is waited for instead of missed.
   def keep_withheld_attachment_empty
-    return if self.class.lock.where(id: id).pick(:withheld_at).blank?
+    withheld_at, stored_meta = self.class.lock.where(id: id).pick(:withheld_at, :meta)
+    return if withheld_at.blank?
 
     restore_attributes(%w[meta external_url file_type withheld_at])
-    self.meta = {}
+    self.meta = stored_meta
     self.external_url = nil
   end
 

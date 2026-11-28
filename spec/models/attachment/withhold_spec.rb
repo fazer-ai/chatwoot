@@ -126,6 +126,18 @@ RSpec.describe Attachment, '#withhold!' do
       .to raise_error(ActiveRecord::RecordInvalid, /withheld/)
   end
 
+  it 'marks the row in meta with who withheld it and which file, and keeps that meta out of payloads' do
+    blob = attachment.file.blob
+
+    attachment.withhold!(admin)
+
+    expect(attachment.reload.meta).to eq(
+      'withheld_at' => attachment.withheld_at.utc.iso8601(3), 'withheld_by' => { 'type' => 'User', 'id' => admin.id },
+      'original_blob_id' => blob.id, 'original_blob_checksum' => blob.checksum
+    )
+    expect(attachment.push_event_data[:meta]).to eq({})
+  end
+
   it 'records a super admin under the user type, the one a reader looks up' do
     super_admin = create(:super_admin)
 
@@ -160,7 +172,8 @@ RSpec.describe Attachment, '#withhold!' do
 
     audio.withhold!(admin)
 
-    expect(audio.reload).to have_attributes(meta: {}, external_url: nil, file_type: 'fallback')
+    expect(audio.reload).to have_attributes(external_url: nil, file_type: 'fallback')
+    expect(audio.meta.keys).to contain_exactly('withheld_at', 'withheld_by', 'original_blob_id', 'original_blob_checksum')
     expect(audio.withholding).to have_attributes(original_meta: { 'transcribed_text' => 'what was said' },
                                                  original_external_url: 'https://cdn.example.com/a.ogg',
                                                  original_file_type: 'audio')
@@ -174,7 +187,9 @@ RSpec.describe Attachment, '#withhold!' do
 
     stale.update!(meta: { 'transcribed_text' => 'late' }, external_url: 'https://cdn.example.com/late.png')
 
-    expect(attachment.reload).to have_attributes(meta: {}, external_url: nil, file_type: 'fallback')
+    expect(attachment.reload).to have_attributes(external_url: nil, file_type: 'fallback')
+    expect(attachment.meta).not_to have_key('transcribed_text')
+    expect(attachment.meta).to have_key('withheld_at')
     expect(attachment).to be_withheld
   end
 

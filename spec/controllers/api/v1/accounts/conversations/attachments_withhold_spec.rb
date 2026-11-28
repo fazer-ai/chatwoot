@@ -203,6 +203,6 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
 
     expect(response).to have_http_status(:success)
     expect(response.parsed_body).to include('withheld' => true, 'meta' => {}, 'data_url' => '')
-    expect(attachment.reload.meta).to eq({})
+    expect(attachment.reload.meta).not_to have_key('transcribed_text')
   end
 end
