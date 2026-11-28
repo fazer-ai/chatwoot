@@ -223,7 +223,7 @@ class ConversationFinder
     @conversations = conversations_base_query
     # Pinned conversations lead the list regardless of the sort the agent picked, since every sort_on_* scope
     # only appends to the ORDER BY.
-    @conversations = Conversations::SortService.apply(@conversations.pinned_first_for(current_user), params[:sort_by])
+    @conversations = Conversations::SortService.apply(@conversations.pinned_first_for(current_user), params[:sort_by], account: current_account)
 
     if params[:updated_within].present?
       @conversations.where('conversations.updated_at > ?', Time.zone.now - params[:updated_within].to_i.seconds)

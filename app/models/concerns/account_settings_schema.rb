@@ -22,6 +22,7 @@ module AccountSettingsSchema
         'disable_agent_message_deletion': { 'type': %w[boolean null] },
         'whatsapp_native_disabled': { 'type': %w[boolean null] },
         'whatsapp_uazapi_disabled': { 'type': %w[boolean null] },
+        'copilot_classic_layout': { 'type': %w[boolean null] },
         'captain_auto_resolve_mode': { 'type': %w[string null], 'enum': ['evaluated', 'legacy', 'disabled', nil] },
         'brand_name': { 'type': %w[string null], 'maxLength': 255 },
         'brand_url': { 'type': %w[string null], 'maxLength': 2000 },

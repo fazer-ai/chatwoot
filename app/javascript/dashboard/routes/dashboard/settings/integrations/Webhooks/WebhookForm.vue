@@ -32,6 +32,9 @@ const SUPPORTED_WEBHOOK_EVENTS = [
   'internal_chat_message_updated',
   'internal_chat_message_deleted',
   'internal_chat_channel_updated',
+  'article_created',
+  'article_updated',
+  'article_deleted',
 ];
 
 export default {

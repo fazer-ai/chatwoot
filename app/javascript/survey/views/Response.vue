@@ -181,10 +181,10 @@ export default {
         this.selectedRating = this.surveyDetails?.rating;
         this.feedbackMessage = this.surveyDetails?.feedback_message || '';
         this.displayType = result.data.display_type || CSAT_DISPLAY_TYPES.EMOJI;
+        this.setLocale(result.data.locale);
         this.messageContent =
           result.data.content ||
           this.$t('SURVEY.DESCRIPTION', { inboxName: this.inboxName });
-        this.setLocale(result.data.locale);
         return true;
       } catch (error) {
         const errorMessage = error?.response?.data?.message;
@@ -233,7 +233,7 @@ export default {
       }
     },
     setLocale(locale) {
-      this.$root.$i18n.locale = locale || 'en';
+      this.$i18n.locale = locale || 'en';
     },
   },
 };

@@ -186,6 +186,17 @@ describe('Whatsapp.vue (convert mode)', () => {
       expect(wrapper.find('.WhatsappManualSetup-stub').exists()).toBe(false);
     });
 
+    it('keeps the conversion on the convert-aware form when the cloud card is picked', async () => {
+      const wrapper = mountWhatsapp({}, {});
+      await flushPromises();
+
+      wrapper.findAllComponents(ChannelSelectorStub)[0].vm.$emit('click');
+
+      expect(mockPush).toHaveBeenCalledWith(
+        expect.objectContaining({ query: { provider: 'whatsapp' } })
+      );
+    });
+
     it('renders the guided setup in create mode', async () => {
       setRouteProvider('whatsapp_manual');
       const wrapper = mountWhatsapp({ mode: 'create', inbox: null }, {});

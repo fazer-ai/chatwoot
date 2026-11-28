@@ -7,14 +7,12 @@ import ThreeSixtyDialogWhatsapp from './360DialogWhatsapp.vue';
 import CloudWhatsapp from './CloudWhatsapp.vue';
 import WhatsappManualSetup from './WhatsappManualSetup.vue';
 import WhatsappEmbeddedSignup from './WhatsappEmbeddedSignup.vue';
-import WhatsappAccessRequestDialog from '../components/WhatsappAccessRequestDialog.vue';
 import ChannelSelector from 'dashboard/components/ChannelSelector.vue';
 import BaileysWhatsapp from './BaileysWhatsapp.vue';
 import ZapiWhatsapp from './ZapiWhatsapp.vue';
 import SessionWhatsapp from './session/SessionWhatsapp.vue';
 import WhatsappLegacyProviderBanner from '../components/WhatsappLegacyProviderBanner.vue';
 import Banner from 'dashboard/components-next/banner/Banner.vue';
-import Button from 'dashboard/components-next/button/Button.vue';
 import Icon from 'dashboard/components-next/icon/Icon.vue';
 import { useAccount } from 'dashboard/composables/useAccount';
 import { useWhatsappSessionProviders } from 'dashboard/composables/useWhatsappSessionProviders';
@@ -38,7 +36,6 @@ const isConvertMode = computed(() => props.mode === 'convert');
 const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
-const accessRequestDialogRef = ref(null);
 const {
   isCloudFeatureEnabled,
   isOnChatwootCloud,
@@ -67,16 +64,6 @@ const PROVIDER_TYPES = {
   NATIVE: 'native',
   UAZAPI: 'uazapi',
 };
-
-// Upstream's own gate for the access-request card: the app id alone says embedded signup
-// exists on this installation. The fork's check below is the stricter one, and decides
-// whether the flow can actually run.
-const hasWhatsappAppId = computed(() => {
-  return (
-    window.chatwootConfig?.whatsappAppId &&
-    window.chatwootConfig.whatsappAppId !== 'none'
-  );
-});
 
 const hasEmbeddedSignupConfig = computed(() => {
   const { whatsappAppId, whatsappConfigurationId } =
@@ -109,29 +96,23 @@ const isWhatsappEmbeddedSignupDisabled = computed(
   () => isMetaInboxCreationDisabled.value
 );
 
-const isWhatsappEmbeddedSignupFeatureEnabled = computed(
+const hasWhatsappEmbeddedSignup = computed(
   () =>
-    !isOnChatwootCloud.value ||
-    isCloudFeatureEnabled(FEATURE_FLAGS.WHATSAPP_EMBEDDED_SIGNUP_FLOW)
+    hasEmbeddedSignupConfig.value &&
+    (!isOnChatwootCloud.value ||
+      isCloudFeatureEnabled(FEATURE_FLAGS.WHATSAPP_EMBEDDED_SIGNUP_FLOW))
 );
 
-const shouldShowWhatsappEmbeddedSignup = computed(() => {
-  return (
+const shouldShowWhatsappEmbeddedSignup = computed(
+  () =>
     selectedProvider.value === PROVIDER_TYPES.WHATSAPP &&
-    hasEmbeddedSignupConfig.value &&
-    isWhatsappEmbeddedSignupFeatureEnabled.value
-  );
-});
+    hasWhatsappEmbeddedSignup.value
+);
 
-const shouldShowEmbeddedSignupAccessRequest = computed(() => {
-  return (
-    selectedProvider.value === PROVIDER_TYPES.WHATSAPP &&
-    isOnChatwootCloud.value &&
-    hasWhatsappAppId.value &&
-    !isWhatsappEmbeddedSignupFeatureEnabled.value &&
-    !isWhatsappEmbeddedSignupDisabled.value
-  );
-});
+const shouldUseManualSetup = computed(
+  () =>
+    isWhatsappEmbeddedSignupDisabled.value || !hasWhatsappEmbeddedSignup.value
+);
 
 const PROVIDER_CATALOG = computed(() => [
   // The order the picker shows them in: the official API first, then the connection by QR
@@ -141,7 +122,7 @@ const PROVIDER_CATALOG = computed(() => [
   {
     key: PROVIDER_TYPES.WHATSAPP,
     title: t('INBOX_MGMT.ADD.WHATSAPP.PROVIDERS.WHATSAPP_CLOUD'),
-    description: isWhatsappEmbeddedSignupDisabled.value
+    description: shouldUseManualSetup.value
       ? t('INBOX_MGMT.ADD.WHATSAPP.PROVIDERS.WHATSAPP_CLOUD_MANUAL_SETUP_DESC')
       : t('INBOX_MGMT.ADD.WHATSAPP.PROVIDERS.WHATSAPP_CLOUD_DESC'),
     icon: 'i-woot-whatsapp',
@@ -289,15 +270,18 @@ const showConfiguration = computed(
 );
 
 const providerSelectionDescription = computed(() =>
-  isWhatsappEmbeddedSignupDisabled.value
+  shouldUseManualSetup.value
     ? t('INBOX_MGMT.ADD.WHATSAPP.SELECT_PROVIDER.RESTRICTION_DESCRIPTION')
     : t('INBOX_MGMT.ADD.WHATSAPP.SELECT_PROVIDER.DESCRIPTION')
 );
 
+// Upstream's guided manual setup creates a new inbox, so only create mode is sent there. Converting
+// stays on `whatsapp`, which renders the fork's convert-aware form when embedded signup is not offered.
 const selectProvider = providerValue => {
   const targetProvider =
     providerValue === PROVIDER_TYPES.WHATSAPP &&
-    isWhatsappEmbeddedSignupDisabled.value
+    !isConvertMode.value &&
+    shouldUseManualSetup.value
       ? PROVIDER_TYPES.WHATSAPP_MANUAL
       : providerValue;
 
@@ -324,53 +308,11 @@ const isManualSetup = computed(
 const handleManualLinkClick = () => {
   selectProvider(PROVIDER_TYPES.WHATSAPP_MANUAL);
 };
-
-const requestEmbeddedSignupAccess = () => {
-  accessRequestDialogRef.value.open();
-};
 </script>
 
 <template>
   <div class="col-span-6 w-full h-full min-h-0 overflow-y-auto p-6">
-    <WhatsappAccessRequestDialog ref="accessRequestDialogRef" />
     <div v-if="isManualSetup">
-      <div
-        v-if="shouldShowEmbeddedSignupAccessRequest"
-        class="w-full p-5 mb-6 border rounded-xl border-n-weak bg-n-surface-2 text-start"
-      >
-        <div class="flex flex-wrap items-center gap-3">
-          <div
-            class="flex items-center justify-center flex-shrink-0 rounded-lg size-7 bg-n-slate-3"
-          >
-            <Icon icon="i-woot-whatsapp" class="size-5 text-n-slate-11" />
-          </div>
-          <span class="flex-1 min-w-0 text-heading-2 text-n-slate-12">
-            {{
-              $t('INBOX_MGMT.ADD.WHATSAPP.EMBEDDED_SIGNUP.ACCESS_REQUEST.TITLE')
-            }}
-          </span>
-          <Button
-            solid
-            blue
-            sm
-            class="flex-shrink-0"
-            icon="i-lucide-life-buoy"
-            :label="
-              $t(
-                'INBOX_MGMT.ADD.WHATSAPP.EMBEDDED_SIGNUP.ACCESS_REQUEST.BUTTON'
-              )
-            "
-            @click="requestEmbeddedSignupAccess"
-          />
-        </div>
-        <p class="mt-2 ms-10 max-w-3xl text-body-main text-n-slate-11">
-          {{
-            $t(
-              'INBOX_MGMT.ADD.WHATSAPP.EMBEDDED_SIGNUP.ACCESS_REQUEST.DESCRIPTION'
-            )
-          }}
-        </p>
-      </div>
       <Banner
         v-if="
           isWhatsappEmbeddedSignupDisabled &&

@@ -838,6 +838,7 @@ RSpec.describe Conversation do
         last_non_activity_message: nil,
         labels: [],
         last_activity_at: conversation.last_activity_at.to_i,
+        last_message_at: nil,
         inbox_id: conversation.inbox_id,
         status: conversation.status,
         contact_inbox: conversation.contact_inbox,

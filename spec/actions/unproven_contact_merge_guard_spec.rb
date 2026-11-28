@@ -345,26 +345,37 @@ RSpec.describe 'Unproven contact merge on public channels', type: :request do
     expect(response).to have_http_status(:unauthorized)
   end
 
-  # Upstream turns these into a private note that points the agent at the contact the visitor's
-  # value belongs to (Conversations::UnverifiedContactNoteService).
-  describe 'the unverified matches handed to upstream' do
-    def identify(params)
-      action = ContactIdentifyAction.new(contact: visitor, params: params)
-      UnprovenContactMergeGuard.unproven { action.perform }
-      action
+  # Upstream v4.20.2 (chatwoot/chatwoot#16689) merges an anonymous widget visitor into the identified
+  # contact whose email or phone number it types, on an inbox where HMAC is optional. Nothing in the
+  # request proves the visitor is that customer, so the guard keeps holding it off.
+  describe 'the email or phone number of a contact that carries an identifier' do
+    before { customer.update!(identifier: 'customer-42') }
+
+    context 'when typed on the pre-chat form' do
+      before do
+        post '/api/v1/widget/conversations',
+             params: { website_token: web_widget.website_token,
+                       contact: { name: 'Someone', email: customer.email, phone_number: customer.phone_number },
+                       message: { content: 'hi' } },
+             headers: headers, as: :json
+      end
+
+      it_behaves_like 'a session that keeps its own contact'
+
+      it 'keeps both values as claims of the visitor' do
+        expect(response).to have_http_status(:success)
+        expect(visitor.reload.additional_attributes).to include('claimed_email' => customer.email,
+                                                                'claimed_phone_number' => customer.phone_number)
+      end
     end
 
-    it 'names the contact that holds the typed phone number' do
-      action = identify(phone_number: customer.phone_number)
+    context 'when typed on the widget contact update' do
+      before do
+        patch '/api/v1/widget/contact', params: { website_token: web_widget.website_token, email: customer.email },
+                                        headers: headers, as: :json
+      end
 
-      expect(action.unverified_matches).to eq([{ key: :phone_number, value: customer.phone_number, contact: customer }])
-    end
-
-    it 'names nobody for a phone number no contact holds, and still keeps it as a claim' do
-      action = identify(phone_number: '+5511988887777')
-
-      expect(action.unverified_matches).to be_empty
-      expect(visitor.reload.additional_attributes['claimed_phone_number']).to eq('+5511988887777')
+      it_behaves_like 'a session that keeps its own contact'
     end
   end
 end

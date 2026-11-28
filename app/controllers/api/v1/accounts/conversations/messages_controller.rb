@@ -77,6 +77,8 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
     end
 
     render json: { content: translated_content }
+  rescue Integrations::GoogleTranslate::Client::InvalidCredentials => e
+    render_could_not_create_error(e.message)
   rescue Google::Cloud::Error => e
     # `details` carries the clean human message; `message` includes gRPC debug noise
     render_could_not_create_error(e.details.presence || e.message)
@@ -126,8 +128,9 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   # A retry clears the failure, not what the message is. A pending contact-info request keeps the marker
   # the eligibility check reads, and a bare retry would send the interactive message with no record of
   # what it is. An email keeps its recipients, its subject and the forward it carries: without them the
-  # resend would go to the contact as a plain reply.
-  RETRY_KEPT_CONTENT_ATTRIBUTES = %w[forwarded_message_id to_emails cc_emails bcc_emails email].freeze
+  # resend would go to the contact as a plain reply. It also keeps upstream's `email_quote_appended`, or
+  # a transcript would strip a quote the agent wrote in the thread's shape.
+  RETRY_KEPT_CONTENT_ATTRIBUTES = %w[forwarded_message_id to_emails cc_emails bcc_emails email email_quote_appended].freeze
 
   def retry_content_attributes
     return message.content_attributes if message.content_attributes.dig('whatsapp_contact_info', 'type') == 'request'
