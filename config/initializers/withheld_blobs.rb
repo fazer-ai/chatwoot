@@ -40,8 +40,14 @@ module WithheldBlobAttachGuard
 
   private
 
+  # The blob row is share-locked first, and the lock lasts until the insert commits (validation runs in
+  # the save transaction). A withholding takes the row for update, so whichever comes second waits: an
+  # attach that waited reads the committed withholding and is refused, and a withholding that waited sees
+  # the new attachment and answers :shared.
   def blob_not_withheld
     return if record_type == 'AttachmentWithholding' || blob_id.nil?
+
+    ActiveStorage::Blob.where(id: blob_id).lock('FOR SHARE').pick(:id)
     return unless AttachmentWithholding.blob_withheld?(blob_id)
 
     errors.add(:blob, 'was withheld and cannot be attached')

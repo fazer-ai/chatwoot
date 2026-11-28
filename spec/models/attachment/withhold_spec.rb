@@ -117,6 +117,19 @@ RSpec.describe Attachment, '#withhold!' do
     expect(ActiveStorage::VariantRecord.where(blob_id: blob.id)).to exist
   end
 
+  it 'share-locks the blob row before checking it, so an attach waits for a withholding in flight' do
+    blob = attachment.file.blob
+    queries = []
+    callback = ->(*, payload) { queries << payload[:sql] }
+    ActiveSupport::Notifications.subscribed(callback, 'sql.active_record') do
+      ActiveStorage::Attachment.new(name: 'avatar', record: admin, blob: blob).valid?
+    end
+
+    lock_at = queries.index { |sql| sql.include?('FOR SHARE') && sql.include?('active_storage_blobs') }
+    check_at = queries.index { |sql| sql.include?('attachment_withholdings') }
+    expect(lock_at).to be < check_at
+  end
+
   it 'refuses the withheld blob to a record of any other model' do
     attachment.withhold!(admin)
     blob = attachment.withholding.file.blob

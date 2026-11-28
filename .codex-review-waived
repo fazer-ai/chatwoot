@@ -259,3 +259,8 @@ app/models/concerns/withholdable_attachment.rb: Prevent key-based lookups from r
 app/models/concerns/withholdable_attachment.rb: Test the ownership check against an in-flight forward  # deferred to #1023 (PR#1022 r15)
 app/models/concerns/withholdable_attachment.rb: Persist thumbnail cleanup keys before the withholding commits  # deferred to #1023 (PR#1022 r16)
 config/initializers/withheld_blobs.rb: Deploy the download guard before enabling withholding  # PR#1022: the blob keeps its id by requirement (the custody record cites the original id and checksum), so the old signed addresses stop working through this release's guard, not by retiring the id. Stated in the PR as a deploy constraint: the withhold route is not called before every web and Sidekiq process runs this release, and a release with withheld files is not rolled back below it
+app/models/concerns/withholdable_attachment.rb: Prevent in-flight thumbnail processing from recreating retired files  # deferred to #1023 (PR#1022 r19)
+app/builders/messages/message_builder.rb: Recheck the audio source when saving a transcoded attachment  # deferred to #1023 (PR#1022 r19)
+config/initializers/withheld_blobs.rb: Reject withheld action files before saving macros or rules  # deferred to #1023 (PR#1022 r19)
+app/models/attachment_withholding.rb: Make retained-file deletion retryable after account removal  # deferred to #1023 (PR#1022 r19)
+app/javascript/dashboard/store/modules/conversations/index.js: Exclude withheld files before paginating the gallery  # deferred to #1023 (PR#1022 r19)
