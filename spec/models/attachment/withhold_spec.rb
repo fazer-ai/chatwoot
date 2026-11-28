@@ -35,6 +35,14 @@ RSpec.describe Attachment, '#withhold!' do
     expect(blob.service.exist?(blob.key)).to be(true)
   end
 
+  it 'records a super admin under the user type, the one a reader looks up' do
+    super_admin = create(:super_admin)
+
+    attachment.withhold!(super_admin)
+
+    expect(attachment.reload.meta['withheld']).to include('by_type' => 'User', 'by_id' => super_admin.id)
+  end
+
   it 'keeps the first record on a second call' do
     attachment.withhold!(admin)
     first = attachment.reload.meta['withheld']

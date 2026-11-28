@@ -40,7 +40,7 @@ module AttachmentWithholding
   def withheld_record(actor, blob)
     {
       'at' => Time.current.iso8601,
-      'by_type' => actor.class.name,
+      'by_type' => actor.class.polymorphic_name,
       'by_id' => actor.id,
       'blob_id' => blob&.id,
       'checksum' => blob&.checksum
