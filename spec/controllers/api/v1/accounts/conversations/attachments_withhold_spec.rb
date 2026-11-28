@@ -111,6 +111,19 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
     expect(response).to have_http_status(:redirect)
   end
 
+  it 'refuses a request that resolved the blob just before its withholding was destroyed' do
+    old_url = attachment.file_url
+    withhold(admin.create_new_auth_token)
+    withholding = attachment.reload.withholding
+    allow(ActiveStorage::Blob).to receive(:find_signed!).and_wrap_original do |original, *args, **kwargs|
+      original.call(*args, **kwargs).tap { withholding.destroy! }
+    end
+
+    get old_url
+
+    expect(response).to have_http_status(:not_found)
+  end
+
   it 'refuses an outgoing file' do
     outgoing = create(:message, conversation: conversation, account: account, inbox: inbox, message_type: :outgoing)
     file = outgoing.attachments.new(account: account, file_type: :image)

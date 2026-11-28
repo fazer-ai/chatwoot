@@ -26,7 +26,7 @@ class AttachmentWithholding < ApplicationRecord
 
   # Whether the blob still exists and is not withheld, in a single read.
   def self.blob_servable?(blob_id)
-    ActiveStorage::Blob.where(id: blob_id).where.not(id: where.not(blob_id: nil).select(:blob_id)).exists?
+    ActiveStorage::Blob.where(id: blob_id).where.not(id: where(blob_id: blob_id).select(:blob_id)).exists?
   end
 
   private
