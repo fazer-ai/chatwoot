@@ -20,10 +20,10 @@ class ConversationPolicy < ApplicationPolicy
     show?
   end
 
-  # Taking a file out of a conversation is an administrator's call, or the call of the bot that
-  # serves the thread, never any bot in the account.
+  # Taking a file out of a conversation is an administrator's call, or the call of a bot an
+  # administrator put on the inbox. Not the AI assignee: any bot of the account can assign itself.
   def withhold_attachment?
-    return agent_bot_serves_conversation? if agent_bot?
+    return agent_bot_serves_inbox? if agent_bot?
 
     administrator?
   end
@@ -37,6 +37,10 @@ class ConversationPolicy < ApplicationPolicy
   def agent_bot_serves_conversation?
     return true if record.ai_assignee == user
 
+    user.agent_bot_inboxes.active.exists?(inbox_id: record.inbox_id)
+  end
+
+  def agent_bot_serves_inbox?
     user.agent_bot_inboxes.active.exists?(inbox_id: record.inbox_id)
   end
 

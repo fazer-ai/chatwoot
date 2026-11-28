@@ -27,7 +27,7 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
     expect(response).to have_http_status(:success)
     expect(response.parsed_body).to include('id' => attachment.id, 'withheld' => true, 'data_url' => '', 'meta' => {})
     expect(response.parsed_body['withholding']).to include('withheld_by_type' => 'User', 'withheld_by_id' => admin.id,
-                                                           'blob_id' => blob.id, 'checksum' => blob.checksum,
+                                                           'original_blob_id' => blob.id, 'checksum' => blob.checksum,
                                                            'original_file_type' => 'image')
     expect(attachment.reload.file).not_to be_attached
     expect(blob.service.exist?(blob.key)).to be(true)
@@ -94,6 +94,28 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
       expect(response).to have_http_status(:unauthorized)
       expect(attachment.reload.file).to be_attached
     end
+
+    it 'refuses a bot that only assigned the conversation to itself' do
+      create(:agent_bot_inbox, agent_bot: bot, inbox: create(:inbox, account: account), account: account)
+      conversation.update_columns(assignee_agent_bot_id: bot.id, ai_assignee_type: 'AgentBot') # rubocop:disable Rails/SkipsModelValidations
+
+      withhold({ api_access_token: bot.access_token.token })
+
+      expect(response).to have_http_status(:unauthorized)
+      expect(attachment.reload.file).to be_attached
+    end
+  end
+
+  it 'answers a repeated call after the withholding record was destroyed' do
+    withhold(admin.create_new_auth_token)
+    attachment.reload.withholding.destroy!
+
+    withhold(admin.create_new_auth_token)
+
+    expect(response).to have_http_status(:success)
+    expect(response.parsed_body).to include('withheld' => true)
+    expect(response.parsed_body['withholding']).to include('withheld_at' => be_present)
+    expect(response.parsed_body['withholding']).not_to have_key('withheld_by_id')
   end
 
   it 'stops serving the address handed out before the file was withheld' do
@@ -111,12 +133,10 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
     expect(response).to have_http_status(:redirect)
   end
 
-  it 'refuses a request that resolved the blob just before its withholding was destroyed' do
+  it 'refuses a request that resolved the blob just before the withholding committed' do
     old_url = attachment.file_url
-    withhold(admin.create_new_auth_token)
-    withholding = attachment.reload.withholding
     allow(ActiveStorage::Blob).to receive(:find_signed!).and_wrap_original do |original, *args, **kwargs|
-      original.call(*args, **kwargs).tap { withholding.destroy! }
+      original.call(*args, **kwargs).tap { Attachment.find(attachment.id).withhold!(admin) }
     end
 
     get old_url

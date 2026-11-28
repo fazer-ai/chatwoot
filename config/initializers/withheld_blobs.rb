@@ -28,6 +28,28 @@ module WithheldBlobRefusal
   end
 end
 
+# A withheld blob belongs to its AttachmentWithholding and to nothing else. Any model attaching it again
+# (by a signed id an old client still holds, or by a blob read straight from the table) is refused here,
+# at the one place every attach goes through, so no record in any model republishes the file.
+module WithheldBlobAttachGuard
+  extend ActiveSupport::Concern
+
+  included do
+    validate :blob_not_withheld, on: :create
+  end
+
+  private
+
+  def blob_not_withheld
+    return if record_type == 'AttachmentWithholding' || blob_id.nil?
+    return unless AttachmentWithholding.blob_withheld?(blob_id)
+
+    errors.add(:blob, 'was withheld and cannot be attached')
+  end
+end
+
+ActiveSupport.on_load(:active_storage_attachment) { include WithheldBlobAttachGuard }
+
 Rails.application.config.to_prepare do
   [
     ActiveStorage::Blobs::RedirectController,

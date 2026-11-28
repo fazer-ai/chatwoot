@@ -19,8 +19,9 @@ module WithholdableAttachment
     file.attached?
   end
 
-  # Takes the file out of the conversation and keeps it. The blob moves to an AttachmentWithholding,
-  # which owns it from then on and holds the record: who, when, the blob and its checksum, and what the
+  # Takes the file out of the conversation and keeps it. The file moves to an AttachmentWithholding,
+  # under a new blob identity (see #reidentified), which owns it from then on and holds the record:
+  # who, when, the blob and its checksum, and what the
   # attachment said about the file (its meta, its external url, its type). The attachment keeps only
   # `withheld_at` and becomes a fallback, so nothing that reads attachments by type (transcription,
   # history for a model, uploads to other channels) reaches it again.
@@ -64,19 +65,41 @@ module WithholdableAttachment
   end
 
   def take_file_out(actor)
-    blob = file.attached? ? file.blob : nil
-    record = create_withholding_record(actor, blob)
-    ActiveStorage::Attachment.create!(name: 'file', record: record, blob: blob) if blob
+    blob = file.blob
+    kept = reidentified(blob)
+    record = create_withholding_record(actor, kept, blob)
+    ActiveStorage::Attachment.create!(name: 'file', record: record, blob: kept)
     # rubocop:disable Rails/SkipsModelValidations
     update_columns(withheld_at: Time.current, file_type: :fallback, meta: {}, external_url: nil, updated_at: Time.current)
     # rubocop:enable Rails/SkipsModelValidations
-    file.detach if blob
   end
 
-  def create_withholding_record(actor, blob)
+  # Every address ever handed out for the file names its blob by id (a signed id), so the blob row is
+  # replaced by a new one pointing at the same stored object: same key, same checksum, no byte moves.
+  # From the commit on, no old address resolves, on this code, on a process still running the previous
+  # release, or after a rollback of the app. Thumbnails and previews made from the file are derived
+  # content and are deleted. A blob another withholding still holds keeps its row.
+  def reidentified(blob)
+    shared = ActiveStorage::Attachment.where(blob_id: blob.id).where.not(id: file.attachment.id).exists?
+    file.detach
+    return blob if shared
+
+    attributes = blob.attributes.except('id')
+    drop_derived_files(blob)
+    ActiveStorage::Blob.where(id: blob.id).delete_all
+    ActiveStorage::Blob.create!(attributes)
+  end
+
+  def drop_derived_files(blob)
+    blob.variant_records.each { |variant| variant.image.purge }
+    ActiveStorage::VariantRecord.where(blob_id: blob.id).delete_all
+    blob.preview_image.purge if blob.preview_image.attached?
+  end
+
+  def create_withholding_record(actor, kept, original)
     AttachmentWithholding.create!(
       account_id: account_id, conversation_id: message.conversation_id, message_id: message_id, attachment_id: id,
-      blob_id: blob&.id, checksum: blob&.checksum, withheld_by: actor,
+      blob_id: kept.id, original_blob_id: original.id, checksum: kept.checksum, withheld_by: actor,
       original_file_type: file_type, original_external_url: external_url, original_meta: meta.to_h
     )
   end

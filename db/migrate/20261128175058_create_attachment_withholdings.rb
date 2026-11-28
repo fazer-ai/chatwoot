@@ -10,6 +10,7 @@ class CreateAttachmentWithholdings < ActiveRecord::Migration[7.1]
       t.integer :message_id, null: false
       t.integer :attachment_id, null: false
       t.bigint :blob_id
+      t.bigint :original_blob_id
       t.string :checksum
       t.string :withheld_by_type, null: false
       t.bigint :withheld_by_id, null: false

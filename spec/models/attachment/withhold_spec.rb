@@ -21,10 +21,42 @@ RSpec.describe Attachment, '#withhold!' do
     expect(attachment.reload.file).not_to be_attached
     expect(attachment).to be_withheld
     expect(blob.service.exist?(blob.key)).to be(true)
-    expect(attachment.withholding).to have_attributes(blob_id: blob.id, checksum: blob.checksum, withheld_by: admin,
+    expect(attachment.withholding).to have_attributes(original_blob_id: blob.id, checksum: blob.checksum, withheld_by: admin,
                                                       original_file_type: 'image', message_id: message.id,
                                                       conversation_id: message.conversation_id)
-    expect(attachment.withholding.file.blob).to eq(blob)
+    expect(attachment.withholding.file.blob).to have_attributes(key: blob.key, checksum: blob.checksum)
+    expect(attachment.withholding.file.blob.id).not_to eq(blob.id)
+  end
+
+  it 'leaves no old address resolving, whatever code reads it: the blob row is a new one' do
+    blob = attachment.file.blob
+    signed_ids = [blob.signed_id, blob.signed_id(purpose: :blob_id)]
+
+    attachment.withhold!(admin)
+
+    expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
+    signed_ids.each { |signed_id| expect(ActiveStorage::Blob.find_signed(signed_id)).to be_nil }
+    expect(ActiveStorage::Blob.where(key: blob.key).count).to eq(1)
+  end
+
+  it 'deletes the thumbnails made from the file and keeps the original object' do
+    blob = attachment.file.blob
+    variant = blob.variant(resize_to_limit: [8, 8]).processed
+    variant_key = variant.image.blob.key
+
+    attachment.withhold!(admin)
+
+    expect(ActiveStorage::VariantRecord.where(blob_id: blob.id)).to be_empty
+    expect(blob.service.exist?(variant_key)).to be(false)
+    expect(blob.service.exist?(blob.key)).to be(true)
+  end
+
+  it 'refuses the withheld blob to a record of any other model' do
+    attachment.withhold!(admin)
+    blob = attachment.withholding.file.blob
+
+    expect { ActiveStorage::Attachment.create!(name: 'avatar', record: admin, blob: blob) }
+      .to raise_error(ActiveRecord::RecordInvalid, /withheld/)
   end
 
   it 'records a super admin under the user type, the one a reader looks up' do
@@ -86,7 +118,7 @@ RSpec.describe Attachment, '#withhold!' do
     expect { message.attachments.destroy_all }.not_to have_enqueued_job(ActiveStorage::PurgeJob)
 
     withholding = AttachmentWithholding.find_by!(attachment_id: attachment.id)
-    expect(withholding.file.blob).to eq(blob)
+    expect(withholding.file.blob).to have_attributes(key: blob.key, checksum: blob.checksum)
     expect(blob.service.exist?(blob.key)).to be(true)
   end
 
@@ -100,8 +132,8 @@ RSpec.describe Attachment, '#withhold!' do
   end
 
   it 'refuses a new attachment that hands over a withheld blob' do
-    blob = attachment.file.blob
     attachment.withhold!(admin)
+    blob = attachment.withholding.file.blob
     reuse = create(:message, account: account).attachments.new(account: account, file_type: :image)
     reuse.file.attach(blob)
 
@@ -126,8 +158,8 @@ RSpec.describe Attachment, '#withhold!' do
   end
 
   it 'goes with the account, file included' do
-    blob = attachment.file.blob
     attachment.withhold!(admin)
+    blob = attachment.withholding.file.blob
 
     account.destroy!
     withholding_jobs = ->(job) { job['arguments'].to_s.include?('AttachmentWithholding') || job['job_class'] == 'ActiveStorage::PurgeJob' }
@@ -139,8 +171,8 @@ RSpec.describe Attachment, '#withhold!' do
   end
 
   it 'purges the file as soon as the record goes, with no window for the old addresses' do
-    blob = attachment.file.blob
     attachment.withhold!(admin)
+    blob = attachment.withholding.file.blob
 
     attachment.withholding.destroy!
 
@@ -156,10 +188,10 @@ RSpec.describe Attachment, '#withhold!' do
   end
 
   it 'takes the blob row out inside the destroy transaction, before anything waits for the commit' do
-    blob = attachment.file.blob
-    signed_id = blob.signed_id
     attachment.withhold!(admin)
     withholding = attachment.withholding
+    blob = withholding.file.blob
+    signed_id = blob.signed_id
 
     ActiveRecord::Base.transaction do
       withholding.destroy!
@@ -171,9 +203,9 @@ RSpec.describe Attachment, '#withhold!' do
   end
 
   it 'purges a blob after the commit once the other withholding holding it is gone' do
-    blob = attachment.file.blob
     attachment.withhold!(admin)
     withholding = attachment.withholding
+    blob = withholding.file.blob
     other = AttachmentWithholding.create!(account: account, conversation_id: 0, message_id: 0, attachment_id: 0,
                                           withheld_by: admin, original_file_type: :image)
     ActiveStorage::Attachment.create!(name: 'file', record: other, blob: blob)
