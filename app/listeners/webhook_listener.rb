@@ -1,4 +1,6 @@
 class WebhookListener < BaseListener
+  include WebhookListener::InternalChatEvents
+
   def conversation_status_changed(event)
     conversation = extract_conversation_and_account(event)[0]
     changed_attributes = extract_changed_attributes(event)
@@ -106,6 +108,30 @@ class WebhookListener < BaseListener
     deliver_account_webhooks(payload, account)
   end
 
+  def article_created(event)
+    article, account = extract_article_and_account(event)
+    payload = article.webhook_data.merge(event: 'article_created')
+    deliver_account_webhooks(payload, account)
+  end
+
+  def article_updated(event)
+    article, account = extract_article_and_account(event)
+    changed_attributes = extract_changed_attributes(event)
+    return if changed_attributes.blank?
+
+    payload = article.webhook_data.merge(event: 'article_updated', changed_attributes: changed_attributes)
+    deliver_account_webhooks(payload, account)
+  end
+
+  def article_deleted(event)
+    article_data = event.data[:article_data]
+    account = Account.find_by(id: article_data.dig(:account, :id))
+    return if account.nil?
+
+    payload = article_data.merge(event: 'article_deleted')
+    deliver_account_webhooks(payload, account)
+  end
+
   def conversation_typing_on(event)
     handle_typing_status(__method__.to_s, event)
   end
@@ -116,20 +142,6 @@ class WebhookListener < BaseListener
 
   def conversation_recording(event)
     handle_typing_status(__method__.to_s, event)
-  end
-
-  %i[internal_chat_message_created internal_chat_message_updated internal_chat_message_deleted].each do |event_name|
-    define_method(event_name) do |event|
-      message = event.data[:message]
-      payload = internal_chat_message_payload(message).merge(event: event_name.to_s)
-      deliver_account_webhooks(payload, message.account)
-    end
-  end
-
-  def internal_chat_channel_updated(event)
-    channel = event.data[:channel]
-    payload = internal_chat_channel_payload(channel).merge(event: __method__.to_s)
-    deliver_account_webhooks(payload, channel.account)
   end
 
   def provider_event_received(event)
@@ -159,30 +171,6 @@ class WebhookListener < BaseListener
       is_private: event.data[:is_private] || false
     }
     deliver_webhook_payloads(payload, inbox)
-  end
-
-  def internal_chat_message_payload(message)
-    {
-      id: message.id,
-      content: message.content,
-      content_type: message.content_type,
-      internal_chat_channel_id: message.internal_chat_channel_id,
-      sender: message.sender&.push_event_data,
-      account_id: message.account_id,
-      created_at: message.created_at,
-      updated_at: message.updated_at
-    }
-  end
-
-  def internal_chat_channel_payload(channel)
-    {
-      id: channel.id,
-      name: channel.name,
-      channel_type: channel.channel_type,
-      account_id: channel.account_id,
-      created_at: channel.created_at,
-      updated_at: channel.updated_at
-    }
   end
 
   def deliver_account_webhooks(payload, account)

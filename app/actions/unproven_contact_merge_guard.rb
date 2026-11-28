@@ -5,14 +5,15 @@
 # was enough to become the customer: the session lands on their contact, an agent bot's HTTP tools
 # get their contact_id and phone, and the human agent reads the visitor's messages under the
 # customer's name. Upstream closed the case where the existing contact carries an identifier
-# (chatwoot/chatwoot#14935); a contact that came in through an API inbox carries none.
+# (chatwoot/chatwoot#14935), then reopened it in v4.20.2 for anonymous widget visitors on inboxes
+# without mandatory HMAC (chatwoot/chatwoot#16689); a contact that came in through an API inbox
+# carries no identifier at all.
 #
 # Inside those requests a value that already belongs to another contact is therefore not used to
 # find or merge one. It stays on the visitor as an unverified claim in additional_attributes
 # (`claimed_email`, `claimed_phone_number`), which the contact panel shows so an agent can confirm
-# it or merge the contacts by hand. When the value belongs to another contact, it is also handed to
-# upstream's unverified matches, so the conversation gets upstream's private note pointing the agent
-# at that contact (Conversations::UnverifiedContactNoteService).
+# it or merge the contacts by hand. Upstream's private note pointing at the matched contact went
+# away with #16689, so the claim on the panel is what the agent has.
 #
 # A phone number is held back as a claim even when nobody holds it yet. Saved on the contact it is
 # the visitor's verified phone to everything downstream: an agent bot's tools get it as
@@ -82,7 +83,6 @@ module UnprovenContactMergeGuard
     def merge_if_existing_email_contact
       return super unless UnprovenContactMergeGuard.unproven? && someone_else?(existing_email_contact)
 
-      record_unverified_match(:email, existing_email_contact)
       hold_back_claim(:email)
     end
 
@@ -95,16 +95,11 @@ module UnprovenContactMergeGuard
       # A value that is not a phone number is left to upstream, which discards or rejects it.
       return unless UnprovenContactMergeGuard.claimable_phone_number?(phone_number)
 
-      record_unverified_match(:phone_number, existing_phone_number_contact) if someone_else?(existing_phone_number_contact)
       hold_back_claim(:phone_number)
     end
 
     def someone_else?(existing_contact)
       existing_contact.present? && existing_contact.id != @contact.id
-    end
-
-    def record_unverified_match(key, existing_contact)
-      @unverified_matches << { key: key, value: params[key], contact: existing_contact }
     end
 
     def hold_back_claim(key)

@@ -12,6 +12,7 @@ import { routes as captainRoutes } from './captain/captain.routes';
 import { routes as kanbanRoutes } from './kanban/kanban.routes';
 import dashboardAppsRoutes from './dashboardApps/dashboardApps.routes';
 import internalChatRoutes from './internalChat/internalChat.routes';
+import { routes as copilotRoutes } from './copilot/routes';
 import AppContainer from './Dashboard.vue';
 import Suspended from './suspended/Index.vue';
 import NoAccounts from './noAccounts/Index.vue';
@@ -32,6 +33,7 @@ export default {
       children: [
         ...captainRoutes,
         ...kanbanRoutes,
+        ...copilotRoutes,
         ...inboxRoutes,
         ...conversation.routes,
         ...settings.routes,

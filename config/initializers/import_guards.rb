@@ -60,7 +60,7 @@ module ImportGuards
   # activity stamps itself, because the callback moves them to whatever it just wrote and
   # history is written oldest first.
   #
-  # One of the seven is a message to the screen rather than an action, and under `:announce`
+  # One of them is a message to the screen rather than an action, and under `:announce`
   # the gap needs it: without `message.created` the conversation card in the list updates
   # and the thread the operator has open stays empty, which is a worse place to stop than
   # not updating at all.
@@ -238,6 +238,15 @@ module ImportGuards
 
   module SilentMessageCallbacks
     private
+
+    # Upstream moved the conversation activity stamp out of the after-commit bundle into its
+    # own before_commit (v4.20.2), so it needs its own guard: the importer stamps both clocks
+    # itself (Import::HistorySettlement#stamp_activity), at both levels.
+    def set_conversation_activity
+      return if Import::SilentWrite.on?
+
+      super
+    end
 
     def execute_after_create_commit_callbacks
       return super unless Import::SilentWrite.on?

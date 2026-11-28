@@ -56,6 +56,7 @@ module Import::HistorySettlement
     settled = (archived + gap).compact
     settled.group_by(&:conversation).each do |conversation, rows|
       stamp_activity(conversation, rows)
+      stamp_last_message(conversation, rows)
       stamp_waiting(conversation, rows)
       stamp_seen(conversation, rows)
       stamp_contact(conversation, rows)
@@ -122,6 +123,14 @@ module Import::HistorySettlement
               conversation.last_activity_at >= newest
 
     conversation.update_columns(last_activity_at: newest) # rubocop:disable Rails/SkipsModelValidations
+  end
+
+  # The clock upstream's last-message sort reads, which the message callback keeps for live
+  # traffic. It counts public messages alone and only ever moves forward, so the newest
+  # public row of the batch is all it needs, on a thread this run opened or one that existed.
+  def stamp_last_message(conversation, rows)
+    newest = rows.select(&:public_chat_message?).filter_map(&:created_at).max
+    Conversation.advance_last_message_at(conversation.id, newest) if newest
   end
 
   # The clock the queue and the unattended reports read. Live traffic keeps it by hand: a

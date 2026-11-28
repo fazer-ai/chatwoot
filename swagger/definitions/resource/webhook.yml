@@ -33,7 +33,10 @@ properties:
         "internal_chat_message_created",
         "internal_chat_message_updated",
         "internal_chat_message_deleted",
-        "internal_chat_channel_updated"
+        "internal_chat_channel_updated",
+        "article_created",
+        "article_updated",
+        "article_deleted"
       ]
     description: The list of subscribed events
   secret:

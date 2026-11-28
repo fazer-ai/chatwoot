@@ -30,6 +30,7 @@ class Api::V1::Widget::RedirectTokensController < Api::V1::Widget::BaseControlle
     @contact = ContactIdentifyAction.new(
       contact: @contact,
       params: { identifier: payload['identifier'] },
+      contact_inbox: @contact_inbox,
       discard_invalid_attrs: true
     ).perform
   end

@@ -66,7 +66,7 @@ class Conversations::FilterService < FilterService
     # `pinned_first_for` orders too, and every sort_on_* uses `order` rather than
     # `reorder`, so pinned conversations keep leading the list in every order. That is the
     # existing behaviour of the ordinary list and it stays true here.
-    Conversations::SortService.apply(@conversations.pinned_first_for(@user), @params[:sort_by]).page(current_page).per(per_page)
+    Conversations::SortService.apply(@conversations.pinned_first_for(@user), @params[:sort_by], account: @account).page(current_page).per(per_page)
   end
 
   def per_page

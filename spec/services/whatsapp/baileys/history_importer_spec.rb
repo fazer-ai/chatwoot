@@ -240,6 +240,13 @@ describe Whatsapp::Baileys::HistoryImporter do
       expect(conversation.last_activity_at).to be_within(2.seconds).of(9.days.ago)
     end
 
+    it 'sets the last-message clock to the newest message it imported' do
+      import([raw_message('A', sent_at: 10.days.ago), raw_message('B', sent_at: 9.days.ago)], watermark: 11.days.ago)
+
+      conversation = inbox.messages.find_by(source_id: 'B').conversation
+      expect(conversation.reload.last_message_at).to be_within(2.seconds).of(9.days.ago)
+    end
+
     # A thread this run opened is born stamped "waiting since now", which is wrong about a
     # message from last week.
     it 'dates the queue clock from the oldest unanswered message' do
@@ -312,6 +319,17 @@ describe Whatsapp::Baileys::HistoryImporter do
 
       expect(inbox.messages.find_by(source_id: 'A').conversation_id).to eq(conversation.id)
       expect(conversation.reload.last_activity_at).to be_within(2.seconds).of(1.hour.ago)
+    end
+
+    it 'never drags the last-message clock of an existing thread backwards' do
+      contact = create(:contact, account: inbox.account, phone_number: "+#{phone}", identifier: "#{lid}@lid")
+      create(:contact_inbox, inbox: inbox, contact: contact, source_id: lid)
+      conversation = create(:conversation, inbox: inbox, account: inbox.account, contact: contact)
+      conversation.update_columns(last_message_at: 1.hour.ago) # rubocop:disable Rails/SkipsModelValidations
+
+      import([raw_message('A', sent_at: 10.days.ago)], watermark: 3.days.ago)
+
+      expect(conversation.reload.last_message_at).to be_within(2.seconds).of(1.hour.ago)
     end
   end
 

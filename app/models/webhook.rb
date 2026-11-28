@@ -34,7 +34,8 @@ class Webhook < ApplicationRecord
                               message_created message_incoming message_outgoing message_updated webwidget_triggered
                               inbox_created inbox_updated conversation_typing_on conversation_typing_off conversation_recording
                               provider_event_received internal_chat_message_created internal_chat_message_updated
-                              internal_chat_message_deleted internal_chat_channel_updated].freeze
+                              internal_chat_message_deleted internal_chat_channel_updated
+                              article_created article_updated article_deleted].freeze
 
   def inbox_belongs_to_account?
     inbox.present? && inbox.account_id == account_id
