@@ -222,7 +222,9 @@ Rails.application.routes.draw do
                   patch :edit_content
                   post :fetch_media
                 end
-                resources :attachments, only: [:update]
+                resources :attachments, only: [:update] do
+                  post :withhold, on: :member
+                end
                 scope module: :messages do
                   resource :reactions, only: [:create]
                 end

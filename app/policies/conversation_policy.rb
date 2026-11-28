@@ -20,6 +20,14 @@ class ConversationPolicy < ApplicationPolicy
     show?
   end
 
+  # Taking a file out of a conversation is an administrator's call, or the call of the bot that
+  # serves the thread, never any bot in the account.
+  def withhold_attachment?
+    return agent_bot_serves_conversation? if agent_bot?
+
+    administrator?
+  end
+
   private
 
   # `user.inboxes` spans every association, disabled ones included, and a bot an operator

@@ -1,0 +1,95 @@
+require 'rails_helper'
+
+RSpec.describe 'Conversation Message Attachments withhold API', type: :request do
+  let(:account) { create(:account) }
+  let(:inbox) { create(:inbox, account: account) }
+  let(:conversation) { create(:conversation, inbox: inbox, account: account) }
+  let(:message) { create(:message, conversation: conversation, account: account, inbox: inbox) }
+  let(:attachment) do
+    attachment = message.attachments.new(account: account, file_type: :image)
+    attachment.file.attach(io: Rails.root.join('spec/assets/avatar.png').open, filename: 'avatar.png', content_type: 'image/png')
+    attachment.save!
+    attachment
+  end
+  let(:admin) { create(:user, account: account, role: :administrator) }
+
+  def withhold(headers, message_id: message.id, id: attachment.id)
+    post withhold_api_v1_account_conversation_message_attachment_url(
+      account_id: account.id, conversation_id: conversation.display_id, message_id: message_id, id: id
+    ), headers: headers, as: :json
+  end
+
+  it 'withholds the file for an administrator and keeps the blob' do
+    blob = attachment.file.blob
+
+    withhold(admin.create_new_auth_token)
+
+    expect(response).to have_http_status(:success)
+    expect(response.parsed_body).to include('id' => attachment.id, 'withheld' => true, 'data_url' => '')
+    expect(attachment.reload.file).not_to be_attached
+    expect(blob.service.exist?(blob.key)).to be(true)
+  end
+
+  it 'sends the message update event once, not again on a repeated call' do
+    allow(Rails.configuration.dispatcher).to receive(:dispatch)
+
+    withhold(admin.create_new_auth_token)
+    withhold(admin.create_new_auth_token)
+
+    expect(response).to have_http_status(:success)
+    expect(Rails.configuration.dispatcher).to have_received(:dispatch)
+      .with(Events::Types::MESSAGE_UPDATED, anything, hash_including(message: message)).once
+  end
+
+  it 'marks the file withheld in the conversation media list, with no url' do
+    withhold(admin.create_new_auth_token)
+
+    get attachments_api_v1_account_conversation_url(account_id: account.id, id: conversation.display_id),
+        headers: admin.create_new_auth_token, as: :json
+
+    expect(response.parsed_body['payload']).to contain_exactly(
+      include('id' => attachment.id, 'withheld' => true, 'data_url' => '', 'thumb_url' => '')
+    )
+  end
+
+  it 'refuses an agent with access to the conversation' do
+    agent = create(:user, account: account, role: :agent)
+    create(:inbox_member, inbox: inbox, user: agent)
+
+    withhold(agent.create_new_auth_token)
+
+    expect(response).to have_http_status(:unauthorized)
+    expect(attachment.reload.file).to be_attached
+  end
+
+  it 'answers 404 for an attachment of another message' do
+    other = create(:message, conversation: conversation, account: account, inbox: inbox)
+
+    withhold(admin.create_new_auth_token, message_id: other.id)
+
+    expect(response).to have_http_status(:not_found)
+    expect(attachment.reload.file).to be_attached
+  end
+
+  context 'with an agent bot token' do
+    let(:bot) { create(:agent_bot, account: account) }
+
+    it 'withholds when the bot serves the inbox' do
+      create(:agent_bot_inbox, agent_bot: bot, inbox: inbox, account: account)
+
+      withhold({ api_access_token: bot.access_token.token })
+
+      expect(response).to have_http_status(:success)
+      expect(attachment.reload.file).not_to be_attached
+    end
+
+    it 'refuses a bot that does not serve the conversation' do
+      create(:agent_bot_inbox, agent_bot: bot, inbox: create(:inbox, account: account), account: account)
+
+      withhold({ api_access_token: bot.access_token.token })
+
+      expect(response).to have_http_status(:unauthorized)
+      expect(attachment.reload.file).to be_attached
+    end
+  end
+end

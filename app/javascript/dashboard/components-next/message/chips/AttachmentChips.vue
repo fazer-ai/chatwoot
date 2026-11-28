@@ -46,9 +46,17 @@ const classToApply = computed(() => {
   return baseClasses;
 });
 
+// A withheld file has nothing left to show, so it gets no chip, and one line says how many were.
 const allAttachments = computed(() => {
-  return Array.isArray(props.attachments) ? props.attachments : [];
+  const attachments = Array.isArray(props.attachments) ? props.attachments : [];
+  return attachments.filter(attachment => !attachment.withheld);
 });
+
+const hasWithheld = computed(
+  () =>
+    Array.isArray(props.attachments) &&
+    props.attachments.some(attachment => attachment.withheld)
+);
 
 const mediaAttachments = computed(() => {
   const allowedTypes = [ATTACHMENT_TYPES.IMAGE, ATTACHMENT_TYPES.VIDEO];
@@ -96,6 +104,13 @@ const files = computed(() => {
       />
     </div>
   </div>
+  <p
+    v-if="hasWithheld"
+    class="m-0 text-sm text-n-slate-11"
+    data-attachment-chips="withheld"
+  >
+    {{ $t('CONVERSATION.ATTACHMENT_WITHHELD') }}
+  </p>
   <div v-if="files.length" :class="classToApply">
     <FileChip
       v-for="attachment in files"

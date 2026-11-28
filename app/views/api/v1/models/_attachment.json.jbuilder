@@ -9,5 +9,6 @@ json.file_type attachment_data[:file_type]
 json.extension attachment_data[:extension]
 json.width attachment_data[:width]
 json.height attachment_data[:height]
+json.withheld true if attachment_data[:withheld]
 json.created_at attachment.message.created_at.to_i
 json.sender attachment.message.sender.push_event_data if attachment.message.sender

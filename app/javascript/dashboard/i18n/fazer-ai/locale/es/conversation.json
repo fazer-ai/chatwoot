@@ -136,7 +136,8 @@
     },
     "RICH": {
       "VIEW_OPTIONS": "Ver opciones"
-    }
+    },
+    "ATTACHMENT_WITHHELD": "Este archivo fue retirado de la conversación."
   },
   "CONVERSATION_SIDEBAR": {
     "ACCORDION": {

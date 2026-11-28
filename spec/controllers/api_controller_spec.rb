@@ -23,5 +23,10 @@ RSpec.describe 'API Base', type: :request do
       get '/api/'
       expect(response.parsed_body['mobile_app']).to eq('min_version' => { 'ios' => '4.10.0', 'android' => '4.9.8' })
     end
+
+    it 'tells an integration that attachments can be withheld' do
+      get '/api/'
+      expect(response.parsed_body['fazer_ai_capabilities']).to include('attachment_withhold')
+    end
   end
 end

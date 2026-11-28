@@ -24,6 +24,7 @@
 class Attachment < ApplicationRecord
   include Rails.application.routes.url_helpers
   include ComposedAttachmentChecks
+  include AttachmentWithholding
 
   ACCEPTABLE_FILE_TYPES = %w[
     text/csv text/plain text/rtf text/xml
@@ -62,6 +63,7 @@ class Attachment < ApplicationRecord
 
   def push_event_data
     return unless file_type
+    return withheld_event_data if withheld?
 
     base_data.merge(metadata_for_file_type)
   end

@@ -12,6 +12,14 @@ class Api::V1::Accounts::Conversations::AttachmentsController < Api::V1::Account
     @attachment.message.send_update_event
   end
 
+  # Takes the file out of the conversation without deleting it (see Attachment#withhold!). A repeated
+  # call answers the same record and sends no second update.
+  def withhold
+    authorize @conversation, :withhold_attachment?
+    @attachment.message.send_update_event if @attachment.withhold!(Current.user)
+    render :update
+  end
+
   private
 
   # Where a recording belongs to something that shows its own transcription, the text

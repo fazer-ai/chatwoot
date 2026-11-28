@@ -42,6 +42,7 @@ import FallbackBubble from './bubbles/Fallback.vue';
 import InstagramStoryBubble from './bubbles/InstagramStory.vue';
 import EmailBubble from './bubbles/Email/Index.vue';
 import UnsupportedBubble from './bubbles/Unsupported.vue';
+import WithheldAttachmentBubble from './bubbles/WithheldAttachment.vue';
 import RichMessageBubble from './bubbles/RichMessage.vue';
 import ContactBubble from './bubbles/Contact.vue';
 import DyteBubble from './bubbles/Dyte.vue';
@@ -413,6 +414,16 @@ const componentToRender = computed(() => {
   ];
   if (instagramSharedTypes.includes(props.contentAttributes.imageType)) {
     return InstagramStoryBubble;
+  }
+
+  // Every file of the message was withheld: nothing of it is shown, only the caption and a note.
+  // A message that still has other files falls through, and the chips leave the withheld ones out.
+  if (
+    Array.isArray(props.attachments) &&
+    props.attachments.length > 0 &&
+    props.attachments.every(attachment => attachment.withheld)
+  ) {
+    return WithheldAttachmentBubble;
   }
 
   if (Array.isArray(props.attachments) && props.attachments.length === 1) {

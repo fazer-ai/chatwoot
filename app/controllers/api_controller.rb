@@ -1,4 +1,8 @@
 class ApiController < ApplicationController
+  # What this fork adds to the API that a client cannot tell from the version alone, read by the
+  # fazer.ai agents to decide whether a route exists before calling it.
+  FAZER_AI_CAPABILITIES = %w[attachment_withhold].freeze
+
   skip_before_action :set_current_user, only: [:index]
 
   def index
@@ -6,7 +10,8 @@ class ApiController < ApplicationController
                    timestamp: Time.now.utc.to_fs(:db),
                    queue_services: redis_status,
                    data_services: postgres_status,
-                   mobile_app: { min_version: mobile_app_min_versions } }
+                   mobile_app: { min_version: mobile_app_min_versions },
+                   fazer_ai_capabilities: FAZER_AI_CAPABILITIES }
   end
 
   private

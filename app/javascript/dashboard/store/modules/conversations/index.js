@@ -267,9 +267,17 @@ export const mutations = {
     }
 
     const id = message.conversation_id;
-    const existingAttachments = _state.attachments[id] || [];
+    // A file withheld after it was listed leaves the gallery: the update carries it marked, and
+    // the copy already in the store still holds the address it had.
+    const withheldIds = message.attachments
+      .filter(attachment => attachment.withheld)
+      .map(attachment => attachment.id);
+    const existingAttachments = (_state.attachments[id] || []).filter(
+      attachment => !withheldIds.includes(attachment.id)
+    );
 
     const attachmentsToAdd = message.attachments
+      .filter(attachment => !attachment.withheld)
       .filter(attachment => {
         // if the attachment is not already in the store, add it
         // this is to prevent duplicates

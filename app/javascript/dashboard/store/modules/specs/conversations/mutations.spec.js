@@ -622,6 +622,41 @@ describe('#mutations', () => {
       ]);
     });
 
+    it('drops a listed file from the gallery once an update marks it withheld', () => {
+      const state = {
+        allConversations: [{ id: 1 }],
+        attachments: {
+          1: [
+            { id: 1, message_id: 9, data_url: 'a.png' },
+            { id: 2, message_id: 9, data_url: 'b.png' },
+          ],
+        },
+      };
+      const message = {
+        conversation_id: 1,
+        status: 'sent',
+        attachments: [
+          { id: 1, message_id: 9, data_url: '', withheld: true },
+          { id: 2, message_id: 9, data_url: 'b.png' },
+        ],
+      };
+
+      mutations[types.ADD_CONVERSATION_ATTACHMENTS](state, message);
+      expect(state.attachments[1].map(a => a.id)).toEqual([2]);
+    });
+
+    it('never adds a withheld file', () => {
+      const state = { allConversations: [{ id: 1 }], attachments: {} };
+      const message = {
+        conversation_id: 1,
+        status: 'sent',
+        attachments: [{ id: 3, data_url: '', withheld: true }],
+      };
+
+      mutations[types.ADD_CONVERSATION_ATTACHMENTS](state, message);
+      expect(state.attachments[1]).toEqual([]);
+    });
+
     it('should not add duplicate attachments', () => {
       const state = {
         allConversations: [{ id: 1 }],

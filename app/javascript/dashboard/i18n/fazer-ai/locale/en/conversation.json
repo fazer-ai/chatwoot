@@ -136,7 +136,8 @@
     },
     "RICH": {
       "VIEW_OPTIONS": "View options"
-    }
+    },
+    "ATTACHMENT_WITHHELD": "This file was withheld from the conversation."
   },
   "CONVERSATION_SIDEBAR": {
     "ACCORDION": {
