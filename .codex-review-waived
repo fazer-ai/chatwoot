@@ -264,3 +264,7 @@ app/builders/messages/message_builder.rb: Recheck the audio source when saving a
 config/initializers/withheld_blobs.rb: Reject withheld action files before saving macros or rules  # deferred to #1023 (PR#1022 r19)
 app/models/attachment_withholding.rb: Make retained-file deletion retryable after account removal  # deferred to #1023 (PR#1022 r19)
 app/javascript/dashboard/store/modules/conversations/index.js: Exclude withheld files before paginating the gallery  # deferred to #1023 (PR#1022 r19)
+app/javascript/dashboard/store/modules/conversations/index.js: Preserve withholding when a stale conversation list arrives  # deferred to #1023 (PR#1022 r20)
+app/models/withheld_derived_files.rb: Lock derived blobs before checking their owners  # deferred to #1023 (PR#1022 r20)
+app/models/concerns/withholdable_attachment.rb: Hide download controls for withheld files in message search  # deferred to #1023 (PR#1022 r20)
+app/models/concerns/withholdable_attachment.rb: Omit withheld files from transcript and summary email links  # deferred to #1023 (PR#1022 r20)
