@@ -84,9 +84,10 @@ module WithholdableAttachment
   # From the commit on, no old address resolves, on this code, on a process still running the previous
   # release, or after a rollback of the app. Withholdings of this account that already held the blob
   # (the only other holders #withhold! lets through) move to the new row too, so the old id is retired
-  # in every case. Thumbnails and previews made from the file are derived content: they are detached now
-  # and purged by a job after the commit, so a rollback leaves nothing half deleted and a storage error
-  # is retried by the job.
+  # in every case. Thumbnails and previews made from the file are derived content: their rows go in this
+  # transaction, so no lookup reaches them from the commit on, and their stored objects are deleted by a
+  # job after the commit, by service and key, so a rollback leaves nothing half deleted and a storage
+  # error is retried.
   def reidentified(blob)
     held_by = take_holders_off(blob)
     file.detach
@@ -117,7 +118,10 @@ module WithholdableAttachment
     derived_blobs = ActiveStorage::Blob.where(id: derived.select(:blob_id)).to_a
     derived.delete_all
     ActiveStorage::VariantRecord.where(blob_id: blob.id).delete_all
-    ActiveRecord.after_all_transactions_commit { derived_blobs.each(&:purge_later) }
+    ActiveStorage::Blob.where(id: derived_blobs.map(&:id)).delete_all
+    derived_blobs.group_by(&:service_name).each do |service_name, blobs|
+      ActiveRecord.after_all_transactions_commit { WithheldDerivedFilesCleanupJob.perform_later(service_name, blobs.map(&:key)) }
+    end
   end
 
   def create_withholding_record(actor, kept, original)

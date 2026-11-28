@@ -44,7 +44,7 @@ RSpec.describe Attachment, '#withhold!' do
     variant = blob.variant(resize_to_limit: [8, 8]).processed
     variant_key = variant.image.blob.key
 
-    perform_enqueued_jobs(only: ActiveStorage::PurgeJob) { attachment.withhold!(admin) }
+    perform_enqueued_jobs(only: WithheldDerivedFilesCleanupJob) { attachment.withhold!(admin) }
 
     expect(ActiveStorage::VariantRecord.where(blob_id: blob.id)).to be_empty
     expect(blob.service.exist?(variant_key)).to be(false)
@@ -61,12 +61,26 @@ RSpec.describe Attachment, '#withhold!' do
     expect(attachment.withholding.file.blob.download).to be_present
   end
 
-  it 'leaves the thumbnail purge to a job, retried when the storage fails' do
+  it 'retires the thumbnail rows at once and deletes their objects by a job that survives a storage error' do
     blob = attachment.file.blob
     variant_blob = blob.variant(resize_to_limit: [8, 8]).processed.image.blob
 
-    expect { attachment.withhold!(admin) }.to have_enqueued_job(ActiveStorage::PurgeJob).with(variant_blob)
-    expect(ActiveStorage::Blob.exists?(variant_blob.id)).to be(true)
+    expect { attachment.withhold!(admin) }
+      .to have_enqueued_job(WithheldDerivedFilesCleanupJob).with(variant_blob.service_name, [variant_blob.key])
+    expect(ActiveStorage::Blob.exists?(variant_blob.id)).to be(false)
+    expect(blob.service.exist?(variant_blob.key)).to be(true)
+
+    calls = 0
+    allow(variant_blob.service).to receive(:delete).and_wrap_original do |original, key|
+      calls += 1
+      raise Errno::ECONNRESET if calls == 1
+
+      original.call(key)
+    end
+    expect { WithheldDerivedFilesCleanupJob.perform_now(variant_blob.service_name, [variant_blob.key]) }
+      .to have_enqueued_job(WithheldDerivedFilesCleanupJob)
+    WithheldDerivedFilesCleanupJob.perform_now(variant_blob.service_name, [variant_blob.key])
+    expect(blob.service.exist?(variant_blob.key)).to be(false)
   end
 
   it 'deletes derived objects only after the commit' do
