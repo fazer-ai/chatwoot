@@ -83,6 +83,27 @@ RSpec.describe Attachment, '#withhold!' do
     expect(blob.service.exist?(variant_blob.key)).to be(false)
   end
 
+  it 'retires a representation made from a thumbnail along with the thumbnail' do
+    blob = attachment.file.blob
+    thumb = blob.variant(resize_to_limit: [8, 8]).processed.image.blob
+    nested = thumb.variant(resize_to_limit: [4, 4]).processed.image.blob
+
+    expect(attachment.withhold!(admin)).to be(true)
+    expect(ActiveStorage::Blob.where(id: [thumb.id, nested.id])).to be_empty
+    expect(ActiveStorage::VariantRecord.where(blob_id: [blob.id, thumb.id])).to be_empty
+  end
+
+  it 'refuses, as :shared, when another message holds a thumbnail of the file' do
+    thumb = attachment.file.blob.variant(resize_to_limit: [8, 8]).processed.image.blob
+    other = create(:message, account: account).attachments.new(account: account, file_type: :image)
+    other.file.attach(thumb)
+    other.save!
+
+    expect(attachment.withhold!(admin)).to eq(:shared)
+    expect(attachment.reload).not_to be_withheld
+    expect(other.reload.file.blob).to eq(thumb)
+  end
+
   it 'deletes derived objects only after the commit' do
     blob = attachment.file.blob
     variant_key = blob.variant(resize_to_limit: [8, 8]).processed.image.blob.key

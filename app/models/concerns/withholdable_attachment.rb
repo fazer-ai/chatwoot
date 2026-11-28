@@ -46,9 +46,10 @@ module WithholdableAttachment
       # foreign key with a share lock on that row, so it waits for this decision and cannot slip in
       # between the check and the move.
       ActiveStorage::Blob.lock.find(file.blob.id)
-      next :shared if blob_held_outside_account?
+      derived = WithheldDerivedFiles.new(file.blob)
+      next :shared if blob_held_outside_account? || derived.held_elsewhere?
 
-      take_file_out(actor)
+      take_file_out(actor, derived)
       # A new version for the message, so a snapshot of it queued earlier cannot bring the file back in
       # a dashboard; its update event goes out from here. The message itself did not change.
       message.touch # rubocop:disable Rails/SkipsModelValidations
@@ -69,9 +70,9 @@ module WithholdableAttachment
     others.where.not(id: own_withholdings.select(:id)).exists?
   end
 
-  def take_file_out(actor)
+  def take_file_out(actor, derived)
     blob = file.blob
-    kept = reidentified(blob)
+    kept = reidentified(blob, derived)
     record = create_withholding_record(actor, kept, blob)
     ActiveStorage::Attachment.create!(name: 'file', record: record, blob: kept)
     # rubocop:disable Rails/SkipsModelValidations
@@ -88,10 +89,10 @@ module WithholdableAttachment
   # transaction, so no lookup reaches them from the commit on, and their stored objects are deleted by a
   # job after the commit, by service and key, so a rollback leaves nothing half deleted and a storage
   # error is retried.
-  def reidentified(blob)
+  def reidentified(blob, derived)
     held_by = take_holders_off(blob)
     file.detach
-    drop_derived_files(blob)
+    derived.retire!
     attributes = blob.attributes.except('id')
     ActiveStorage::Blob.where(id: blob.id).delete_all
     ActiveStorage::Blob.create!(attributes).tap { |kept| move_holders(held_by, blob, kept) }
@@ -110,18 +111,6 @@ module WithholdableAttachment
       ActiveStorage::Attachment.create!(name: name, record_type: record_type, record_id: record_id, blob: kept)
     end
     AttachmentWithholding.where(blob_id: blob.id).update_all(blob_id: kept.id) # rubocop:disable Rails/SkipsModelValidations
-  end
-
-  def drop_derived_files(blob)
-    derived = ActiveStorage::Attachment.where(record_type: ActiveStorage::VariantRecord.name, record_id: blob.variant_records.select(:id))
-                                       .or(ActiveStorage::Attachment.where(record_type: ActiveStorage::Blob.name, record_id: blob.id))
-    derived_blobs = ActiveStorage::Blob.where(id: derived.select(:blob_id)).to_a
-    derived.delete_all
-    ActiveStorage::VariantRecord.where(blob_id: blob.id).delete_all
-    ActiveStorage::Blob.where(id: derived_blobs.map(&:id)).delete_all
-    derived_blobs.group_by(&:service_name).each do |service_name, blobs|
-      ActiveRecord.after_all_transactions_commit { WithheldDerivedFilesCleanupJob.perform_later(service_name, blobs.map(&:key)) }
-    end
   end
 
   def create_withholding_record(actor, kept, original)
