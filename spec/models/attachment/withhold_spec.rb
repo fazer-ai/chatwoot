@@ -142,4 +142,21 @@ RSpec.describe Attachment, '#withhold!' do
     expect(AttachmentWithholding.where(attachment_id: attachment.id)).to be_empty
     expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
   end
+
+  it 'purges the file as soon as the record goes, with no window for the old addresses' do
+    blob = attachment.file.blob
+    attachment.withhold!(admin)
+
+    attachment.withholding.destroy!
+
+    expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
+    expect(blob.service.exist?(blob.key)).to be(false)
+  end
+
+  it 'answers nil, under the lock, for what holds no file' do
+    location = message.attachments.create!(account: account, file_type: :location, coordinates_lat: 1, coordinates_long: 2)
+
+    expect(location.withhold!(admin)).to be_nil
+    expect(location.reload).not_to be_withheld
+  end
 end

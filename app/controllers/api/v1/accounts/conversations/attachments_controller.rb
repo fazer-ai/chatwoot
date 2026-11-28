@@ -10,29 +10,23 @@ class Api::V1::Accounts::Conversations::AttachmentsController < Api::V1::Account
     @attachment.update!(permitted_params)
     record_transcription
     @attachment.message.send_update_event
+    # A withholding that committed while this write waited leaves this instance stale: serialize the row.
+    @attachment.reload
   end
 
-  # Takes the file out of the conversation without deleting it (see Attachment#withhold!). A repeated
-  # call answers the same record and sends no second update.
   # Takes an inbound file out of the conversation without deleting it (see Attachment#withhold!). The
   # message update goes out from the touch inside it, with the new version, and a repeated call answers
   # the same record and sends nothing. An outgoing file is refused: it may still be on its way to the
   # channel, and the send needs it. So is what holds no file (a location, a contact card).
   def withhold
     authorize @conversation, :withhold_attachment?
-    refusal = withhold_refusal
-    return render json: { error: refusal }, status: :unprocessable_entity if refusal
+    return render json: { error: 'Only an incoming file can be withheld' }, status: :unprocessable_entity unless @message.incoming?
+    return unless @attachment.withhold!(Current.user).nil?
 
-    @attachment.withhold!(Current.user)
+    render json: { error: 'Only a file can be withheld' }, status: :unprocessable_entity
   end
 
   private
-
-  def withhold_refusal
-    return 'Only an incoming file can be withheld' unless @message.incoming?
-
-    'Only a file can be withheld' unless @attachment.withheld? || @attachment.withholdable?
-  end
 
   # Where a recording belongs to something that shows its own transcription, the text
   # written here is carried there before the message goes out again. Nothing does in the

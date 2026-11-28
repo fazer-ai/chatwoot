@@ -136,4 +136,15 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
     expect(response).to have_http_status(:success)
     expect(story.reload).to be_withheld
   end
+
+  it 'answers a later meta write with the withheld row, not the content it tried to put back' do
+    withhold(admin.create_new_auth_token)
+
+    patch api_v1_account_conversation_message_attachment_url(
+      account_id: account.id, conversation_id: conversation.display_id, message_id: message.id, id: attachment.id
+    ), params: { meta: { transcribed_text: 'late' } }, headers: admin.create_new_auth_token, as: :json
+
+    expect(response).to have_http_status(:success)
+    expect(response.parsed_body).to include('withheld' => true, 'meta' => {}, 'data_url' => '')
+  end
 end

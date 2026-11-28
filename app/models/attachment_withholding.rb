@@ -8,8 +8,12 @@ class AttachmentWithholding < ApplicationRecord
   belongs_to :withheld_by, polymorphic: true
 
   # While this record exists, a purge of the same blob through another attachment (an email forward
-  # shares it) stops at the foreign key.
-  has_one_attached :file
+  # shares it) stops at the foreign key. The file goes with the record, purged right after the commit and
+  # not by a later job: this row is what keeps the old addresses refused, so the bytes must not outlive it.
+  has_one_attached :file, dependent: false
+
+  before_destroy { @blob_to_purge = file.blob }
+  after_destroy_commit { @blob_to_purge&.purge }
 
   enum :original_file_type, Attachment.file_types, prefix: :original
 

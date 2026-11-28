@@ -26,7 +26,10 @@ module WithholdableAttachment
   # history for a model, uploads to other channels) reaches it again.
   #
   # The row is written directly: the upload checks of a file that is leaving (a size limit lowered
-  # since) must not stop it. Returns false when it was already withheld, which leaves the first record.
+  # since) must not stop it.
+  #
+  # Returns false when it was already withheld, which leaves the first record, and nil when it holds no
+  # file to withhold. Both are decided under the lock, so concurrent calls answer as sequential ones do.
   #
   # The message is locked before the attachment, the order deleting a message takes, so the two never
   # wait on each other.
@@ -34,6 +37,7 @@ module WithholdableAttachment
     message.with_lock do
       lock!
       next false if withheld?
+      next nil unless withholdable?
 
       take_file_out(actor)
       # A new version for the message, so a snapshot of it queued earlier cannot bring the file back in

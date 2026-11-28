@@ -250,3 +250,4 @@ app/models/concerns/withholdable_attachment.rb: Handle transcription jobs queued
 app/javascript/dashboard/store/modules/conversations/actions.js: Reconcile withheld files after a socket disconnect  # deferred to #1023 (PR#1022 r3)
 app/javascript/dashboard/store/modules/conversations/index.js: Remove withheld files from the contact's media cache too  # deferred to #1023 (PR#1022 r3)
 app/javascript/dashboard/components-next/message/provider.js: Dismiss an open gallery when its displayed file is withheld  # deferred to #1023 (PR#1022 r3)
+app/javascript/dashboard/components-next/message/Message.vue: Suppress the inline product photo when its attachment is withheld  # deferred to #1023 (PR#1022 r4)
