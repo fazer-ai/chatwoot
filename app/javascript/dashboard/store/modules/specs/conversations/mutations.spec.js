@@ -613,6 +613,42 @@ describe('#mutations', () => {
     });
   });
 
+  describe('a gallery write that left before a withholding', () => {
+    const withheldUpdate = {
+      conversation_id: 1,
+      status: 'read',
+      attachments: [{ id: 1, data_url: '', withheld: true }],
+    };
+
+    it('does not bring the file back from a fetch of all files', () => {
+      const state = { attachments: { 1: [] } };
+      mutations[types.REMOVE_WITHHELD_ATTACHMENTS](state, withheldUpdate);
+
+      mutations[types.SET_ALL_ATTACHMENTS](state, {
+        id: 1,
+        data: [
+          { id: 1, data_url: 'a.png' },
+          { id: 2, data_url: 'b.png' },
+        ],
+      });
+
+      expect(state.attachments[1].map(a => a.id)).toEqual([2]);
+    });
+
+    it('does not bring the file back from a late message snapshot', () => {
+      const state = { attachments: { 1: [] } };
+      mutations[types.REMOVE_WITHHELD_ATTACHMENTS](state, withheldUpdate);
+
+      mutations[types.ADD_CONVERSATION_ATTACHMENTS](state, {
+        conversation_id: 1,
+        status: 'sent',
+        attachments: [{ id: 1, data_url: 'a.png' }],
+      });
+
+      expect(state.attachments[1]).toEqual([]);
+    });
+  });
+
   describe('#ADD_CONVERSATION_ATTACHMENTS', () => {
     it('add conversation attachments', () => {
       const state = {

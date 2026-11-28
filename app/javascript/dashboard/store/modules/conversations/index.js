@@ -8,9 +8,20 @@ import { BUS_EVENTS } from '../../../../shared/constants/busEvents';
 import { emitter } from 'shared/helpers/mitt';
 import { CONTENT_TYPES } from 'dashboard/components-next/message/constants.js';
 
+// What the gallery may list: never a file marked withheld, nor one this dashboard saw withheld.
+const withoutWithheld = (_state, conversationId, attachments = []) => {
+  const withheldIds = _state.withheldAttachmentIds?.[conversationId] || [];
+  return attachments.filter(
+    attachment => !attachment.withheld && !withheldIds.includes(attachment.id)
+  );
+};
+
 const state = {
   allConversations: [],
   attachments: {},
+  // Ids of files withheld while this dashboard was open, per conversation. A gallery fetch or a
+  // message snapshot that left before the withholding must not put them back.
+  withheldAttachmentIds: {},
   listLoadingStatus: true,
   chatStatusFilter: wootConstants.STATUS_TYPE.OPEN,
   chatSortFilter: wootConstants.SORT_BY_TYPE.LATEST,
@@ -172,7 +183,7 @@ export const mutations = {
     }
   },
   [types.SET_ALL_ATTACHMENTS](_state, { id, data }) {
-    _state.attachments[id] = [...data];
+    _state.attachments[id] = withoutWithheld(_state, id, data);
   },
   [types.SET_MISSING_MESSAGES](_state, { id, data }) {
     const [chat] = _state.allConversations.filter(c => c.id === id);
@@ -269,8 +280,7 @@ export const mutations = {
     const id = message.conversation_id;
     const existingAttachments = _state.attachments[id] || [];
 
-    const attachmentsToAdd = message.attachments
-      .filter(attachment => !attachment.withheld)
+    const attachmentsToAdd = withoutWithheld(_state, id, message.attachments)
       .filter(attachment => {
         // if the attachment is not already in the store, add it
         // this is to prevent duplicates
@@ -293,15 +303,24 @@ export const mutations = {
   // A file withheld after it was listed leaves the gallery. The update carries it marked, whatever
   // the delivery status, and the copy already in the store still holds the address it had.
   [types.REMOVE_WITHHELD_ATTACHMENTS](_state, message) {
+    const id = message.conversation_id;
     const withheldIds = (message.attachments || [])
       .filter(attachment => attachment.withheld)
       .map(attachment => attachment.id);
-    const existing = _state.attachments[message.conversation_id];
-    if (!withheldIds.length || !existing) return;
+    if (!withheldIds.length) return;
 
-    _state.attachments[message.conversation_id] = existing.filter(
-      attachment => !withheldIds.includes(attachment.id)
-    );
+    const known = _state.withheldAttachmentIds?.[id] || [];
+    _state.withheldAttachmentIds = {
+      ..._state.withheldAttachmentIds,
+      [id]: [...new Set([...known, ...withheldIds])],
+    };
+    if (_state.attachments[id]) {
+      _state.attachments[id] = withoutWithheld(
+        _state,
+        id,
+        _state.attachments[id]
+      );
+    }
   },
 
   [types.DELETE_CONVERSATION_ATTACHMENTS](_state, message) {

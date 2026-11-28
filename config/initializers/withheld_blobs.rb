@@ -1,6 +1,9 @@
 # A withheld attachment keeps its file (Attachment#withhold!), and every address already handed out
 # for it names the blob, not the attachment. These controllers resolve such an address, so they stop
-# serving a blob marked withheld: the file stays in storage and no old link reaches it.
+# serving a withheld blob: the file stays in storage and no old link reaches it through the app. A
+# storage url that one of them already redirected to is the storage service's own signed url, and it
+# lasts until it expires (ActiveStorage.service_urls_expire_in, 5 minutes by default): changing the
+# blob's key to cut it short would move the evidence.
 module WithheldBlobRefusal
   extend ActiveSupport::Concern
 
@@ -11,7 +14,7 @@ module WithheldBlobRefusal
   private
 
   def refuse_withheld_blob
-    head :not_found if @blob&.metadata&.dig(AttachmentWithholding::WITHHELD_BLOB_KEY)
+    head :not_found if AttachmentWithholding.blob_withheld?(@blob&.id)
   end
 end
 

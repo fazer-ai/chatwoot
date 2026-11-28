@@ -406,17 +406,16 @@ const componentToRender = computed(() => {
     return DyteBubble;
   }
 
-  // Every file of the message was withheld and there is no caption: the note takes the file's place,
-  // including the file of a shared story. A caption keeps the text bubble (and its translation), and a
-  // rich card keeps its own renderer; the chips there leave the withheld files out and say so.
+  // Every file of the message was withheld: with no caption, the note takes the file's place,
+  // including the file of a shared story. A caption keeps the text bubble (and its translation), with
+  // the note in the chips. A rich card keeps its own renderer.
   if (
-    !props.content &&
     !props.contentAttributes?.rich &&
     Array.isArray(props.attachments) &&
     props.attachments.length > 0 &&
     props.attachments.every(attachment => attachment.withheld)
   ) {
-    return WithheldAttachmentBubble;
+    return props.content ? TextBubble : WithheldAttachmentBubble;
   }
 
   const instagramSharedTypes = [

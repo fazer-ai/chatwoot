@@ -26,7 +26,9 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
 
     expect(response).to have_http_status(:success)
     expect(response.parsed_body).to include('id' => attachment.id, 'withheld' => true, 'data_url' => '', 'meta' => {})
-    expect(response.parsed_body['withheld_record']).to include('by_type' => 'User', 'by_id' => admin.id, 'blob_id' => blob.id)
+    expect(response.parsed_body['withholding']).to include('withheld_by_type' => 'User', 'withheld_by_id' => admin.id,
+                                                           'blob_id' => blob.id, 'checksum' => blob.checksum,
+                                                           'original_file_type' => 'image')
     expect(attachment.reload.file).not_to be_attached
     expect(blob.service.exist?(blob.key)).to be(true)
   end
@@ -113,5 +115,14 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
 
     expect(response).to have_http_status(:unprocessable_entity)
     expect(file.reload.file).to be_attached
+  end
+
+  it 'refuses what carries no file' do
+    location = message.attachments.create!(account: account, file_type: :location, coordinates_lat: 1, coordinates_long: 2)
+
+    withhold(admin.create_new_auth_token, id: location.id)
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(location.reload).not_to be_withheld
   end
 end

@@ -10,6 +10,7 @@
 #  fallback_title   :string
 #  file_type        :integer          default("image")
 #  meta             :jsonb
+#  withheld_at      :datetime
 #  created_at       :datetime         not null
 #  updated_at       :datetime         not null
 #  account_id       :integer          not null
@@ -24,7 +25,7 @@
 class Attachment < ApplicationRecord
   include Rails.application.routes.url_helpers
   include ComposedAttachmentChecks
-  include AttachmentWithholding
+  include WithholdableAttachment
 
   ACCEPTABLE_FILE_TYPES = %w[
     text/csv text/plain text/rtf text/xml
@@ -109,7 +110,7 @@ class Attachment < ApplicationRecord
   end
 
   def with_attached_file?
-    !withheld? && [:image, :audio, :video, :file].include?(file_type.to_sym)
+    [:image, :audio, :video, :file].include?(file_type.to_sym)
   end
 
   private

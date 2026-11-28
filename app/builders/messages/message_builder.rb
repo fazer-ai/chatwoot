@@ -279,7 +279,7 @@ class Messages::MessageBuilder
 
     forwarded_message = @conversation.messages.find(forwarded_message_id)
     # A withheld file has no blob on `file` any more, and must not travel in a forward either.
-    forwarded_message.attachments.where(id: @params[:forwarded_attachment_ids]).filter_map do |attachment|
+    forwarded_message.attachments.where(id: @params[:forwarded_attachment_ids], withheld_at: nil).filter_map do |attachment|
       attachment.file.blob if attachment.file.attached?
     end
   end

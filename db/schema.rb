@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_11_25_100456) do
+ActiveRecord::Schema[7.2].define(version: 2026_11_28_175058) do
   create_schema "whatsapp_connector"
 
   # These extensions should be enabled to support this database
@@ -271,6 +271,25 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_25_100456) do
     t.index ["enabled"], name: "index_assignment_policies_on_enabled"
   end
 
+  create_table "attachment_withholdings", force: :cascade do |t|
+    t.integer "account_id", null: false
+    t.integer "conversation_id", null: false
+    t.integer "message_id", null: false
+    t.integer "attachment_id", null: false
+    t.bigint "blob_id"
+    t.string "checksum"
+    t.string "withheld_by_type", null: false
+    t.bigint "withheld_by_id", null: false
+    t.integer "original_file_type", null: false
+    t.string "original_external_url"
+    t.jsonb "original_meta", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_attachment_withholdings_on_account_id"
+    t.index ["attachment_id"], name: "index_attachment_withholdings_on_attachment_id", unique: true
+    t.index ["blob_id"], name: "index_attachment_withholdings_on_blob_id"
+  end
+
   create_table "attachments", id: :serial, force: :cascade do |t|
     t.integer "file_type", default: 0
     t.string "external_url"
@@ -283,6 +302,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_25_100456) do
     t.string "fallback_title"
     t.string "extension"
     t.jsonb "meta", default: {}
+    t.datetime "withheld_at"
     t.index ["account_id"], name: "index_attachments_on_account_id"
     t.index ["message_id"], name: "index_attachments_on_message_id"
   end

@@ -241,5 +241,7 @@ app/models/concerns/composed_attachment_checks.rb: Check recorded video notes be
 # combination no client produces; the worst case is a circle in the dashboard for a video the
 # widget plays as a rectangle.
 app/builders/messages/message_builder.rb: Keep source-ID-tagged widget replies as ordinary videos  # PR#1018
-app/models/concerns/attachment_withholding.rb: Redact media URLs also stored on the parent message  # PR#1022 → #1023: provider-hosted copies, outside the stored file this route keeps
-app/models/concerns/attachment_withholding.rb: Handle late media downloads after withholding  # deferred to #1023 (PR#1022 r1)
+app/models/concerns/withholdable_attachment.rb: Redact media URLs also stored on the parent message  # PR#1022 → #1023: provider-hosted copies, outside the stored file this route keeps
+app/models/concerns/withholdable_attachment.rb: Handle late media downloads after withholding  # deferred to #1023 (PR#1022 r1)
+config/initializers/withheld_blobs.rb: Account for storage URLs issued before withholding  # PR#1022 r2: a service url already redirected to expires with service_urls_expire_in; re-keying the blob would move the evidence
+app/models/concerns/withholdable_attachment.rb: Preserve access to other attachments sharing the same blob  # deferred to #1023 (PR#1022 r2)

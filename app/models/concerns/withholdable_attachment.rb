@@ -1,0 +1,89 @@
+# An attachment whose file was taken out of the conversation on purpose, keeping the file. See #withhold!.
+module WithholdableAttachment
+  extend ActiveSupport::Concern
+
+  WITHHOLDABLE_FILE_TYPES = %i[image audio video file].freeze
+
+  included do
+    has_one :withholding, class_name: 'AttachmentWithholding', dependent: nil, inverse_of: false
+
+    before_save :keep_withheld_attachment_empty, if: :content_change_on_existing_row?
+    validate :file_not_withheld, on: :create
+  end
+
+  def withheld?
+    withheld_at.present?
+  end
+
+  def withholdable?
+    WITHHOLDABLE_FILE_TYPES.include?(file_type.to_sym)
+  end
+
+  # Takes the file out of the conversation and keeps it. The blob moves to an AttachmentWithholding,
+  # which owns it from then on and holds the record: who, when, the blob and its checksum, and what the
+  # attachment said about the file (its meta, its external url, its type). The attachment keeps only
+  # `withheld_at` and becomes a fallback, so nothing that reads attachments by type (transcription,
+  # history for a model, uploads to other channels) reaches it again.
+  #
+  # The row is written directly: the upload checks of a file that is leaving (a size limit lowered
+  # since) must not stop it. Returns false when it was already withheld, which leaves the first record.
+  def withhold!(actor)
+    with_lock do
+      next false if withheld?
+
+      take_file_out(actor)
+      # A new version for the message, so a snapshot of it queued earlier cannot bring the file back in
+      # a dashboard; its update event goes out from here. The message itself did not change.
+      message.touch # rubocop:disable Rails/SkipsModelValidations
+      true
+    end
+  end
+
+  private
+
+  def take_file_out(actor)
+    blob = file.attached? ? file.blob : nil
+    record = create_withholding_record(actor, blob)
+    ActiveStorage::Attachment.create!(name: 'file', record: record, blob: blob) if blob
+    # rubocop:disable Rails/SkipsModelValidations
+    update_columns(withheld_at: Time.current, file_type: :fallback, meta: {}, external_url: nil, updated_at: Time.current)
+    # rubocop:enable Rails/SkipsModelValidations
+    file.detach if blob
+  end
+
+  def create_withholding_record(actor, blob)
+    AttachmentWithholding.create!(
+      account_id: account_id, conversation_id: message.conversation_id, message_id: message_id, attachment_id: id,
+      blob_id: blob&.id, checksum: blob&.checksum, withheld_by: actor,
+      original_file_type: file_type, original_external_url: external_url, original_meta: meta.to_h
+    )
+  end
+
+  def content_change_on_existing_row?
+    persisted? && (will_save_change_to_meta? || will_save_change_to_external_url? || will_save_change_to_file_type?)
+  end
+
+  # A write prepared before the file was withheld (a transcription arriving late) must not put the
+  # content back. The state is read from the database, not from this instance, which may predate it.
+  def keep_withheld_attachment_empty
+    return unless self.class.where(id: id).where.not(withheld_at: nil).exists?
+
+    restore_attributes(%w[meta external_url file_type withheld_at])
+    self.meta = {}
+    self.external_url = nil
+  end
+
+  # A file that was withheld does not come back through a new attachment, whatever path hands its
+  # blob over (a forward, a signed blob id from a direct upload).
+  def file_not_withheld
+    return unless file.attached? && AttachmentWithholding.blob_withheld?(file.blob.id)
+
+    errors.add(:file, 'was withheld')
+  end
+
+  # Nothing that came from the file goes out: no url, no meta. The record is not here either, since
+  # this payload also reaches the contact.
+  def withheld_event_data
+    base_data.merge(meta: {}, withheld: true, data_url: '', thumb_url: '')
+  end
+end

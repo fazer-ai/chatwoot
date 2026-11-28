@@ -3,53 +3,49 @@ require 'rails_helper'
 RSpec.describe Attachment, '#withhold!' do
   let(:account) { create(:account) }
   let(:admin) { create(:user, account: account, role: :administrator) }
-  let(:message) { create(:message, account: account) }
+  let(:message) { create(:message, account: account, message_type: :incoming) }
   let(:attachment) { attachment_with(:image, 'avatar.png', 'image/png') }
 
-  def attachment_with(file_type, fixture, content_type)
-    attachment = message.attachments.new(account: account, file_type: file_type, meta: { 'image_description' => 'what the file shows' })
+  def attachment_with(file_type, fixture, content_type, on: message)
+    attachment = on.attachments.new(account: account, file_type: file_type, meta: { 'image_description' => 'what the file shows' })
     attachment.file.attach(io: Rails.root.join('spec/assets', fixture).open, filename: fixture, content_type: content_type)
     attachment.save!
     attachment
   end
 
-  it 'takes the file out of the attachment and keeps the blob and the stored object' do
+  it 'moves the file to its withholding record and keeps the blob and the stored object' do
     blob = attachment.file.blob
 
     expect { attachment.withhold!(admin) }.not_to have_enqueued_job(ActiveStorage::PurgeJob)
 
     expect(attachment.reload.file).not_to be_attached
-    expect(ActiveStorage::Blob.exists?(blob.id)).to be(true)
+    expect(attachment).to be_withheld
     expect(blob.service.exist?(blob.key)).to be(true)
-    expect(attachment.meta['withheld']).to include('by_type' => 'User', 'by_id' => admin.id,
-                                                   'blob_id' => blob.id, 'checksum' => blob.checksum)
+    expect(attachment.withholding).to have_attributes(blob_id: blob.id, checksum: blob.checksum, withheld_by: admin,
+                                                      original_file_type: 'image', message_id: message.id,
+                                                      conversation_id: message.conversation_id)
+    expect(attachment.withholding.file.blob).to eq(blob)
   end
 
-  it 'leaves the blob, with its own copy of the record, when the message deletes its attachments' do
-    blob = attachment.file.blob
-    attachment.withhold!(admin)
+  it 'records a super admin under the user type, the one a reader looks up' do
+    super_admin = create(:super_admin)
 
-    expect { message.attachments.destroy_all }.not_to have_enqueued_job(ActiveStorage::PurgeJob)
+    attachment.withhold!(super_admin)
 
-    expect(blob.service.exist?(blob.key)).to be(true)
-    expect(blob.reload.metadata['withheld']).to include('message_id' => message.id, 'conversation_id' => message.conversation_id,
-                                                        'attachment_id' => attachment.id, 'checksum' => blob.checksum)
+    expect(attachment.reload.withholding.withheld_by_type).to eq('User')
   end
 
   it 'keeps the first record on a second call' do
     attachment.withhold!(admin)
-    first = attachment.reload.meta['withheld']
 
-    expect(attachment.withhold!(create(:user, account: account, role: :administrator))).to be(false)
-    expect(attachment.reload.meta['withheld']).to eq(first)
+    expect(attachment.reload.withhold!(create(:user, account: account, role: :administrator))).to be(false)
+    expect(AttachmentWithholding.where(attachment_id: attachment.id).pluck(:withheld_by_id)).to eq([admin.id])
   end
 
   it 'serializes without the file, the stored description or any url' do
     attachment.withhold!(admin)
 
-    data = attachment.reload.push_event_data
-
-    expect(data).to include(id: attachment.id, file_type: 'image', withheld: true, data_url: '', thumb_url: '', meta: {})
+    expect(attachment.reload.push_event_data).to include(id: attachment.id, withheld: true, data_url: '', thumb_url: '', meta: {})
   end
 
   it 'serializes a withheld audio without dereferencing the missing file' do
@@ -59,62 +55,68 @@ RSpec.describe Attachment, '#withhold!' do
     expect(audio.reload.push_event_data).to include(withheld: true, data_url: '')
   end
 
-  it 'hides an external url too' do
-    linked = message.attachments.create!(account: account, file_type: :image, external_url: 'https://cdn.example.com/a.png')
-
-    linked.withhold!(admin)
-
-    expect(linked.reload.push_event_data[:data_url]).to eq('')
-    expect(linked.external_url).to eq('https://cdn.example.com/a.png')
-  end
-
-  it 'moves the meta written about the content into the record, out of every reader of meta' do
+  it 'moves an external url and the content meta into the record, out of every reader of the attachment' do
     audio = attachment_with(:audio, 'sample.mp3', 'audio/mpeg')
-    audio.update!(meta: { 'transcribed_text' => 'what was said' })
+    audio.update!(meta: { 'transcribed_text' => 'what was said' }, external_url: 'https://cdn.example.com/a.ogg')
 
     audio.withhold!(admin)
 
-    expect(audio.reload.meta['transcribed_text']).to be_nil
-    expect(audio.withheld_record['meta']).to eq('transcribed_text' => 'what was said')
+    expect(audio.reload).to have_attributes(meta: {}, external_url: nil, file_type: 'fallback')
+    expect(audio.withholding).to have_attributes(original_meta: { 'transcribed_text' => 'what was said' },
+                                                 original_external_url: 'https://cdn.example.com/a.ogg',
+                                                 original_file_type: 'audio')
     expect(message.reload.content_for_llm).not_to include('what was said')
+    expect(message.attachments.where(file_type: :audio)).to be_empty
   end
 
-  it 'keeps the record when the meta is written again afterwards' do
+  it 'keeps the content out when a write prepared before the withholding saves afterwards' do
+    stale = described_class.find(attachment.id)
     attachment.withhold!(admin)
 
-    attachment.reload.update!(meta: { 'transcribed_text' => 'late' })
+    stale.update!(meta: { 'transcribed_text' => 'late' }, external_url: 'https://cdn.example.com/late.png')
 
-    expect(attachment.reload.withheld_record).to include('blob_id' => attachment.withheld_file.blob.id)
-    expect(attachment.meta['transcribed_text']).to be_nil
+    expect(attachment.reload).to have_attributes(meta: {}, external_url: nil, file_type: 'fallback')
+    expect(attachment).to be_withheld
   end
 
-  it 'ignores a withheld key that a meta write tries to set' do
-    attachment.update!(meta: { 'withheld' => { 'at' => 'forged' } })
-
-    expect(attachment.reload).not_to be_withheld
-    expect(attachment.withhold!(admin)).to be(true)
-    expect(attachment.reload.file).not_to be_attached
-  end
-
-  it 'keeps the blob owned, so a purge through another attachment of the same blob stops' do
+  it 'keeps the record and the file when the message deletes its attachments' do
     blob = attachment.file.blob
-    sharing = message.attachments.new(account: account, file_type: :image)
+    attachment.withhold!(admin)
+
+    expect { message.attachments.destroy_all }.not_to have_enqueued_job(ActiveStorage::PurgeJob)
+
+    withholding = AttachmentWithholding.find_by!(attachment_id: attachment.id)
+    expect(withholding.file.blob).to eq(blob)
+    expect(blob.service.exist?(blob.key)).to be(true)
+  end
+
+  it 'keeps the file owned after the message is deleted, so a purge through a shared blob stops' do
+    blob = attachment.file.blob
+    sharing = create(:message, account: account).attachments.new(account: account, file_type: :image)
     sharing.file.attach(blob)
     sharing.save!
     attachment.withhold!(admin)
+    message.attachments.destroy_all
 
     perform_enqueued_jobs { sharing.destroy! }
 
     expect(ActiveStorage::Blob.exists?(blob.id)).to be(true)
     expect(blob.service.exist?(blob.key)).to be(true)
-    expect(attachment.reload.withheld_file.blob).to eq(blob)
+  end
+
+  it 'refuses a new attachment that hands over a withheld blob' do
+    blob = attachment.file.blob
+    attachment.withhold!(admin)
+    reuse = create(:message, account: account).attachments.new(account: account, file_type: :image)
+    reuse.file.attach(blob)
+
+    expect(reuse).not_to be_valid
+    expect(reuse.errors[:file]).to include('was withheld')
   end
 
   it 'withholds a file over an upload limit lowered after it was accepted' do
-    widget_message = create(:message, account: account, inbox: create(:inbox, account: account, channel: create(:channel_widget, account: account)))
-    large = widget_message.attachments.new(account: account, file_type: :file)
-    large.file.attach(io: Rails.root.join('spec/assets/large_file.pdf').open, filename: 'large_file.pdf', content_type: 'application/pdf')
-    large.save!
+    widget_inbox = create(:inbox, account: account, channel: create(:channel_widget, account: account))
+    large = attachment_with(:file, 'large_file.pdf', 'application/pdf', on: create(:message, account: account, inbox: widget_inbox))
     allow(GlobalConfigService).to receive(:load).and_call_original
     allow(GlobalConfigService).to receive(:load).with('MAXIMUM_FILE_UPLOAD_SIZE', 40).and_return(1)
 
