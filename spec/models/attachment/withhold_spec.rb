@@ -21,21 +21,20 @@ RSpec.describe Attachment, '#withhold!' do
     expect(attachment.reload.file).not_to be_attached
     expect(attachment).to be_withheld
     expect(blob.service.exist?(blob.key)).to be(true)
-    expect(attachment.withholding).to have_attributes(original_blob_id: blob.id, checksum: blob.checksum, withheld_by: admin,
+    expect(attachment.withholding).to have_attributes(blob_id: blob.id, checksum: blob.checksum, withheld_by: admin,
                                                       original_file_type: 'image', message_id: message.id,
                                                       conversation_id: message.conversation_id)
-    expect(attachment.withholding.file.blob).to have_attributes(key: blob.key, checksum: blob.checksum)
-    expect(attachment.withholding.file.blob.id).not_to eq(blob.id)
+    expect(attachment.withholding.file.blob).to eq(blob)
+    expect(ActiveStorage::Blob.find(blob.id)).to have_attributes(key: blob.key, checksum: blob.checksum)
   end
 
-  it 'leaves no old address resolving, whatever code reads it: the blob row is a new one' do
+  it 'keeps the very same blob row, so the custody record cites its id, key and checksum' do
     blob = attachment.file.blob
-    signed_ids = [blob.signed_id, blob.signed_id(purpose: :blob_id)]
+    attributes = blob.reload.attributes.slice('id', 'key', 'checksum', 'byte_size', 'service_name')
 
     attachment.withhold!(admin)
 
-    expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
-    signed_ids.each { |signed_id| expect(ActiveStorage::Blob.find_signed(signed_id)).to be_nil }
+    expect(ActiveStorage::Blob.find(blob.id).attributes.slice(*attributes.keys)).to eq(attributes)
     expect(ActiveStorage::Blob.where(key: blob.key).count).to eq(1)
   end
 
@@ -322,15 +321,11 @@ RSpec.describe Attachment, '#withhold!' do
       blob
     end
 
-    it 'withholds when that withholding is of the same account, and retires the old id for both' do
+    it 'withholds when that withholding is of the same account, both holding the same blob' do
       blob = held_by(account)
 
       expect(attachment.withhold!(admin)).to be(true)
-      expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
-      kept = attachment.withholding.file.blob
-      expect(kept.key).to eq(blob.key)
-      expect(AttachmentWithholding.where(account: account).map { |w| w.file.blob.id }).to all(eq(kept.id))
-      expect(AttachmentWithholding.where(account: account).pluck(:blob_id)).to all(eq(kept.id))
+      expect(AttachmentWithholding.where(account: account).map { |w| w.file.blob.id }).to all(eq(blob.id))
     end
 
     it 'refuses, as :shared, when it is of another account' do

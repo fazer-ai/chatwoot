@@ -27,7 +27,7 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
     expect(response).to have_http_status(:success)
     expect(response.parsed_body).to include('id' => attachment.id, 'withheld' => true, 'data_url' => '', 'meta' => {})
     expect(response.parsed_body['withholding']).to include('withheld_by_type' => 'User', 'withheld_by_id' => admin.id,
-                                                           'original_blob_id' => blob.id, 'checksum' => blob.checksum,
+                                                           'blob_id' => blob.id, 'checksum' => blob.checksum,
                                                            'original_file_type' => 'image')
     expect(attachment.reload.file).not_to be_attached
     expect(blob.service.exist?(blob.key)).to be(true)

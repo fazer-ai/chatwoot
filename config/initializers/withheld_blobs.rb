@@ -50,19 +50,6 @@ end
 
 ActiveSupport.on_load(:active_storage_attachment) { include WithheldBlobAttachGuard }
 
-# A withheld file keeps its stored object under a new blob row with the same key. A purge that loaded the
-# old row before the withholding committed (a forward deleted at that moment) would delete the object by
-# that key: the delete is skipped while another blob row names the key.
-module SharedKeyDeleteGuard
-  def delete
-    return if self.class.where(key: key).where.not(id: id).exists?
-
-    super
-  end
-end
-
-ActiveSupport.on_load(:active_storage_blob) { prepend SharedKeyDeleteGuard }
-
 Rails.application.config.to_prepare do
   [
     ActiveStorage::Blobs::RedirectController,

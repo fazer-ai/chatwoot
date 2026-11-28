@@ -70,11 +70,16 @@ module WithholdableAttachment
     others.where.not(id: own_withholdings.select(:id)).exists?
   end
 
+  # The blob is not touched: same row, same id, same key, same checksum, so the custody record can cite
+  # it. Only its owner changes, from this attachment to the withholding. Thumbnails and previews made from
+  # the file are derived content: their rows go in this transaction, so no lookup reaches them from the
+  # commit on, and their stored objects are deleted by a job after the commit, by service and key.
   def take_file_out(actor, derived)
     blob = file.blob
-    kept = reidentified(blob, derived)
-    record = create_withholding_record(actor, kept, blob)
-    ActiveStorage::Attachment.create!(name: 'file', record: record, blob: kept)
+    record = create_withholding_record(actor, blob)
+    ActiveStorage::Attachment.create!(name: 'file', record: record, blob: blob)
+    file.detach
+    derived.retire!
     # rubocop:disable Rails/SkipsModelValidations
     update_columns(withheld_at: record.created_at, file_type: :fallback, meta: withheld_marker(record), external_url: nil,
                    updated_at: Time.current)
@@ -87,46 +92,13 @@ module WithholdableAttachment
   def withheld_marker(record)
     { 'withheld_at' => record.created_at.utc.iso8601(3),
       'withheld_by' => { 'type' => record.withheld_by_type, 'id' => record.withheld_by_id },
-      'original_blob_id' => record.original_blob_id, 'original_blob_checksum' => record.checksum }
+      'original_blob_id' => record.blob_id, 'original_blob_checksum' => record.checksum }
   end
 
-  # Every address ever handed out for the file names its blob by id (a signed id), so the blob row is
-  # replaced by a new one pointing at the same stored object: same key, same checksum, no byte moves.
-  # From the commit on, no old address resolves, on this code, on a process still running the previous
-  # release, or after a rollback of the app. Withholdings of this account that already held the blob
-  # (the only other holders #withhold! lets through) move to the new row too, so the old id is retired
-  # in every case. Thumbnails and previews made from the file are derived content: their rows go in this
-  # transaction, so no lookup reaches them from the commit on, and their stored objects are deleted by a
-  # job after the commit, by service and key, so a rollback leaves nothing half deleted and a storage
-  # error is retried.
-  def reidentified(blob, derived)
-    held_by = take_holders_off(blob)
-    file.detach
-    derived.retire!
-    attributes = blob.attributes.except('id')
-    ActiveStorage::Blob.where(id: blob.id).delete_all
-    ActiveStorage::Blob.create!(attributes).tap { |kept| move_holders(held_by, blob, kept) }
-  end
-
-  # Only the rows read here, under the blob lock: anything else holding the blob makes its row delete
-  # fail on the foreign key, and the withholding rolls back instead of taking a file from its owner.
-  def take_holders_off(blob)
-    holders = ActiveStorage::Attachment.where(blob_id: blob.id).where.not(id: file.attachment.id).to_a
-    ActiveStorage::Attachment.where(id: holders.map(&:id)).delete_all
-    holders.map { |holder| [holder.name, holder.record_type, holder.record_id] }
-  end
-
-  def move_holders(held_by, blob, kept)
-    held_by.each do |name, record_type, record_id|
-      ActiveStorage::Attachment.create!(name: name, record_type: record_type, record_id: record_id, blob: kept)
-    end
-    AttachmentWithholding.where(blob_id: blob.id).update_all(blob_id: kept.id) # rubocop:disable Rails/SkipsModelValidations
-  end
-
-  def create_withholding_record(actor, kept, original)
+  def create_withholding_record(actor, blob)
     AttachmentWithholding.create!(
       account_id: account_id, conversation_id: message.conversation_id, message_id: message_id, attachment_id: id,
-      blob_id: kept.id, original_blob_id: original.id, checksum: kept.checksum, withheld_by: actor,
+      blob_id: blob.id, checksum: blob.checksum, withheld_by: actor,
       original_file_type: file_type, original_external_url: external_url, original_meta: meta.to_h
     )
   end

@@ -665,7 +665,7 @@ describe Messages::MessageBuilder do
           allow(Audio::TranscodeService).to receive(:new)
           params[:attachments] = [signed_id]
 
-          expect { message_builder }.to raise_error(ActiveRecord::RecordNotFound)
+          expect { message_builder }.to raise_error(ActiveRecord::RecordInvalid)
           expect(Audio::TranscodeService).not_to have_received(:new)
         end
 
