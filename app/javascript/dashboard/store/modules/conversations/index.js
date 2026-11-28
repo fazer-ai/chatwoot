@@ -16,6 +16,47 @@ const withoutWithheld = (_state, conversationId, attachments = []) => {
   );
 };
 
+// A copy of a message fetched before a file was withheld still carries the file. Every message that
+// enters the store goes through here, so a stale list, page or snapshot shows the withheld note instead.
+const markKnownWithholdings = (_state, conversationId, messages) => {
+  const withheldIds = _state.withheldAttachmentIds?.[conversationId] || [];
+  if (!withheldIds.length || !Array.isArray(messages)) return messages;
+  return messages.map(message => {
+    if (!message?.attachments?.some(a => withheldIds.includes(a.id))) {
+      return message;
+    }
+    return {
+      ...message,
+      attachments: message.attachments.map(attachment =>
+        withheldIds.includes(attachment.id)
+          ? {
+              id: attachment.id,
+              message_id: attachment.message_id,
+              file_type: 'fallback',
+              account_id: attachment.account_id,
+              withheld: true,
+              meta: {},
+              data_url: '',
+              thumb_url: '',
+            }
+          : attachment
+      ),
+    };
+  });
+};
+
+const withKnownWithholdings = (_state, conversation) => {
+  if (!conversation?.messages) return conversation;
+  const messages = markKnownWithholdings(
+    _state,
+    conversation.id,
+    conversation.messages
+  );
+  return messages === conversation.messages
+    ? conversation
+    : { ...conversation, messages };
+};
+
 const state = {
   allConversations: [],
   attachments: {},
@@ -96,7 +137,8 @@ const insertImported = (chat, message) => {
 export const mutations = {
   [types.SET_ALL_CONVERSATION](_state, conversationList) {
     const newAllConversations = [..._state.allConversations];
-    conversationList.forEach(conversation => {
+    conversationList.forEach(listed => {
+      const conversation = withKnownWithholdings(_state, listed);
       const indexInCurrentList = newAllConversations.findIndex(
         c => c.id === conversation.id
       );
@@ -129,7 +171,9 @@ export const mutations = {
     const previousTimes = new Map(
       _state.allConversations.map(chat => [chat.id, chat.last_message_at])
     );
-    const replacementList = [...conversationList];
+    const replacementList = conversationList.map(chat =>
+      withKnownWithholdings(_state, chat)
+    );
     replacementList.forEach(chat =>
       advanceLastMessageAt(chat, previousTimes.get(chat.id))
     );
@@ -174,11 +218,13 @@ export const mutations = {
     if (data.length) {
       const [chat] = _state.allConversations.filter(c => c.id === id);
       const messageIds = new Set(chat.messages.map(message => message.id));
-      const newMessages = data.filter(message => {
-        if (messageIds.has(message.id)) return false;
-        messageIds.add(message.id);
-        return true;
-      });
+      const newMessages = markKnownWithholdings(_state, id, data).filter(
+        message => {
+          if (messageIds.has(message.id)) return false;
+          messageIds.add(message.id);
+          return true;
+        }
+      );
       chat.messages.unshift(...newMessages);
     }
   },
@@ -188,7 +234,7 @@ export const mutations = {
   [types.SET_MISSING_MESSAGES](_state, { id, data }) {
     const [chat] = _state.allConversations.filter(c => c.id === id);
     if (!chat) return;
-    chat.messages = data;
+    chat.messages = markKnownWithholdings(_state, id, data);
   },
 
   [types.SET_CHAT_DATA_FETCHED](_state, conversationId) {
@@ -335,8 +381,10 @@ export const mutations = {
     });
   },
 
-  [types.ADD_MESSAGE]({ allConversations, selectedChatId }, message) {
-    const { conversation_id: conversationId } = message;
+  [types.ADD_MESSAGE](_state, incoming) {
+    const { allConversations, selectedChatId } = _state;
+    const { conversation_id: conversationId } = incoming;
+    const [message] = markKnownWithholdings(_state, conversationId, [incoming]);
     const [chat] = getSelectedChatConversation({
       allConversations,
       selectedChatId: conversationId,
@@ -393,7 +441,7 @@ export const mutations = {
   [types.ADD_CONVERSATION](_state, conversation) {
     const exists = _state.allConversations.some(c => c.id === conversation.id);
     if (!exists) {
-      _state.allConversations.push(conversation);
+      _state.allConversations.push(withKnownWithholdings(_state, conversation));
     }
   },
 
