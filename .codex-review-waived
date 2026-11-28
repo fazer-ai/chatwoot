@@ -267,3 +267,6 @@ app/javascript/dashboard/store/modules/conversations/index.js: Exclude withheld 
 app/models/withheld_derived_files.rb: Lock derived blobs before checking their owners  # deferred to #1023 (PR#1022 r20)
 app/models/concerns/withholdable_attachment.rb: Hide download controls for withheld files in message search  # deferred to #1023 (PR#1022 r20)
 app/models/concerns/withholdable_attachment.rb: Omit withheld files from transcript and summary email links  # deferred to #1023 (PR#1022 r20)
+app/javascript/dashboard/store/modules/conversations/index.js: Apply newly learned markers to the selected thread  # deferred to #1023 (PR#1022 r22)
+app/javascript/dashboard/store/modules/conversations/index.js: Evict shared files when a snapshot reveals a withholding  # deferred to #1023 (PR#1022 r22)
+app/javascript/dashboard/store/modules/conversations/index.js: Normalize previews on existing conversation updates  # deferred to #1023 (PR#1022 r22)
