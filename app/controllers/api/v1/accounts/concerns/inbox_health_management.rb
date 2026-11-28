@@ -78,7 +78,7 @@ module Api::V1::Accounts::Concerns::InboxHealthManagement # rubocop:disable Metr
     return Twilio::HealthService.new(channel: @inbox.channel).perform unless whatsapp_cloud_channel?
 
     health_data = Whatsapp::HealthService.new(@inbox.channel).sync_health_status!(include_business_profile: true)
-    health_data.merge(routed_by_app_callback_only: routed_by_app_callback_only?(health_data))
+    with_routing_flag(health_data)
   end
 
   # The body of the 200. For WhatsApp it says which half landed and then where delivery goes; Twilio
@@ -116,7 +116,7 @@ module Api::V1::Accounts::Concerns::InboxHealthManagement # rubocop:disable Metr
 
     {
       routing_read_back: true,
-      health: health_data.merge(routed_by_app_callback_only: routed_by_app_callback_only?(health_data))
+      health: with_routing_flag(health_data)
     }
   rescue StandardError => e
     Rails.logger.warn("[INBOX WEBHOOK] Registered, but reading the routing back failed: #{e.message}")
@@ -130,13 +130,14 @@ module Api::V1::Accounts::Concerns::InboxHealthManagement # rubocop:disable Metr
   # and already has its own warning. Only when neither exists does delivery ride on the app's own
   # callback, which belongs to the installation rather than to this inbox and can be pointed
   # elsewhere at any time. Read on every request rather than stored, so it cannot go stale against
-  # Meta, and false when Meta answered no configuration at all, because not knowing is not a
-  # warning.
-  def routed_by_app_callback_only?(health_data)
+  # Meta. When Meta answered no configuration at all the flag is left out: not knowing is not a
+  # warning, and the payload stays the service's own (Enterprise's health spec compares it whole).
+  def with_routing_flag(health_data)
     configuration = health_data[:webhook_configuration]
-    return false if configuration.blank?
+    return health_data if configuration.blank?
 
-    configuration.values_at('phone_number', 'whatsapp_business_account').all?(&:blank?)
+    routed_by_app_callback_only = configuration.values_at('phone_number', 'whatsapp_business_account').all?(&:blank?)
+    health_data.merge(routed_by_app_callback_only: routed_by_app_callback_only)
   end
 
   def validate_health_supported_channel
