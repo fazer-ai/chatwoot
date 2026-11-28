@@ -8,17 +8,37 @@ class AttachmentWithholding < ApplicationRecord
   belongs_to :withheld_by, polymorphic: true
 
   # While this record exists, a purge of the same blob through another attachment (an email forward
-  # shares it) stops at the foreign key. The file goes with the record, purged right after the commit and
-  # not by a later job: this row is what keeps the old addresses refused, so the bytes must not outlive it.
+  # shares it) stops at the foreign key.
   has_one_attached :file, dependent: false
 
-  before_destroy { @blob_to_purge = file.blob }
-  after_destroy_commit { @blob_to_purge&.purge }
+  # The file goes with the record. This row is what keeps the old addresses refused, so the blob row goes
+  # in the same transaction: from the commit on, no address resolves to anything. The stored object is
+  # deleted after the commit; if that step never runs, what is left is bytes no address reaches.
+  before_destroy :forget_blob
+  after_destroy_commit :delete_stored_file
 
   enum :original_file_type, Attachment.file_types, prefix: :original
 
   # The blob whose every address stops being served (config/initializers/withheld_blobs.rb).
   def self.blob_withheld?(blob_id)
     blob_id.present? && exists?(blob_id: blob_id)
+  end
+
+  private
+
+  def forget_blob
+    blob = file.blob
+    return if blob.blank?
+
+    file_attachment.delete
+    # A blob another attachment still holds (an email forward shares it) stays with that owner.
+    transaction(requires_new: true) { blob.destroy }
+    @deleted_blob = blob
+  rescue ActiveRecord::InvalidForeignKey
+    @deleted_blob = nil
+  end
+
+  def delete_stored_file
+    @deleted_blob&.delete
   end
 end

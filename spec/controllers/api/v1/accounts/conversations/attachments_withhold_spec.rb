@@ -137,8 +137,16 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
     expect(story.reload).to be_withheld
   end
 
-  it 'answers a later meta write with the withheld row, not the content it tried to put back' do
-    withhold(admin.create_new_auth_token)
+  it 'answers a meta write that loaded the file before a withholding committed with the withheld row' do
+    withheld_meanwhile = false
+    allow_any_instance_of(Attachment).to receive(:update!).and_wrap_original do |original, *args| # rubocop:disable RSpec/AnyInstance
+      unless withheld_meanwhile
+        withheld_meanwhile = true
+        fresh = Attachment.find(original.receiver.id)
+        fresh.withhold!(admin)
+      end
+      original.call(*args)
+    end
 
     patch api_v1_account_conversation_message_attachment_url(
       account_id: account.id, conversation_id: conversation.display_id, message_id: message.id, id: attachment.id
@@ -146,5 +154,6 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
 
     expect(response).to have_http_status(:success)
     expect(response.parsed_body).to include('withheld' => true, 'meta' => {}, 'data_url' => '')
+    expect(attachment.reload.meta).to eq({})
   end
 end

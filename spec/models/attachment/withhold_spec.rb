@@ -159,4 +159,16 @@ RSpec.describe Attachment, '#withhold!' do
     expect(location.withhold!(admin)).to be_nil
     expect(location.reload).not_to be_withheld
   end
+
+  it 'takes the blob row out in the same transaction, before the stored object is deleted' do
+    blob = attachment.file.blob
+    attachment.withhold!(admin)
+    withholding = attachment.withholding
+    allow(withholding).to receive(:delete_stored_file)
+
+    withholding.destroy!
+
+    expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
+    expect { ActiveStorage::Blob.find_signed!(blob.signed_id) }.to raise_error(ActiveRecord::RecordNotFound)
+  end
 end
