@@ -44,7 +44,7 @@ RSpec.describe Attachment, '#withhold!' do
     variant = blob.variant(resize_to_limit: [8, 8]).processed
     variant_key = variant.image.blob.key
 
-    attachment.withhold!(admin)
+    perform_enqueued_jobs(only: ActiveStorage::PurgeJob) { attachment.withhold!(admin) }
 
     expect(ActiveStorage::VariantRecord.where(blob_id: blob.id)).to be_empty
     expect(blob.service.exist?(variant_key)).to be(false)
@@ -59,6 +59,14 @@ RSpec.describe Attachment, '#withhold!' do
 
     expect(blob.service.exist?(blob.key)).to be(true)
     expect(attachment.withholding.file.blob.download).to be_present
+  end
+
+  it 'leaves the thumbnail purge to a job, retried when the storage fails' do
+    blob = attachment.file.blob
+    variant_blob = blob.variant(resize_to_limit: [8, 8]).processed.image.blob
+
+    expect { attachment.withhold!(admin) }.to have_enqueued_job(ActiveStorage::PurgeJob).with(variant_blob)
+    expect(ActiveStorage::Blob.exists?(variant_blob.id)).to be(true)
   end
 
   it 'deletes derived objects only after the commit' do

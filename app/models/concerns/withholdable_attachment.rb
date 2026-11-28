@@ -41,6 +41,11 @@ module WithholdableAttachment
       lock!
       next false if withheld?
       next nil unless withholdable?
+
+      # The blob row is locked before its holders are read: a new attachment of it (a forward) checks the
+      # foreign key with a share lock on that row, so it waits for this decision and cannot slip in
+      # between the check and the move.
+      ActiveStorage::Blob.lock.find(file.blob.id)
       next :shared if blob_held_outside_account?
 
       take_file_out(actor)
@@ -79,17 +84,24 @@ module WithholdableAttachment
   # From the commit on, no old address resolves, on this code, on a process still running the previous
   # release, or after a rollback of the app. Withholdings of this account that already held the blob
   # (the only other holders #withhold! lets through) move to the new row too, so the old id is retired
-  # in every case. Thumbnails and previews made from the file are derived content: their rows go now,
-  # their stored objects after the commit, so a rollback leaves nothing half deleted.
+  # in every case. Thumbnails and previews made from the file are derived content: they are detached now
+  # and purged by a job after the commit, so a rollback leaves nothing half deleted and a storage error
+  # is retried by the job.
   def reidentified(blob)
-    holders = ActiveStorage::Attachment.where(blob_id: blob.id).where.not(id: file.attachment.id)
-    held_by = holders.pluck(:name, :record_type, :record_id)
-    holders.delete_all
+    held_by = take_holders_off(blob)
     file.detach
     drop_derived_files(blob)
     attributes = blob.attributes.except('id')
     ActiveStorage::Blob.where(id: blob.id).delete_all
     ActiveStorage::Blob.create!(attributes).tap { |kept| move_holders(held_by, blob, kept) }
+  end
+
+  # Only the rows read here, under the blob lock: anything else holding the blob makes its row delete
+  # fail on the foreign key, and the withholding rolls back instead of taking a file from its owner.
+  def take_holders_off(blob)
+    holders = ActiveStorage::Attachment.where(blob_id: blob.id).where.not(id: file.attachment.id).to_a
+    ActiveStorage::Attachment.where(id: holders.map(&:id)).delete_all
+    holders.map { |holder| [holder.name, holder.record_type, holder.record_id] }
   end
 
   def move_holders(held_by, blob, kept)
@@ -105,8 +117,7 @@ module WithholdableAttachment
     derived_blobs = ActiveStorage::Blob.where(id: derived.select(:blob_id)).to_a
     derived.delete_all
     ActiveStorage::VariantRecord.where(blob_id: blob.id).delete_all
-    ActiveStorage::Blob.where(id: derived_blobs.map(&:id)).delete_all
-    ActiveRecord.after_all_transactions_commit { derived_blobs.each(&:delete) }
+    ActiveRecord.after_all_transactions_commit { derived_blobs.each(&:purge_later) }
   end
 
   def create_withholding_record(actor, kept, original)
