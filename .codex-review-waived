@@ -244,7 +244,6 @@ app/builders/messages/message_builder.rb: Keep source-ID-tagged widget replies a
 app/models/concerns/withholdable_attachment.rb: Redact media URLs also stored on the parent message  # PR#1022 → #1023: provider-hosted copies, outside the stored file this route keeps
 app/models/concerns/withholdable_attachment.rb: Handle late media downloads after withholding  # deferred to #1023 (PR#1022 r1)
 config/initializers/withheld_blobs.rb: Account for storage URLs issued before withholding  # PR#1022 r2: a service url already redirected to expires with service_urls_expire_in; re-keying the blob would move the evidence
-app/models/concerns/withholdable_attachment.rb: Preserve access to other attachments sharing the same blob  # deferred to #1023 (PR#1022 r2)
 config/initializers/withheld_blobs.rb: Revoke cached proxy responses when withholding a blob  # PR#1022 r3: bounded to app-served addresses; a CDN cache in front of proxy delivery is the operator's to purge, documented in the PR
 app/models/concerns/withholdable_attachment.rb: Handle transcription jobs queued before the file is withheld  # PR#1022 r3: EE-only, the job fails once with nothing written (the save guard drops a late transcript), and the Enterprise overlay is not ours to change
 app/javascript/dashboard/store/modules/conversations/actions.js: Reconcile withheld files after a socket disconnect  # deferred to #1023 (PR#1022 r3)
@@ -255,3 +254,5 @@ app/javascript/dashboard/store/modules/conversations/actions.js: Keep withholdin
 app/javascript/widget/components/UserMessage.vue: Preserve withholding across out-of-order widget updates  # deferred to #1023 (PR#1022 r8)
 app/javascript/dashboard/components-next/message/forward/ForwardEmailPanel.vue: Update an open forward composer when a file is withheld  # deferred to #1023 (PR#1022 r8)
 app/models/concerns/withholdable_attachment.rb: Distinguish withheld files from shared links in previews  # deferred to #1023 (PR#1022 r8)
+app/models/concerns/withholdable_attachment.rb: Verify blob ownership for URL-only Help Center uploads  # PR#1022 r9: a blob with no attachment row has no owner to check; reaching it takes a contact deliberately re-sending a published image's signed id, and the administrator sees the file before withholding
+app/models/concerns/withholdable_attachment.rb: Serialize the ownership check with new blob attachments  # deferred to #1023 (PR#1022 r9)

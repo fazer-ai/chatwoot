@@ -90,18 +90,13 @@ RSpec.describe Attachment, '#withhold!' do
     expect(blob.service.exist?(blob.key)).to be(true)
   end
 
-  it 'keeps the file owned after the message is deleted, so a purge through a shared blob stops' do
-    blob = attachment.file.blob
+  it 'refuses, as :shared, a blob another attachment of the same account holds (an email forward)' do
     sharing = create(:message, account: account).attachments.new(account: account, file_type: :image)
-    sharing.file.attach(blob)
+    sharing.file.attach(attachment.file.blob)
     sharing.save!
-    attachment.withhold!(admin)
-    message.attachments.destroy_all
 
-    perform_enqueued_jobs { sharing.destroy! }
-
-    expect(ActiveStorage::Blob.exists?(blob.id)).to be(true)
-    expect(blob.service.exist?(blob.key)).to be(true)
+    expect(attachment.withhold!(admin)).to eq(:shared)
+    expect(attachment.reload).not_to be_withheld
   end
 
   it 'refuses a new attachment that hands over a withheld blob' do
@@ -175,13 +170,13 @@ RSpec.describe Attachment, '#withhold!' do
     end
   end
 
-  it 'purges a shared blob after the commit once its other owner is gone' do
+  it 'purges a blob after the commit once the other withholding holding it is gone' do
     blob = attachment.file.blob
-    sharing = create(:message, account: account).attachments.new(account: account, file_type: :image)
-    sharing.file.attach(blob)
-    sharing.save!
     attachment.withhold!(admin)
     withholding = attachment.withholding
+    other = AttachmentWithholding.create!(account: account, conversation_id: 0, message_id: 0, attachment_id: 0,
+                                          withheld_by: admin, original_file_type: :image)
+    ActiveStorage::Attachment.create!(name: 'file', record: other, blob: blob)
     allow(withholding).to receive(:delete_stored_file).and_wrap_original do |original|
       ActiveStorage::Attachment.where(blob_id: blob.id).delete_all
       original.call

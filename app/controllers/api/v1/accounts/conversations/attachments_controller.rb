@@ -31,7 +31,7 @@ class Api::V1::Accounts::Conversations::AttachmentsController < Api::V1::Account
   private
 
   def withhold_refusal(result)
-    return 'This file is also used outside this account and cannot be withheld from here' if result == :shared
+    return 'This file is also used elsewhere and cannot be withheld from here' if result == :shared
 
     'Only a file can be withheld'
   end

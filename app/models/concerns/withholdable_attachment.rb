@@ -29,8 +29,8 @@ module WithholdableAttachment
   # since) must not stop it.
   #
   # Returns false when it was already withheld, which leaves the first record, nil when it holds no file
-  # to withhold, and :shared when the same blob also belongs to something outside this account, since
-  # withholding refuses the blob everywhere. All decided under the lock, so concurrent calls answer as
+  # to withhold, and :shared when something else also holds the same blob, since withholding refuses the
+  # blob everywhere. All decided under the lock, so concurrent calls answer as
   # sequential ones do.
   #
   # The message is locked before the attachment, the order deleting a message takes, so the two never
@@ -52,12 +52,15 @@ module WithholdableAttachment
 
   private
 
-  # Another attachment of this account (an email forward) is this account's to lose; anything else
-  # holding the blob (another account's attachment, an avatar) is not.
+  # Withholding refuses the blob for everyone, so it goes ahead only when nothing else holds it: another
+  # attachment (an email forward, another inbox, another account) or an avatar would lose a file the
+  # caller may have no authority over. The one holder allowed is a withholding of this same account,
+  # left by an earlier attachment that shared the blob.
   def blob_held_outside_account?
-    ActiveStorage::Attachment.where(blob_id: file.blob.id).where.not(id: file.attachment.id).any? do |holder|
-      holder.record_type != 'Attachment' || holder.record&.account_id != account_id
-    end
+    others = ActiveStorage::Attachment.where(blob_id: file.blob.id).where.not(id: file.attachment.id)
+    own_withholdings = others.where(record_type: AttachmentWithholding.name,
+                                    record_id: AttachmentWithholding.where(account_id: account_id).select(:id))
+    others.where.not(id: own_withholdings.select(:id)).exists?
   end
 
   def take_file_out(actor)
