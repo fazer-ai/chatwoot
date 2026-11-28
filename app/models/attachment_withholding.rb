@@ -24,6 +24,11 @@ class AttachmentWithholding < ApplicationRecord
     blob_id.present? && exists?(blob_id: blob_id)
   end
 
+  # Whether the blob still exists and is not withheld, in a single read.
+  def self.blob_servable?(blob_id)
+    ActiveStorage::Blob.where(id: blob_id).where.not(id: where.not(blob_id: nil).select(:blob_id)).exists?
+  end
+
   private
 
   def forget_blob
@@ -31,14 +36,16 @@ class AttachmentWithholding < ApplicationRecord
     return if blob.blank?
 
     file_attachment.delete
-    # A blob another attachment still holds (an email forward shares it) stays with that owner.
+    # A blob another attachment still holds (an email forward shares it) stays with that owner, and is
+    # looked at again after the commit, when that owner may be gone too.
     transaction(requires_new: true) { blob.destroy }
     @deleted_blob = blob
   rescue ActiveRecord::InvalidForeignKey
-    @deleted_blob = nil
+    @shared_blob = blob
   end
 
   def delete_stored_file
     @deleted_blob&.delete
+    @shared_blob&.purge unless @shared_blob.nil? || @shared_blob.attachments.exists?
   end
 end

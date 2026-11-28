@@ -160,15 +160,35 @@ RSpec.describe Attachment, '#withhold!' do
     expect(location.reload).not_to be_withheld
   end
 
-  it 'takes the blob row out in the same transaction, before the stored object is deleted' do
+  it 'takes the blob row out inside the destroy transaction, before anything waits for the commit' do
     blob = attachment.file.blob
+    signed_id = blob.signed_id
     attachment.withhold!(admin)
     withholding = attachment.withholding
-    allow(withholding).to receive(:delete_stored_file)
+
+    ActiveRecord::Base.transaction do
+      withholding.destroy!
+
+      expect { ActiveStorage::Blob.find_signed!(signed_id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(AttachmentWithholding.blob_servable?(blob.id)).to be(false)
+      raise ActiveRecord::Rollback
+    end
+  end
+
+  it 'purges a shared blob after the commit once its other owner is gone' do
+    blob = attachment.file.blob
+    sharing = create(:message, account: account).attachments.new(account: account, file_type: :image)
+    sharing.file.attach(blob)
+    sharing.save!
+    attachment.withhold!(admin)
+    withholding = attachment.withholding
+    allow(withholding).to receive(:delete_stored_file).and_wrap_original do |original|
+      ActiveStorage::Attachment.where(blob_id: blob.id).delete_all
+      original.call
+    end
 
     withholding.destroy!
 
     expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
-    expect { ActiveStorage::Blob.find_signed!(blob.signed_id) }.to raise_error(ActiveRecord::RecordNotFound)
   end
 end

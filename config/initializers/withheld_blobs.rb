@@ -13,8 +13,10 @@ module WithheldBlobRefusal
 
   private
 
+  # One read, after the blob was loaded: the blob must still exist and not be withheld. A request that
+  # loaded it just before a withholding was destroyed (and its blob row with it) is refused too.
   def refuse_withheld_blob
-    head :not_found if AttachmentWithholding.blob_withheld?(@blob&.id)
+    head :not_found unless @blob && AttachmentWithholding.blob_servable?(@blob.id)
   end
 end
 
