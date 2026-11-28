@@ -245,3 +245,8 @@ app/models/concerns/withholdable_attachment.rb: Redact media URLs also stored on
 app/models/concerns/withholdable_attachment.rb: Handle late media downloads after withholding  # deferred to #1023 (PR#1022 r1)
 config/initializers/withheld_blobs.rb: Account for storage URLs issued before withholding  # PR#1022 r2: a service url already redirected to expires with service_urls_expire_in; re-keying the blob would move the evidence
 app/models/concerns/withholdable_attachment.rb: Preserve access to other attachments sharing the same blob  # deferred to #1023 (PR#1022 r2)
+config/initializers/withheld_blobs.rb: Revoke cached proxy responses when withholding a blob  # PR#1022 r3: bounded to app-served addresses; a CDN cache in front of proxy delivery is the operator's to purge, documented in the PR
+app/models/concerns/withholdable_attachment.rb: Handle transcription jobs queued before the file is withheld  # PR#1022 r3: EE-only, the job fails once with nothing written (the save guard drops a late transcript), and the Enterprise overlay is not ours to change
+app/javascript/dashboard/store/modules/conversations/actions.js: Reconcile withheld files after a socket disconnect  # deferred to #1023 (PR#1022 r3)
+app/javascript/dashboard/store/modules/conversations/index.js: Remove withheld files from the contact's media cache too  # deferred to #1023 (PR#1022 r3)
+app/javascript/dashboard/components-next/message/provider.js: Dismiss an open gallery when its displayed file is withheld  # deferred to #1023 (PR#1022 r3)

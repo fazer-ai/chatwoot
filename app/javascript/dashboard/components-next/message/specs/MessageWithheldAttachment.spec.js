@@ -54,7 +54,7 @@ const mountWith = (attachments, extra = {}) =>
 describe('Message with a withheld file', () => {
   it('shows the withheld note instead of the image', () => {
     const wrapper = mountWith([
-      { id: 7, fileType: 'image', dataUrl: '', withheld: true },
+      { id: 7, fileType: 'fallback', dataUrl: '', withheld: true },
     ]);
 
     expect(wrapper.findComponent(WithheldAttachmentBubble).exists()).toBe(true);
@@ -63,7 +63,7 @@ describe('Message with a withheld file', () => {
 
   it('keeps the regular bubble when only some files were withheld', () => {
     const wrapper = mountWith([
-      { id: 7, fileType: 'image', dataUrl: '', withheld: true },
+      { id: 7, fileType: 'fallback', dataUrl: '', withheld: true },
       { id: 8, fileType: 'image', dataUrl: 'b.png' },
     ]);
 
@@ -81,7 +81,7 @@ describe('Message with a withheld file', () => {
 
   it('keeps the caption in the text bubble, where its translation lives', () => {
     const wrapper = mountWith(
-      [{ id: 7, fileType: 'image', dataUrl: '', withheld: true }],
+      [{ id: 7, fileType: 'fallback', dataUrl: '', withheld: true }],
       { content: 'look at this' }
     );
 
@@ -93,7 +93,7 @@ describe('Message with a withheld file', () => {
 
   it('replaces the file of a shared story too', () => {
     const wrapper = mountWith(
-      [{ id: 7, fileType: 'image', dataUrl: '', withheld: true }],
+      [{ id: 7, fileType: 'fallback', dataUrl: '', withheld: true }],
       { contentAttributes: { imageType: 'story_mention' } }
     );
 
@@ -102,7 +102,7 @@ describe('Message with a withheld file', () => {
 
   it('keeps a rich card whole when its header file is withheld', () => {
     const wrapper = mountWith(
-      [{ id: 7, fileType: 'image', dataUrl: '', withheld: true }],
+      [{ id: 7, fileType: 'fallback', dataUrl: '', withheld: true }],
       {
         content: 'Card body',
         contentAttributes: { rich: { header: { type: 'image' } } },

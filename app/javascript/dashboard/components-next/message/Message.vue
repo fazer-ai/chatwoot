@@ -406,15 +406,15 @@ const componentToRender = computed(() => {
     return DyteBubble;
   }
 
-  // Every file of the message was withheld: with no caption, the note takes the file's place,
-  // including the file of a shared story. A caption keeps the text bubble (and its translation), with
-  // the note in the chips. A rich card keeps its own renderer.
+  // Every file of the message was withheld (the server turns each into a `fallback`): a rich card
+  // keeps its renderer, a caption keeps the text bubble (and its translation) with the note in the
+  // chips, and otherwise the note takes the file's place, including the file of a shared story.
   if (
-    !props.contentAttributes?.rich &&
     Array.isArray(props.attachments) &&
     props.attachments.length > 0 &&
     props.attachments.every(attachment => attachment.withheld)
   ) {
+    if (props.contentAttributes?.rich) return RichMessageBubble;
     return props.content ? TextBubble : WithheldAttachmentBubble;
   }
 

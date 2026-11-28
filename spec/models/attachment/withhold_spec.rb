@@ -129,4 +129,17 @@ RSpec.describe Attachment, '#withhold!' do
 
     expect(attachment.reload.with_attached_file?).to be(false)
   end
+
+  it 'goes with the account, file included' do
+    blob = attachment.file.blob
+    attachment.withhold!(admin)
+
+    account.destroy!
+    withholding_jobs = ->(job) { job['arguments'].to_s.include?('AttachmentWithholding') || job['job_class'] == 'ActiveStorage::PurgeJob' }
+    perform_enqueued_jobs(only: withholding_jobs)
+    perform_enqueued_jobs(only: withholding_jobs)
+
+    expect(AttachmentWithholding.where(attachment_id: attachment.id)).to be_empty
+    expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
+  end
 end

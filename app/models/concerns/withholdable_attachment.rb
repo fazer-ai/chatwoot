@@ -2,8 +2,6 @@
 module WithholdableAttachment
   extend ActiveSupport::Concern
 
-  WITHHOLDABLE_FILE_TYPES = %i[image audio video file].freeze
-
   included do
     has_one :withholding, class_name: 'AttachmentWithholding', dependent: nil, inverse_of: false
 
@@ -15,8 +13,10 @@ module WithholdableAttachment
     withheld_at.present?
   end
 
+  # Whatever holds a file of its own, whatever the type a provider gave it (an Instagram story reply
+  # keeps its download as `ig_story`). A location or a contact card has nothing to withhold.
   def withholdable?
-    WITHHOLDABLE_FILE_TYPES.include?(file_type.to_sym)
+    file.attached?
   end
 
   # Takes the file out of the conversation and keeps it. The blob moves to an AttachmentWithholding,
@@ -27,8 +27,12 @@ module WithholdableAttachment
   #
   # The row is written directly: the upload checks of a file that is leaving (a size limit lowered
   # since) must not stop it. Returns false when it was already withheld, which leaves the first record.
+  #
+  # The message is locked before the attachment, the order deleting a message takes, so the two never
+  # wait on each other.
   def withhold!(actor)
-    with_lock do
+    message.with_lock do
+      lock!
       next false if withheld?
 
       take_file_out(actor)
@@ -64,9 +68,10 @@ module WithholdableAttachment
   end
 
   # A write prepared before the file was withheld (a transcription arriving late) must not put the
-  # content back. The state is read from the database, not from this instance, which may predate it.
+  # content back. The state is read from the database, not from this instance, which may predate it,
+  # and under the row lock, so a withholding still in flight is waited for instead of missed.
   def keep_withheld_attachment_empty
-    return unless self.class.where(id: id).where.not(withheld_at: nil).exists?
+    return if self.class.lock.where(id: id).pick(:withheld_at).blank?
 
     restore_attributes(%w[meta external_url file_type withheld_at])
     self.meta = {}

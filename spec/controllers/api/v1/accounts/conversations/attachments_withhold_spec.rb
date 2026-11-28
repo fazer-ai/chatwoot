@@ -125,4 +125,15 @@ RSpec.describe 'Conversation Message Attachments withhold API', type: :request d
     expect(response).to have_http_status(:unprocessable_entity)
     expect(location.reload).not_to be_withheld
   end
+
+  it 'withholds a provider type that holds a file of its own' do
+    story = message.attachments.new(account: account, file_type: :ig_story)
+    story.file.attach(io: Rails.root.join('spec/assets/avatar.png').open, filename: 'story.png', content_type: 'image/png')
+    story.save!
+
+    withhold(admin.create_new_auth_token, id: story.id)
+
+    expect(response).to have_http_status(:success)
+    expect(story.reload).to be_withheld
+  end
 end
