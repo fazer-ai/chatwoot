@@ -156,6 +156,25 @@ RSpec.describe Whatsapp::Session::Groups::Syncer do
     end
   end
 
+  # Blocking takes the contact's row and not the chat lock, so it can land during the fetch.
+  context 'when the group is blocked during the metadata fetch' do
+    let(:backend) { Whatsapp::Session::Backends::Fake.new(channel) }
+
+    before do
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).and_return(backend)
+      allow(backend).to receive(:group_info) do
+        Contact.find(group_contact.id).update!(blocked: true)
+        model::GroupInfo.new(group: group, subject: 'Equipe de Vendas')
+      end
+    end
+
+    it 'files nothing from the roster it fetched' do
+      described_class.new(channel: channel, group_contact: group_contact).perform
+
+      expect(group_contact.reload.name).not_to eq('Equipe de Vendas')
+    end
+  end
+
   # The snapshot comes from `group.joined`, which is the one event that knows the session
   # is back in the group, and it clears the flag for that inbox alone.
   context 'when the group was left and an event brought its metadata back' do

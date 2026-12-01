@@ -217,6 +217,23 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(described_class.media_channel(message)).to eq(owner_channel)
     end
 
+    it 'files a message whose provider sent no timestamp' do
+      expect(deliver_message(member_channel, inbound('3EB0NOTIME', timestamp: nil))).to eq(:handled)
+      expect(Message.find_by(source_id: '3EB0NOTIME').inbox).to eq(owner_inbox)
+    end
+
+    it 'ignores a download failure another phone reports for a file this one delivered' do
+      deliver_message(member_channel, inbound('3EB0FILE'))
+      message = Message.find_by(source_id: '3EB0FILE')
+
+      failure = model::Events::MediaDownloadFailed.new(chat: group, message_id: '3EB0FILE', reason: 'expired', recoverable: false)
+      expect(deliver(owner_channel, failure)).to eq(:ignored)
+      expect(message.reload.content_attributes['is_unsupported']).to be_falsey
+
+      expect(deliver(member_channel, failure)).to eq(:handled)
+      expect(message.reload.content_attributes['is_unsupported']).to be(true)
+    end
+
     it "leaves the owner's unread state alone when a member phone reads the group" do
       deliver_message(member_channel, inbound('3EB0UNREAD'))
       conversation = Message.find_by(source_id: '3EB0UNREAD').conversation

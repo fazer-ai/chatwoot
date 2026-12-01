@@ -185,10 +185,12 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   end
 
   def edit_message_on_channel(new_content, original_content)
-    return unless @conversation.inbox.channel.respond_to?(:edit_message)
+    # The number that sent it, which after a group changed owner is not the conversation's.
+    channel = Whatsapp::Groups::SendingInbox.for(message, conversation: @conversation)&.channel
+    return unless channel.respond_to?(:edit_message)
     return if message.source_id.blank?
 
-    @conversation.inbox.channel.edit_message(message, new_content, conversation: @conversation)
+    channel.edit_message(message, new_content, conversation: @conversation)
   rescue StandardError => e
     Rails.logger.error "Failed to edit message on channel: #{e.message}"
     was_already_edited = message.previous_content != original_content

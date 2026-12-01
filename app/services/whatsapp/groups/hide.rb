@@ -6,8 +6,12 @@ class Whatsapp::Groups::Hide
 
   attr_reader :group_contact
 
-  def initialize(group_contact:)
+  # `expected_owner`, when given, is the row the caller saw as the owner: hiding from an
+  # inbox's Groups tab hides the group that inbox shows, and does nothing once another
+  # administrator has moved it elsewhere.
+  def initialize(group_contact:, expected_owner: nil)
     @group_contact = group_contact
+    @expected_owner = expected_owner
   end
 
   # The role change and the resolution of the group's threads are one transaction, under
@@ -51,6 +55,8 @@ class Whatsapp::Groups::Hide
   def hide_and_retire(owner)
     group_contact.with_lock do
       Whatsapp::Groups::Admission.ensure_owner!(group_contact, owner)
+      next [] if @expected_owner && owner&.id != @expected_owner.id
+
       ContactInbox.where(contact_id: group_contact.id).group_owner.find_each { |row| row.update!(group_role: :hidden) }
       group_contact.conversations.where(status: OPEN_STATUSES).to_a.each { |conversation| self.class.retire(conversation) }
     end

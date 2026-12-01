@@ -16,7 +16,8 @@ class Messages::DeleteOnChannelJob < ApplicationJob
     message = Message.find_by(id: message_id)
     return if message.blank?
 
-    channel = message.inbox.channel
+    # The number that sent it, which after a group changed owner is not the conversation's.
+    channel = Whatsapp::Groups::SendingInbox.for(message)&.channel
     return unless channel.respond_to?(:delete_message)
     return if message.source_id.blank?
 

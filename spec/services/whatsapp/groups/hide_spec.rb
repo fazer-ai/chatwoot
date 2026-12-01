@@ -13,6 +13,16 @@ RSpec.describe Whatsapp::Groups::Hide do
     expect(ContactInbox.group_owner.where(contact: group_contact)).to be_empty
   end
 
+  it 'leaves the group alone when the inbox the caller saw as owner no longer is' do
+    second_row.update!(group_role: :owner)
+    conversation = thread_in(second_row)
+
+    described_class.new(group_contact: group_contact, expected_owner: first_row).perform
+
+    expect(second_row.reload).to be_group_owner
+    expect(conversation.reload).to be_open
+  end
+
   it 'retries under the owner an activation set right before it took the row lock' do
     activated = false
     allow(Whatsapp::Groups::Admission).to receive(:ensure_owner!).and_wrap_original do |original, contact, expected|

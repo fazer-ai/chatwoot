@@ -6,10 +6,25 @@ class Groups::CreateService
     group_jid = group_data&.dig(:id)
     raise Whatsapp::Session::Errors::ProviderUnavailable, 'Group JID missing from response' if group_jid.blank?
 
+    show_here(group_jid)
     { group_jid: group_jid }
   end
 
   private
+
+  # A group the agent created is shown in the inbox it was created from, unlike one the
+  # number was added to, which stays hidden until an admin picks its inbox. Its conversation
+  # opens when the join event or the roster sync files it, and that is what the dashboard
+  # waits for to open the thread.
+  def show_here(group_jid)
+    row = ::ContactInboxWithContactBuilder.new(
+      source_id: group_jid.split('@').first, inbox: inbox,
+      contact_attributes: { name: subject, identifier: group_jid, group_type: :group }
+    ).perform
+    Whatsapp::Groups::OwnerChange.new(contact_inbox: row).perform
+  rescue Whatsapp::Groups::OwnerChange::NotAMember
+    nil
+  end
 
   def channel
     inbox.channel

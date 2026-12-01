@@ -1689,7 +1689,7 @@ export default {
           />
         </div>
         <div v-if="selectedTabKey === 'whatsapp-groups'">
-          <WhatsappGroupsPage :inbox="inbox" />
+          <WhatsappGroupsPage :key="inbox.id" :inbox="inbox" />
         </div>
         <div v-if="selectedTabKey === 'csat'">
           <CustomerSatisfactionPage :inbox="inbox" />

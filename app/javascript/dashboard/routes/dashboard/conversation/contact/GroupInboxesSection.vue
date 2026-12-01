@@ -18,12 +18,15 @@ const { t } = useI18n();
 const inboxes = ref([]);
 const busy = ref(false);
 
+// A response for a group the panel has since moved away from is dropped, so the buttons
+// never pair one group's membership with another group's id.
 const fetchInboxes = async () => {
+  const contactId = props.contactId;
   try {
-    const { data } = await WhatsappGroupsAPI.groupInboxes(props.contactId);
-    inboxes.value = data.payload;
+    const { data } = await WhatsappGroupsAPI.groupInboxes(contactId);
+    if (contactId === props.contactId) inboxes.value = data.payload;
   } catch {
-    inboxes.value = [];
+    if (contactId === props.contactId) inboxes.value = [];
   }
 };
 
@@ -61,7 +64,13 @@ const roleOf = inbox => {
 };
 
 onMounted(fetchInboxes);
-watch(() => props.contactId, fetchInboxes);
+watch(
+  () => props.contactId,
+  () => {
+    inboxes.value = [];
+    fetchInboxes();
+  }
+);
 </script>
 
 <template>

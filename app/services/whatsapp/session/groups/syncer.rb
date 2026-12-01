@@ -48,7 +48,7 @@ class Whatsapp::Session::Groups::Syncer
 
     Whatsapp::Session::Inbound::Locks.with_chat_lock(
       inbox, group_address&.id, ttl: Whatsapp::Session::Inbound::Locks::GROUP_SYNC_LOCK_TTL
-    ) { apply(fetch_info) if filed_here? }
+    ) { apply_fetched if filed_here? }
   end
 
   private
@@ -61,6 +61,14 @@ class Whatsapp::Session::Groups::Syncer
   def filed_here? = Whatsapp::Groups::Admission.filing_owner(group_contact)&.inbox_id == inbox.id
 
   def group_contact_inbox = group_contact.contact_inboxes.find_by(inbox_id: inbox.id)
+
+  # Asked again once the roster is in hand, under the contact's row lock: blocking the group
+  # does not take the chat lock, and a block that landed during the fetch must not file the
+  # members anyway (the Baileys path does the same).
+  def apply_fetched
+    info = fetch_info
+    group_contact.with_lock { apply(info) if filed_here? }
+  end
 
   def apply(info)
     return if info.blank?

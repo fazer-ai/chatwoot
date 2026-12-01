@@ -9,6 +9,7 @@ class Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed < Whatsapp::Sess
     message = find_message(payload.message_id)
     return :ignored if message.nil?
     return :ignored if message.attachments.any?
+    return :ignored unless downloads_here?(message)
 
     return ask_again(message) if worth_asking_for?(message)
 
@@ -21,6 +22,15 @@ class Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed < Whatsapp::Sess
   end
 
   private
+
+  # A group message other members deliver too is fetched through one session only: the one
+  # whose reference is on record. Another phone failing to download its own copy says
+  # nothing about that one.
+  def downloads_here?(message)
+    origin = message.content_attributes.to_h['pending_media_inbox'].presence ||
+             Whatsapp::Groups::Admission.media_channel(message).inbox.id
+    origin.to_i == inbox.id
+  end
 
   # Both halves are the provider's answer and neither is enough alone: the flag says the
   # bytes may still be reachable, and the descriptor the writer kept is what a fetch

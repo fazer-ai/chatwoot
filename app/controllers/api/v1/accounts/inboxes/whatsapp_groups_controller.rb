@@ -57,7 +57,7 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
   def apply(role, membership)
     return Whatsapp::Groups::OwnerChange.new(contact_inbox: membership).perform if role == 'owner'
 
-    Whatsapp::Groups::Hide.new(group_contact: membership.contact).perform if membership.group_owner?
+    Whatsapp::Groups::Hide.new(group_contact: membership.contact, expected_owner: membership).perform if membership.group_owner?
   end
 
   def fetch_inbox

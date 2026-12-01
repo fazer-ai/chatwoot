@@ -19,12 +19,17 @@ class Whatsapp::Groups::OwnerChange
 
   def perform
     raise NotAGroup, "contact ##{group_contact.id} is not a group" unless group_contact.group_type_group?
+    # A session inbox converted to Cloud keeps its rows, and could neither receive the group
+    # nor reply there: refused like a non-member.
+    raise NotAMember, "inbox ##{inbox.id} does not handle groups" unless handles_groups?
 
     outcome = Whatsapp::Groups::Admission.under_current_owner(group_contact) { |previous| change_owner(previous) }
     return contact_inbox if outcome.nil?
 
     previous, moved = outcome
     sync_roster if previous.nil?
+    reindex(moved)
+    refresh_unread_counts(moved)
     announce(moved)
     contact_inbox
   end
@@ -64,9 +69,70 @@ class Whatsapp::Groups::OwnerChange
   def move_conversations(previous)
     previous.conversations.to_a.each do |conversation|
       conversation.update!(inbox_id: inbox.id, contact_inbox_id: contact_inbox.id, assignee_id: kept_assignee(conversation),
-                           **kept_bot(conversation))
-      conversation.messages.update_all(inbox_id: inbox.id) # rubocop:disable Rails/SkipsModelValidations
+                           additional_attributes: sent_from(conversation, previous), **kept_bot(conversation))
+      moved_changes[conversation.id] = conversation.previous_changes.slice('inbox_id', 'assignee_id')
+      keep_pending_media_source(conversation, previous)
+      move_records(conversation)
     end
+  end
+
+  # A file still waiting for its bytes is fetched through the session whose reference it is.
+  # One written before descriptors carried their inbox would resolve to the new owner after
+  # the move, so the old inbox is written on it first.
+  def keep_pending_media_source(conversation, previous)
+    pending = conversation.messages.where("((content_attributes #>> '{}')::jsonb ->> 'pending_media') IS NOT NULL")
+    pending.find_each do |message|
+      attributes = message.content_attributes.to_h
+      next if attributes['pending_media_inbox'].present? || attributes[Whatsapp::Groups::Admission::DELIVERED_BY].present?
+
+      message.update_columns(content_attributes: attributes.merge('pending_media_inbox' => previous.inbox_id)) # rubocop:disable Rails/SkipsModelValidations
+    end
+  end
+
+  # Its messages, and the follow-ups that go out with the thread and would otherwise be
+  # destroyed with the old inbox.
+  def move_records(conversation)
+    [conversation.messages, ScheduledMessage.where(conversation_id: conversation.id),
+     RecurringScheduledMessage.where(conversation_id: conversation.id)].each do |records|
+      records.update_all(inbox_id: inbox.id) # rubocop:disable Rails/SkipsModelValidations
+    end
+  end
+
+  def moved_changes = (@moved_changes ||= {})
+
+  def handles_groups?
+    channel = inbox.channel
+    return false unless channel.is_a?(Channel::Whatsapp)
+
+    channel.provider == 'baileys' || (channel.session_provider? && channel.session_capabilities.include?('groups'))
+  end
+
+  # The cached unread counts are kept per inbox, and the event announcing the move does not
+  # say which inbox the thread left: told here, with both.
+  def refresh_unread_counts(moved)
+    moved.each do |conversation|
+      Conversations::UnreadCounts::Notifier.new(conversation, changed_attributes: moved_changes[conversation.id]).perform
+    end
+  end
+
+  # What the old number sent stays its message after the move: an edit or a delete of one
+  # has to go out through that number, not through the new owner's
+  # (Whatsapp::Groups::SendingInbox). Recorded as the last message id the old inbox wrote.
+  def sent_from(conversation, previous)
+    attributes = conversation.additional_attributes.to_h
+    last_id = conversation.messages.maximum(:id)
+    return attributes if last_id.nil?
+
+    senders = Array(attributes[Whatsapp::Groups::SendingInbox::KEY])
+    attributes.merge(Whatsapp::Groups::SendingInbox::KEY => senders + [{ 'inbox_id' => previous.inbox_id, 'through_message_id' => last_id }])
+  end
+
+  # Search authorizes a hit by the inbox it was indexed under, and the move above changed
+  # that without a callback. Queued in bulk, the same way an import indexes.
+  def reindex(moved)
+    return if moved.empty? || !ChatwootApp.advanced_search_allowed? || !Message.respond_to?(:reindex)
+
+    Message.where(conversation_id: moved.map(&:id)).reindex(mode: :async)
   end
 
   # The new inbox's agents get the thread. The old inbox's agents lose access to it, and the
@@ -80,9 +146,14 @@ class Whatsapp::Groups::OwnerChange
   # every later message would still go to a bot this inbox does not use.
   def kept_bot(conversation)
     return {} if conversation.assignee_agent_bot_id.nil?
-    return {} if conversation.ai_assignee_type == 'AgentBot' && inbox.agent_bot&.id == conversation.assignee_agent_bot_id
+    return {} if conversation.ai_assignee_type == 'AgentBot' && serving_bot&.id == conversation.assignee_agent_bot_id
 
     { assignee_agent_bot_id: nil, ai_assignee_type: nil }
+  end
+
+  # A bot configured in the new inbox but switched off there does not serve it.
+  def serving_bot
+    inbox.agent_bot if inbox.agent_bot_inbox&.active?
   end
 
   # Whoever was assigned keeps the thread only if they can see it in its new inbox.

@@ -13,6 +13,18 @@ RSpec.describe Whatsapp::Groups::Admission do
     expect(admission.owner_inbox).to eq(first_inbox)
   end
 
+  it 'files nothing an owned group sent while it was blocked once it is unblocked' do
+    first_row.update!(group_role: :owner, group_filed_since: 1.day.ago)
+    group_contact.update!(blocked: true)
+    sent_while_blocked = 1.hour.ago
+
+    travel(1.minute) { group_contact.update!(blocked: false) }
+
+    admission = described_class.new(inbox: first_inbox, group_contact_inbox: first_row.reload)
+    expect(admission.admits_history_at?(sent_while_blocked)).to be(false)
+    expect(admission.admits_history_at?(2.minutes.from_now)).to be(true)
+  end
+
   it 'files nothing for a blocked group' do
     group_contact.update!(blocked: true)
 

@@ -113,6 +113,96 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(conversation.reload.assignee_agent_bot_id).to eq(bot.id)
   end
 
+  it 'drops a bot that is configured but switched off in the new inbox' do
+    first_row.update!(group_role: :owner)
+    bot = create(:agent_bot, account: account)
+    create(:agent_bot_inbox, agent_bot: bot, inbox: first_inbox)
+    create(:agent_bot_inbox, agent_bot: bot, inbox: second_inbox, status: :inactive)
+    conversation = thread_in(first_row)
+    conversation.update_columns(assignee_agent_bot_id: bot.id, ai_assignee_type: 'AgentBot') # rubocop:disable Rails/SkipsModelValidations
+
+    described_class.new(contact_inbox: second_row).perform
+
+    expect(conversation.reload.assignee_agent_bot_id).to be_nil
+  end
+
+  it 'edits and deletes what the old number sent through that number after a move' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    sent_before = create(:message, conversation: conversation, account: account, inbox: first_inbox, message_type: :outgoing)
+    received = create(:message, conversation: conversation, account: account, inbox: first_inbox, message_type: :incoming)
+
+    described_class.new(contact_inbox: second_row).perform
+    sent_after = create(:message, conversation: conversation.reload, account: account, inbox: second_inbox, message_type: :outgoing)
+
+    expect(Whatsapp::Groups::SendingInbox.for(sent_before.reload)).to eq(first_inbox)
+    expect(Whatsapp::Groups::SendingInbox.for(received.reload)).to eq(second_inbox)
+    expect(Whatsapp::Groups::SendingInbox.for(sent_after)).to eq(second_inbox)
+
+    described_class.new(contact_inbox: first_row).perform
+    expect(Whatsapp::Groups::SendingInbox.for(sent_before.reload)).to eq(first_inbox)
+    expect(Whatsapp::Groups::SendingInbox.for(sent_after.reload)).to eq(second_inbox)
+  end
+
+  it 'deletes on WhatsApp through the number that sent the message' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    message = create(:message, conversation: conversation, account: account, inbox: first_inbox, message_type: :outgoing,
+                               source_id: '3EB0SENT')
+    described_class.new(contact_inbox: second_row).perform
+    channels = []
+    allow_any_instance_of(Channel::Whatsapp).to receive(:delete_message) { |channel, *| channels << channel } # rubocop:disable RSpec/AnyInstance
+
+    Messages::DeleteOnChannelJob.perform_now(message.id)
+
+    expect(channels).to eq([first_inbox.channel])
+  end
+
+  it 'refuses an inbox whose provider does not handle groups' do
+    second_inbox.channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+
+    expect { described_class.new(contact_inbox: second_row.reload).perform }.to raise_error(Whatsapp::Groups::OwnerChange::NotAMember)
+    expect(second_row.reload).to be_group_hidden
+  end
+
+  it 'tells the unread counts which inbox the thread left' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    changes = []
+    allow(Conversations::UnreadCounts::Notifier).to receive(:new).and_wrap_original do |original, moved, changed_attributes:|
+      changes << changed_attributes
+      original.call(moved, changed_attributes: changed_attributes)
+    end
+
+    described_class.new(contact_inbox: second_row).perform
+
+    expect(changes).to include(a_hash_including('inbox_id' => [first_inbox.id, second_inbox.id]))
+    expect(conversation.reload.inbox).to eq(second_inbox)
+  end
+
+  it 'keeps a file still waiting for its bytes fetched through the old inbox' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    waiting = create(:message, conversation: conversation, account: account, inbox: first_inbox,
+                               content_attributes: { 'pending_media' => { 'kind' => 'image' } })
+
+    described_class.new(contact_inbox: second_row).perform
+
+    expect(waiting.reload.content_attributes['pending_media_inbox']).to eq(first_inbox.id)
+  end
+
+  it 'moves the scheduled follow-ups of a moved thread to the new inbox' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    scheduled = create(:scheduled_message, account: account, inbox: first_inbox, conversation: conversation)
+    recurring = create(:recurring_scheduled_message, conversation: conversation)
+
+    described_class.new(contact_inbox: second_row).perform
+
+    expect(scheduled.reload.inbox).to eq(second_inbox)
+    expect(recurring.reload.inbox).to eq(second_inbox)
+  end
+
   it 'tells open dashboards about every conversation it moved' do
     first_row.update!(group_role: :owner)
     thread_in(first_row)
