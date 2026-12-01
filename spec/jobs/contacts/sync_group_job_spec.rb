@@ -52,6 +52,14 @@ RSpec.describe Contacts::SyncGroupJob do
       expect(Contacts::SyncGroupService).to have_received(:new).with(contact: contact, soft: true, channel: owner_channel)
     end
 
+    it 'runs a strict request only through the inbox it named' do
+      described_class.perform_now(contact, force: true, channel: member_channel, strict: true)
+      expect(Contacts::SyncGroupService).not_to have_received(:new)
+
+      described_class.perform_now(contact, force: true, channel: owner_channel, strict: true)
+      expect(Contacts::SyncGroupService).to have_received(:new).with(contact: contact, soft: false, channel: owner_channel)
+    end
+
     it 'syncs nothing for a hidden group' do
       owner_row.update!(group_role: :hidden)
 

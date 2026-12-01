@@ -22,13 +22,16 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
 
   def revoke(target) = by_self?(target) ? revoke_by_self(target) : revoke_by_contact(target)
 
-  # Who deleted it, as the thread's inbox sees it. A row in the owner of a group this inbox
-  # only delivers for is read from the owner's side: a participant's message, this phone's
-  # own included, is the contact's to delete, and the owner's own message is the owner's.
+  # Who deleted it, as the thread's inbox sees it. For a row in the owner of a group this
+  # inbox only delivers for, that is the owner only when the owner's number sent the
+  # deletion: this phone deleting is a participant deleting, and so is an admin deleting
+  # somebody else's message, the owner's included.
   def by_self?(target)
     return payload.by_self? unless relayed?(target)
+    return false if payload.by_self?
 
-    !target.incoming?
+    deleter = payload.sender
+    deleter.present? && Whatsapp::Session::Owner.owns_party?(target.inbox.channel, phone: deleter.phone, lid: deleter.lid)
   end
 
   def relayed?(target) = target.inbox_id != inbox.id

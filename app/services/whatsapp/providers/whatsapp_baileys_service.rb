@@ -406,6 +406,23 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     metadata = group_metadata(group_contact.identifier)
     raise ProviderUnavailableError, 'Could not fetch group metadata' if metadata.blank?
 
+    # Applied under the owner's chat lock, which hiding the group and moving its owner take
+    # too, and only while this inbox still owns it: the roster files every member as a
+    # contact, which a hidden group must not do (Whatsapp::Groups::Admission).
+    apply_as_owner(group_contact, inbox) { apply_group_metadata(group_contact, inbox, metadata, soft) }
+    true
+  end
+
+  def apply_as_owner(group_contact, inbox)
+    owner = Whatsapp::Groups::Admission.filing_owner(group_contact)
+    return unless owner&.inbox_id == inbox.id
+
+    Whatsapp::Groups::Admission.with_owner_lock(owner, group_contact) do
+      yield if Whatsapp::Groups::Admission.filing_owner(group_contact)&.id == owner.id
+    end
+  end
+
+  def apply_group_metadata(group_contact, inbox, metadata, soft)
     update_group_contact_info(group_contact, metadata)
     persist_group_settings(group_contact, metadata)
     persist_invite_code(group_contact) unless soft
@@ -415,8 +432,6 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     participant_contacts = build_participant_contacts(metadata[:participants], inbox, skip_avatars: soft)
     sync_group_members(group_contact, participant_contacts)
     persist_sync_status(group_contact)
-
-    true
   end
 
   def media_url(media_id)

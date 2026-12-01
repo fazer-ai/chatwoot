@@ -16,10 +16,17 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
     admission.record_activity!
     return true unless admission.filed?
+    # Sent while the group was hidden, and delivered or replayed only after it was shown.
+    return true unless admission.admits_history_at?(group_message_sent_at)
     return false unless admission.relayed?
 
     relay_group_message(admission)
     true
+  end
+
+  def group_message_sent_at
+    seconds = baileys_extract_message_timestamp(@raw_message[:messageTimestamp]).to_i
+    seconds.positive? ? Time.zone.at(seconds) : nil
   end
 
   def relay_group_message(admission)

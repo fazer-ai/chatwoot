@@ -19,7 +19,8 @@ RSpec.describe Whatsapp::Session::Groups::Syncer do
   end
   let(:info) { model::GroupInfo.new(group: group, subject: 'Equipe de Vendas') }
 
-  before { create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890') }
+  # The roster is applied only by the group's owner (Whatsapp::Groups::Admission).
+  before { create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890', group_role: :owner) }
 
   it 'brings the name in line with what the provider reports' do
     sync

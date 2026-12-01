@@ -68,9 +68,11 @@ class Whatsapp::Session::Inbound::Handlers::Base
 
     admission = group_admission
     return own unless admission&.relayed?
-    return own if own.exists?
 
-    relayed_group_messages(admission, source_id)
+    # The owner's copy first: a copy this inbox kept from before the group had an owner is
+    # retired history, and an edit or a revoke has to reach the one agents work in.
+    relayed = relayed_group_messages(admission, source_id)
+    relayed.exists? ? relayed : own
   end
 
   def relayed_group_messages(admission, source_id)

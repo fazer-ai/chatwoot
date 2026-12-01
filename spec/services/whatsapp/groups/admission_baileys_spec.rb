@@ -13,7 +13,7 @@ describe Whatsapp::Groups::Admission do
   let(:group_source_id) { '120363000000000001' }
   let(:author_phone) { '5511912345678' }
   let(:author_lid) { '98765432' }
-  let(:timestamp) { Time.current.to_i }
+  let(:timestamp) { 1.minute.from_now.to_i }
 
   around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
@@ -193,6 +193,34 @@ describe Whatsapp::Groups::Admission do
       deliver(member_inbox, update, event: 'messages.update')
 
       expect(Message.find_by(source_id: 'EDITME').content).to eq('depois')
+    end
+  end
+
+  context 'when a message sent while the group was hidden arrives after it was shown' do
+    before do
+      deliver(owner_inbox, group_message('SEEN5'))
+      make_owner(owner_inbox)
+    end
+
+    it 'files it nowhere, through the owner or a member' do
+      sent_before = owner_inbox.contact_inboxes.find_by(source_id: group_source_id).group_filed_since.to_i - 60
+      late = group_message('LATE1').merge(messageTimestamp: sent_before)
+
+      expect { deliver(owner_inbox, late) }.not_to change(Message, :count)
+      expect { deliver(member_inbox, late) }.not_to change(Message, :count)
+    end
+  end
+
+  context 'with a roster sync' do
+    it 'applies no roster through an inbox that does not own the group' do
+      deliver(member_inbox, group_message('SEEN6'))
+      make_owner(owner_inbox)
+      conversation = create(:conversation, account: account, inbox: member_inbox, contact: group_contact,
+                                           contact_inbox: member_inbox.contact_inboxes.find_by(source_id: group_source_id))
+      roster = [{ id: '33333333@lid', phoneNumber: '5511933333333@s.whatsapp.net' }]
+      stub_request(:get, /group-metadata/).to_return(status: 200, body: { data: { subject: 'Equipe', participants: roster } }.to_json)
+
+      expect { member_channel.sync_group(conversation) }.not_to change(GroupMember, :count)
     end
   end
 

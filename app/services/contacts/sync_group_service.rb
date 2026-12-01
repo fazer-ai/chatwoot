@@ -7,7 +7,7 @@ class Contacts::SyncGroupService
     channel = self.channel || contact.group_channel
     raise ActionController::BadRequest, I18n.t('contacts.sync_group.no_supported_inbox') unless syncable?(channel)
 
-    conversation = find_or_create_sync_conversation(channel)
+    conversation = owner_serialized { find_or_create_sync_conversation(channel) }
     raise ActionController::BadRequest, I18n.t('contacts.sync_group.no_supported_inbox') if conversation.blank?
 
     channel.sync_group(conversation, soft: soft)
@@ -37,6 +37,16 @@ class Contacts::SyncGroupService
     return true unless Whatsapp::Session::Registry.session_backed?(channel)
 
     Whatsapp::Session::Registry.capabilities_for(channel).include?('group_management')
+  end
+
+  # Under the owner's chat lock, which hiding the group and moving its owner take too, so a
+  # thread is never opened for a group that stopped being filed here a moment earlier. The
+  # decision is read again once the lock is held.
+  def owner_serialized(&)
+    owner = Whatsapp::Groups::Admission.filing_owner(contact)
+    return if owner.nil?
+
+    Whatsapp::Groups::Admission.with_owner_lock(owner, contact, &)
   end
 
   def find_or_create_sync_conversation(channel)

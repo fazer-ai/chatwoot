@@ -41,7 +41,7 @@ RSpec.describe Whatsapp::Groups::Admission do
   end
 
   it 'admits only history sent after the group stopped being hidden' do
-    group_contact.update!(additional_attributes: { described_class::FILED_SINCE => 1.hour.ago.to_i })
+    first_row.update!(group_filed_since: 1.hour.ago)
 
     expect(admission.admits_history_at?(2.hours.ago)).to be(false)
     expect(admission.admits_history_at?(10.minutes.ago)).to be(true)

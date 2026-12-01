@@ -16,11 +16,9 @@ RSpec.describe Whatsapp::Groups::Hide do
   it 'resolves without what an agent resolving it would trigger, such as a CSAT survey to the group' do
     first_row.update!(group_role: :owner)
     thread_in(first_row)
-    allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
+    allow(ActionCableListener.instance).to receive(:conversation_status_changed).and_call_original
 
-    described_class.new(group_contact: group_contact).perform
-
-    expect(Rails.configuration.dispatcher).not_to have_received(:dispatch).with(Events::Types::CONVERSATION_RESOLVED, any_args)
-    expect(Rails.configuration.dispatcher).to have_received(:dispatch).with(Events::Types::CONVERSATION_UPDATED, any_args)
+    expect { described_class.new(group_contact: group_contact).perform }.not_to have_enqueued_job(EventDispatcherJob)
+    expect(ActionCableListener.instance).to have_received(:conversation_status_changed)
   end
 end

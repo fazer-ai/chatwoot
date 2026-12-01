@@ -47,10 +47,7 @@ RSpec.describe Whatsapp::Groups::OwnerBackfill do
   it 'closes the other threads without firing resolution side effects' do
     thread_in(first_row, last_activity_at: 2.days.ago)
     thread_in(second_row, last_activity_at: 1.hour.ago)
-    allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
 
-    described_class.new.perform
-
-    expect(Rails.configuration.dispatcher).not_to have_received(:dispatch).with(Events::Types::CONVERSATION_RESOLVED, any_args)
+    expect { described_class.new.perform }.not_to have_enqueued_job(EventDispatcherJob)
   end
 end

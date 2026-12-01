@@ -28,7 +28,7 @@ RSpec.describe Whatsapp::Groups::Admission do
   end
 
   def inbound(id, text: 'oi grupo', from_me: false, sender: author, **overrides)
-    attributes = { id: id, chat: group, sender: sender, from_me: from_me, timestamp: 1_755_440_000_123,
+    attributes = { id: id, chat: group, sender: sender, from_me: from_me, timestamp: (1.minute.from_now.to_f * 1000).to_i,
                    content: model::Content::Text.new(body: text) }
     model::InboundMessage.new(**attributes, **overrides)
   end
@@ -69,6 +69,19 @@ RSpec.describe Whatsapp::Groups::Admission do
                                                               changes: model::Events::GroupUpdated::Changes.new(join: [member_number])))
       expect(row.reload).not_to be_group_left
       expect(GroupMember.count).to eq(0)
+    end
+
+    it 'files again in an owner that left and rejoined the group' do
+      deliver_message(owner_channel, inbound('3EB0BACK1'))
+      make_owner(owner_inbox)
+      row = owner_inbox.contact_inboxes.find_by(source_id: group.id)
+      row.mark_group_left!
+      info = model::GroupInfo.new(group: group, subject: 'Equipe', participants: [])
+
+      deliver(owner_channel, model::Events::GroupJoined.new(info: info))
+
+      expect(row.reload).not_to be_group_left
+      expect(described_class.new(inbox: owner_inbox, group_contact_inbox: row)).to be_filed
     end
 
     it 'files nothing from the history either' do
@@ -158,6 +171,48 @@ RSpec.describe Whatsapp::Groups::Admission do
       message = Message.find_by(source_id: '3EB0DEL')
       expect(message.deleted_by_contact).to be(true)
       expect(message.content).to eq('apagada')
+    end
+
+    it "keeps the owner's own message when a member admin deletes it" do
+      owner_number = model::Party.new(phone: owner_channel.phone_number.delete('+'), lid: nil, push_name: nil)
+      deliver_message(member_channel, inbound('3EB0OWNMSG', text: 'do dono', sender: owner_number))
+
+      deliver(member_channel, model::Events::MessageRevoked.new(chat: group, sender: author, message_id: '3EB0OWNMSG', message_author: nil,
+                                                                by: 'contact'))
+
+      message = Message.find_by(source_id: '3EB0OWNMSG')
+      expect(message.deleted_by_contact).to be(true)
+      expect(message.content).to eq('do dono')
+    end
+
+    it 'files no live message sent while the group was hidden, however late it arrives' do
+      sent_before = ((owner_inbox.contact_inboxes.find_by(source_id: group.id).group_filed_since - 1.minute).to_f * 1000).to_i
+
+      expect(deliver_message(member_channel, inbound('3EB0LATELIVE', timestamp: sent_before))).to eq(:ignored)
+      expect(Message.find_by(source_id: '3EB0LATELIVE')).to be_nil
+    end
+
+    it "applies a member's edit to the owner's copy, not to a copy the member kept from before" do
+      deliver_message(member_channel, inbound('3EB0KEPT', text: 'antes'))
+      retired = create(:conversation, account: account, inbox: member_inbox, contact: group_contact,
+                                      contact_inbox: member_inbox.contact_inboxes.find_by(source_id: group.id), status: :resolved)
+      create(:message, conversation: retired, account: account, inbox: member_inbox, source_id: '3EB0KEPT', content: 'antes')
+
+      deliver(member_channel, model::Events::MessageEdited.new(chat: group, sender: author, message_id: '3EB0KEPT',
+                                                               content: model::Content::Text.new(body: 'depois')))
+
+      expect(owner_inbox.messages.find_by(source_id: '3EB0KEPT').content).to eq('depois')
+    end
+
+    it 'fetches a recovered file through the inbox whose delivery recovered it' do
+      placeholder = model::Content::Unsupported.new(reason: 'undecryptable', detail: nil)
+      deliver_message(member_channel, inbound('3EB0CLAIM', content: placeholder))
+
+      deliver_message(owner_channel, inbound('3EB0CLAIM', text: 'legível pelo dono'))
+
+      message = Message.find_by(source_id: '3EB0CLAIM')
+      expect(message.content_attributes[described_class::DELIVERED_BY]).to be_nil
+      expect(described_class.media_channel(message)).to eq(owner_channel)
     end
 
     it "leaves the owner's unread state alone when a member phone reads the group" do

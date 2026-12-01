@@ -161,6 +161,7 @@ en:
       no_identifier: Contact does not have a group identifier
       no_supported_inbox: No inbox with group sync support found for this contact
       metadata_unavailable: Could not retrieve group metadata from the provider
+      not_shown_here: This group is not shown in this inbox, so it is not synced here.
   recurring_scheduled_messages:
     description:
       daily:

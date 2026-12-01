@@ -93,9 +93,17 @@ class Api::V1::Accounts::ContactsController < Api::V1::Accounts::BaseController 
     authorize @contact, :sync_group?
     raise ActionController::BadRequest, I18n.t('contacts.sync_group.not_a_group') if @contact.group_type_individual?
     raise ActionController::BadRequest, I18n.t('contacts.sync_group.no_identifier') if @contact.identifier.blank?
+    # Only the group's owner syncs it (Whatsapp::Groups::Admission), and a person's request
+    # runs through the inbox they named or not at all.
+    raise ActionController::BadRequest, I18n.t('contacts.sync_group.not_shown_here') unless filed_through?(channel)
 
-    Contacts::SyncGroupJob.perform_later(@contact, channel: channel)
+    Contacts::SyncGroupJob.perform_later(@contact, channel: channel, strict: true)
     head :accepted
+  end
+
+  def filed_through?(channel)
+    owner = Whatsapp::Groups::Admission.filing_owner(@contact)
+    owner.present? && owner.inbox_id == channel&.inbox&.id
   end
 
   def create

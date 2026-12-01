@@ -10,12 +10,13 @@
 # A WhatsApp message id is the same for every participant, so the first delivery writes and
 # the others find it already stored.
 class Whatsapp::Groups::Admission
+  # The owner changed between reading it and locking it, more times than worth retrying.
+  class OwnerMoved < StandardError; end
+
   LOCK_WAIT = 5.seconds
   LOCK_ATTEMPTS = 3
   # Stamped on a message filed in the owner's conversation by another member inbox.
   DELIVERED_BY = 'group_delivered_by_inbox_id'.freeze
-  # On the group contact: when an inbox was last made the owner of a hidden group.
-  FILED_SINCE = 'group_filed_since'.freeze
   # How far back a reservation of an agent's send is looked for.
   RESERVATION_WINDOW = 1.day
 
@@ -70,12 +71,16 @@ class Whatsapp::Groups::Admission
     owner unless owner.nil? || owner.group_left?
   end
 
-  # Since when the group has been filed, when an inbox was made its owner after it had been
-  # hidden. History older than that was sent while the group was hidden and is not kept,
-  # whichever import brings it later. Nil for a group owned before this boundary existed.
+  # Whether something the group sent at `time` was sent while it was filed. The owner's row
+  # records since when (`group_filed_since`, set when a hidden group gets an owner and carried
+  # along when the ownership moves): anything older was sent while the group was hidden and
+  # is not kept, whether a history import brings it or a live delivery that was queued or
+  # replayed. Nil for a group owned before the boundary existed. Kept on the row rather than
+  # on the contact, whose attributes any agent can edit.
   def admits_history_at?(time)
-    since = group_contact.additional_attributes.to_h[FILED_SINCE]
-    since.blank? || time.nil? || time.to_i >= since.to_i
+    since = owner&.group_filed_since
+    # By the second, which is all a WhatsApp timestamp carries.
+    since.nil? || time.nil? || time.to_i >= since.to_i
   end
 
   # Filed, and in another inbox than the one that delivered it.
@@ -114,6 +119,33 @@ class Whatsapp::Groups::Admission
       return outcome.last if outcome.is_a?(Array)
     end
     nil
+  end
+
+  # Runs the block with the group's current owner row (nil when it has none) while that
+  # owner's chat lock is held, for the changes to who owns a group: they take the same lock a
+  # delivery into the owner holds. An owner that changed between the read and the lock is
+  # read again under the new owner's lock. A block that finds the owner moved under the
+  # contact row lock raises OwnerMoved to ask for the same.
+  def self.under_current_owner(group_contact)
+    LOCK_ATTEMPTS.times do
+      expected = ContactInbox.where(contact_id: group_contact.id).group_owner.first
+      outcome = locked_owner(expected, group_contact) { |current| [:current, yield(current)] }
+      return outcome.last if outcome.is_a?(Array)
+    rescue OwnerMoved
+      next
+    end
+    raise OwnerMoved, "the owner of contact ##{group_contact.id} kept changing"
+  end
+
+  def self.locked_owner(expected, group_contact)
+    return yield(nil) if expected.nil?
+
+    with_owner_lock(expected, group_contact) do
+      current = ContactInbox.where(contact_id: group_contact.id).group_owner.first
+      next :moved unless current&.id == expected.id
+
+      yield(current)
+    end
   end
 
   def self.with_owner_lock(owner, group_contact, &)
@@ -186,6 +218,17 @@ class Whatsapp::Groups::Admission
     attributes[:phone_number] = "+#{phone}" if phone
     attributes[:identifier] = "#{lid}@lid" if lid
     attributes
+  end
+
+  # The inbox whose delivery just gave a stored group message its content becomes the one
+  # its file is fetched through: its media reference is the one about to be queued.
+  def self.claim_delivery!(message, inbox)
+    attributes = message.content_attributes.to_h
+    current = attributes[DELIVERED_BY]
+    return if current.blank? || current.to_i == inbox.id
+
+    claimed = inbox.id == message.inbox_id ? attributes.except(DELIVERED_BY) : attributes.merge(DELIVERED_BY => inbox.id)
+    message.update_columns(content_attributes: claimed) # rubocop:disable Rails/SkipsModelValidations
   end
 
   # Where a relayed message's file is fetched from: the inbox that delivered it, which is

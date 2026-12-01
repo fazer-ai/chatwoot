@@ -1,21 +1,27 @@
 # Someone reacted to a message, or took their reaction back.
 class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session::Inbound::Handlers::Base
+  # A group's path is chosen under this inbox's chat lock, which hiding the group and moving
+  # its owner take for the owner: deciding before it would let either land in between.
   def perform
     return :ignored unless actionable?
 
-    if payload.chat.group?
-      admission = group_admission
-      # Nothing is filed for a hidden group, and its reactions have nothing to land on.
-      return :ignored unless admission&.filed?
-      return relay(admission) if admission.relayed?
-    end
-
     inbound::Locks.with_chat_lock(inbox, chat_lock_ids) do
-      payload.removal? ? remove : add
+      payload.chat.group? ? group_reaction : apply
     end
   end
 
   private
+
+  def apply = payload.removal? ? remove : add
+
+  # Nothing is filed for a hidden group, and its reactions have nothing to land on.
+  def group_reaction
+    admission = group_admission
+    return :ignored unless admission&.filed?
+    return relay(admission) if admission.relayed?
+
+    apply
+  end
 
   def actionable?
     return false if ignorable_chat?(payload.chat)

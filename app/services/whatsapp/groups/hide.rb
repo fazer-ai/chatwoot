@@ -10,32 +10,46 @@ class Whatsapp::Groups::Hide
     @group_contact = group_contact
   end
 
+  # The role change and the resolution of the group's threads are one transaction, under
+  # the owner's chat lock: a delivery that waited on it files nothing, and an owner picked
+  # right after cannot have a fresh thread resolved by this.
   def perform
-    owner = ContactInbox.where(contact_id: group_contact.id).group_owner.first
-    with_owner_lock(owner) do
-      group_contact.with_lock do
-        ContactInbox.where(contact_id: group_contact.id).group_owner.find_each { |row| row.update!(group_role: :hidden) }
-      end
+    retired = self.class.quietly(announce: true) do
+      Whatsapp::Groups::Admission.under_current_owner(group_contact) { hide_and_retire }
     end
-    group_contact.conversations.where(status: OPEN_STATUSES).find_each { |conversation| self.class.retire(conversation) }
+    self.class.refresh_unread_counts(retired)
     group_contact
   end
 
-  # Resolved without the side effects of an agent resolving it: a CSAT survey or a
-  # resolution automation would write to the group, which is what hiding it is meant to
-  # stop. Open dashboards are still told.
-  def self.retire(conversation, announce: true)
-    conversation.update_columns(status: Conversation.statuses[:resolved], updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
-    conversation.dispatch_conversation_updated_event if announce
+  # Resolving a group's thread here is not an agent resolving it: a CSAT survey or a
+  # resolution automation would write to the group, which hiding it is meant to stop. So the
+  # write runs as Import::SilentWrite, which keeps everything aimed at the world (automations,
+  # CSAT, webhooks, notifications) from running and, with `announce`, still pushes the
+  # change to open dashboards. What resolving does inside the app (unpinning) still runs.
+  def self.quietly(announce:, &)
+    Import::SilentWrite.wrap(announce: announce, &)
+  end
+
+  def self.retire(conversation)
+    conversation.update!(status: :resolved)
+  end
+
+  # The cached open counts are kept by a listener the silenced write does not reach.
+  def self.refresh_unread_counts(conversations)
+    listener = Conversations::UnreadCounts::Listener.instance
+    conversations.each do |conversation|
+      event = Events::Base.new(Events::Types::CONVERSATION_STATUS_CHANGED, Time.zone.now,
+                               conversation: conversation, changed_attributes: { 'status' => %w[open resolved] })
+      listener.conversation_status_changed(event)
+    end
   end
 
   private
 
-  # The owner's chat lock, which every delivery filing into it holds (Admission#with_lock),
-  # so nothing is filed after the group is hidden.
-  def with_owner_lock(owner, &)
-    return yield if owner.nil?
-
-    Whatsapp::Groups::Admission.with_owner_lock(owner, group_contact, &)
+  def hide_and_retire
+    group_contact.with_lock do
+      ContactInbox.where(contact_id: group_contact.id).group_owner.find_each { |row| row.update!(group_role: :hidden) }
+      group_contact.conversations.where(status: OPEN_STATUSES).to_a.each { |conversation| self.class.retire(conversation) }
+    end
   end
 end

@@ -3,20 +3,17 @@ class Contacts::SyncGroupJob < ApplicationJob
 
   SYNC_COOLDOWN = 15.minutes
 
-  # `channel` is the inbox the sync was asked for. Without it the service falls back to
-  # `Contact#group_channel`, which picks the group contact's first contact_inbox: an
-  # arbitrary choice as soon as the same WhatsApp group is in two inboxes of one
-  # account, and the sync can then run through a session that is not even connected.
+  # `channel` is the inbox the sync was asked for.
   #
-  # A WhatsApp group is synced only while an inbox owns it, and through that inbox, whichever
-  # inbox asked: a hidden group gets no roster and no thread, and a sync asked for by a member
-  # inbox, or queued before the owner changed, files into the current owner
-  # (Whatsapp::Groups::Admission).
-  # `channel` is still accepted from the callers that name the inbox they saw the event on.
-  def perform(contact, force: false, soft: false, channel: nil) # rubocop:disable Lint/UnusedMethodArgument
+  # A WhatsApp group is synced only while an inbox owns it, and through that inbox: a hidden
+  # group gets no roster and no thread (Whatsapp::Groups::Admission). An automatic sync,
+  # queued by an event a member inbox saw or before the owner changed, runs through the
+  # current owner. A `strict` one, asked for by a person through the inbox they are allowed
+  # to use, runs through that inbox or not at all.
+  def perform(contact, force: false, soft: false, channel: nil, strict: false)
     return if !force && recently_synced?(contact)
 
-    owner = Whatsapp::Groups::Admission.filing_owner(contact)
+    owner = sync_owner(contact, strict ? channel : nil)
     return if owner.nil?
 
     Contacts::SyncGroupService.new(contact: contact, soft: soft, channel: owner.inbox.channel).perform
@@ -25,6 +22,14 @@ class Contacts::SyncGroupJob < ApplicationJob
   end
 
   private
+
+  # The group's filing owner, and only when it is the inbox a strict request named.
+  def sync_owner(contact, required_channel)
+    owner = Whatsapp::Groups::Admission.filing_owner(contact)
+    return owner if owner.nil? || required_channel.nil?
+
+    owner if owner.inbox_id == required_channel.inbox.id
+  end
 
   def recently_synced?(contact)
     last_synced = contact.additional_attributes&.dig('group_last_synced_at')

@@ -2281,6 +2281,8 @@ describe Whatsapp::Providers::WhatsappBaileysService do
     end
 
     before do
+      # The roster is applied only by the group's owner (Whatsapp::Groups::Admission).
+      conversation.contact_inbox.update!(group_role: :owner)
       stub_request(:get, "#{base_url}/group-invite-code")
         .with(headers: stub_headers(whatsapp_channel), query: { jid: group_contact.identifier })
         .to_return(status: 200, body: { code: 'ABC123' }.to_json)

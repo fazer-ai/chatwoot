@@ -161,6 +161,7 @@ es:
       no_identifier: El contacto no tiene un identificador de grupo
       no_supported_inbox: No se encontró ninguna bandeja de entrada con soporte de sincronización de grupos para este contacto
       metadata_unavailable: No se pudieron obtener los metadatos del grupo desde el proveedor
+      not_shown_here: Este grupo no se muestra en esta bandeja de entrada, por eso no se sincroniza desde ella.
   recurring_scheduled_messages:
     description:
       daily:

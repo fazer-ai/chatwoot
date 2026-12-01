@@ -21,29 +21,34 @@ class Whatsapp::Groups::OwnerBackfill
     latest = latest_member_conversation(group_contact)
     return if latest.nil?
 
-    ActiveRecord::Base.transaction do
-      latest.contact_inbox.update!(group_role: :owner)
-      retire_other_threads(group_contact, latest)
+    # Consolidating history must not reach the live group: the note and the resolution are
+    # written as Import::SilentWrite, so no automation, CSAT survey or webhook runs for them.
+    retired = Whatsapp::Groups::Hide.quietly(announce: false) do
+      ActiveRecord::Base.transaction do
+        latest.contact_inbox.update!(group_role: :owner)
+        retire_other_threads(group_contact, latest)
+      end
     end
+    Whatsapp::Groups::Hide.refresh_unread_counts(retired)
   end
 
   private
 
   # The most recently active thread of an inbox whose number is still in the group: an
   # inbox that left could not reply there.
+  # The legacy flag on the contact marks every inbox as gone at once.
   def latest_member_conversation(group_contact)
-    group_contact.conversations.includes(:contact_inbox).order(last_activity_at: :desc, id: :desc).find do |conversation|
-      conversation.contact_inbox.present? && !conversation.contact_inbox.group_left?
-    end
+    return if group_contact.additional_attributes&.dig('group_left').present?
+
+    group_contact.conversations.joins(:contact_inbox).where(contact_inboxes: { group_left_at: nil })
+                 .order(last_activity_at: :desc, id: :desc).first
   end
 
   def retire_other_threads(group_contact, latest)
-    group_contact.conversations.where.not(inbox_id: latest.inbox_id).where(status: OPEN_STATUSES).find_each do |conversation|
+    group_contact.conversations.where.not(inbox_id: latest.inbox_id).where(status: OPEN_STATUSES).to_a.each do |conversation|
       conversation.messages.create!(account_id: conversation.account_id, inbox_id: conversation.inbox_id,
                                     message_type: :outgoing, private: true, content: note(conversation, latest))
-      # Quietly: consolidating history must not send a CSAT survey or run a resolution
-      # automation against the live group.
-      Whatsapp::Groups::Hide.retire(conversation, announce: false)
+      Whatsapp::Groups::Hide.retire(conversation)
     end
   end
 

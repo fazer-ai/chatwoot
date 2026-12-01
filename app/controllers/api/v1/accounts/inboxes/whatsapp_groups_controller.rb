@@ -18,7 +18,7 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     rows = group_rows.offset((@page - 1) * PER_PAGE).limit(PER_PAGE + 1).to_a
     @has_more = rows.size > PER_PAGE
     @memberships = rows.first(PER_PAGE)
-    @owners = ContactInbox.group_owner.where(contact_id: @memberships.map(&:contact_id)).index_by(&:contact_id)
+    @owners = filing_owners(@memberships.map(&:contact_id))
     @visible_inboxes = visible_inboxes(@owners.values.map(&:inbox_id))
   end
 
@@ -38,6 +38,13 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     @inbox.contact_inboxes.joins(:contact).merge(Contact.group_type_group)
           .includes(contact: { avatar_attachment: :blob })
           .order(ContactInbox.arel_table[:group_last_activity_at].desc.nulls_last, id: :desc)
+  end
+
+  # The owner each group is actually filed in: one whose number left the group, or of a
+  # blocked group, files nothing (Admission#filed?), so the group reads as hidden.
+  def filing_owners(contact_ids)
+    ContactInbox.group_owner.where(contact_id: contact_ids, group_left_at: nil)
+                .joins(:contact).where(contacts: { blocked: false }).index_by(&:contact_id)
   end
 
   # The owners the caller may see by name. Another inbox the caller has no access to is only

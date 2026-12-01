@@ -37,17 +37,47 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(conversation.reload.assignee).to be_nil
   end
 
-  it 'marks since when a group that was hidden is filed, and only then' do
+  it 'marks since when a group that was hidden is filed, and carries it along a move' do
     freeze_time do
       described_class.new(contact_inbox: first_row).perform
 
-      expect(group_contact.reload.additional_attributes[Whatsapp::Groups::Admission::FILED_SINCE]).to eq(Time.current.to_i)
+      expect(first_row.reload.group_filed_since).to eq(Time.current)
     end
-    since = group_contact.reload.additional_attributes[Whatsapp::Groups::Admission::FILED_SINCE]
+    since = first_row.reload.group_filed_since
 
     travel(1.hour) { described_class.new(contact_inbox: second_row).perform }
 
-    expect(group_contact.reload.additional_attributes[Whatsapp::Groups::Admission::FILED_SINCE]).to eq(since)
+    expect(second_row.reload.group_filed_since).to eq(since)
+  end
+
+  it 'retries under the new owner when the owner changed before its lock was held' do
+    first_row.update!(group_role: :owner)
+    attempts = 0
+    allow(Whatsapp::Groups::Admission).to receive(:locked_owner).and_wrap_original do |original, expected, contact, &block|
+      attempts += 1
+      if attempts == 1
+        expected.update!(group_role: :hidden)
+        second_row.update!(group_role: :owner)
+      end
+      original.call(expected, contact, &block)
+    end
+
+    described_class.new(contact_inbox: first_row).perform
+
+    expect(attempts).to eq(2)
+    expect(first_row.reload).to be_group_owner
+    expect(second_row.reload).to be_group_hidden
+  end
+
+  it "tells the old inbox's agents the thread moved" do
+    first_row.update!(group_role: :owner)
+    agent = create(:user, account: account, role: :agent)
+    create(:inbox_member, user: agent, inbox: first_inbox)
+    thread_in(first_row)
+
+    expect { described_class.new(contact_inbox: second_row).perform }
+      .to have_enqueued_job(ActionCableBroadcastJob)
+      .with([agent.pubsub_token], Events::Types::CONVERSATION_UPDATED, hash_including(inbox_id: second_inbox.id))
   end
 
   it 'refuses an inbox whose number left the group' do

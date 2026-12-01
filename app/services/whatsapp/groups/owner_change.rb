@@ -19,16 +19,13 @@ class Whatsapp::Groups::OwnerChange
 
   def perform
     raise NotAGroup, "contact ##{group_contact.id} is not a group" unless group_contact.group_type_group?
-    raise NotAMember, "inbox ##{inbox.id} has left the group" if contact_inbox.group_left?
-    return contact_inbox if contact_inbox.group_owner?
 
-    previous = contact_inbox.group_owner_elsewhere
-    # Under the previous owner's chat lock, which its own deliveries and every relay into it
-    # hold while they file (Admission#with_lock): none of them writes into the old inbox
-    # after its threads have moved.
-    moved = with_previous_owner_lock(previous) { change_owner }
+    outcome = Whatsapp::Groups::Admission.under_current_owner(group_contact) { |previous| change_owner(previous) }
+    return contact_inbox if outcome.nil?
+
+    previous, moved = outcome
     sync_roster if previous.nil?
-    moved.each(&:dispatch_conversation_updated_event)
+    announce(previous, moved)
     contact_inbox
   end
 
@@ -37,27 +34,27 @@ class Whatsapp::Groups::OwnerChange
   def group_contact = contact_inbox.contact
   def inbox = contact_inbox.inbox
 
-  def with_previous_owner_lock(previous, &)
-    return yield if previous.nil?
+  # Called with the owner's chat lock held, which its own deliveries and every relay into it
+  # hold while they file (Admission#with_lock), so none of them writes into the old inbox
+  # after its threads have moved. Membership is checked here too, under the lock.
+  def change_owner(previous)
+    contact_inbox.reload
+    raise NotAMember, "inbox ##{inbox.id} has left the group" if contact_inbox.group_left?
+    return if contact_inbox.group_owner?
 
-    Whatsapp::Groups::Admission.with_owner_lock(previous, group_contact, &)
-  end
-
-  # Answers the conversations it moved, which are announced once the change is committed.
-  def change_owner
     group_contact.with_lock do
-      previous = contact_inbox.group_owner_elsewhere
+      raise Whatsapp::Groups::Admission::OwnerMoved unless contact_inbox.group_owner_elsewhere&.id == previous&.id
+
       previous&.update!(group_role: :hidden)
-      contact_inbox.update!(group_role: :owner)
-      mark_filed_since if previous.nil?
-      previous ? move_conversations(previous) : []
+      contact_inbox.update!(group_role: :owner, group_filed_since: filed_since(previous))
+      [previous, previous ? move_conversations(previous) : []]
     end
   end
 
-  # A group nobody owned was hidden until now, and what it sent meanwhile is not kept: a
-  # history import that brings it later stops at this instant (Admission#admits_history_at?).
-  def mark_filed_since
-    group_contact.merge_json_column!(:additional_attributes, merge: { Whatsapp::Groups::Admission::FILED_SINCE => Time.current.to_i })
+  # A group nobody owned was hidden until now, and what it sent meanwhile is not kept: from
+  # this instant on (Admission#admits_history_at?). A move keeps the boundary it had.
+  def filed_since(previous)
+    previous ? previous.group_filed_since : Time.current
   end
 
   def move_conversations(previous)
@@ -65,6 +62,19 @@ class Whatsapp::Groups::OwnerChange
       conversation.update!(inbox_id: inbox.id, contact_inbox_id: contact_inbox.id, assignee_id: kept_assignee(conversation),
                            **kept_bot(conversation))
       conversation.messages.update_all(inbox_id: inbox.id) # rubocop:disable Rails/SkipsModelValidations
+    end
+  end
+
+  # The new inbox's agents get the thread, and the old inbox's agents, who can no longer
+  # open it, get it too, already pointing at its new inbox, so their lists drop it.
+  def announce(previous, moved)
+    moved.each do |conversation|
+      conversation.dispatch_conversation_updated_event
+      tokens = previous.inbox.members.pluck(:pubsub_token)
+      next if tokens.empty?
+
+      ::ActionCableBroadcastJob.perform_later(tokens, Events::Types::CONVERSATION_UPDATED,
+                                              conversation.push_event_data.merge(account_id: conversation.account_id))
     end
   end
 
