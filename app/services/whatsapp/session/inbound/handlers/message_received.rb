@@ -260,8 +260,8 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   end
 
   def file_relayed(resolver, admission)
-    stored = admission.stored_message(message.id)
-    return duplicate_of(stored) if stored
+    filed = already_filed(admission)
+    return filed if filed
 
     sender = relayed_sender(resolver, admission)
     incoming = !admission.owner_authored?(sender)
@@ -271,6 +271,15 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     inbound::MessageWriter.new(conversation: admission.owner_conversation, inbound: message, sender: (sender if incoming),
                                relay: Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: incoming)).perform
     :handled
+  end
+
+  # What the owner's threads already hold, or what a closed thread keeps: asked again under
+  # the owner's lock, since the owner may have changed while this waited for it.
+  def already_filed(admission)
+    stored = admission.stored_message(message.id)
+    return duplicate_of(stored) if stored
+
+    :duplicate if admission.filed_in_retired_thread?(message.id)
   end
 
   # The participant who wrote it, or this inbox's own number when its phone did.

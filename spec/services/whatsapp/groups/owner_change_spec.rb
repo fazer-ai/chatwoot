@@ -80,6 +80,32 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(queued.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
   end
 
+  # The provider addresses the group by the contact, so a thread the API opened for it is a
+  # group thread here too, whatever its own type says.
+  it 'stops a thread the API opened for the group in the former owner from sending' do
+    first_row.update!(group_role: :owner)
+    described_class.new(contact_inbox: second_row).perform
+    api_thread = create(:conversation, account: account, inbox: first_inbox, contact: group_contact, contact_inbox: first_row)
+    api_thread.update_columns(group_type: :individual) # rubocop:disable Rails/SkipsModelValidations
+
+    expect(api_thread.reload.can_reply?).to be(false)
+  end
+
+  it 'stops a Baileys send whose group changed owner while it waited for the send lock' do
+    first_row.update!(group_role: :owner)
+    queued = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox, message_type: :outgoing, content: 'oi')
+    service = Whatsapp::SendOnWhatsappService.new(message: queued)
+    allow(service).to receive(:with_baileys_channel_lock_on_outgoing_message).and_wrap_original do |original, *args, &block|
+      described_class.new(contact_inbox: second_row).perform
+      original.call(*args, &block)
+    end
+    allow_any_instance_of(Channel::Whatsapp).to receive(:send_message) # rubocop:disable RSpec/AnyInstance
+
+    service.perform
+
+    expect(queued.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
+  end
+
   it 'retries under the new owner when the owner changed before its lock was held' do
     first_row.update!(group_role: :owner)
     attempts = 0

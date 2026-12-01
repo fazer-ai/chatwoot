@@ -264,8 +264,9 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   # What the group sent while it was hidden is not kept, whenever an import brings it, and
   # neither is what a previous owner already filed in the thread a change of owner closed.
   def admitted(admission, run)
-    run.select { |raw| admission.admits_history_at?(sent_at_of(raw)) }
-       .reject { |raw| admission.filed_in_retired_thread?(raw.dig(:key, :id)) }
+    run = run.select { |raw| admission.admits_history_at?(sent_at_of(raw)) }
+    retired = admission.retired_source_ids(run.filter_map { |raw| raw.dig(:key, :id) }).to_set
+    run.reject { |raw| retired.include?(raw.dig(:key, :id)) }
   end
 
   # Hands each message of the run to the block with the thread it is filed in. A gap is

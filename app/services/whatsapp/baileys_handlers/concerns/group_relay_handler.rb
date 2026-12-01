@@ -39,6 +39,8 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
 
   def file_relayed_message(admission)
     return if admission.stored_message(raw_message_id)
+    # Asked again under the owner's lock: the owner may have changed while this waited for it.
+    return if admission.filed_in_retired_thread?(raw_message_id)
 
     @filing_admission = admission
     sender = relayed_participant(admission)

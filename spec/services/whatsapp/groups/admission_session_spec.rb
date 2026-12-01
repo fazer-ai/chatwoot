@@ -187,6 +187,19 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(message.content).to eq('do dono')
     end
 
+    # Revoked from the owner's own phone and relayed by the member: the message is wiped, and
+    # still says which inbox received it, which the owner's history coverage reads.
+    it "keeps the relay marker when the owner's phone revokes a relayed message" do
+      owner_number = model::Party.new(phone: owner_channel.phone_number.delete('+'), lid: nil, push_name: nil)
+      deliver_message(member_channel, inbound('3EB0OWNDEL', text: 'do dono', sender: owner_number))
+
+      deliver(member_channel, model::Events::MessageRevoked.new(chat: group, sender: owner_number, message_id: '3EB0OWNDEL',
+                                                                message_author: nil, by: 'contact'))
+
+      message = Message.find_by(source_id: '3EB0OWNDEL')
+      expect(message.content_attributes).to include('deleted' => true, described_class::DELIVERED_BY => member_inbox.id)
+    end
+
     it 'files no live message sent while the group was hidden, however late it arrives' do
       sent_before = ((owner_inbox.contact_inboxes.find_by(source_id: group.id).group_filed_since - 1.minute).to_f * 1000).to_i
 

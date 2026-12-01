@@ -78,8 +78,11 @@ class Whatsapp::Groups::Admission
   # (Whatsapp::Groups::OwnerChange) or in a hidden group cannot: the group is answered from
   # its owner's conversation, and a reply from another number would split it again. Only
   # while groups are on; with them off every group thread works as before.
+  #
+  # Decided by the contact, which is what the provider addresses: a thread opened through the
+  # API for a group contact is not marked as a group thread.
   def self.replies_through?(conversation)
-    return true unless conversation.group_type_group? && Whatsapp::Session::Registry.groups_enabled?
+    return true unless conversation.contact&.group_type_group? && Whatsapp::Session::Registry.groups_enabled?
     return true unless conversation.inbox.channel.is_a?(Channel::Whatsapp)
 
     filing_owner(conversation.contact)&.id == conversation.contact_inbox_id
@@ -114,11 +117,20 @@ class Whatsapp::Groups::Admission
   # A change keeps the group's boundary, so without this a late redelivery would be filed a
   # second time in the new owner.
   def filed_in_retired_thread?(*ids)
-    ids = ids.flatten.compact_blank
-    return false if ids.empty? || owner.nil?
+    retired_messages(ids)&.exists? || false
+  end
+
+  # Which of these ids a closed thread already holds, in one query for a whole history run.
+  def retired_source_ids(ids)
+    retired_messages(ids)&.reorder(nil)&.distinct&.pluck(:source_id) || []
+  end
+
+  def retired_messages(ids)
+    ids = Array(ids).flatten.compact_blank
+    return if ids.empty? || owner.nil?
 
     retired = Conversation.where(contact_id: group_contact.id).where.not(contact_inbox_id: owner.id)
-    Message.exists?(account_id: group_contact.account_id, conversation_id: retired.select(:id), source_id: ids)
+    Message.where(account_id: group_contact.account_id, conversation_id: retired.select(:id), source_id: ids)
   end
 
   # Filed, and in another inbox than the one that delivered it.

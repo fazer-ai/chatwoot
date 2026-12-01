@@ -77,6 +77,8 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
       # Waiting on the channel lock can take minutes when the inbox is busy, so re-check right before
       # hitting the provider: the agent may have deleted the message while this job was queued.
       next if deleted_in_database?
+      # And whether the group's owner changed while it waited (Whatsapp::Groups::OwnerChange).
+      next fail_outside_group unless Whatsapp::Groups::Admission.replies_through?(message.conversation)
 
       send_session_message
     end

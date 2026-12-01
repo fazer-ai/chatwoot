@@ -167,7 +167,11 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
     target.with_lock do
       next :ignored if target.deleted?
 
-      attributes = { 'deleted' => true, 'pending_source_id' => target.pending_source_id }.compact
+      # The relay marker stays: which inbox received the message is what the history import's
+      # coverage reads (Whatsapp::Session::Inbound::Coverage).
+      relay = Whatsapp::Groups::Admission::DELIVERED_BY
+      attributes = { 'deleted' => true, 'pending_source_id' => target.pending_source_id,
+                     relay => target.content_attributes.to_h[relay] }.compact
       target.update!(content: I18n.t('conversations.messages.deleted'), content_type: :text,
                      content_attributes: attributes)
       target.attachments.destroy_all
