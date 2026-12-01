@@ -5,6 +5,8 @@ RSpec.describe Groups::CreateService do
   let(:inbox) { create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox }
   let(:jid) { ['120363000000000077', 'g.us'].join('@') }
 
+  around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
   before do
     allow(inbox.channel).to receive(:create_group).and_return({ id: jid })
     allow(Contacts::SyncGroupJob).to receive(:perform_later)
