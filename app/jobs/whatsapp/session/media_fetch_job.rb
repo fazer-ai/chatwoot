@@ -14,6 +14,7 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # reference only means something to the session that issued it, and a group message's
   # row can move to another inbox, or be filed by another member, before this runs.
   def perform(message, content, chat = nil, inbox_id = nil)
+    @attempted = content
     return if message.attachments.any?
     return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat, inbox_id) } if imported?(message)
 
@@ -103,13 +104,24 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     # The same file can be asked for twice at once (the drain and the button), and the other
     # ask may have attached it by now: marking it unsupported would hide the file it got.
     message.with_lock do
-      next if message.attachments.any?
+      next if message.attachments.any? || superseded?(message)
 
       message.update!(is_unsupported: true)
     end
-    return if message.content_attributes&.dig(history_media).blank?
+    drop_history_mark(message)
+  end
+
+  def drop_history_mark(message)
+    return if message.content_attributes&.dig(history_media).blank? || superseded?(message)
 
     message.with_lock { message.update!(content_attributes: message.content_attributes.except(history_media)) }
+  end
+
+  # A later delivery, another member's or a new owner's, replaced the reference this job was
+  # asking for: the refusal is about a file the row no longer points at.
+  def superseded?(message)
+    pending = message.content_attributes.to_h['pending_media']
+    pending.present? && @attempted.present? && pending != @attempted
   end
 
   # A history card whose header is gone keeps its text and buttons, so it is not marked
@@ -117,7 +129,7 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # delivery from asking again.
   def spare_card(message)
     message.with_lock do
-      next if message.attachments.any?
+      next if message.attachments.any? || superseded?(message)
 
       message.update!(content_attributes: message.content_attributes.except(history_media).merge('media_unavailable' => true))
     end

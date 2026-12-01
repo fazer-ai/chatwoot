@@ -136,16 +136,19 @@ class Whatsapp::Session::Inbound::MessageAttributes
   # a card with readable text counts too: the card is not marked unsupported, but the header
   # is still worth asking for.
   def history_file
-    pending = imported && pending_media.present?
+    file = pending_media
+    pending = imported && file.present?
     {
       # The key is HISTORY_MEDIA, spelled out so the hash keeps one syntax.
       history_media: (true if pending),
-      pending_media: pending_media,
+      pending_media: file,
       # The chat the file is asked for under: the provider files a history message in the
       # chat the event named, which for a direct chat is not always the address the
       # contact was resolved to (see Whatsapp::Session::HistoryMedia.chat_for).
       pending_chat: (inbound.chat&.to_h if pending),
-      pending_media_inbox: (source_inbox&.id if pending)
+      # Whenever a descriptor is written, imported or not: a live placeholder that recovers a
+      # file without a reference is fetched later too, and only through the session that saw it.
+      pending_media_inbox: (source_inbox&.id if file.present?)
     }
   end
 

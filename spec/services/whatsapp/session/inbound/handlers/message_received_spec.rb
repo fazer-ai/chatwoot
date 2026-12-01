@@ -224,6 +224,8 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
       expect(message.content_attributes['pending_media']).to eq(
         'type' => 'media', 'kind' => 'audio', 'mime' => 'audio/ogg', 'voice_note' => true
       )
+      # The session that saw the file is the one whose later reference fetches it.
+      expect(message.content_attributes['pending_media_inbox']).to eq(inbox.id)
       expect(Whatsapp::Session::MediaFetchJob).not_to have_been_enqueued
     end
   end

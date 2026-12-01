@@ -67,7 +67,9 @@ class Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed < Whatsapp::Sess
 
         message.update!(content_attributes: message.content_attributes.merge(
           'is_unsupported' => (true unless Whatsapp::Session::HistoryMedia.readable_card?(message)),
-          Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA => true, 'pending_chat' => payload.chat&.to_h
+          Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA => true, 'pending_chat' => payload.chat&.to_h,
+          # The session that reported the failure is the one whose reference this is.
+          'pending_media_inbox' => inbox.id
         ).compact)
       end
     end

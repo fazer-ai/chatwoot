@@ -466,7 +466,10 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     persist_pending_join_requests(group_contact, inbox, remote[:join_requests]) if remote.key?(:join_requests)
     Channels::Whatsapp::BaileysUpdateGroupAvatarJob.perform_later(group_contact) if remote.present?
 
-    participant_contacts = build_participant_contacts(metadata[:participants], inbox, skip_avatars: true)
+    # In one order every sync shares, so two groups filing the same new people at once take
+    # their rows in the same sequence instead of waiting on each other.
+    participants = Array(metadata[:participants]).sort_by { |participant| [participant[:phoneNumber].to_s, participant[:id].to_s] }
+    participant_contacts = build_participant_contacts(participants, inbox, skip_avatars: true)
     sync_group_members(group_contact, participant_contacts)
     persist_sync_status(group_contact)
     participant_contacts

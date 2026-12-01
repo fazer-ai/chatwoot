@@ -178,16 +178,22 @@ module Whatsapp::Session::HistoryMedia
   # fails the caller's run, which keeps its place for the retry.
   def fetch(message)
     Whatsapp::Session::MediaFetchJob.new.perform(message, message.content_attributes['pending_media'], chat_for(message),
-                                                 message.content_attributes['pending_media_inbox'])
+                                                 pending_inbox_id(message))
   rescue Whatsapp::Session::Errors::InvalidPayload => e
     ChatwootExceptionTracker.new(e, account: message.account).capture_exception
+  end
+
+  # A descriptor written before the inbox was kept with it is resolved now, alongside the
+  # reference it pairs with, not when the job runs.
+  def pending_inbox_id(message)
+    message.content_attributes['pending_media_inbox'] || Whatsapp::Groups::Admission.media_channel(message).inbox.id
   end
 
   def enqueue(message)
     # The inbox is read from the same descriptor as the reference, so a redelivery replacing
     # both before the job runs cannot pair one with the other.
     Whatsapp::Session::MediaFetchJob.perform_later(message, message.content_attributes['pending_media'], chat_for(message),
-                                                   message.content_attributes['pending_media_inbox'])
+                                                   pending_inbox_id(message))
   end
 
   # The chat the history event carried, which is where the provider files the message. A

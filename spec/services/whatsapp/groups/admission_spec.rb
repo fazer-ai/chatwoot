@@ -116,6 +116,25 @@ RSpec.describe Whatsapp::Groups::Admission do
       .to have_enqueued_job(Whatsapp::Session::MediaFetchJob).with(message, { 'kind' => 'image' }, anything, second_inbox.id)
   end
 
+  it 'queues a descriptor written before the inbox was kept with the inbox resolved now' do
+    message = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox,
+                               content_attributes: { 'pending_media' => { 'kind' => 'image' } })
+
+    expect { Whatsapp::Session::HistoryMedia.enqueue(message) }
+      .to have_enqueued_job(Whatsapp::Session::MediaFetchJob).with(message, { 'kind' => 'image' }, anything, first_inbox.id)
+  end
+
+  it 'does not give up a file whose reference was replaced while the refused fetch ran' do
+    message = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox,
+                               content_attributes: { 'pending_media' => { 'kind' => 'image', 'ref' => 'new' } })
+    job = Whatsapp::Session::MediaFetchJob.new
+    job.instance_variable_set(:@attempted, { 'kind' => 'image', 'ref' => 'old' })
+
+    job.send(:give_up, message, 'expired')
+
+    expect(message.reload.is_unsupported).to be_falsey
+  end
+
   it 'records activity at most once a minute' do
     admission.record_activity!(at: Time.current)
     first = second_row.reload.group_last_activity_at
