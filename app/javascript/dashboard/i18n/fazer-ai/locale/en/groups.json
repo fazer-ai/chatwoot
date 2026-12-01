@@ -126,7 +126,7 @@
     },
     "OWNERSHIP": {
       "TITLE": "Inboxes in this group",
-      "DESCRIPTION": "The conversation lives in the owner inbox and receives the group's messages from every number in it.",
+      "DESCRIPTION": "The conversation lives in the owner inbox and receives the group's messages from every number in it. An inbox set to reply can also send in the group, from the owner's conversation.",
       "OWNER": "owner",
       "NOT_SHOWN": "hidden",
       "MAKE_OWNER": "Make owner",

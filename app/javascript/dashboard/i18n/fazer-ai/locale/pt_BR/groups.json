@@ -126,7 +126,7 @@
     },
     "OWNERSHIP": {
       "TITLE": "Caixas neste grupo",
-      "DESCRIPTION": "A conversa fica na caixa dona e recebe as mensagens do grupo vindas de todos os números que estão nele.",
+      "DESCRIPTION": "A conversa fica na caixa dona e recebe as mensagens do grupo vindas de todos os números que estão nele. Uma caixa em Responde também envia no grupo, pela conversa da dona.",
       "OWNER": "dona",
       "NOT_SHOWN": "oculto",
       "MAKE_OWNER": "Tornar dona",

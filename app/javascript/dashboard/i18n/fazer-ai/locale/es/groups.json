@@ -126,7 +126,7 @@
     },
     "OWNERSHIP": {
       "TITLE": "Bandejas en este grupo",
-      "DESCRIPTION": "La conversación está en la bandeja propietaria y recibe los mensajes del grupo de todos los números que están en él.",
+      "DESCRIPTION": "La conversación está en la bandeja propietaria y recibe los mensajes del grupo de todos los números que están en él. Una bandeja en Responde también envía en el grupo, desde la conversación de la propietaria.",
       "OWNER": "propietaria",
       "NOT_SHOWN": "oculto",
       "MAKE_OWNER": "Hacer propietaria",

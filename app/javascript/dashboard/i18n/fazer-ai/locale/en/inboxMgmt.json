@@ -274,7 +274,7 @@
     },
     "WHATSAPP_GROUPS": {
       "TITLE": "WhatsApp groups",
-      "DESCRIPTION": "The groups this number is in. A group stays hidden until an inbox is made its owner: from then on its messages, from every number in the group, go to a single conversation in that inbox. Messages sent while a group is hidden are not kept.",
+      "DESCRIPTION": "The groups this number is in. A group stays hidden until an inbox is made its owner: from then on its messages, from every number in the group, go to a single conversation in that inbox. Messages sent while a group is hidden are not kept. A number set to reply gets no conversation of its own, but agents can send in the group through it from the owner's conversation.",
       "LOADING": "Loading groups…",
       "EMPTY": "No group has had activity on this number yet.",
       "LOAD_ERROR": "Could not load the groups of this inbox.",

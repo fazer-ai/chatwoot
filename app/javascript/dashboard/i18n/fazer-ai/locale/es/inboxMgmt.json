@@ -274,7 +274,7 @@
     },
     "WHATSAPP_GROUPS": {
       "TITLE": "Grupos de WhatsApp",
-      "DESCRIPTION": "Los grupos en los que participa este número. Un grupo queda oculto hasta que una bandeja se define como su propietaria: desde entonces, los mensajes del grupo, de cualquier número que esté en él, van a una sola conversación en esa bandeja. Los mensajes enviados mientras el grupo está oculto no se guardan.",
+      "DESCRIPTION": "Los grupos en los que participa este número. Un grupo queda oculto hasta que una bandeja se define como su propietaria: desde entonces, los mensajes del grupo, de cualquier número que esté en él, van a una sola conversación en esa bandeja. Los mensajes enviados mientras el grupo está oculto no se guardan. Un número en Responde no recibe conversación, pero los agentes pueden enviar en el grupo por él desde la conversación de la propietaria.",
       "LOADING": "Cargando grupos…",
       "EMPTY": "Ningún grupo ha tenido actividad en este número todavía.",
       "LOAD_ERROR": "No se pudieron cargar los grupos de esta bandeja.",
