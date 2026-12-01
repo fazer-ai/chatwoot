@@ -142,6 +142,17 @@ RSpec.describe Whatsapp::Groups::SendAs do
       expect(conversation.messages.where(source_id: 'UAZAPIID0001').pluck(:id)).to eq([sent.id])
     end
 
+    # A shared-contact reply is one row per card under one id; the cards are not the echo.
+    it "keeps the reply's other rows under the same id" do
+      card = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'card',
+                              sent_via_inbox_id: member_inbox.id, source_id: 'UAZAPIID0003')
+
+      send_through_member('UAZAPIID0003')
+
+      expect(card.reload).to be_persisted
+      expect(conversation.messages.where(source_id: 'UAZAPIID0003').pluck(:id)).to contain_exactly(sent.id, card.id)
+    end
+
     it 'is read as a duplicate of the reply once the id is stored' do
       send_through_member('UAZAPIID0002')
 
