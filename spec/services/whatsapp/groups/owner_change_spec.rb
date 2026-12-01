@@ -126,6 +126,23 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(queued.reload.status).to eq('failed')
   end
 
+  # Blocking the group keeps its owner row, so the recheck has to read the block too, past the
+  # contact the job loaded before the wait.
+  it 'stops a waiting Baileys send when the group is blocked meanwhile' do
+    first_row.update!(group_role: :owner)
+    queued = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox, message_type: :outgoing, content: 'oi')
+    service = Whatsapp::SendOnWhatsappService.new(message: queued)
+    allow(service).to receive(:with_baileys_channel_lock_on_outgoing_message).and_wrap_original do |original, *args, &block|
+      ActiveRecord::Base.connection.raw_connection.exec("UPDATE contacts SET blocked = true WHERE id = #{group_contact.id}")
+      original.call(*args, &block)
+    end
+    allow_any_instance_of(Channel::Whatsapp).to receive(:send_message) # rubocop:disable RSpec/AnyInstance
+
+    ActiveRecord::Base.cache { service.perform }
+
+    expect(queued.reload.status).to eq('failed')
+  end
+
   it 'retries under the new owner when the owner changed before its lock was held' do
     first_row.update!(group_role: :owner)
     attempts = 0

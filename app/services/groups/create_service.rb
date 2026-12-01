@@ -22,9 +22,20 @@ class Groups::CreateService
       contact_attributes: { name: subject, identifier: group_jid, group_type: :group }
     ).perform
     Whatsapp::Groups::OwnerChange.new(contact_inbox: row).perform
-    admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: row.reload)
-    admission.owner_conversation if admission.filed?
+    open_owner_conversation(row.reload)
   rescue Whatsapp::Groups::OwnerChange::NotAMember
+    nil
+  end
+
+  # Under the owner's chat lock, which a join event handled at the same moment and a hide take
+  # too, so the thread is opened once and only while the group is still shown here. A chat
+  # too busy to wait on is left to the group's next message.
+  def open_owner_conversation(row)
+    Whatsapp::Groups::Admission.with_owner_lock(row, row.contact) do
+      admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: row.reload)
+      admission.owner_conversation if admission.filed? && admission.owner.id == row.id
+    end
+  rescue Whatsapp::Session::Inbound::Locks::Busy
     nil
   end
 

@@ -25,6 +25,18 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     message.update_under_lock!(status: :failed, external_error: e.message)
   end
 
+  # Whether the group's owner changed, or the group was blocked, while the send waited
+  # (Whatsapp::Groups::OwnerChange). Uncached, and with the group contact read again: the same
+  # queries ran before the wait, and a change another worker committed meanwhile clears
+  # neither this job's query cache nor the contact it already loaded.
+  def replies_through_after_wait?
+    conversation = message.conversation
+    ActiveRecord::Base.uncached do
+      conversation.contact&.reload
+      Whatsapp::Groups::Admission.replies_through?(conversation)
+    end
+  end
+
   def fail_outside_group
     message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
   end
@@ -77,10 +89,7 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
       # Waiting on the channel lock can take minutes when the inbox is busy, so re-check right before
       # hitting the provider: the agent may have deleted the message while this job was queued.
       next if deleted_in_database?
-      # And whether the group's owner changed while it waited (Whatsapp::Groups::OwnerChange).
-      # Uncached: the same query ran before the wait, and a change another worker committed
-      # meanwhile does not clear this job's query cache.
-      next fail_outside_group unless ActiveRecord::Base.uncached { Whatsapp::Groups::Admission.replies_through?(message.conversation) }
+      next fail_outside_group unless replies_through_after_wait?
 
       send_session_message
     end

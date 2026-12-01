@@ -7,7 +7,7 @@ class Contacts::SyncGroupService
     channel = self.channel || contact.group_channel
     raise ActionController::BadRequest, I18n.t('contacts.sync_group.no_supported_inbox') unless syncable?(channel)
 
-    conversation = owner_serialized { find_or_create_sync_conversation(channel) }
+    conversation = sync_conversation(channel)
     raise ActionController::BadRequest, I18n.t('contacts.sync_group.no_supported_inbox') if conversation.blank?
 
     # A provider that skipped the sync, because the group stopped being this inbox's while it
@@ -41,23 +41,12 @@ class Contacts::SyncGroupService
     Whatsapp::Session::Registry.capabilities_for(channel).include?('group_management')
   end
 
-  # Under the owner's chat lock, which hiding the group and moving its owner take too, so a
-  # thread is never opened for a group that stopped being filed here a moment earlier. The
-  # decision is read again once the lock is held.
-  def owner_serialized(&)
-    owner = Whatsapp::Groups::Admission.filing_owner(contact)
-    return if owner.nil?
-
-    Whatsapp::Groups::Admission.with_owner_lock(owner, contact, &)
-  end
-
-  def find_or_create_sync_conversation(channel)
+  # The providers read only the contact, the inbox and the membership off what they are
+  # handed, and check the ownership again under the owner's chat lock around their own writes,
+  # so nothing here waits on a busy chat or reads its threads.
+  def sync_conversation(channel)
     contact_inbox = sync_contact_inbox(channel)
-    return nil if contact_inbox.blank?
-
-    contact_inbox.conversations.where(status: %i[open pending]).last ||
-      contact_inbox.conversations.order(created_at: :desc).first ||
-      unsaved_group_conversation(contact_inbox)
+    unsaved_group_conversation(contact_inbox) if contact_inbox.present?
   end
 
   # A caller that supplied a channel means "sync this group as that inbox sees it", so
@@ -77,8 +66,7 @@ class Contacts::SyncGroupService
 
   # The sync files the roster and the group's details, not a conversation: the group's next
   # message opens that (Whatsapp::Groups::OwnerChange), and an empty thread opened by showing
-  # the group would be assigned to somebody with nothing in it. The providers read only the
-  # contact, the inbox and the membership off what they are handed.
+  # the group would be assigned to somebody with nothing in it.
   def unsaved_group_conversation(contact_inbox)
     Conversation.new(
       account_id: contact_inbox.inbox.account_id,

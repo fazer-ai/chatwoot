@@ -57,18 +57,24 @@ RSpec.describe Contacts::SyncGroupService do
       expect(Conversation.where(contact: contact)).to be_empty
     end
 
-    it 'calls channel.sync_group with a conversation' do
+    # The providers read only the contact, the inbox and the membership, and take the owner's
+    # lock around their own writes: nothing here waits on a busy chat or reads its threads.
+    it "hands the provider the owner's membership without taking the chat lock" do
       channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
       contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
       contact_inbox = create(:contact_inbox, contact: contact, inbox: channel.inbox, group_role: :owner)
-      conversation = create(:conversation, account: channel.account, inbox: channel.inbox, contact: contact, contact_inbox: contact_inbox)
-
+      create(:conversation, account: channel.account, inbox: channel.inbox, contact: contact, contact_inbox: contact_inbox)
       allow(channel).to receive(:sync_group).and_return(true)
       allow(contact).to receive(:group_channel).and_return(channel)
+      allow(Whatsapp::Groups::Admission).to receive(:with_owner_lock).and_call_original
 
       described_class.new(contact: contact).perform
 
-      expect(channel).to have_received(:sync_group).with(conversation, soft: false)
+      expect(Whatsapp::Groups::Admission).not_to have_received(:with_owner_lock)
+      expect(channel).to have_received(:sync_group) do |conversation, soft:|
+        expect(conversation).to have_attributes(contact_inbox_id: contact_inbox.id, persisted?: false)
+        expect(soft).to be(false)
+      end
     end
 
     # The group's next message opens its conversation: the sync files the roster only.
