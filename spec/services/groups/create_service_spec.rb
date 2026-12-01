@@ -21,6 +21,8 @@ RSpec.describe Groups::CreateService do
     expect(row).to be_group_owner
     expect(row.contact.name).to eq('Projeto')
     expect(Contacts::SyncGroupJob).to have_received(:perform_later).with(row.contact, channel: inbox.channel, reroute: true)
+    # The agent asked for this group, and the dashboard opens its conversation.
+    expect(row.conversations.count).to eq(1)
   end
 
   it 'takes the row the join event already recorded' do

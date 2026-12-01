@@ -71,6 +71,21 @@ RSpec.describe Contacts::SyncGroupService do
       expect(channel).to have_received(:sync_group).with(conversation, soft: false)
     end
 
+    # The group's next message opens its conversation: the sync files the roster only.
+    it 'opens no conversation for a group that has none' do
+      channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
+      contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
+      contact_inbox = create(:contact_inbox, contact: contact, inbox: channel.inbox, group_role: :owner)
+      allow(channel).to receive(:sync_group).and_return(true)
+
+      described_class.new(contact: contact, channel: channel).perform
+
+      expect(channel).to have_received(:sync_group) do |conversation, **|
+        expect(conversation).to have_attributes(contact_inbox_id: contact_inbox.id, inbox_id: channel.inbox.id, persisted?: false)
+      end
+      expect(Conversation.where(contact: contact)).to be_empty
+    end
+
     it 'announces nothing when the provider skipped the sync' do
       channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
       contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))

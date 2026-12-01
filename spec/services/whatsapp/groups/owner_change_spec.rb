@@ -106,6 +106,26 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(queued.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
   end
 
+  # A change another worker committed while the send waited does not clear this job's query
+  # cache, so the recheck after the wait has to read past it. Written with the raw connection
+  # here, which is what leaves the cache alone, as another worker's commit does.
+  it 'stops a waiting Baileys send even when the job reads through its query cache' do
+    first_row.update!(group_role: :owner)
+    queued = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox, message_type: :outgoing, content: 'oi')
+    service = Whatsapp::SendOnWhatsappService.new(message: queued)
+    allow(service).to receive(:with_baileys_channel_lock_on_outgoing_message).and_wrap_original do |original, *args, &block|
+      raw = ActiveRecord::Base.connection.raw_connection
+      raw.exec("UPDATE contact_inboxes SET group_role = 0 WHERE id = #{first_row.id}")
+      raw.exec("UPDATE contact_inboxes SET group_role = 1 WHERE id = #{second_row.id}")
+      original.call(*args, &block)
+    end
+    allow_any_instance_of(Channel::Whatsapp).to receive(:send_message) # rubocop:disable RSpec/AnyInstance
+
+    ActiveRecord::Base.cache { service.perform }
+
+    expect(queued.reload.status).to eq('failed')
+  end
+
   it 'retries under the new owner when the owner changed before its lock was held' do
     first_row.update!(group_role: :owner)
     attempts = 0

@@ -78,7 +78,9 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
       # hitting the provider: the agent may have deleted the message while this job was queued.
       next if deleted_in_database?
       # And whether the group's owner changed while it waited (Whatsapp::Groups::OwnerChange).
-      next fail_outside_group unless Whatsapp::Groups::Admission.replies_through?(message.conversation)
+      # Uncached: the same query ran before the wait, and a change another worker committed
+      # meanwhile does not clear this job's query cache.
+      next fail_outside_group unless ActiveRecord::Base.uncached { Whatsapp::Groups::Admission.replies_through?(message.conversation) }
 
       send_session_message
     end

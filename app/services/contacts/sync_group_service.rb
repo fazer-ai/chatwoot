@@ -57,7 +57,7 @@ class Contacts::SyncGroupService
 
     contact_inbox.conversations.where(status: %i[open pending]).last ||
       contact_inbox.conversations.order(created_at: :desc).first ||
-      create_group_conversation(contact_inbox)
+      unsaved_group_conversation(contact_inbox)
   end
 
   # A caller that supplied a channel means "sync this group as that inbox sees it", so
@@ -75,8 +75,12 @@ class Contacts::SyncGroupService
     nil
   end
 
-  def create_group_conversation(contact_inbox)
-    Conversation.create!(
+  # The sync files the roster and the group's details, not a conversation: the group's next
+  # message opens that (Whatsapp::Groups::OwnerChange), and an empty thread opened by showing
+  # the group would be assigned to somebody with nothing in it. The providers read only the
+  # contact, the inbox and the membership off what they are handed.
+  def unsaved_group_conversation(contact_inbox)
+    Conversation.new(
       account_id: contact_inbox.inbox.account_id,
       inbox_id: contact_inbox.inbox_id,
       contact_id: contact.id,

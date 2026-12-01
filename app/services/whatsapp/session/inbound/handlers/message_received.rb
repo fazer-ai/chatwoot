@@ -240,8 +240,9 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     return :ignored unless admission.filed?
     # Sent while the group was hidden, and queued or replayed until after it was shown.
     return :ignored unless admission.admits_history_at?(message.sent_at)
-    return :duplicate if admission.filed_in_retired_thread?(message.id)
+    # A relay asks about retired copies under the owner's lock (already_filed).
     return relay_group(resolver, admission) if admission.relayed?
+    return :duplicate if admission.filed_in_retired_thread?(message.id)
 
     group = resolver.perform
     write(resolver.conversation_for(group.group_contact_inbox), group.sender_contact)
