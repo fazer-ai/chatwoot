@@ -153,6 +153,13 @@ describe ContactInboxBuilder do
           expect(described_class.new(contact: group, inbox: whatsapp_inbox, source_id: stale.source_id, from_api: true).perform).to eq(stale)
         end
 
+        it 'opens on the group membership when the caller names none, not on an older row under a phone' do
+          create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '5511999990000')
+          membership = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099')
+
+          expect(described_class.new(contact: group, inbox: whatsapp_inbox, from_api: true).perform).to eq(membership)
+        end
+
         it 'records the membership a provider reports' do
           membership = described_class.new(contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099').perform
 

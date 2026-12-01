@@ -27,12 +27,31 @@ class ContactInboxBuilder
     from_api && @inbox.channel_type == 'Channel::Whatsapp' && @contact.group_type_group?
   end
 
-  # The one the caller named, when the contact has it here; else the one the group still counts
-  # the number in.
+  # The one the caller named, when the contact has it here. Else the one discovery offers
+  # (Contacts::ContactableInboxesService): the group's owner, then a row still in the group under
+  # a group id, then any.
   def existing_group_membership
-    memberships = @contact.contact_inboxes.where(inbox: @inbox)
-    (source_id.present? && memberships.find_by(source_id: source_id)) ||
-      memberships.order(Arel.sql('group_left_at IS NOT NULL'), :id).first!
+    memberships = @contact.contact_inboxes.where(inbox: @inbox).order(:id).to_a
+    raise ActiveRecord::RecordNotFound, 'no WhatsApp group membership in this inbox' if memberships.empty?
+
+    named_membership(memberships) || offered_membership(memberships) || memberships.first
+  end
+
+  def offered_membership(memberships)
+    owner_id = group_owner&.id
+    memberships.find { |row| row.id == owner_id } || memberships.find { |row| in_group_under_its_id?(row) }
+  end
+
+  def named_membership(memberships)
+    memberships.find { |row| row.source_id == source_id } if source_id.present?
+  end
+
+  def in_group_under_its_id?(row)
+    !row.group_left? && row.source_id.to_s.split('@').first.match?(Whatsapp::Groups::SendAs::GROUP_ID)
+  end
+
+  def group_owner
+    Whatsapp::Groups::Admission.filing_owner(@contact) || Whatsapp::Groups::OwnerBackfill.candidate(@contact)
   end
 
   # Providers that address a contact by the exact number registered on WhatsApp, rather
