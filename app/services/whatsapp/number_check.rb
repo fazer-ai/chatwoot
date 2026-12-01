@@ -40,16 +40,16 @@ class Whatsapp::NumberCheck
   end
 
   # Returns the contact that now holds the canonical phone: the same one, updated, or the
-  # contact that already had that phone, with this one merged into it, or the same one untouched
-  # when a group holds that phone. Write and merge errors
+  # contact that already had that phone, with this one merged into it. Write and merge errors
   # surface, so the caller never carries on with half-applied state.
   def align_contact(contact, canonical_phone)
     return contact if canonical_phone == contact.phone_number
 
     existing = inbox.account.contacts.where.not(id: contact.id).find_by(phone_number: canonical_phone)
     # Never across a person and a group: a group contact may carry a phone, and merging the
-    # person into it would make the group answer as that person. The contact keeps its phone.
-    return contact if existing && existing.group_type != contact.group_type
+    # person into it would make the group answer as that person. Taking the phone then fails
+    # on its uniqueness, and the caller sees why.
+    existing = nil if existing && existing.group_type != contact.group_type
     return ContactMergeAction.new(account: inbox.account, base_contact: existing, mergee_contact: contact).perform if existing
 
     contact.update!(phone_number: canonical_phone)

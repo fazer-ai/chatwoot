@@ -419,9 +419,10 @@ describe ContactInboxBuilder do
         allow_any_instance_of(Channel::Whatsapp).to receive(:on_whatsapp) # rubocop:disable RSpec/AnyInstance
           .and_return({ 'jid' => canonical_jid, 'exists' => true })
 
-        contact_inbox = described_class.new(contact: contact, inbox: baileys_inbox, validate_whatsapp_phone: true, from_api: true).perform
+        expect { described_class.new(contact: contact, inbox: baileys_inbox, validate_whatsapp_phone: true, from_api: true).perform }
+          .to raise_error(ActiveRecord::RecordInvalid)
 
-        expect(contact_inbox.contact_id).to eq(contact.id)
+        expect(contact.reload.phone_number).to eq('+5511912345678')
         expect(group.reload.contact_inboxes).to be_empty
       end
 

@@ -456,6 +456,23 @@ RSpec.describe 'Conversation Messages API', type: :request do
       expect(sent.reload.content).to eq('oi')
     end
 
+    # A membership an API request made before only the provider could, under a phone.
+    it 'refuses an edit and a delete in a group its membership names no id for, keeping the message' do
+      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
+                              content: 'oi', source_id: 'SENTAS11')
+      owner_row.update_columns(source_id: '5511977776666') # rubocop:disable Rails/SkipsModelValidations
+
+      patch "#{url}/#{sent.id}/edit_content", params: { content: 'ola' }, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.parsed_body['error']).to eq(I18n.t('errors.whatsapp.group_address_unknown'))
+
+      delete "#{url}/#{sent.id}", headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(sent.reload).to have_attributes(content: 'oi', is_edited: be_falsey)
+    end
+
     it 'refuses an edit once the inbox it was sent through is gone' do
       create(:inbox_member, user: agent, inbox: reply_inbox)
       sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,

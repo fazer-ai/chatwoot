@@ -28,6 +28,16 @@ RSpec.describe Messages::DeleteOnChannelJob do
     expect(delete_stub).to have_been_requested
   end
 
+  # A group membership holding a phone names no chat to revoke in, however often it is retried.
+  it 'drops a revoke in a group its membership names no id for' do
+    contact.update!(group_type: :group, identifier: ['120363000000000095', 'g.us'].join('@'), phone_number: nil)
+    delete_stub = stub_request(:delete, delete_url).to_return(status: 200, body: '{}')
+
+    expect { described_class.perform_now(message.id) }.not_to raise_error
+    expect(delete_stub).not_to have_been_requested
+    expect(described_class).not_to have_been_enqueued
+  end
+
   it 'does nothing when the message no longer exists' do
     delete_stub = stub_request(:delete, delete_url).to_return(status: 200, body: '{}')
 

@@ -56,10 +56,23 @@ class Contacts::ContactableInboxesService
   end
 
   # A group is reached only through a number the provider recorded in it, under the group's own
-  # id (ContactInboxBuilder makes no membership from a request), never through its phone.
+  # id (ContactInboxBuilder makes no membership from a request), never through its phone. And
+  # only through the one its conversation lives in (Whatsapp::Groups::Admission.replies_through?):
+  # another member's thread could not send.
   def whatsapp_group_inbox(inbox)
-    membership = inbox.contact_inboxes.find_by(contact: @contact, group_left_at: nil)
+    membership = group_memberships[inbox.id]
     { source_id: membership.source_id, inbox: inbox } if membership
+  end
+
+  def group_memberships
+    @group_memberships ||= begin
+      rows = @contact.contact_inboxes.where(group_left_at: nil).to_a
+      if Whatsapp::Session::Registry.groups_enabled?
+        owner = Whatsapp::Groups::Admission.filing_owner(@contact) || Whatsapp::Groups::OwnerBackfill.candidate(@contact)
+        rows = rows.select { |row| row.id == owner&.id }
+      end
+      rows.index_by(&:inbox_id)
+    end
   end
 
   def sms_contactable_inbox(inbox)

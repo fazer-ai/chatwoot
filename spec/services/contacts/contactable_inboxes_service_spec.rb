@@ -29,18 +29,39 @@ describe Contacts::ContactableInboxesService do
     end
 
     # Replies to a group go to its membership's source_id, which only the provider records.
-    it 'offers a WhatsApp group only through the numbers recorded in it, under the group id' do
-      member = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
-      create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false)
-      left = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
-      group = create(:contact, account: account, phone_number: '+5511999990001', identifier: ['120363000000000097', 'g.us'].join('@'),
-                               group_type: :group)
-      create(:contact_inbox, contact: group, inbox: member, source_id: '120363000000000097')
-      create(:contact_inbox, contact: group, inbox: left, source_id: '120363000000000097').mark_group_left!
+    describe 'for a WhatsApp group' do
+      # The owner, another member, one that left the group, and one never in it.
+      let(:whatsapp_inboxes) do
+        Array.new(4) do
+          create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
+        end
+      end
+      let(:group) do
+        create(:contact, account: account, phone_number: '+5511999990001', identifier: ['120363000000000097', 'g.us'].join('@'), group_type: :group)
+      end
 
-      whatsapp = described_class.new(contact: group).get.select { |row| row[:inbox].channel_type == 'Channel::Whatsapp' }
+      before do
+        owner, member, left, = whatsapp_inboxes
+        create(:contact_inbox, contact: group, inbox: owner, source_id: '120363000000000097', group_role: :owner)
+        create(:contact_inbox, contact: group, inbox: member, source_id: '120363000000000097')
+        create(:contact_inbox, contact: group, inbox: left, source_id: '120363000000000097').mark_group_left!
+      end
 
-      expect(whatsapp).to eq([{ source_id: '120363000000000097', inbox: member }])
+      def whatsapp_rows
+        described_class.new(contact: group).get.select { |row| row[:inbox].channel_type == 'Channel::Whatsapp' }
+      end
+
+      # Another member's thread could not send (Whatsapp::Groups::Admission.replies_through?).
+      it 'offers only the owner while groups are on, under the group id' do
+        with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') do
+          expect(whatsapp_rows).to eq([{ source_id: '120363000000000097', inbox: whatsapp_inboxes[0] }])
+        end
+      end
+
+      it 'offers every number still in the group while groups are off, never through the phone' do
+        expect(whatsapp_rows).to contain_exactly({ source_id: '120363000000000097', inbox: whatsapp_inboxes[0] },
+                                                 { source_id: '120363000000000097', inbox: whatsapp_inboxes[1] })
+      end
     end
 
     it 'doest not return the non contactable inboxes for the contact' do

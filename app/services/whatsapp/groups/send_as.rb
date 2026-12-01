@@ -39,7 +39,13 @@ class Whatsapp::Groups::SendAs
     id = conversation.contact_inbox&.source_id.to_s.split('@').first
     return id if id&.match?(GROUP_ID)
 
-    raise UnknownGroup, "conversation ##{conversation.id} has no group JID on its membership"
+    raise UnknownGroup, I18n.t('errors.whatsapp.group_address_unknown')
+  end
+
+  # Raises UnknownGroup for a group conversation whose membership holds no group id, so an edit
+  # or a revoke is refused before the message changes rather than failing on the provider.
+  def self.ensure_group_address!(conversation)
+    group_id(conversation)
   end
 
   # Whether an inbox can send in a group as a reply inbox: it takes part in groups, and its
