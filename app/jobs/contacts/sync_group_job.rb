@@ -11,7 +11,10 @@ class Contacts::SyncGroupJob < ApplicationJob
   # through, and a job queued before this rule existed carries no other flag. Automatic
   # syncs, queued by an event a member inbox saw or before the owner changed, say `reroute`
   # and run through the current owner.
+  #
+  # Nothing while groups are turned off, which can happen after the job was queued.
   def perform(contact, force: false, soft: false, channel: nil, reroute: false)
+    return unless Whatsapp::Session::Registry.groups_enabled?
     return if !force && recently_synced?(contact)
 
     owner = sync_owner(contact, reroute ? nil : channel)

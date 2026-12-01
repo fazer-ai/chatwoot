@@ -40,9 +40,9 @@ class Whatsapp::Groups::OwnerBackfill
   def latest_member_conversation(group_contact)
     return if group_contact.additional_attributes&.dig('group_left').present?
 
-    group_contact.conversations.joins(:contact_inbox).where(contact_inboxes: { group_left_at: nil })
-                 .includes(inbox: :channel).order(last_activity_at: :desc, id: :desc)
-                 .find { |conversation| Whatsapp::Groups::Admission.handles_groups?(conversation.inbox) }
+    members = ContactInbox.where(contact_id: group_contact.id, group_left_at: nil).includes(inbox: :channel)
+    eligible = members.select { |row| Whatsapp::Groups::Admission.handles_groups?(row.inbox) }.map(&:id)
+    group_contact.conversations.where(contact_inbox_id: eligible).order(last_activity_at: :desc, id: :desc).first
   end
 
   def retire_other_threads(group_contact, latest)

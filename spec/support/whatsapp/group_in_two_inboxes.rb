@@ -10,6 +10,8 @@ RSpec.shared_context 'with a group in two inboxes' do
   let(:first_row) { create(:contact_inbox, contact: group_contact, inbox: first_inbox, source_id: '120363000000000009') }
   let(:second_row) { create(:contact_inbox, contact: group_contact, inbox: second_inbox, source_id: '120363000000000009') }
 
+  around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
   before do
     first_row
     second_row

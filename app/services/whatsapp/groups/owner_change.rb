@@ -176,6 +176,7 @@ class Whatsapp::Groups::OwnerChange
   end
 
   def sync_roster
+    return unless Whatsapp::Session::Registry.groups_enabled?
     return if group_contact.additional_attributes&.dig('group_last_synced_at').present?
 
     Contacts::SyncGroupJob.perform_later(group_contact, channel: inbox.channel, reroute: true)

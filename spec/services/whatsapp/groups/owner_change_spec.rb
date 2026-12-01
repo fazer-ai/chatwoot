@@ -10,6 +10,13 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(Contacts::SyncGroupJob).to have_received(:perform_later).with(group_contact, channel: first_inbox.channel, reroute: true).once
   end
 
+  it 'queues no roster sync while groups are turned off' do
+    with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') { described_class.new(contact_inbox: first_row).perform }
+
+    expect(first_row.reload).to be_group_owner
+    expect(Contacts::SyncGroupJob).not_to have_received(:perform_later)
+  end
+
   it "moves the previous owner's conversation and its history to the new owner" do
     first_row.update!(group_role: :owner)
     conversation = thread_in(first_row)

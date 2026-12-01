@@ -17,7 +17,16 @@ RSpec.describe Contacts::SyncGroupJob do
     allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
   end
 
+  around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
   describe '#perform' do
+    # Groups can be turned off after the job was queued.
+    it 'does nothing while groups are turned off' do
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') { described_class.perform_now(contact, force: true) }
+
+      expect(Contacts::SyncGroupService).not_to have_received(:new)
+    end
+
     it 'calls SyncGroupService when group_last_synced_at is nil' do
       described_class.perform_now(contact)
 
