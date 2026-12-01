@@ -85,7 +85,8 @@ class Whatsapp::Groups::Admission
     return true unless conversation.contact&.group_type_group? && Whatsapp::Session::Registry.groups_enabled?
     return true unless conversation.inbox.channel.is_a?(Channel::Whatsapp)
 
-    filing_owner(conversation.contact)&.id == conversation.contact_inbox_id
+    owner = filing_owner(conversation.contact) || Whatsapp::Groups::OwnerBackfill.candidate(conversation.contact)
+    owner&.id == conversation.contact_inbox_id
   end
 
   # Whether an inbox's provider takes part in WhatsApp groups at all. The provider's own
@@ -141,7 +142,14 @@ class Whatsapp::Groups::Admission
   def owner
     return @owner if defined?(@owner)
 
-    @owner = group_contact_inbox.group_owner? ? group_contact_inbox : group_contact_inbox.group_owner_elsewhere
+    @owner = group_contact_inbox.group_owner? ? group_contact_inbox : group_contact_inbox.group_owner_elsewhere || adopted_owner
+  end
+
+  # A group with no owner and an open thread adopts one, by the deploy backfill's rule
+  # (Whatsapp::Groups::OwnerBackfill.adopt).
+  def adopted_owner
+    adopted = Whatsapp::Groups::OwnerBackfill.adopt(group_contact)
+    adopted&.id == group_contact_inbox.id ? group_contact_inbox.reload : adopted
   end
 
   def owner_inbox = owner&.inbox

@@ -1352,7 +1352,10 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     invalid_payload
   ].freeze
 
+  # A group chat lock another job holds (a history import, a long roster) says nothing about
+  # the socket either. The constant is resolved at the call, not frozen in a list.
   def channel_error_exempt?(error)
+    return true if error.is_a?(Whatsapp::Session::Inbound::Locks::Busy)
     return false unless error.respond_to?(:code)
 
     NON_CHANNEL_DOWN_CODES.include?(error.code)

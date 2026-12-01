@@ -1934,6 +1934,19 @@ describe Whatsapp::Providers::WhatsappBaileysService do
     end
 
     describe 'error handling wrapper' do
+      # A busy group chat says nothing about the connection: the roster sync is retried, and
+      # every other conversation of the inbox keeps working.
+      context 'when a group sync finds the chat lock busy' do
+        it 'leaves the connection open' do
+          whatsapp_channel.update!(provider_connection: { 'connection' => 'open' })
+          conversation = instance_double(Conversation, contact: instance_double(Contact), inbox: whatsapp_channel.inbox, contact_inbox: nil)
+          allow(Whatsapp::Groups::Admission).to receive(:filing_owner).and_raise(Whatsapp::Session::Inbound::Locks::Busy, 'busy')
+
+          expect { service.sync_group(conversation) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+          expect(whatsapp_channel.reload.provider_connection['connection']).to eq('open')
+        end
+      end
+
       context 'when send_message fails' do
         it 'calls handle_channel_error and re-raises the error' do
           stub_request(:post, "#{whatsapp_channel.provider_config['provider_url']}/connections/#{whatsapp_channel.phone_number}/send-message")

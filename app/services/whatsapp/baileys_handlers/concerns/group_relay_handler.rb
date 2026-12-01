@@ -30,11 +30,28 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     seconds.positive? ? Time.zone.at(seconds) : nil
   end
 
+  # The file is fetched first, through this inbox, and outside the owner's chat lock: a large
+  # one would hold the lock past its lease, and the owner's own delivery or a hide could then
+  # run alongside the filing. Under the lock the owner and the stored copy are checked again
+  # and the fetched file is only attached.
   def relay_group_message(admission)
+    prefetch_relayed_media(admission)
     admission.with_lock(sent_at: group_message_sent_at) { file_relayed_message(admission) }
   ensure
     @filing_admission = nil
     @relayed_incoming = nil
+    @relayed_media = nil
+  end
+
+  # Skipped when the message is already filed, so a photo both inboxes deliver is fetched
+  # once in the usual order. A failure is kept and read as the download failing.
+  def prefetch_relayed_media(admission)
+    return unless should_attach_media?
+    return if admission.stored_message(raw_message_id)
+
+    @relayed_media = { file: download_attachment_file }
+  rescue Down::Error => e
+    @relayed_media = { error: e }
   end
 
   def file_relayed_message(admission)

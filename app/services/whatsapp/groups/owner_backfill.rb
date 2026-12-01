@@ -15,16 +15,42 @@ class Whatsapp::Groups::OwnerBackfill
     end
   end
 
-  def backfill(group_contact)
+  # The same rule at run time, for a group that has no owner and an open thread: a worker from
+  # the release before owners existed can still open one after the migration ran, while the
+  # deploy rolls. Only open threads count, so a group an administrator hid (which resolves its
+  # threads) stays hidden. Answers the owner row, or nil.
+  def self.adopt(group_contact)
+    return if group_contact.blocked?
+    return unless group_contact.conversations.exists?(status: OPEN_STATUSES)
+
+    new.backfill(group_contact, open_only: true)
+    ContactInbox.where(contact_id: group_contact.id).group_owner.first
+  end
+
+  # The membership `adopt` would make the owner, read only: a reply from the thread an older
+  # worker opened is allowed before the group's next message adopts it. Asked of a group with
+  # no owner, by Whatsapp::Groups::Admission.replies_through?, which serializes every thread.
+  def self.candidate(group_contact)
+    return if group_contact.blocked?
     return if ContactInbox.where(contact_id: group_contact.id).group_owner.exists?
 
-    latest = latest_member_conversation(group_contact)
+    new.send(:latest_member_conversation, group_contact, open_only: true)&.contact_inbox
+  end
+
+  def backfill(group_contact, open_only: false)
+    return if ContactInbox.where(contact_id: group_contact.id).group_owner.exists?
+
+    latest = latest_member_conversation(group_contact, open_only: open_only)
     return if latest.nil?
 
     # Consolidating history must not reach the live group: the note and the resolution are
     # written as Import::SilentWrite, so no automation, CSAT survey or webhook runs for them.
+    # Under the group contact's row lock, which every change of owner takes, and read again
+    # there: two deliveries adopting at once settle on one owner.
     retired = Whatsapp::Groups::Hide.quietly(announce: false) do
-      ActiveRecord::Base.transaction do
+      group_contact.with_lock do
+        next [] if ContactInbox.where(contact_id: group_contact.id).group_owner.exists?
+
         latest.contact_inbox.update!(group_role: :owner)
         retire_other_threads(group_contact, latest)
       end
@@ -37,12 +63,14 @@ class Whatsapp::Groups::OwnerBackfill
   # The most recently active thread of an inbox whose number is still in the group and whose
   # provider handles groups: an inbox that left, or one converted to Cloud, could not reply
   # there. The legacy flag on the contact marks every inbox as gone at once.
-  def latest_member_conversation(group_contact)
+  def latest_member_conversation(group_contact, open_only: false)
     return if group_contact.additional_attributes&.dig('group_left').present?
 
     members = ContactInbox.where(contact_id: group_contact.id, group_left_at: nil).includes(inbox: :channel)
     eligible = members.select { |row| Whatsapp::Groups::Admission.handles_groups?(row.inbox) }.map(&:id)
-    group_contact.conversations.where(contact_inbox_id: eligible).order(last_activity_at: :desc, id: :desc).first
+    threads = group_contact.conversations.where(contact_inbox_id: eligible)
+    threads = threads.where(status: OPEN_STATUSES) if open_only
+    threads.order(last_activity_at: :desc, id: :desc).first
   end
 
   def retire_other_threads(group_contact, latest)

@@ -155,6 +155,17 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(reaction.inbox).to eq(owner_inbox)
     end
 
+    # It proves the member was listening, not the owner: counted, the owner's history import
+    # would file what it missed during its own outage as archive.
+    it "keeps a relayed reaction out of the owner's coverage" do
+      deliver_message(member_channel, inbound('3EB0TGTCOV'))
+      deliver(member_channel, model::Events::MessageReaction.new(id: '3EB0REACTCOV', chat: group, sender: author, from_me: false,
+                                                                 target_id: '3EB0TGTCOV', emoji: '👍', timestamp: reaction_time))
+
+      expect(Message.find_by(source_id: '3EB0REACTCOV').inbox).to eq(owner_inbox)
+      expect(Whatsapp::Session::Inbound::Coverage.watermark(owner_inbox)).to be_nil
+    end
+
     it 'keeps no history sent while the group was hidden, even through the owner' do
       sent_before = (1.hour.ago.to_f * 1000).to_i
       sent_after = (1.minute.from_now.to_f * 1000).to_i

@@ -3,6 +3,10 @@ class Contacts::SyncGroupJob < ApplicationJob
 
   SYNC_COOLDOWN = 15.minutes
 
+  # The group's chat lock is held by something that takes a while (a history import, another
+  # roster): the sync waits its turn instead of being lost.
+  retry_on Whatsapp::Session::Inbound::Locks::Busy, wait: :polynomially_longer, attempts: 5
+
   # `channel` is the inbox the sync was asked for.
   #
   # A WhatsApp group is synced only while an inbox owns it, and through that inbox: a hidden

@@ -103,7 +103,8 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
       sender = payload.from_me ? admission.delivering_number_contact : group_result&.sender_contact
       owner_side = admission.owner_authored?(sender)
       reactor = sender unless owner_side
-      store = inbound::ReactionStore.new(inbox: admission.owner_inbox, reaction: payload.with(from_me: owner_side), sender: reactor)
+      store = inbound::ReactionStore.new(inbox: admission.owner_inbox, reaction: payload.with(from_me: owner_side), sender: reactor,
+                                         delivered_by: inbox)
       payload.removal? ? relay_removal(admission, store, reactor, owner_side) : relay_addition(admission, store, owner_side)
     end
     outcome || :ignored

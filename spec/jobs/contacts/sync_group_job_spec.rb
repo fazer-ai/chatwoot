@@ -27,6 +27,13 @@ RSpec.describe Contacts::SyncGroupJob do
       expect(Contacts::SyncGroupService).not_to have_received(:new)
     end
 
+    # The group's chat was busy (a history import holds it): the sync runs again later.
+    it 'retries a sync whose group chat was busy' do
+      allow(service).to receive(:perform).and_raise(Whatsapp::Session::Inbound::Locks::Busy, 'busy')
+
+      expect { described_class.perform_now(contact, force: true) }.to have_enqueued_job(described_class)
+    end
+
     it 'calls SyncGroupService when group_last_synced_at is nil' do
       described_class.perform_now(contact)
 

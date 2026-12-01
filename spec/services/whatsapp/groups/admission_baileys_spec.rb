@@ -96,6 +96,38 @@ describe Whatsapp::Groups::Admission do
 
       expect(a_request(:get, /media/)).not_to have_been_made
     end
+
+    # A worker from the release before owners existed can open a group's thread after the
+    # ownership backfill ran: the group adopts the inbox of that open thread, by the
+    # backfill's own rule, instead of going quiet in it.
+    it 'adopts as owner the inbox of an open thread an older worker opened' do
+      deliver(member_inbox, group_message('HID5'))
+      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
+      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
+
+      deliver(member_inbox, group_message('AFTER1'))
+
+      expect(row.reload).to be_group_owner
+      expect(Message.find_by(source_id: 'AFTER1').conversation).to eq(thread)
+    end
+
+    it 'lets that thread reply before the group speaks again, without adopting on the read' do
+      deliver(member_inbox, group_message('HID7'))
+      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
+      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
+
+      expect(thread.can_reply?).to be(true)
+      expect(row.reload).to be_group_hidden
+    end
+
+    it 'adopts nothing for a group whose threads were all closed' do
+      deliver(member_inbox, group_message('HID6'))
+      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
+      create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group, status: :resolved)
+
+      expect { deliver(member_inbox, group_message('AFTER2')) }.not_to change(Message, :count)
+      expect(row.reload).to be_group_hidden
+    end
   end
 
   context 'when the delivering inbox owns the group' do
@@ -146,6 +178,32 @@ describe Whatsapp::Groups::Admission do
       expect(member_media).to have_been_requested.once
       expect(owner_media).not_to have_been_requested
       expect(Message.find_by(source_id: 'PIC1').attachments.count).to eq(1)
+    end
+
+    # The owner's chat lock is held for as long as the filing takes, and a large file would
+    # hold it past its lease: the member fetches the file before taking it.
+    it 'fetches relayed media before taking the owner chat lock' do
+      stub_request(:get, owner_channel.media_url('PIC2')).to_return(status: 200, body: 'jpeg')
+      inside_lock = false
+      allow(described_class).to receive(:with_owner_lock).and_wrap_original do |original, *args, **kwargs, &block|
+        original.call(*args, **kwargs) do
+          inside_lock = true
+          block.call
+        ensure
+          inside_lock = false
+        end
+      end
+      fetched_inside_lock = []
+      stub_request(:get, member_channel.media_url('PIC2')).to_return do
+        fetched_inside_lock << inside_lock
+        { status: 200, body: 'jpeg' }
+      end
+      photo = { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } }
+
+      deliver(member_inbox, group_message('PIC2', message: photo))
+
+      expect(fetched_inside_lock).to eq([false])
+      expect(Message.find_by(source_id: 'PIC2').attachments.count).to eq(1)
     end
 
     it "files the member phone's own message as that participant's" do
