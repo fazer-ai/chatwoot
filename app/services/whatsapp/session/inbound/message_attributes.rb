@@ -23,13 +23,27 @@ class Whatsapp::Session::Inbound::MessageAttributes
     attributes['is_unsupported'].present? && attributes[HISTORY_MEDIA].blank?
   end
 
-  def initialize(inbound:, imported: false)
+  # `relay` is set for a group message relayed into its owner's conversation by another
+  # member inbox (Whatsapp::Groups::Relay): it is read from the owner's side, and it names
+  # the inbox that delivered it, which is where its file is fetched.
+  # `via` is the inbox of the thread being written to. The inbox delivering this copy is that
+  # one or a relay's, and is kept with a file the import defers: the row can move to another
+  # inbox before the drain asks for it.
+  def initialize(inbound:, imported: false, relay: nil, via: nil)
     @inbound = inbound
     @imported = imported
+    @relay = relay
+    @via = via
   end
 
+  def source_inbox = @relay&.delivered_by || @via
+
   def to_h
-    origin.merge(quote, body).compact
+    origin.merge(quote, body, delivery).compact
+  end
+
+  def incoming?
+    @relay.nil? ? inbound.incoming? : @relay.incoming
   end
 
   # A rich card with no text and no media header renders as an empty bubble, which is
@@ -52,7 +66,10 @@ class Whatsapp::Session::Inbound::MessageAttributes
 
   def content = inbound.content
   def content_type = content&.wire_type
-  def incoming? = inbound.incoming?
+
+  def delivery
+    { Whatsapp::Groups::Admission::DELIVERED_BY => @relay&.delivered_by&.id }
+  end
 
   # A card with readable text stays a card: only its header is missing, and marking the whole
   # row unsupported would hide the text and buttons it does have.
@@ -119,15 +136,19 @@ class Whatsapp::Session::Inbound::MessageAttributes
   # a card with readable text counts too: the card is not marked unsupported, but the header
   # is still worth asking for.
   def history_file
-    pending = imported && pending_media.present?
+    file = pending_media
+    pending = imported && file.present?
     {
       # The key is HISTORY_MEDIA, spelled out so the hash keeps one syntax.
       history_media: (true if pending),
-      pending_media: pending_media,
+      pending_media: file,
       # The chat the file is asked for under: the provider files a history message in the
       # chat the event named, which for a direct chat is not always the address the
       # contact was resolved to (see Whatsapp::Session::HistoryMedia.chat_for).
-      pending_chat: (inbound.chat&.to_h if pending)
+      pending_chat: (inbound.chat&.to_h if pending),
+      # Whenever a descriptor is written, imported or not: a live placeholder that recovers a
+      # file without a reference is fetched later too, and only through the session that saw it.
+      pending_media_inbox: (source_inbox&.id if file.present?)
     }
   end
 

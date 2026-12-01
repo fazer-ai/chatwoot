@@ -17,9 +17,10 @@ module Whatsapp::BaileysHandlers::Concerns::GroupStubMessageHandler # rubocop:di
 
     with_contact_lock(group_jid) do
       group_contact_inbox = find_or_create_group_contact_inbox_by_jid(group_jid)
-      conversation = find_or_create_group_conversation(group_contact_inbox)
+      conversation = group_event_conversation(group_contact_inbox)
       create_group_activity(conversation, action, contact_name: contact_name)
-      update_pending_join_requests(group_contact_inbox.contact, stub_params, action)
+      # The request names a person, filed as a contact, which a hidden group must not do.
+      update_pending_join_requests(group_contact_inbox.contact, stub_params, action) if group_admission(group_contact_inbox).filed?
     end
   end
 
@@ -29,7 +30,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupStubMessageHandler # rubocop:di
 
     with_contact_lock(group_jid) do
       group_contact_inbox = find_or_create_group_contact_inbox_by_jid(group_jid)
-      conversation = find_or_create_group_conversation(group_contact_inbox)
+      conversation = group_event_conversation(group_contact_inbox)
       author_name = resolve_author_name(participant_jid)
       create_group_activity(conversation, 'icon_changed', author_name: author_name)
       update_group_avatar(group_contact_inbox.contact)
@@ -54,7 +55,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupStubMessageHandler # rubocop:di
       group_contact = group_contact_inbox.contact
       was_group_left = group_contact_inbox.group_left?
       group_contact_inbox.mark_group_rejoined!
-      find_or_create_group_conversation(group_contact_inbox)
+      group_event_conversation(group_contact_inbox)
       handle_group_rejoin(group_contact) if was_group_left
       enqueue_group_sync(group_contact, force: was_group_left)
     end

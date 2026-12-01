@@ -9,6 +9,7 @@ class Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed < Whatsapp::Sess
     message = find_message(payload.message_id)
     return :ignored if message.nil?
     return :ignored if message.attachments.any?
+    return :ignored unless downloads_here?(message)
 
     return ask_again(message) if worth_asking_for?(message)
 
@@ -21,6 +22,15 @@ class Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed < Whatsapp::Sess
   end
 
   private
+
+  # A group message other members deliver too is fetched through one session only: the one
+  # whose reference is on record. Another phone failing to download its own copy says
+  # nothing about that one.
+  def downloads_here?(message)
+    origin = message.content_attributes.to_h['pending_media_inbox'].presence ||
+             Whatsapp::Groups::Admission.media_channel(message).inbox.id
+    origin.to_i == inbox.id
+  end
 
   # Both halves are the provider's answer and neither is enough alone: the flag says the
   # bytes may still be reachable, and the descriptor the writer kept is what a fetch
@@ -44,7 +54,7 @@ class Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed < Whatsapp::Sess
     if message.content_attributes['imported'].present?
       wait_for_drain(message)
     else
-      Whatsapp::Session::MediaFetchJob.perform_later(message, message.content_attributes['pending_media'], payload.chat&.to_h)
+      Whatsapp::Session::MediaFetchJob.perform_later(message, message.content_attributes['pending_media'], payload.chat&.to_h, inbox.id)
     end
     Rails.logger.info(
       "[WHATSAPP SESSION] media for #{payload.message_id} is #{payload.reason}, asking #{channel.provider} again"
@@ -67,7 +77,9 @@ class Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed < Whatsapp::Sess
 
         message.update!(content_attributes: message.content_attributes.merge(
           'is_unsupported' => (true unless Whatsapp::Session::HistoryMedia.readable_card?(message)),
-          Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA => true, 'pending_chat' => payload.chat&.to_h
+          Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA => true, 'pending_chat' => payload.chat&.to_h,
+          # The session that reported the failure is the one whose reference this is.
+          'pending_media_inbox' => inbox.id
         ).compact)
       end
     end

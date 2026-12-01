@@ -192,6 +192,17 @@ class Whatsapp::Session::Inbound::HistoryImporter
   # is a query a group batch pays and a 1:1 batch does not.
   def import_group(message, archived)
     resolver = inbound::GroupResolver.new(inbox: inbox, group: message.chat, sender: message.sender, subject: subject_for(message.chat))
+    # Only a group this inbox owns (Whatsapp::Groups::Admission). A hidden group's history
+    # is not filed anywhere, and another member's history of a group someone else owns is
+    # the owner's to import: two phones' archives of one thread would interleave.
+    admission = resolver.admission
+    admission.record_activity!(at: message.sent_at)
+    return unless admission.filed?
+    return if admission.relayed?
+    # What the group sent while it was hidden is not kept, whenever an import brings it.
+    return unless admission.admits_history_at?(message.sent_at)
+    return if admission.filed_in_retired_thread?(message.id)
+
     group = resolver.perform
     conversation = track(resolver.conversation_for(group.group_contact_inbox, archived: archived, occurred_at: message.sent_at))
 

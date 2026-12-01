@@ -56,6 +56,7 @@ pt_BR:
       messaging_window_closed: A janela de resposta da Meta para este contato fechou. Ela reabre quando o contato enviar uma nova mensagem.
       messaging_window_closed_for_automation: A Meta só aceita resposta automática até 24 horas depois da última mensagem do contato. Assuma a conversa para responder como agente.
     whatsapp:
+      group_not_shown_here: Não enviada porque este grupo agora é atendido em outra caixa. Responda na conversa do grupo lá.
       group_announcement_only: Somente administradores podem enviar mensagens neste grupo
       group_description_cannot_be_removed: O WhatsApp não permite remover a descrição de um grupo depois que ela existe. Substitua o texto em vez de apagá-lo.
     inboxes:
@@ -108,6 +109,9 @@ pt_BR:
       internal_chat_mention: Você foi mencionado em %{name}
       internal_chat_new_message: Nova mensagem de %{name}
   conversations:
+    groups:
+      moved_to_owner: "Este grupo agora é atendido na caixa %{inbox_name}, conversa #%{conversation_id}. Esta conversa foi encerrada para que o grupo tenha uma única conversa."
+      owner_changed: "Este grupo agora é atendido em outra caixa, onde a próxima mensagem abre uma nova conversa. Esta conversa foi encerrada e guarda o histórico."
     activity:
       group_participants:
         add:
@@ -159,6 +163,7 @@ pt_BR:
       no_identifier: O contato não possui um identificador de grupo
       no_supported_inbox: Nenhuma caixa de entrada com suporte a sincronização de grupo encontrada para este contato
       metadata_unavailable: Não foi possível obter os metadados do grupo do provedor
+      not_shown_here: Este grupo não é exibido nesta caixa de entrada, por isso não é sincronizado por ela.
   recurring_scheduled_messages:
     description:
       daily:

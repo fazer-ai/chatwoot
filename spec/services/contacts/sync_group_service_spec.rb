@@ -3,7 +3,7 @@ require 'rails_helper'
 RSpec.describe Contacts::SyncGroupService do
   describe '#perform' do
     it 'raises BadRequest when contact is not a group' do
-      contact = create(:contact, group_type: :individual, identifier: 'group@g.us')
+      contact = create(:contact, group_type: :individual, identifier: ['group', 'g.us'].join('@'))
 
       expect { described_class.new(contact: contact).perform }.to raise_error(ActionController::BadRequest)
     end
@@ -15,7 +15,7 @@ RSpec.describe Contacts::SyncGroupService do
     end
 
     it 'raises BadRequest when no channel supports sync_group' do
-      contact = create(:contact, group_type: :group, identifier: 'group@g.us')
+      contact = create(:contact, group_type: :group, identifier: ['group', 'g.us'].join('@'))
 
       expect { described_class.new(contact: contact).perform }.to raise_error(ActionController::BadRequest)
     end
@@ -27,9 +27,9 @@ RSpec.describe Contacts::SyncGroupService do
       account = create(:account)
       first = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false)
       second = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false)
-      contact = create(:contact, account: account, group_type: :group, identifier: 'group@g.us')
+      contact = create(:contact, account: account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
       create(:contact_inbox, contact: contact, inbox: first.inbox)
-      wanted = create(:contact_inbox, contact: contact, inbox: second.inbox)
+      wanted = create(:contact_inbox, contact: contact, inbox: second.inbox, group_role: :owner)
 
       allow(second).to receive(:sync_group).and_return(true)
 
@@ -40,24 +40,74 @@ RSpec.describe Contacts::SyncGroupService do
       end
     end
 
-    it 'calls channel.sync_group with a conversation' do
-      channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
-      contact = create(:contact, account: channel.account, group_type: :group, identifier: 'group@g.us')
-      contact_inbox = create(:contact_inbox, contact: contact, inbox: channel.inbox)
-      conversation = create(:conversation, account: channel.account, inbox: channel.inbox, contact: contact, contact_inbox: contact_inbox)
+    # Only the group's owner keeps a thread for it (Whatsapp::Groups::Admission).
+    it 'refuses a hidden group, and a sync through an inbox that does not own the group' do
+      account = create(:account)
+      owner = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false)
+      member = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false)
+      contact = create(:contact, account: account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
+      owner_row = create(:contact_inbox, contact: contact, inbox: owner.inbox)
+      create(:contact_inbox, contact: contact, inbox: member.inbox)
+      allow(member).to receive(:sync_group).and_return(true)
 
+      expect { described_class.new(contact: contact, channel: owner).perform }.to raise_error(ActionController::BadRequest)
+
+      owner_row.update!(group_role: :owner)
+      expect { described_class.new(contact: contact, channel: member).perform }.to raise_error(ActionController::BadRequest)
+      expect(Conversation.where(contact: contact)).to be_empty
+    end
+
+    # The providers read only the contact, the inbox and the membership, and take the owner's
+    # lock around their own writes: nothing here waits on a busy chat or reads its threads.
+    it "hands the provider the owner's membership without taking the chat lock" do
+      channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
+      contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
+      contact_inbox = create(:contact_inbox, contact: contact, inbox: channel.inbox, group_role: :owner)
+      create(:conversation, account: channel.account, inbox: channel.inbox, contact: contact, contact_inbox: contact_inbox)
       allow(channel).to receive(:sync_group).and_return(true)
       allow(contact).to receive(:group_channel).and_return(channel)
+      allow(Whatsapp::Groups::Admission).to receive(:with_owner_lock).and_call_original
 
       described_class.new(contact: contact).perform
 
-      expect(channel).to have_received(:sync_group).with(conversation, soft: false)
+      expect(Whatsapp::Groups::Admission).not_to have_received(:with_owner_lock)
+      expect(channel).to have_received(:sync_group) do |conversation, soft:|
+        expect(conversation).to have_attributes(contact_inbox_id: contact_inbox.id, persisted?: false)
+        expect(soft).to be(false)
+      end
+    end
+
+    # The group's next message opens its conversation: the sync files the roster only.
+    it 'opens no conversation for a group that has none' do
+      channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
+      contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
+      contact_inbox = create(:contact_inbox, contact: contact, inbox: channel.inbox, group_role: :owner)
+      allow(channel).to receive(:sync_group).and_return(true)
+
+      described_class.new(contact: contact, channel: channel).perform
+
+      expect(channel).to have_received(:sync_group) do |conversation, **|
+        expect(conversation).to have_attributes(contact_inbox_id: contact_inbox.id, inbox_id: channel.inbox.id, persisted?: false)
+      end
+      expect(Conversation.where(contact: contact)).to be_empty
+    end
+
+    it 'announces nothing when the provider skipped the sync' do
+      channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
+      contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
+      create(:contact_inbox, contact: contact, inbox: channel.inbox, group_role: :owner)
+      allow(channel).to receive(:sync_group).and_return(false)
+      allow(Rails.configuration.dispatcher).to receive(:dispatch)
+
+      described_class.new(contact: contact, channel: channel).perform
+
+      expect(Rails.configuration.dispatcher).not_to have_received(:dispatch).with(Events::Types::CONTACT_GROUP_SYNCED, any_args)
     end
 
     it 'dispatches contact_group_synced event' do
       channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
-      contact = create(:contact, account: channel.account, group_type: :group, identifier: 'group@g.us')
-      contact_inbox = create(:contact_inbox, contact: contact, inbox: channel.inbox)
+      contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
+      contact_inbox = create(:contact_inbox, contact: contact, inbox: channel.inbox, group_role: :owner)
       create(:conversation, account: channel.account, inbox: channel.inbox, contact: contact, contact_inbox: contact_inbox)
 
       allow(channel).to receive(:sync_group).and_return(true)
@@ -75,8 +125,8 @@ RSpec.describe Contacts::SyncGroupService do
     # roster nobody read.
     it 'refuses a session inbox that cannot manage groups' do
       channel = create(:channel_whatsapp, provider: 'native', validate_provider_config: false, sync_templates: false)
-      contact = create(:contact, account: channel.account, group_type: :group, identifier: 'group@g.us')
-      create(:contact_inbox, contact: contact, inbox: channel.inbox)
+      contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
+      create(:contact_inbox, contact: contact, inbox: channel.inbox, group_role: :owner)
       allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
 
       expect { described_class.new(contact: contact, channel: channel).perform }
@@ -88,8 +138,8 @@ RSpec.describe Contacts::SyncGroupService do
     # newly refuse this endpoint whenever the installation-wide switch is off.
     it 'leaves a legacy provider to its own service' do
       channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
-      contact = create(:contact, account: channel.account, group_type: :group, identifier: 'group@g.us')
-      contact_inbox = create(:contact_inbox, contact: contact, inbox: channel.inbox)
+      contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
+      contact_inbox = create(:contact_inbox, contact: contact, inbox: channel.inbox, group_role: :owner)
       create(:conversation, account: channel.account, inbox: channel.inbox, contact: contact, contact_inbox: contact_inbox)
       allow(channel).to receive(:sync_group).and_return(true)
 

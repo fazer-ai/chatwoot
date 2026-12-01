@@ -24,12 +24,32 @@ class Whatsapp::Session::Inbound::GroupResolver
   end
 
   def perform
-    group_contact_inbox, group_contact = find_or_create_group_contact
+    group_contact_inbox, group_contact = group_records
     sender_contact = resolve_sender
     track_membership(group_contact, sender_contact) if sender_contact
     sync_unless_known(group_contact)
 
     Result.new(group_contact_inbox: group_contact_inbox, group_contact: group_contact, sender_contact: sender_contact)
+  end
+
+  # The group contact and this inbox's row for it, and nothing else: what a hidden group is
+  # allowed to leave behind, so it is resolved before anything that would file the message.
+  def group_records
+    @group_records ||= find_or_create_group_contact
+  end
+
+  def admission
+    @admission ||= Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: group_records.first)
+  end
+
+  # The thread a group event writes its activity line in, or nil: a hidden group has none,
+  # and only the owner writes one, since every member reports the same event.
+  def event_conversation
+    admission.record_activity!
+    return unless admission.filed?
+    return if admission.relayed?
+
+    conversation_for(group_records.first)
   end
 
   # The thread of the group, honouring the same reopen rules as a 1:1 conversation.
@@ -53,6 +73,9 @@ class Whatsapp::Session::Inbound::GroupResolver
     add_group_member(group_contact, contact, role: role)
   end
 
+  # Presence without a role, for a message that proves the author is in the group.
+  def track_member(group_contact, contact) = track_membership(group_contact, contact)
+
   def remove_member(group_contact, contact)
     remove_group_member(group_contact, contact)
   end
@@ -69,13 +92,7 @@ class Whatsapp::Session::Inbound::GroupResolver
   # roster sync or a `promote` event recorded as an administrator, including our own
   # number on the echo of our own sends. `inbox_admin?` reads exactly that row to decide
   # whether this inbox may post in an announce-only group.
-  def track_membership(group_contact, contact)
-    member = GroupMember.find_by(group_contact: group_contact, contact: contact)
-    return add_group_member(group_contact, contact) if member.nil?
-
-    member.update!(is_active: true) unless member.is_active?
-    member
-  end
+  def track_membership(group_contact, contact) = track_group_member(group_contact, contact)
 
   # A group nobody ever synced is named after its JID, because that is the fallback
   # `find_or_create_group_contact` uses when no subject was supplied, and a message
@@ -99,11 +116,13 @@ class Whatsapp::Session::Inbound::GroupResolver
   # also lets a `group.joined` arriving alongside the first message fill the name first,
   # which the job's cooldown then reads as work already done.
   def sync_unless_known(group_contact)
+    # A roster sync files every member as a contact, which a hidden group must not do.
+    return unless admission.filed?
     return if group_contact.additional_attributes&.dig('group_last_synced_at').present?
     return unless inbox.channel.respond_to?(:session_capabilities)
     return unless inbox.channel.session_capabilities.include?('group_management')
 
-    Contacts::SyncGroupJob.set(wait: SYNC_DELAY).perform_later(group_contact, channel: inbox.channel)
+    Contacts::SyncGroupJob.set(wait: SYNC_DELAY).perform_later(group_contact, channel: inbox.channel, reroute: true)
   end
 
   def resolve_sender

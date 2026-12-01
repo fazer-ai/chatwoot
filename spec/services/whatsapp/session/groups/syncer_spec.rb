@@ -19,7 +19,12 @@ RSpec.describe Whatsapp::Session::Groups::Syncer do
   end
   let(:info) { model::GroupInfo.new(group: group, subject: 'Equipe de Vendas') }
 
-  before { create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890') }
+  # The roster is applied only by the group's owner (Whatsapp::Groups::Admission).
+  # A session inbox owns a group only while its provider takes part in groups.
+  before do
+    create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890', group_role: :owner)
+    allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
+  end
 
   it 'brings the name in line with what the provider reports' do
     sync
@@ -152,6 +157,25 @@ RSpec.describe Whatsapp::Session::Groups::Syncer do
       fetched_sync
 
       expect(group_contact.reload.additional_attributes).to include('custom_note' => 'kept')
+    end
+  end
+
+  # Blocking takes the contact's row and not the chat lock, so it can land during the fetch.
+  context 'when the group is blocked during the metadata fetch' do
+    let(:backend) { Whatsapp::Session::Backends::Fake.new(channel) }
+
+    before do
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).and_return(backend)
+      allow(backend).to receive(:group_info) do
+        Contact.find(group_contact.id).update!(blocked: true)
+        model::GroupInfo.new(group: group, subject: 'Equipe de Vendas')
+      end
+    end
+
+    it 'files nothing from the roster it fetched' do
+      described_class.new(channel: channel, group_contact: group_contact).perform
+
+      expect(group_contact.reload.name).not_to eq('Equipe de Vendas')
     end
   end
 

@@ -70,6 +70,18 @@ module GroupConversationHandler # rubocop:disable Metrics/ModuleLength
     )
   end
 
+  # That a contact is in the group, as a message proves, without touching the role an
+  # earlier sync or event recorded: an admin who speaks stays an admin.
+  def track_group_member(group_contact, contact)
+    return if group_contact.blank? || contact.blank?
+
+    member = GroupMember.find_by(group_contact: group_contact, contact: contact)
+    return add_group_member(group_contact, contact) if member.nil?
+
+    member.update!(is_active: true) unless member.is_active?
+    member
+  end
+
   def add_group_member(group_contact, contact, role: :member)
     return if group_contact.blank?
     return if contact.blank?

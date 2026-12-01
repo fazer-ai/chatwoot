@@ -78,4 +78,8 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceipt < Whatsapp::Session::
 
     message.created_at
   end
+
+  # A read on another member's phone says nothing about whether anyone on the owner's side
+  # opened the group, so it never reaches the owner's thread.
+  def relay_lookup? = false
 end

@@ -17,6 +17,15 @@ module Whatsapp::Session::Owner
     contact.identifier.present? && contact.identifier == lid_identifier(channel)
   end
 
+  # The same question about a participant an event names, without filing a contact for it:
+  # a hidden group records whether this inbox is still in it and nothing about anyone else.
+  def owns_party?(channel, phone: nil, lid: nil)
+    return true if phone.present? && Whatsapp::Session::PhoneMatch.same_number?(phone, channel.phone_number)
+
+    own = lid_identifier(channel)
+    lid.present? && own.present? && "#{lid.to_s.delete_suffix('@lid')}@lid" == own
+  end
+
   # The roster row that IS the connected account, by the same rule, as a lookup rather
   # than `owns?` over a loaded roster: the callers hold thousands of rows and want one.
   #

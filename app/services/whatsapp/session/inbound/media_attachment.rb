@@ -13,7 +13,7 @@ module Whatsapp::Session::Inbound::MediaAttachment
     media = Whatsapp::Session::Inbound::MessageWriter.media_in(inbound)
     return if media.nil? || media.ref.blank?
 
-    backend = message.inbox.channel.session_backend
+    backend = Whatsapp::Groups::Admission.media_channel(message).session_backend
     return unless backend.class.inline_media?
 
     command = Whatsapp::Session::Model::Commands::MessageDownloadMedia.new(chat: inbound.chat, message_id: message.source_id,

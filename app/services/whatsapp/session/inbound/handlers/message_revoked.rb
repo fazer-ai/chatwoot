@@ -20,7 +20,21 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
 
   private
 
-  def revoke(target) = payload.by_self? ? revoke_by_self(target) : revoke_by_contact(target)
+  def revoke(target) = by_self?(target) ? revoke_by_self(target) : revoke_by_contact(target)
+
+  # Who deleted it, as the thread's inbox sees it. For a row in the owner of a group this
+  # inbox only delivers for, that is the owner only when the owner's number sent the
+  # deletion: this phone deleting is a participant deleting, and so is an admin deleting
+  # somebody else's message, the owner's included.
+  def by_self?(target)
+    return payload.by_self? unless relayed?(target)
+    return false if payload.by_self?
+
+    deleter = payload.sender
+    deleter.present? && Whatsapp::Session::Owner.owns_party?(target.inbox.channel, phone: deleter.phone, lid: deleter.lid)
+  end
+
+  def relayed?(target) = target.inbox_id != inbox.id
 
   # WhatsApp addresses a message by `(id, participant)`, not by id alone, so a deletion's
   # key names an author and the phones apply nothing when that name is wrong. Any member
@@ -62,7 +76,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
 
     # Rows written before this was recorded, or a claim the snapshot cannot speak to,
     # which have only the contact to go on.
-    return claims_the_connected_account? unless target.sender.is_a?(::Contact)
+    return claims_the_connected_account?(target) unless target.sender.is_a?(::Contact)
 
     answers_to_the_claim?(target.sender)
   end
@@ -127,9 +141,12 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
 
   # The pairing keys are what this session knows about itself. Compared on either, because
   # WhatsApp names the same account by phone in one event and by LID in the next.
-  def claims_the_connected_account?
+  #
+  # For a row in the owner of a group this inbox only delivers for, the account is the
+  # owner's: that is whose message the row is.
+  def claims_the_connected_account?(target)
     claimed = payload.message_author
-    paired = channel.provider_connection.to_h
+    paired = (relayed?(target) ? target.inbox.channel : channel).try(:provider_connection).to_h
     return true if claimed.lid.present? && claimed.lid.to_s == paired['lid'].to_s
 
     numbers = Whatsapp::Session::PhoneMatch.variants(claimed.phone)
@@ -150,7 +167,11 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
     target.with_lock do
       next :ignored if target.deleted?
 
-      attributes = { 'deleted' => true, 'pending_source_id' => target.pending_source_id }.compact
+      # The relay marker stays: which inbox received the message is what the history import's
+      # coverage reads (Whatsapp::Session::Inbound::Coverage).
+      relay = Whatsapp::Groups::Admission::DELIVERED_BY
+      attributes = { 'deleted' => true, 'pending_source_id' => target.pending_source_id,
+                     relay => target.content_attributes.to_h[relay] }.compact
       target.update!(content: I18n.t('conversations.messages.deleted'), content_type: :text,
                      content_attributes: attributes)
       target.attachments.destroy_all
