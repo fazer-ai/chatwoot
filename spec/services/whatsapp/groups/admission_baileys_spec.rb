@@ -91,6 +91,19 @@ describe Whatsapp::Groups::Admission do
       expect(group_contact.reload.additional_attributes['pending_join_requests']).to be_blank
     end
 
+    # The second inbox meets the hidden group through a photo: it records that it is in the
+    # group and fetches nothing.
+    it 'records a first photo through another member without fetching it' do
+      deliver(member_inbox, group_message('HID11'))
+      third_channel = baileys_channel('+5511900000003', 'https://third.baileys.test')
+      photo = { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } }
+
+      expect { deliver(third_channel.inbox, group_message('HIDPIC', message: photo)) }.not_to change(Message, :count)
+
+      expect(third_channel.inbox.contact_inboxes.find_by(source_id: group_source_id)).to be_group_hidden
+      expect(a_request(:get, /media/)).not_to have_been_made
+    end
+
     it 'downloads no media for it' do
       deliver(member_inbox, group_message('HID2', message: { imageMessage: { mimetype: 'image/jpeg', url: 'https://x/y' } }))
 

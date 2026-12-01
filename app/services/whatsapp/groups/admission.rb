@@ -149,7 +149,9 @@ class Whatsapp::Groups::Admission
   # (Whatsapp::Groups::OwnerBackfill.adopt).
   def adopted_owner
     adopted = Whatsapp::Groups::OwnerBackfill.adopt(group_contact)
-    adopted&.id == group_contact_inbox.id ? group_contact_inbox.reload : adopted
+    return if adopted.nil?
+
+    adopted.id == group_contact_inbox.id ? group_contact_inbox.reload : adopted
   end
 
   def owner_inbox = owner&.inbox
