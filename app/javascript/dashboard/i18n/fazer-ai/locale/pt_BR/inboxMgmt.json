@@ -288,8 +288,11 @@
       "STATUS": {
         "OWNER": "exibido nesta caixa",
         "OWNED_BY": "exibido em {inboxName}",
-        "HIDDEN": "oculto"
-      }
+        "HIDDEN": "oculto",
+        "OWNED_ELSEWHERE": "exibido em outra caixa",
+        "LEFT": "este número saiu do grupo"
+      },
+      "LOAD_MORE": "Carregar mais grupos"
     }
   }
 }

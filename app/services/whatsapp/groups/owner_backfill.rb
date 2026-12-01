@@ -18,20 +18,32 @@ class Whatsapp::Groups::OwnerBackfill
   def backfill(group_contact)
     return if ContactInbox.where(contact_id: group_contact.id).group_owner.exists?
 
-    latest = group_contact.conversations.order(last_activity_at: :desc, id: :desc).first
-    return if latest&.contact_inbox.nil?
+    latest = latest_member_conversation(group_contact)
+    return if latest.nil?
 
-    latest.contact_inbox.update!(group_role: :owner)
-    retire_other_threads(group_contact, latest)
+    ActiveRecord::Base.transaction do
+      latest.contact_inbox.update!(group_role: :owner)
+      retire_other_threads(group_contact, latest)
+    end
   end
 
   private
+
+  # The most recently active thread of an inbox whose number is still in the group: an
+  # inbox that left could not reply there.
+  def latest_member_conversation(group_contact)
+    group_contact.conversations.includes(:contact_inbox).order(last_activity_at: :desc, id: :desc).find do |conversation|
+      conversation.contact_inbox.present? && !conversation.contact_inbox.group_left?
+    end
+  end
 
   def retire_other_threads(group_contact, latest)
     group_contact.conversations.where.not(inbox_id: latest.inbox_id).where(status: OPEN_STATUSES).find_each do |conversation|
       conversation.messages.create!(account_id: conversation.account_id, inbox_id: conversation.inbox_id,
                                     message_type: :outgoing, private: true, content: note(conversation, latest))
-      conversation.update!(status: :resolved)
+      # Quietly: consolidating history must not send a CSAT survey or run a resolution
+      # automation against the live group.
+      Whatsapp::Groups::Hide.retire(conversation, announce: false)
     end
   end
 

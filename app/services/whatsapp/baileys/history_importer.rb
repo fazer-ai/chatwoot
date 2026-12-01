@@ -250,6 +250,10 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
     return [] unless admission.filed?
     return [] if admission.relayed?
 
+    # What the group sent while it was hidden is not kept, whenever an import brings it.
+    run = run.select { |raw| admission.admits_history_at?(sent_at_of(raw)) }
+    return [] if run.empty?
+
     file_slices(@group_contact_inbox, run, archived) do |conversation, raw|
       @raw_message = raw
       resolve_group_sender_contact

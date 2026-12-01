@@ -23,22 +23,36 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   end
 
   def relay_group_message(admission)
-    admission.with_lock do
-      next if admission.stored_message(raw_message_id)
-
-      @filing_admission = admission
-      sender = relayed_sender(admission)
-      @relayed_incoming = !admission.owner_authored?(sender)
-      sender = nil unless @relayed_incoming
-      next remove_group_reaction(sender) if reaction_removal?
-
-      @conversation = relayed_reaction_conversation(admission) || admission.owner_conversation
-      add_group_member(@group_contact, sender) if sender
-      build_and_save_message(conversation: @conversation, sender: sender, attach_media: should_attach_media?)
-    end
+    admission.with_lock { file_relayed_message(admission) }
   ensure
     @filing_admission = nil
     @relayed_incoming = nil
+  end
+
+  def file_relayed_message(admission)
+    return if admission.stored_message(raw_message_id)
+
+    @filing_admission = admission
+    sender = relayed_participant(admission)
+    return if relayed_echo?(admission)
+    return remove_group_reaction(sender) if reaction_removal?
+
+    @conversation = relayed_reaction_conversation(admission) || admission.owner_conversation
+    track_group_member(@group_contact, sender) if sender
+    build_and_save_message(conversation: @conversation, sender: sender, attach_media: should_attach_media?)
+  end
+
+  # Who the message is filed under, nil for the owner's own, and which side wrote it.
+  def relayed_participant(admission)
+    sender = relayed_sender(admission)
+    @relayed_incoming = !admission.owner_authored?(sender)
+    sender if @relayed_incoming
+  end
+
+  # The owner's number writing, under an id the owner reserved for an agent's send: the
+  # echo of a reply this side already holds.
+  def relayed_echo?(admission)
+    !@relayed_incoming && admission.reserved_message(raw_message_id).present?
   end
 
   # The participant who wrote it, or this inbox's own number when its phone did.

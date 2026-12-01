@@ -7,8 +7,15 @@ class Api::V1::Accounts::Contacts::GroupInboxesController < Api::V1::Accounts::C
   before_action -> { authorize @contact, :show? }, only: :index
   before_action -> { authorize Current.account, :update? }, only: [:update, :hide]
 
+  rescue_from Whatsapp::Groups::OwnerChange::NotAMember do
+    render json: { error: 'not_a_member' }, status: :unprocessable_entity
+  end
+
+  # Only the inboxes the caller can see: which numbers of the account are in a group, and
+  # which of them owns it, is not for an agent who has no access to them.
   def index
-    @memberships = @contact.contact_inboxes.includes(:inbox).order(:id)
+    visible = Current.user ? Current.user.assigned_inboxes : Current.account.inboxes
+    @memberships = @contact.contact_inboxes.where(inbox_id: visible.select(:id)).includes(:inbox).order(:id)
   end
 
   def update

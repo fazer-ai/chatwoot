@@ -86,24 +86,33 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   # A reaction in a group another inbox owns, filed against the target in the owner's
   # conversation and read as the owner sees it: what the owner's number did is the owner's.
   def relay(admission)
-    admission.with_lock do
-      store = relayed_store(admission)
-      payload.removal? ? relay_removal(store) : relay_addition(admission, store)
+    outcome = admission.with_lock do
+      sender = payload.from_me ? admission.delivering_number_contact : group_result&.sender_contact
+      owner_side = admission.owner_authored?(sender)
+      reactor = sender unless owner_side
+      store = inbound::ReactionStore.new(inbox: admission.owner_inbox, reaction: payload.with(from_me: owner_side), sender: reactor)
+      payload.removal? ? relay_removal(admission, store, reactor, owner_side) : relay_addition(admission, store, owner_side)
     end
+    outcome || :ignored
   end
 
-  def relayed_store(admission)
-    sender = payload.from_me ? admission.delivering_number_contact : group_result&.sender_contact
-    owner_side = admission.owner_authored?(sender)
-    inbound::ReactionStore.new(inbox: admission.owner_inbox, reaction: payload.with(from_me: owner_side), sender: (sender unless owner_side))
-  end
+  # The owner's half of `remove`, with the same reading of what is recorded: nothing at all
+  # is a removal that overtook its reaction, and waits for it.
+  def relay_removal(admission, store, reactor, owner_side)
+    scope = { inbox: admission.owner_inbox, target_id: payload.target_id, sender: reactor, from_me: owner_side }
+    return :deferred unless inbound::ReactionStore.recorded?(**scope)
 
-  def relay_removal(store)
+    unless inbound::ReactionStore.active?(**scope)
+      store.note_removal
+      return :ignored
+    end
+
     store.remove ? :handled : :ignored
   end
 
-  def relay_addition(admission, store)
+  def relay_addition(admission, store, owner_side)
     return :duplicate if admission.stored_message(payload.id)
+    return :handled if owner_side && admission.reserved_message(payload.id)
 
     target = admission.stored_message(payload.target_id)
     return :deferred if target.nil?

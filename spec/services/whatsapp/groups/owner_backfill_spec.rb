@@ -32,4 +32,25 @@ RSpec.describe Whatsapp::Groups::OwnerBackfill do
 
     expect(ContactInbox.group_owner).to be_empty
   end
+
+  it 'does not make an inbox that left the group the owner' do
+    thread_in(first_row, last_activity_at: 2.days.ago)
+    thread_in(second_row, last_activity_at: 1.hour.ago)
+    second_row.mark_group_left!
+
+    described_class.new.perform
+
+    expect(first_row.reload).to be_group_owner
+    expect(second_row.reload).to be_group_hidden
+  end
+
+  it 'closes the other threads without firing resolution side effects' do
+    thread_in(first_row, last_activity_at: 2.days.ago)
+    thread_in(second_row, last_activity_at: 1.hour.ago)
+    allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
+
+    described_class.new.perform
+
+    expect(Rails.configuration.dispatcher).not_to have_received(:dispatch).with(Events::Types::CONVERSATION_RESOLVED, any_args)
+  end
 end

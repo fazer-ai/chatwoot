@@ -23,7 +23,46 @@ RSpec.describe Whatsapp::Groups::Admission do
     reserved = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox, message_type: :outgoing,
                                 content_attributes: { pending_source_id: '3EB0RESERVED' })
 
-    expect(admission.stored_message('3EB0RESERVED')).to eq(reserved)
+    expect(admission.reserved_message('3EB0RESERVED')).to eq(reserved)
+    expect(admission.stored_message('3EB0RESERVED')).to be_nil
+  end
+
+  it "finds a relayed target only in the owner's threads, not in a retired copy elsewhere" do
+    create(:message, conversation: thread_in(second_row, status: :resolved), account: account, inbox: second_inbox, source_id: '3EB0COPY')
+    kept = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox, source_id: '3EB0COPY')
+
+    expect(admission.stored_message('3EB0COPY')).to eq(kept)
+  end
+
+  it 'files nothing while the owner has left the group' do
+    first_row.mark_group_left!
+
+    expect(admission).not_to be_filed
+  end
+
+  it 'admits only history sent after the group stopped being hidden' do
+    group_contact.update!(additional_attributes: { described_class::FILED_SINCE => 1.hour.ago.to_i })
+
+    expect(admission.admits_history_at?(2.hours.ago)).to be(false)
+    expect(admission.admits_history_at?(10.minutes.ago)).to be(true)
+  end
+
+  describe '#with_lock' do
+    it 'files into the new owner when the owner changed while the delivery waited' do
+      admission.owner
+      Whatsapp::Groups::OwnerChange.new(contact_inbox: second_row).perform
+
+      yielded_owner = admission.with_lock { admission.owner_inbox }
+
+      expect(yielded_owner).to eq(second_inbox)
+    end
+
+    it 'files nothing when the group was hidden while the delivery waited' do
+      admission.owner
+      Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
+
+      expect(admission.with_lock { :filed }).to be_nil
+    end
   end
 
   it 'fetches the file of a relayed message through the inbox that delivered it' do
@@ -31,6 +70,17 @@ RSpec.describe Whatsapp::Groups::Admission do
                                content_attributes: { described_class::DELIVERED_BY => second_inbox.id })
 
     expect(described_class.media_channel(message)).to eq(second_inbox.channel)
+  end
+
+  it "leaves another member's media reference alone when it is not the inbox the file is fetched through" do
+    message = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox,
+                               content_attributes: { described_class::DELIVERED_BY => second_inbox.id })
+    allow(Whatsapp::Session::Inbound::MessageWriter).to receive(:media_in).and_call_original
+    allow(Whatsapp::Session::HistoryMedia).to receive(:route)
+
+    Whatsapp::Session::Inbound::MessageWriter.fetch_media_for(message, nil, inbox: first_inbox)
+
+    expect(Whatsapp::Session::Inbound::MessageWriter).not_to have_received(:media_in)
   end
 
   it 'records activity at most once a minute' do

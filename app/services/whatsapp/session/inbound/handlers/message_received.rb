@@ -57,7 +57,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     # redelivery queues anyway, and a queue that will not take the bytes must not be what keeps the
     # automations waiting for a delivery that may not come.
     announce_owed_recovery(stored) if recovery_owed?(stored)
-    inbound::MessageWriter.fetch_media_for(stored, message)
+    inbound::MessageWriter.fetch_media_for(stored, message, inbox: inbox)
     :duplicate
   end
 
@@ -170,7 +170,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     # Both of these are repaired by a redelivery and the announcement above is not, which is the whole
     # reason it goes first: `fetch_media_for` is what the duplicate path queues anyway, and the next
     # event on the conversation refreshes the list.
-    inbound::MessageWriter.fetch_media_for(stored, message)
+    inbound::MessageWriter.fetch_media_for(stored, message, inbox: inbox)
     inbound::ChatList.refresh(stored.conversation)
     :handled
   end
@@ -195,7 +195,16 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   # announcement names all come off this object. Every caller passes the same row, because there is only
   # one row in play.
   def writer_for(stored)
-    @writer_for ||= inbound::MessageWriter.new(conversation: stored.conversation, inbound: message, sender: stored.sender)
+    @writer_for ||= inbound::MessageWriter.new(conversation: stored.conversation, inbound: message, sender: stored.sender,
+                                               relay: relay_of(stored))
+  end
+
+  # A row in another inbox, the owner of a group this one only delivers for, is rewritten as
+  # the relay wrote it: in the row's own direction, with the file fetched through this inbox.
+  def relay_of(stored)
+    return if stored.inbox_id == inbox.id
+
+    Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: stored.incoming?)
   end
 
   def actionable?
@@ -239,18 +248,34 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   # Read as the owner sees it: this phone's own message is a participant's, and what the
   # owner's number wrote is the owner's own message. The file is fetched through this inbox,
   # which delivered it and is connected, while the owner may not be.
+  #
+  # A copy already stored goes through the same duplicate handling as the owner's own, so a
+  # readable delivery still replaces a placeholder another member stored first.
   def relay_group(resolver, admission)
-    admission.with_lock do
-      next :duplicate if admission.stored_message(message.id, message.client_ref)
+    outcome = admission.with_lock { file_relayed(resolver, admission) }
+    outcome || :ignored
+  end
 
-      sender = resolver.perform.sender_contact
-      sender ||= admission.delivering_number_contact unless message.incoming?
-      incoming = !admission.owner_authored?(sender)
-      resolver.add_member(admission.group_contact, sender) if incoming && sender
-      inbound::MessageWriter.new(conversation: admission.owner_conversation, inbound: message, sender: (sender if incoming),
-                                 relay: Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: incoming)).perform
-      :handled
-    end
+  def file_relayed(resolver, admission)
+    stored = admission.stored_message(message.id)
+    return duplicate_of(stored) if stored
+
+    sender = relayed_sender(resolver, admission)
+    incoming = !admission.owner_authored?(sender)
+    return :handled if !incoming && admission.reserved_message(message.id, message.client_ref)
+
+    resolver.track_member(admission.group_contact, sender) if incoming && sender
+    inbound::MessageWriter.new(conversation: admission.owner_conversation, inbound: message, sender: (sender if incoming),
+                               relay: Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: incoming)).perform
+    :handled
+  end
+
+  # The participant who wrote it, or this inbox's own number when its phone did.
+  def relayed_sender(resolver, admission)
+    sender = resolver.perform.sender_contact
+    return sender if sender || message.incoming?
+
+    admission.delivering_number_contact
   end
 
   def write(conversation, sender)

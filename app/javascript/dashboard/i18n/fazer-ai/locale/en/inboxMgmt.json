@@ -288,8 +288,11 @@
       "STATUS": {
         "OWNER": "shown in this inbox",
         "OWNED_BY": "shown in {inboxName}",
-        "HIDDEN": "hidden"
-      }
+        "HIDDEN": "hidden",
+        "OWNED_ELSEWHERE": "shown in another inbox",
+        "LEFT": "this number left the group"
+      },
+      "LOAD_MORE": "Load more groups"
     }
   }
 }

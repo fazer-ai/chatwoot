@@ -134,7 +134,8 @@
       "HIDE": "Hide this group",
       "HIDE_CONFIRM": "Hide and resolve?",
       "HIDDEN": "The group is hidden.",
-      "SAVE_ERROR": "Could not change this group."
+      "SAVE_ERROR": "Could not change this group.",
+      "LEFT": "left the group"
     }
   }
 }

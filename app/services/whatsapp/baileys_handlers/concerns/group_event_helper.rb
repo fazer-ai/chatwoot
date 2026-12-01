@@ -19,12 +19,17 @@ module Whatsapp::BaileysHandlers::Concerns::GroupEventHelper
   # a hidden group has no thread, and every member reports the same event, so a line from
   # each would repeat it in the owner's conversation (Whatsapp::Groups::Admission).
   def group_event_conversation(group_contact_inbox)
-    admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: group_contact_inbox)
+    admission = group_admission(group_contact_inbox)
     admission.record_activity!
     return unless admission.filed?
     return if admission.relayed?
 
     find_or_create_group_conversation(group_contact_inbox)
+  end
+
+  def group_admission(group_contact_inbox)
+    @group_admissions ||= {}
+    @group_admissions[group_contact_inbox.id] ||= Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: group_contact_inbox)
   end
 
   def create_group_activity(conversation, action, **params)

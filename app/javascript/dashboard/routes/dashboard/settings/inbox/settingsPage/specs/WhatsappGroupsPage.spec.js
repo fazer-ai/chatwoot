@@ -26,6 +26,14 @@ const GROUPS = [
     role: 'hidden',
     owner_inbox: { id: 9, name: 'Other inbox' },
   },
+  {
+    contact_id: 4,
+    name: 'Owned where I cannot see',
+    role: 'hidden',
+    shown_elsewhere: true,
+    owner_inbox: null,
+  },
+  { contact_id: 5, name: 'Left', role: 'hidden', left: true },
 ];
 
 const mountPage = async () => {
@@ -60,13 +68,54 @@ describe('WhatsappGroupsPage', () => {
     const wrapper = await mountPage();
     const rows = wrapper.findAll('[data-testid="whatsapp-group-row"]');
 
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(5);
     expect(rows[0].text()).toContain(
       'INBOX_MGMT.WHATSAPP_GROUPS.STATUS.HIDDEN'
     );
     expect(rows[1].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNER');
     expect(rows[2].text()).toContain(
       'INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNED_BY'
+    );
+    expect(rows[3].text()).toContain(
+      'INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNED_ELSEWHERE'
+    );
+    expect(rows[4].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.LEFT');
+    expect(rows[4].find('button').exists()).toBe(false);
+  });
+
+  it('loads the next page of groups on request', async () => {
+    WhatsappGroupsAPI.inboxGroups
+      .mockResolvedValueOnce({
+        data: { payload: GROUPS.slice(0, 1), meta: { has_more: true } },
+      })
+      .mockResolvedValueOnce({
+        data: { payload: GROUPS.slice(1, 2), meta: { has_more: false } },
+      });
+    const wrapper = mount(WhatsappGroupsPage, {
+      props: { inbox: { id: 7 } },
+      global: {
+        stubs: {
+          SettingsSection: { template: '<section><slot /></section>' },
+          Avatar: true,
+          NextButton: {
+            props: ['label'],
+            emits: ['click'],
+            template: '<button @click="$emit(\'click\')">{{ label }}</button>',
+          },
+        },
+      },
+    });
+    await flushPromises();
+    const loadMore = wrapper
+      .findAll('button')
+      .find(button => button.text() === 'INBOX_MGMT.WHATSAPP_GROUPS.LOAD_MORE');
+
+    await loadMore.trigger('click');
+    await flushPromises();
+
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, 2);
+    expect(wrapper.findAll('[data-testid="whatsapp-group-row"]')).toHaveLength(
+      2
     );
   });
 

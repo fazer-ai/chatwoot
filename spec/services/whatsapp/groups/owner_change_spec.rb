@@ -37,6 +37,51 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(conversation.reload.assignee).to be_nil
   end
 
+  it 'marks since when a group that was hidden is filed, and only then' do
+    freeze_time do
+      described_class.new(contact_inbox: first_row).perform
+
+      expect(group_contact.reload.additional_attributes[Whatsapp::Groups::Admission::FILED_SINCE]).to eq(Time.current.to_i)
+    end
+    since = group_contact.reload.additional_attributes[Whatsapp::Groups::Admission::FILED_SINCE]
+
+    travel(1.hour) { described_class.new(contact_inbox: second_row).perform }
+
+    expect(group_contact.reload.additional_attributes[Whatsapp::Groups::Admission::FILED_SINCE]).to eq(since)
+  end
+
+  it 'refuses an inbox whose number left the group' do
+    first_row.mark_group_left!
+
+    expect { described_class.new(contact_inbox: first_row).perform }.to raise_error(Whatsapp::Groups::OwnerChange::NotAMember)
+    expect(first_row.reload).to be_group_hidden
+  end
+
+  it 'drops a bot the new inbox does not use and keeps one it does' do
+    first_row.update!(group_role: :owner)
+    bot = create(:agent_bot, account: account)
+    create(:agent_bot_inbox, agent_bot: bot, inbox: first_inbox)
+    conversation = thread_in(first_row)
+    conversation.update_columns(assignee_agent_bot_id: bot.id, ai_assignee_type: 'AgentBot') # rubocop:disable Rails/SkipsModelValidations
+
+    described_class.new(contact_inbox: second_row).perform
+    expect(conversation.reload.assignee_agent_bot_id).to be_nil
+
+    conversation.update_columns(assignee_agent_bot_id: bot.id, ai_assignee_type: 'AgentBot') # rubocop:disable Rails/SkipsModelValidations
+    described_class.new(contact_inbox: first_row).perform
+    expect(conversation.reload.assignee_agent_bot_id).to eq(bot.id)
+  end
+
+  it 'tells open dashboards about every conversation it moved' do
+    first_row.update!(group_role: :owner)
+    thread_in(first_row)
+    allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
+
+    described_class.new(contact_inbox: second_row).perform
+
+    expect(Rails.configuration.dispatcher).to have_received(:dispatch).with(Events::Types::CONVERSATION_UPDATED, any_args).at_least(:once)
+  end
+
   it 'refuses a contact that is not a group' do
     person = create(:contact, account: account)
     row = create(:contact_inbox, contact: person, inbox: first_inbox)

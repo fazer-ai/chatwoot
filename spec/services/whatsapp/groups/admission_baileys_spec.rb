@@ -66,6 +66,29 @@ describe Whatsapp::Groups::Admission do
       expect(Contact.where(account: account, phone_number: "+#{author_phone}")).to be_empty
     end
 
+    it "files no participant from a roster change, and records the inbox's own departure" do
+      deliver(member_inbox, group_message('HID3'))
+      update = { id: group_jid, action: 'remove', author: nil,
+                 participants: [{ id: '11111111@lid', phoneNumber: '5511911111111@s.whatsapp.net' },
+                                { id: '22222222@lid', phoneNumber: "#{member_channel.phone_number.delete('+')}@s.whatsapp.net" }] }
+
+      service = Whatsapp::IncomingMessageBaileysService.new(inbox: member_inbox,
+                                                            params: { webhookVerifyToken: token, event: 'group-participants.update', data: update })
+
+      expect { service.perform }.not_to change(Contact, :count)
+      expect(member_inbox.contact_inboxes.find_by(source_id: group_source_id)).to be_group_left
+    end
+
+    it 'files no one from a join request' do
+      deliver(member_inbox, group_message('HID4'))
+      request = { key: { id: 'REQ1', remoteJid: group_jid, fromMe: false, participant: "#{author_lid}@lid" }, messageTimestamp: timestamp,
+                  messageStubType: 'GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD',
+                  messageStubParameters: [{ lid: "#{author_lid}@lid", pn: "#{author_phone}@s.whatsapp.net" }.to_json, 'created'] }
+
+      expect { deliver(member_inbox, request) }.not_to change(Contact, :count)
+      expect(group_contact.reload.additional_attributes['pending_join_requests']).to be_blank
+    end
+
     it 'downloads no media for it' do
       deliver(member_inbox, group_message('HID2', message: { imageMessage: { mimetype: 'image/jpeg', url: 'https://x/y' } }))
 

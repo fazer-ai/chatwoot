@@ -44,7 +44,14 @@ class Whatsapp::Session::Inbound::MessageWriter
   # message that will never be asked for again: every retry finds the stored source_id
   # and reports a duplicate. So the duplicate path comes back through here, and this
   # stands down when the bytes are already attached or the fetch has given up.
-  def self.fetch_media_for(message, inbound)
+  #
+  # `inbox` is the inbox delivering this copy. A media reference only means something to the
+  # session that issued it, and a relayed group message is fetched through the inbox that
+  # delivered it first (Whatsapp::Groups::Admission.media_channel): another member's
+  # reference is left alone, and that inbox's own redelivery repairs the fetch.
+  def self.fetch_media_for(message, inbound, inbox: nil)
+    return if inbox && Whatsapp::Groups::Admission.media_channel(message).inbox.id != inbox.id
+
     media = media_in(inbound)
     # A media message with no reference has no bytes to collect yet, and asking for them
     # here would ask on behalf of every file that is gone for good as well. The failure

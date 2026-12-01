@@ -73,6 +73,9 @@ class Whatsapp::Session::Inbound::GroupResolver
     add_group_member(group_contact, contact, role: role)
   end
 
+  # Presence without a role, for a message that proves the author is in the group.
+  def track_member(group_contact, contact) = track_membership(group_contact, contact)
+
   def remove_member(group_contact, contact)
     remove_group_member(group_contact, contact)
   end
@@ -89,13 +92,7 @@ class Whatsapp::Session::Inbound::GroupResolver
   # roster sync or a `promote` event recorded as an administrator, including our own
   # number on the echo of our own sends. `inbox_admin?` reads exactly that row to decide
   # whether this inbox may post in an announce-only group.
-  def track_membership(group_contact, contact)
-    member = GroupMember.find_by(group_contact: group_contact, contact: contact)
-    return add_group_member(group_contact, contact) if member.nil?
-
-    member.update!(is_active: true) unless member.is_active?
-    member
-  end
+  def track_membership(group_contact, contact) = track_group_member(group_contact, contact)
 
   # A group nobody ever synced is named after its JID, because that is the fallback
   # `find_or_create_group_contact` uses when no subject was supplied, and a message

@@ -52,6 +52,14 @@ const hideGroup = () =>
     t('GROUP.OWNERSHIP.HIDDEN')
   );
 
+// A number that left the group can no longer reply there, so it cannot be made the owner.
+const roleOf = inbox => {
+  if (inbox.left) return t('GROUP.OWNERSHIP.LEFT');
+  return inbox.role === 'owner'
+    ? t('GROUP.OWNERSHIP.OWNER')
+    : t('GROUP.OWNERSHIP.MEMBER');
+};
+
 onMounted(fetchInboxes);
 watch(() => props.contactId, fetchInboxes);
 </script>
@@ -72,15 +80,11 @@ watch(() => props.contactId, fetchInboxes);
             {{ inbox.inbox_name }}
           </span>
           <span class="text-xs text-n-slate-11">
-            {{
-              inbox.role === 'owner'
-                ? t('GROUP.OWNERSHIP.OWNER')
-                : t('GROUP.OWNERSHIP.MEMBER')
-            }}
+            {{ roleOf(inbox) }}
           </span>
         </span>
         <NextButton
-          v-if="isAdmin && inbox.role !== 'owner'"
+          v-if="isAdmin && inbox.role !== 'owner' && !inbox.left"
           xs
           faded
           :label="t('GROUP.OWNERSHIP.MAKE_OWNER')"

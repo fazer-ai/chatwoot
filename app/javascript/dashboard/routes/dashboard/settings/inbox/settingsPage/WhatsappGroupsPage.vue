@@ -20,17 +20,56 @@ const { isAdmin } = useAdmin();
 
 const groups = ref([]);
 const isLoading = ref(false);
+const isLoadingMore = ref(false);
 const savingId = ref(null);
+const page = ref(1);
+const hasMore = ref(false);
+
+// Pages of the most recently active groups first. A reload after a change asks again for
+// every page already shown, so the list does not shrink under the administrator.
+const loadPages = async pages => {
+  const loaded = [];
+  let more = false;
+  for (let current = 1; current <= pages; current += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const { data } = await WhatsappGroupsAPI.inboxGroups(
+      props.inbox.id,
+      current
+    );
+    loaded.push(...data.payload);
+    more = data.meta?.has_more ?? false;
+    if (!more) break;
+  }
+  return { loaded, more };
+};
 
 const fetchGroups = async () => {
   isLoading.value = true;
   try {
-    const { data } = await WhatsappGroupsAPI.inboxGroups(props.inbox.id);
-    groups.value = data.payload;
+    const { loaded, more } = await loadPages(page.value);
+    groups.value = loaded;
+    hasMore.value = more;
   } catch {
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_ERROR'));
   } finally {
     isLoading.value = false;
+  }
+};
+
+const loadMore = async () => {
+  isLoadingMore.value = true;
+  try {
+    const { data } = await WhatsappGroupsAPI.inboxGroups(
+      props.inbox.id,
+      page.value + 1
+    );
+    page.value += 1;
+    groups.value = [...groups.value, ...data.payload];
+    hasMore.value = data.meta?.has_more ?? false;
+  } catch {
+    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_ERROR'));
+  } finally {
+    isLoadingMore.value = false;
   }
 };
 
@@ -56,6 +95,7 @@ const setRole = async (group, role) => {
 };
 
 const statusOf = group => {
+  if (group.left) return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.LEFT');
   if (group.role === 'owner')
     return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNER');
   if (group.owner_inbox) {
@@ -63,6 +103,8 @@ const statusOf = group => {
       inboxName: group.owner_inbox.name,
     });
   }
+  if (group.shown_elsewhere)
+    return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNED_ELSEWHERE');
   return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.HIDDEN');
 };
 
@@ -127,7 +169,7 @@ onMounted(fetchGroups);
           </div>
           <template v-if="isAdmin">
             <NextButton
-              v-if="group.role !== 'owner'"
+              v-if="group.role !== 'owner' && !group.left"
               sm
               faded
               :label="t('INBOX_MGMT.WHATSAPP_GROUPS.MAKE_OWNER')"
@@ -135,7 +177,7 @@ onMounted(fetchGroups);
               @click="setRole(group, 'owner')"
             />
             <NextButton
-              v-else
+              v-else-if="group.role === 'owner'"
               sm
               faded
               ruby
@@ -146,6 +188,16 @@ onMounted(fetchGroups);
           </template>
         </li>
       </ul>
+      <NextButton
+        v-if="hasMore && !isLoading"
+        sm
+        faded
+        slate
+        class="mt-3"
+        :label="t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_MORE')"
+        :is-loading="isLoadingMore"
+        @click="loadMore"
+      />
     </SettingsSection>
   </div>
 </template>

@@ -134,7 +134,8 @@
       "HIDE": "Ocultar este grupo",
       "HIDE_CONFIRM": "Ocultar e resolver?",
       "HIDDEN": "O grupo foi ocultado.",
-      "SAVE_ERROR": "Não foi possível alterar este grupo."
+      "SAVE_ERROR": "Não foi possível alterar este grupo.",
+      "LEFT": "saiu do grupo"
     }
   }
 }

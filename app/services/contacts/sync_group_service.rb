@@ -52,10 +52,15 @@ class Contacts::SyncGroupService
   # the thread has to come from that inbox too. Taking the contact's first contact_inbox
   # would drive the supplied channel with a conversation belonging to another one, and
   # write the result into whichever inbox happened to be first.
+  #
+  # Only the group's owner keeps a thread for it (Whatsapp::Groups::Admission): a sync asked
+  # through any other inbox, or of a hidden group, has nowhere to file and is refused.
   def sync_contact_inbox(channel)
-    return contact.contact_inboxes.first if self.channel.blank?
+    owner = Whatsapp::Groups::Admission.filing_owner(contact)
+    return if owner.nil?
+    return owner if self.channel.blank? || owner.inbox_id == channel.inbox.id
 
-    contact.contact_inboxes.find_by(inbox: channel.inbox)
+    nil
   end
 
   def create_group_conversation(contact_inbox)

@@ -17,8 +17,12 @@ class Whatsapp::Session::Inbound::Handlers::GroupJoined < Whatsapp::Session::Inb
     conversation = resolver.event_conversation
     result = resolver.perform
     # The roster files every member as a contact, which a hidden group must not do: it is
-    # synced once an inbox owns it (Whatsapp::Groups::OwnerChange).
-    return :handled unless resolver.admission.filed?
+    # synced once an inbox owns it (Whatsapp::Groups::OwnerChange). That this inbox is in
+    # the group again is recorded all the same, since it is what makes it eligible to own it.
+    unless resolver.admission.filed?
+      result.group_contact_inbox.mark_group_rejoined!
+      return :handled
+    end
 
     # Opened right away so the group shows up in the chat list with its history, the
     # same as a group whose first message just arrived. Reopened explicitly, because this

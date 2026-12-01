@@ -27,7 +27,25 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       payload = response.parsed_body['payload']
       expect(payload.size).to eq(1)
       expect(payload.first).to include('contact_id' => group_contact.id, 'name' => 'Equipe', 'size' => 12, 'role' => 'hidden',
-                                       'owner_inbox' => { 'id' => other_inbox.id, 'name' => other_inbox.name })
+                                       'shown_elsewhere' => true, 'owner_inbox' => nil)
+
+      get base_url, headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['payload'].first['owner_inbox']).to eq('id' => other_inbox.id, 'name' => other_inbox.name)
+    end
+
+    it 'lists the groups a page at a time, most recently active first' do
+      stub_const("#{Api::V1::Accounts::Inboxes::WhatsappGroupsController}::PER_PAGE", 1)
+      newer = create(:contact, account: account, identifier: ['120363000000000012', 'g.us'].join('@'), group_type: :group)
+      create(:contact_inbox, contact: newer, inbox: inbox, source_id: '120363000000000012', group_last_activity_at: 1.minute.ago)
+
+      get base_url, headers: admin.create_new_auth_token, as: :json
+      expect(response.parsed_body['payload'].pluck('contact_id')).to eq([newer.id])
+      expect(response.parsed_body['meta']).to include('has_more' => true)
+
+      get base_url, params: { page: 2 }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].pluck('contact_id')).to eq([group_contact.id])
+      expect(response.parsed_body['meta']).to include('has_more' => false)
     end
 
     it 'refuses an agent who cannot see the inbox' do

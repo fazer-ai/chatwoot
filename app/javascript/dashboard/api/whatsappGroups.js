@@ -12,8 +12,10 @@ class WhatsappGroupsAPI extends ApiClient {
     super('', { accountScoped: true });
   }
 
-  inboxGroups(inboxId) {
-    return axios.get(`${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups`);
+  inboxGroups(inboxId, page = 1) {
+    return axios.get(`${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups`, {
+      params: { page },
+    });
   }
 
   setInboxGroupRole(inboxId, contactId, role) {

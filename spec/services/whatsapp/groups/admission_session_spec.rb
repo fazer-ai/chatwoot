@@ -27,10 +27,13 @@ RSpec.describe Whatsapp::Groups::Admission do
     allow(Whatsapp::Groups::DescribeJob).to receive(:perform_later)
   end
 
-  def inbound(id, text: 'oi grupo', from_me: false, sender: author)
-    model::InboundMessage.new(id: id, chat: group, sender: sender, from_me: from_me, timestamp: 1_755_440_000_123,
-                              content: model::Content::Text.new(body: text))
+  def inbound(id, text: 'oi grupo', from_me: false, sender: author, **overrides)
+    attributes = { id: id, chat: group, sender: sender, from_me: from_me, timestamp: 1_755_440_000_123,
+                   content: model::Content::Text.new(body: text) }
+    model::InboundMessage.new(**attributes, **overrides)
   end
+
+  def member_number = model::Party.new(phone: member_channel.phone_number.delete('+'), lid: nil, push_name: nil)
 
   def deliver(channel, payload)
     Whatsapp::Session::Inbound::Dispatcher.dispatch(channel, model::Event.build(payload, epoch: 1, seq: 1))
@@ -52,6 +55,20 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(Conversation.count).to eq(0)
       expect(Contact.where(account: account, identifier: "#{author.lid}@lid")).to be_empty
       expect(member_inbox.contact_inboxes.find_by(source_id: group.id).group_last_activity_at).to be_present
+    end
+
+    it "records the inbox's own leave and rejoin without filing anybody" do
+      deliver_message(member_channel, inbound('3EB0HID2'))
+      row = member_inbox.contact_inboxes.find_by(source_id: group.id)
+
+      deliver(member_channel, model::Events::GroupUpdated.new(group: group, actor: nil,
+                                                              changes: model::Events::GroupUpdated::Changes.new(leave: [member_number])))
+      expect(row.reload).to be_group_left
+
+      deliver(member_channel, model::Events::GroupUpdated.new(group: group, actor: author,
+                                                              changes: model::Events::GroupUpdated::Changes.new(join: [member_number])))
+      expect(row.reload).not_to be_group_left
+      expect(GroupMember.count).to eq(0)
     end
 
     it 'files nothing from the history either' do
@@ -121,6 +138,62 @@ RSpec.describe Whatsapp::Groups::Admission do
       reaction = Message.find_by(source_id: '3EB0REACT')
       expect(reaction.conversation).to eq(Message.find_by(source_id: '3EB0TARGET').conversation)
       expect(reaction.inbox).to eq(owner_inbox)
+    end
+
+    it 'keeps no history sent while the group was hidden, even through the owner' do
+      sent_before = (1.hour.ago.to_f * 1000).to_i
+      sent_after = (1.minute.from_now.to_f * 1000).to_i
+      messages = [inbound('3EB0OLD', timestamp: sent_before), inbound('3EB0NEW', timestamp: sent_after)]
+      Whatsapp::Session::Inbound::HistoryImporter.new(channel: owner_channel, messages: messages).perform
+
+      expect(Message.find_by(source_id: '3EB0OLD')).to be_nil
+      expect(Message.find_by(source_id: '3EB0NEW')).to be_present
+    end
+
+    it "marks a member's deletion of its own message as the contact's, keeping what was said" do
+      deliver_message(member_channel, inbound('3EB0DEL', text: 'apagada', from_me: true, sender: nil))
+
+      deliver(member_channel, model::Events::MessageRevoked.new(chat: group, sender: nil, message_id: '3EB0DEL', message_author: nil, by: 'self'))
+
+      message = Message.find_by(source_id: '3EB0DEL')
+      expect(message.deleted_by_contact).to be(true)
+      expect(message.content).to eq('apagada')
+    end
+
+    it "leaves the owner's unread state alone when a member phone reads the group" do
+      deliver_message(member_channel, inbound('3EB0UNREAD'))
+      conversation = Message.find_by(source_id: '3EB0UNREAD').conversation
+      conversation.update_columns(agent_last_seen_at: 1.day.ago) # rubocop:disable Rails/SkipsModelValidations
+
+      deliver(member_channel, model::Events::MessageReceipt.new(chat: group, message_ids: ['3EB0UNREAD'], type: 'read'))
+
+      expect(conversation.reload.agent_last_seen_at).to be < 1.hour.ago
+    end
+
+    it "keeps an administrator's role when their message is relayed" do
+      deliver_message(member_channel, inbound('3EB0ADM1'))
+      member = GroupMember.find_by(group_contact: group_contact)
+      member.update!(role: :admin)
+
+      deliver_message(member_channel, inbound('3EB0ADM2'))
+
+      expect(member.reload.role).to eq('admin')
+    end
+
+    it 'replaces a placeholder another member stored with the message once it is readable' do
+      placeholder = model::Content::Unsupported.new(reason: 'undecryptable', detail: nil)
+      deliver_message(member_channel, inbound('3EB0LATE', content: placeholder))
+
+      expect(deliver_message(member_channel, inbound('3EB0LATE', text: 'agora legível'))).to eq(:handled)
+      expect(Message.find_by(source_id: '3EB0LATE').content).to eq('agora legível')
+    end
+
+    it 'waits for the reaction a relayed removal overtook' do
+      deliver_message(member_channel, inbound('3EB0TGT2'))
+      removal = model::Events::MessageReaction.new(id: '3EB0UNREACT', chat: group, sender: author, from_me: false,
+                                                   target_id: '3EB0TGT2', emoji: '', timestamp: 1_755_440_000_789)
+
+      expect(deliver(member_channel, removal)).to eq(:deferred)
     end
 
     it "leaves the group's history to the owner" do

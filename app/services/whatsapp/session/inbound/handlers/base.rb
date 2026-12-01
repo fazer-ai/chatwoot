@@ -64,6 +64,8 @@ class Whatsapp::Session::Inbound::Handlers::Base
     return Message.none if source_id.blank?
 
     own = inbox.messages.where(source_id: source_id).order(:id)
+    return own unless relay_lookup?
+
     admission = group_admission
     return own unless admission&.relayed?
     return own if own.exists?
@@ -72,9 +74,12 @@ class Whatsapp::Session::Inbound::Handlers::Base
   end
 
   def relayed_group_messages(admission, source_id)
-    owner_threads = admission.group_contact.conversations.where(inbox_id: admission.owner_inbox.id)
-    Message.where(account_id: account.id, conversation_id: owner_threads.select(:id), source_id: source_id).order(:id)
+    admission.owner_messages.where(source_id: source_id).order(:id)
   end
+
+  # Whether this event describes the shared message itself (its arrival, an edit, a revoke, a
+  # reaction), which every member sees the same, rather than something about this device.
+  def relay_lookup? = true
 
   # The admission of the group the event is about, without creating anything: an event about
   # a group this inbox never recorded is about a group nothing was filed for.

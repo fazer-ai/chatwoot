@@ -20,7 +20,18 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
 
   private
 
-  def revoke(target) = payload.by_self? ? revoke_by_self(target) : revoke_by_contact(target)
+  def revoke(target) = by_self?(target) ? revoke_by_self(target) : revoke_by_contact(target)
+
+  # Who deleted it, as the thread's inbox sees it. A row in the owner of a group this inbox
+  # only delivers for is read from the owner's side: a participant's message, this phone's
+  # own included, is the contact's to delete, and the owner's own message is the owner's.
+  def by_self?(target)
+    return payload.by_self? unless relayed?(target)
+
+    !target.incoming?
+  end
+
+  def relayed?(target) = target.inbox_id != inbox.id
 
   # WhatsApp addresses a message by `(id, participant)`, not by id alone, so a deletion's
   # key names an author and the phones apply nothing when that name is wrong. Any member
@@ -62,7 +73,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
 
     # Rows written before this was recorded, or a claim the snapshot cannot speak to,
     # which have only the contact to go on.
-    return claims_the_connected_account? unless target.sender.is_a?(::Contact)
+    return claims_the_connected_account?(target) unless target.sender.is_a?(::Contact)
 
     answers_to_the_claim?(target.sender)
   end
@@ -127,9 +138,12 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
 
   # The pairing keys are what this session knows about itself. Compared on either, because
   # WhatsApp names the same account by phone in one event and by LID in the next.
-  def claims_the_connected_account?
+  #
+  # For a row in the owner of a group this inbox only delivers for, the account is the
+  # owner's: that is whose message the row is.
+  def claims_the_connected_account?(target)
     claimed = payload.message_author
-    paired = channel.provider_connection.to_h
+    paired = (relayed?(target) ? target.inbox.channel : channel).try(:provider_connection).to_h
     return true if claimed.lid.present? && claimed.lid.to_s == paired['lid'].to_s
 
     numbers = Whatsapp::Session::PhoneMatch.variants(claimed.phone)

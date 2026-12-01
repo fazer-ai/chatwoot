@@ -11,8 +11,13 @@
 # the others find it already stored.
 class Whatsapp::Groups::Admission
   LOCK_WAIT = 5.seconds
+  LOCK_ATTEMPTS = 3
   # Stamped on a message filed in the owner's conversation by another member inbox.
   DELIVERED_BY = 'group_delivered_by_inbox_id'.freeze
+  # On the group contact: when an inbox was last made the owner of a hidden group.
+  FILED_SINCE = 'group_filed_since'.freeze
+  # How far back a reservation of an agent's send is looked for.
+  RESERVATION_WINDOW = 1.day
 
   attr_reader :inbox, :group_contact_inbox
 
@@ -50,9 +55,27 @@ class Whatsapp::Groups::Admission
     name.blank? || name == group_contact_inbox.source_id || name == group_contact.identifier
   end
 
-  # A blocked group is hidden everywhere, whatever its owner.
+  # A blocked group is hidden everywhere, whatever its owner, and so is a group whose owner's
+  # number has left it: that inbox can no longer reply there, and an administrator picks
+  # another one.
   def filed?
-    owner.present? && !group_contact.blocked?
+    owner.present? && !owner.group_left? && !group_contact.blocked?
+  end
+
+  # The owner's row for a group contact, when the group is filed at all.
+  def self.filing_owner(group_contact)
+    return if group_contact.blocked?
+
+    owner = ContactInbox.where(contact_id: group_contact.id).group_owner.first
+    owner unless owner.nil? || owner.group_left?
+  end
+
+  # Since when the group has been filed, when an inbox was made its owner after it had been
+  # hidden. History older than that was sent while the group was hidden and is not kept,
+  # whichever import brings it later. Nil for a group owned before this boundary existed.
+  def admits_history_at?(time)
+    since = group_contact.additional_attributes.to_h[FILED_SINCE]
+    since.blank? || time.nil? || time.to_i >= since.to_i
   end
 
   # Filed, and in another inbox than the one that delivered it.
@@ -71,24 +94,64 @@ class Whatsapp::Groups::Admission
   # Serializes everything filed for the group in its owner, under the keys the owner's own
   # path takes for the same chat: the Baileys layer locks the group JID and the session layer
   # the bare group id, so a delivery through another member and one through the owner itself
-  # never write the same message twice.
-  def with_lock(&)
-    Whatsapp::Session::Inbound::Locks.with_chat_lock(owner_inbox, group_contact.identifier, owner.source_id, wait: LOCK_WAIT, &)
+  # never write the same message twice. Changing the owner and hiding the group take the
+  # same keys (self.with_owner_lock), so the decision is read again once they are held: a
+  # delivery that waited on an owner change files into the new owner, and one that waited
+  # on a hide files nothing. Yields nothing, and returns nil, when the group stopped being
+  # filed. When this inbox became the owner meanwhile, its own chat lock is already held.
+  def with_lock
+    LOCK_ATTEMPTS.times do
+      return unless filed?
+      return yield if owner.inbox_id == inbox.id
+
+      expected = owner
+      outcome = self.class.with_owner_lock(expected, group_contact) do
+        refresh!
+        next :moved unless filed? && owner.id == expected.id
+
+        [:filed, yield]
+      end
+      return outcome.last if outcome.is_a?(Array)
+    end
+    nil
   end
 
-  # The message already filed for the group under any of these WhatsApp ids, delivered by
-  # whichever member got there first. Includes a send the owner reserved the id for and has
-  # not confirmed yet, which is what keeps the echo of an agent's reply, arriving through
-  # another member before the send returned, from being filed as somebody's incoming message.
+  def self.with_owner_lock(owner, group_contact, &)
+    Whatsapp::Session::Inbound::Locks.with_chat_lock(owner.inbox, group_contact.identifier, owner.source_id, wait: LOCK_WAIT, &)
+  end
+
+  def refresh!
+    group_contact_inbox.reload
+    group_contact.reload
+    remove_instance_variable(:@owner) if defined?(@owner)
+  end
+
+  # The message already filed for the group in the owner's threads under one of these
+  # WhatsApp ids, delivered by whichever member got there first. Only the owner's threads:
+  # the backfill leaves retired copies of the same history in other inboxes, and an edit or
+  # a reaction must land on the copy agents work in.
   def stored_message(*ids)
     ids = ids.flatten.compact_blank
     return if ids.empty?
 
-    scope = Message.where(account_id: group_contact.account_id, conversation_id: group_contact.conversations.select(:id))
-    scope.where(source_id: ids)
-         .or(scope.where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' IN (?)", ids))
-         .order(:id)
-         .first
+    owner_messages.where(source_id: ids).order(:id).first
+  end
+
+  # A send the owner reserved the id for and has not confirmed yet: the echo of an agent's
+  # reply, arriving through another member before the send returned, must not be filed as
+  # somebody's message. Only the owner's own recent sends can hold one, which keeps the
+  # lookup off the group's history.
+  def reserved_message(*ids)
+    ids = ids.flatten.compact_blank
+    return if ids.empty?
+
+    owner_messages.where(message_type: :outgoing, created_at: RESERVATION_WINDOW.ago..)
+                  .where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' IN (?)", ids)
+                  .order(:id).first
+  end
+
+  def owner_messages
+    Message.where(account_id: group_contact.account_id, conversation_id: Conversation.where(contact_inbox_id: owner.id).select(:id))
   end
 
   # The owner's thread for the group, under the same reopen rules as any conversation.

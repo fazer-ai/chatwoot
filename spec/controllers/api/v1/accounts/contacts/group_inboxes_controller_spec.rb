@@ -20,6 +20,23 @@ RSpec.describe 'Contact Group Inboxes API', type: :request do
       .to contain_exactly([first_inbox.id, 'owner'], [second_inbox.id, 'hidden'])
   end
 
+  it "lists to an agent only the inboxes the agent can see, without the other's role" do
+    create(:inbox_member, user: agent, inbox: second_inbox)
+
+    get base_url, headers: agent.create_new_auth_token, as: :json
+
+    expect(response.parsed_body['payload'].pluck('inbox_id')).to eq([second_inbox.id])
+  end
+
+  it 'refuses to make owner an inbox whose number left the group' do
+    second_row.mark_group_left!
+
+    patch "#{base_url}/#{second_inbox.id}", headers: admin.create_new_auth_token, as: :json
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(first_row.reload).to be_group_owner
+  end
+
   it 'moves the ownership to another member inbox' do
     patch "#{base_url}/#{second_inbox.id}", headers: admin.create_new_auth_token, as: :json
 
