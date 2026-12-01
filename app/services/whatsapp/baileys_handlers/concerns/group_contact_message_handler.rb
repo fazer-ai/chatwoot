@@ -10,6 +10,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
     @lock_acquired = acquire_message_processing_lock
     return unless @lock_acquired
 
+    prefetch_group_media
     # Lock by group jid to prevent race conditions when multiple messages
     # from the same group arrive simultaneously (e.g., Multiple contacts sending messages at the same time).
     with_contact_lock(extract_group_jid) do
@@ -23,6 +24,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
       process_group_message
     end
   ensure
+    @group_media = nil
     clear_message_source_id_from_redis if @lock_acquired
   end
 

@@ -8,6 +8,10 @@
 # private note pointing to the owner's, and keep their history where it is.
 class Whatsapp::Groups::OwnerBackfill
   OPEN_STATUSES = %i[open pending snoozed].freeze
+  # When the deploy's backfill ran, recorded by the migration.
+  CUTOVER_KEY = 'WHATSAPP_GROUP_OWNERS_BACKFILLED_AT'.freeze
+  # How long after it a worker from the previous release can still open a group's thread.
+  CUTOVER_WINDOW = 1.day
 
   def perform
     Contact.where(group_type: :group).where(id: Conversation.select(:contact_id)).find_each do |group_contact|
@@ -15,15 +19,22 @@ class Whatsapp::Groups::OwnerBackfill
     end
   end
 
-  # The same rule at run time, for a group that has no owner and an open thread: a worker from
-  # the release before owners existed can still open one after the migration ran, while the
-  # deploy rolls. Only open threads count, so a group an administrator hid (which resolves its
-  # threads) stays hidden. Answers the owner row, or nil.
-  def self.adopt(group_contact)
-    return if group_contact.blocked?
-    return unless group_contact.conversations.exists?(status: OPEN_STATUSES)
+  def self.record_cutover!
+    config = InstallationConfig.find_or_initialize_by(name: CUTOVER_KEY)
+    config.value = Time.current.to_i
+    config.save!
+  end
 
-    new.backfill(group_contact, open_only: true)
+  # The same rule at run time, for the threads the migration could not see: a worker from the
+  # release before owners existed can still open one after it ran, while the deploy rolls.
+  # Bounded to threads opened in that window, so a thread an agent opens or reopens later never
+  # makes an owner nobody chose, and never for a group an administrator hid. Answers the
+  # owner row, or nil.
+  def self.adopt(group_contact)
+    window = cutover_threads_window(group_contact)
+    return if window.nil?
+
+    new.backfill(group_contact, created_in: window)
     ContactInbox.where(contact_id: group_contact.id).group_owner.first
   end
 
@@ -31,16 +42,27 @@ class Whatsapp::Groups::OwnerBackfill
   # worker opened is allowed before the group's next message adopts it. Asked of a group with
   # no owner, by Whatsapp::Groups::Admission.replies_through?, which serializes every thread.
   def self.candidate(group_contact)
-    return if group_contact.blocked?
-    return if ContactInbox.where(contact_id: group_contact.id).group_owner.exists?
+    window = cutover_threads_window(group_contact)
+    return if window.nil? || ContactInbox.where(contact_id: group_contact.id).group_owner.exists?
 
-    new.send(:latest_member_conversation, group_contact, open_only: true)&.contact_inbox
+    new.send(:latest_member_conversation, group_contact, created_in: window)&.contact_inbox
   end
 
-  def backfill(group_contact, open_only: false)
+  # The deploy window, when the group has a thread opened in it and nobody hid the group since.
+  def self.cutover_threads_window(group_contact)
+    return if group_contact.blocked? || group_contact.additional_attributes.to_h['group_hidden_at'].present?
+
+    at = GlobalConfig.get_value(CUTOVER_KEY).to_i
+    return if at.zero?
+
+    window = Time.zone.at(at)..(Time.zone.at(at) + CUTOVER_WINDOW)
+    window if group_contact.conversations.exists?(created_at: window)
+  end
+
+  def backfill(group_contact, created_in: nil)
     return if ContactInbox.where(contact_id: group_contact.id).group_owner.exists?
 
-    latest = latest_member_conversation(group_contact, open_only: open_only)
+    latest = latest_member_conversation(group_contact, created_in: created_in)
     return if latest.nil?
 
     # Consolidating history must not reach the live group: the note and the resolution are
@@ -63,13 +85,13 @@ class Whatsapp::Groups::OwnerBackfill
   # The most recently active thread of an inbox whose number is still in the group and whose
   # provider handles groups: an inbox that left, or one converted to Cloud, could not reply
   # there. The legacy flag on the contact marks every inbox as gone at once.
-  def latest_member_conversation(group_contact, open_only: false)
+  def latest_member_conversation(group_contact, created_in: nil)
     return if group_contact.additional_attributes&.dig('group_left').present?
 
     members = ContactInbox.where(contact_id: group_contact.id, group_left_at: nil).includes(inbox: :channel)
     eligible = members.select { |row| Whatsapp::Groups::Admission.handles_groups?(row.inbox) }.map(&:id)
     threads = group_contact.conversations.where(contact_inbox_id: eligible)
-    threads = threads.where(status: OPEN_STATUSES) if open_only
+    threads = threads.where(created_at: created_in) if created_in
     threads.order(last_activity_at: :desc, id: :desc).first
   end
 

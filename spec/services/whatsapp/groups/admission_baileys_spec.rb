@@ -98,9 +98,14 @@ describe Whatsapp::Groups::Admission do
     end
 
     # A worker from the release before owners existed can open a group's thread after the
-    # ownership backfill ran: the group adopts the inbox of that open thread, by the
-    # backfill's own rule, instead of going quiet in it.
-    it 'adopts as owner the inbox of an open thread an older worker opened' do
+    # ownership backfill ran: the group adopts the inbox of that thread, by the backfill's
+    # own rule, instead of going quiet in it. Only for threads opened in the deploy window.
+    def record_cutover(at)
+      create(:installation_config, name: Whatsapp::Groups::OwnerBackfill::CUTOVER_KEY, value: at.to_i)
+    end
+
+    it 'adopts as owner the inbox of a thread an older worker opened during the deploy' do
+      record_cutover(1.hour.ago)
       deliver(member_inbox, group_message('HID5'))
       row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
       thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
@@ -112,6 +117,7 @@ describe Whatsapp::Groups::Admission do
     end
 
     it 'lets that thread reply before the group speaks again, without adopting on the read' do
+      record_cutover(1.hour.ago)
       deliver(member_inbox, group_message('HID7'))
       row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
       thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
@@ -120,12 +126,28 @@ describe Whatsapp::Groups::Admission do
       expect(row.reload).to be_group_hidden
     end
 
-    it 'adopts nothing for a group whose threads were all closed' do
+    # A thread an agent opens or reopens once the deploy is over is not a choice of owner.
+    it 'adopts nothing from a thread opened after the deploy window' do
+      record_cutover(3.days.ago)
       deliver(member_inbox, group_message('HID6'))
       row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
-      create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group, status: :resolved)
+      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
 
       expect { deliver(member_inbox, group_message('AFTER2')) }.not_to change(Message, :count)
+      expect(row.reload).to be_group_hidden
+      expect(thread.can_reply?).to be(false)
+    end
+
+    it 'adopts nothing for a group an administrator hid, even from a thread reopened in the window' do
+      record_cutover(1.hour.ago)
+      deliver(member_inbox, group_message('HID8'))
+      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
+      make_owner(member_inbox)
+      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
+      Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
+      thread.update!(status: :open)
+
+      expect { deliver(member_inbox, group_message('AFTER3')) }.not_to change(Message, :count)
       expect(row.reload).to be_group_hidden
     end
   end
@@ -204,6 +226,29 @@ describe Whatsapp::Groups::Admission do
 
       expect(fetched_inside_lock).to eq([false])
       expect(Message.find_by(source_id: 'PIC2').attachments.count).to eq(1)
+    end
+
+    it "fetches the owner's own media before taking its chat lock" do
+      inside_lock = false
+      allow(Whatsapp::Session::Inbound::Locks).to receive(:with_chat_lock).and_wrap_original do |original, *args, **kwargs, &block|
+        original.call(*args, **kwargs) do
+          inside_lock = true
+          block.call
+        ensure
+          inside_lock = false
+        end
+      end
+      fetched_inside_lock = []
+      stub_request(:get, owner_channel.media_url('PIC3')).to_return do
+        fetched_inside_lock << inside_lock
+        { status: 200, body: 'jpeg' }
+      end
+      photo = { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } }
+
+      deliver(owner_inbox, group_message('PIC3', message: photo))
+
+      expect(fetched_inside_lock).to eq([false])
+      expect(Message.find_by(source_id: 'PIC3').attachments.count).to eq(1)
     end
 
     it "files the member phone's own message as that participant's" do

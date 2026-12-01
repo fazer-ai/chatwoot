@@ -223,7 +223,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   end
 
   def attach_media_to_message
-    attachment_file = relaying? ? relayed_media_file : download_attachment_file
+    attachment_file = @group_media ? prefetched_group_media : download_attachment_file
     msg = unwrap_message_content(@raw_message[:message])
 
     attachment = @message.attachments.build(
@@ -237,11 +237,12 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
     Rails.logger.error "Failed to download attachment for message #{raw_message_id}: #{e.message}"
   end
 
-  # Fetched before the owner's chat lock was taken (GroupRelayHandler); never inside it.
-  def relayed_media_file
-    raise @relayed_media[:error] if @relayed_media&.key?(:error)
+  # A group's file, fetched before any chat lock was taken (GroupRelayHandler); never inside one.
+  # Missing only when the group was shown between that check and the lock.
+  def prefetched_group_media
+    raise @group_media[:error] if @group_media.key?(:error)
 
-    @relayed_media&.dig(:file) || raise(Down::Error, 'the relayed file was not fetched before filing')
+    @group_media[:file] || raise(Down::Error, 'the group file was not fetched before filing')
   end
 
   def download_attachment_file

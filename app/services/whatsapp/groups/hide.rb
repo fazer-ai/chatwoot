@@ -58,6 +58,8 @@ class Whatsapp::Groups::Hide
       next [] if @expected_owner && owner&.id != @expected_owner.id
 
       ContactInbox.where(contact_id: group_contact.id).group_owner.find_each { |row| row.update!(group_role: :hidden) }
+      # An administrator's choice: no thread reopened later makes the group adopt an owner again.
+      group_contact.merge_json_column!(:additional_attributes, merge: { 'group_hidden_at' => Time.current.to_i })
       group_contact.conversations.where(status: OPEN_STATUSES).to_a.each { |conversation| self.class.retire(conversation) }
     end
   end
