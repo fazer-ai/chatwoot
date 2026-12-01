@@ -225,10 +225,10 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   def recipient_id
     return message.conversation.contact_inbox.source_id unless channel.session_family?
 
-    contact = message.conversation.contact
-    # A group goes to its JID, never to a phone number its contact may also carry: that would
-    # deliver the group's reply as a private message to that number.
-    return contact.identifier if contact.group_type_group? && contact.identifier.present?
+    # A group goes to the JID its membership names, never to the contact's editable identifier
+    # or phone, which could deliver the group's reply as a private message.
+    group_id = Whatsapp::Groups::SendAs.group_id(message.conversation)
+    return "#{group_id}@g.us" if group_id
 
     # NOTE: `identifier` must be in the WhatsApp LID format
     message.conversation.contact.phone_number&.gsub(/[^\d]/, '') || message.conversation.contact.identifier

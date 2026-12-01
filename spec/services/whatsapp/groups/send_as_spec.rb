@@ -145,6 +145,18 @@ describe Whatsapp::Groups::SendAs do
       expect(a_request(:post, /send-message/).with { |request| request.body.include?('5511977776666@s.whatsapp.net') }).not_to have_been_made
     end
 
+    # The contact's fields are editable; the group is the conversation's membership.
+    it "sends to the group JID of the conversation's membership even when the contact's identifier was cleared" do
+      message.conversation.contact.update_columns(identifier: nil, phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      to_group = stub_request(:post, %r{member\.baileys\.test/connections/\+?5511900000002/send-message})
+                 .with { |request| request.body.include?(group_jid) }
+                 .to_return(status: 200, body: { data: { key: { id: 'SENTAS9' } } }.to_json, headers: { 'Content-Type' => 'application/json' })
+
+      Whatsapp::SendOnWhatsappService.new(message: message.reload).perform
+
+      expect(to_group).to have_been_made.once
+    end
+
     it 'fails, sending nothing, when the inbox stopped being a reply inbox while the send was queued' do
       message
       Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!

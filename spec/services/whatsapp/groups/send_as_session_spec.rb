@@ -84,6 +84,19 @@ RSpec.describe Whatsapp::Groups::SendAs do
     expect(message.reload.conversation).to eq(conversation)
   end
 
+  # The contact's identifier and phone are editable; the group is the conversation's membership.
+  it "sends to the group of the conversation's membership even when the contact's identifier was cleared" do
+    group_contact.update_columns(identifier: nil, phone_number: '+5541977776666') # rubocop:disable Rails/SkipsModelValidations
+    message = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
+                               sent_via_inbox_id: member_inbox.id)
+    fake = Whatsapp::Session::Backends::Fake.new(member_channel)
+    allow(Whatsapp::Session::Registry).to receive(:backend_for).and_return(fake)
+
+    Whatsapp::Session::Outbound::MessageSender.new(message).perform
+
+    expect(fake.last_command.to).to have_attributes(kind: 'group', id: group.id)
+  end
+
   it 'fails, sending nothing, when the member stopped being a reply inbox while the send was queued' do
     message = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
                                sent_via_inbox_id: member_inbox.id)
@@ -101,21 +114,38 @@ RSpec.describe Whatsapp::Groups::SendAs do
   describe "the owner's delivery of a uazapi reply before its id is stored" do
     let!(:sent) do
       create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
-                       sent_via_inbox_id: member_inbox.id, content_attributes: { pending_source_id: '3EB0TRACK0001' })
+                       sent_via_inbox_id: member_inbox.id)
+    end
+    let(:lid_participant) { model::Party.new(phone: nil, lid: '998877665544332', push_name: 'Bia') }
+
+    def send_through_member(provider_id)
+      fake = Whatsapp::Session::Backends::Fake.new(member_channel)
+      allow(fake).to receive(:send_message).and_return(model::SendResult.new(message_id: provider_id, timestamp: nil, client_ref: nil))
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).and_return(fake)
+      Whatsapp::Session::Outbound::MessageSender.new(sent).perform
     end
 
-    it 'is deferred, then read as a duplicate of the reply once the id is stored' do
-      expect(deliver(owner_channel, inbound('UAZAPIID0001', sender: member_number))).to eq(:deferred)
-      expect(conversation.messages.incoming.where(source_id: 'UAZAPIID0001')).to be_empty
-
-      sent.update!(source_id: 'UAZAPIID0001')
-      expect { deliver(owner_channel, inbound('UAZAPIID0001', sender: member_number)) }.not_to change(Message, :count)
+    # A participant's message is never held back, let alone dropped, because a reply is in flight.
+    it "files a participant's message at once while a send-as reply waits for its id" do
+      expect(deliver(owner_channel, inbound('3EB0PARTICIPANT1', sender: lid_participant))).to eq(:handled)
+      expect(conversation.messages.incoming.where(source_id: '3EB0PARTICIPANT1')).to exist
     end
 
-    it 'is filed once the send stopped being in flight' do
-      sent.update_columns(updated_at: 5.minutes.ago) # rubocop:disable Rails/SkipsModelValidations
+    # uazapi picks its own id, so the owner may file the echo before the send stores it: the copy
+    # goes once the id is known, leaving the agent's reply alone.
+    it 'retires the incoming copy once the send stores the same id' do
+      deliver(owner_channel, inbound('UAZAPIID0001', sender: member_number))
+      expect(conversation.messages.incoming.where(source_id: 'UAZAPIID0001')).to exist
 
-      expect { deliver(owner_channel, inbound('UAZAPIID0002', sender: member_number)) }.to change(Message, :count).by(1)
+      send_through_member('UAZAPIID0001')
+
+      expect(conversation.messages.where(source_id: 'UAZAPIID0001').pluck(:id)).to eq([sent.id])
+    end
+
+    it 'is read as a duplicate of the reply once the id is stored' do
+      send_through_member('UAZAPIID0002')
+
+      expect { deliver(owner_channel, inbound('UAZAPIID0002', sender: member_number)) }.not_to change(Message, :count)
     end
   end
 

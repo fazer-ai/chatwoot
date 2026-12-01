@@ -22,6 +22,24 @@ class Whatsapp::Groups::SendAs
     { sent_via_inbox_id: new(user: user, conversation: conversation, inbox_id: inbox_id).checked_inbox.id }
   end
 
+  # The group a group conversation is addressed to: the id its membership (contact inbox) was
+  # created under, which no contact edit changes. Nil for any other conversation.
+  def self.group_id(conversation)
+    return unless conversation.contact&.group_type_group?
+
+    conversation.contact_inbox&.source_id.to_s.split('@').first.presence
+  end
+
+  # The copy of a reply's echo the owner filed as a participant's message before the send stored
+  # its id: a provider that picks its own id (uazapi) gives the owner's delivery that id without
+  # the reservation, so it cannot be matched until now. The same WhatsApp id in the same
+  # conversation is the same message, so the copy goes and the reply stays.
+  def self.retire_early_echo(message)
+    return if message.sent_via_inbox_id.blank? || message.source_id.blank?
+
+    message.conversation.messages.incoming.where(source_id: message.source_id).where.not(id: message.id).find_each(&:destroy!)
+  end
+
   def self.id_like?(value)
     (value.is_a?(String) || value.is_a?(Integer)) && value.to_s.match?(/\A[1-9]\d*\z/)
   end

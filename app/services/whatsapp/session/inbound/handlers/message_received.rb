@@ -244,7 +244,6 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     return relay_group(resolver, admission) if admission.relayed?
     return :duplicate if admission.filed_in_retired_thread?(message.id)
     return :handled if owner_echo?(admission)
-    return :deferred if send_as_in_flight?(admission)
 
     group = resolver.perform
     write(resolver.conversation_for(group.group_contact_inbox), group.sender_contact)
@@ -281,35 +280,6 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   # the lookup is held to those, in the reservation window, whatever the member's role is now.
   def owner_echo?(admission)
     reserved_group_echo?(admission, sent_as_only: message.incoming?)
-  end
-
-  # A participant's message on the owner while a reply sent as one of the account's numbers is
-  # still waiting for its id. A provider that picks its own id (uazapi) gives the owner's
-  # delivery that id without the reservation, so it cannot be matched until the send stores
-  # it: deferred, it comes back as a duplicate of the stored reply. Held to sends touched in
-  # the last SEND_AS_IN_FLIGHT and not failed, so a send that never confirms stops holding
-  # messages back long before the deferral gives up, and nothing is dropped.
-  SEND_AS_IN_FLIGHT = 2.minutes
-
-  def send_as_in_flight?(admission)
-    return false unless message.incoming?
-
-    pending = admission.owner_messages.where(message_type: :outgoing, source_id: nil)
-                       .where.not(sent_via_inbox_id: nil).where.not(status: :failed)
-                       .where(updated_at: SEND_AS_IN_FLIGHT.ago..)
-    sender_inbox_ids = sending_number_inbox_ids
-    pending = pending.where(sent_via_inbox_id: sender_inbox_ids) unless sender_inbox_ids.nil?
-    pending.exists?
-  end
-
-  # The account's inboxes on the sender's number, or nil when the delivery names no number
-  # (a LID only), and any in-flight send-as reply may be it.
-  def sending_number_inbox_ids
-    phone = message.sender&.phone
-    return if phone.blank?
-
-    Channel::Whatsapp.where(account_id: inbox.account_id, phone_number: ["+#{phone}", phone])
-                     .joins(:inbox).pluck('inboxes.id')
   end
 
   # The echo of a reply sent from the owner's conversation under a reserved id, through the

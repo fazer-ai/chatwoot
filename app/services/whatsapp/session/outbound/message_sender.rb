@@ -52,7 +52,12 @@ class Whatsapp::Session::Outbound::MessageSender
   def conversation = message.conversation
   def reaction? = message.content_attributes['is_reaction'].present?
 
+  # A group is the one the conversation's membership names, never the contact's editable
+  # identifier or phone, which could point the reply at a private chat.
   def recipient
+    group_id = Whatsapp::Groups::SendAs.group_id(conversation)
+    return model::Address.group(group_id) if group_id
+
     model::Address.for_contact(conversation.contact)
   end
 
@@ -139,6 +144,7 @@ class Whatsapp::Session::Outbound::MessageSender
     return if outcome == :stale
 
     Whatsapp::Groups::SendAsDeleteJob.for(message).perform_later(message.id) if outcome == :revoke
+    Whatsapp::Groups::SendAs.retire_early_echo(message)
     result.message_id
   end
 
