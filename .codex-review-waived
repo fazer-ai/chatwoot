@@ -258,3 +258,5 @@ app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Check ann
 app/services/whatsapp/send_on_whatsapp_service.rb: Build Baileys quoted-message keys from the sender's perspective  # deferred to #1025 (PR#1030 r4)
 app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Use the selected inbox's signature for a send-as reply  # deferred to #1025 (PR#1030 r4)
 app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Avoid broadcasting send-as typing from the owner's number  # deferred to #1025 (PR#1030 r4)
+app/javascript/dashboard/api/inbox/message.js: Protect retries when message history omits the sending inbox  # PR#1030 r7: a dashboard served by an old process has no send-as at all; mixed versions are bounded by the deploy, which ships web and workers from one release tag, and the send, retry and delete paths already fail closed on old servers
+app/javascript/dashboard/api/inbox/message.js: Protect deletes when message history omits the sending inbox  # PR#1030 r7: same as the retry entry above
