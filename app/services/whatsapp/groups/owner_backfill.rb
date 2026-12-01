@@ -34,14 +34,15 @@ class Whatsapp::Groups::OwnerBackfill
 
   private
 
-  # The most recently active thread of an inbox whose number is still in the group: an
-  # inbox that left could not reply there.
-  # The legacy flag on the contact marks every inbox as gone at once.
+  # The most recently active thread of an inbox whose number is still in the group and whose
+  # provider handles groups: an inbox that left, or one converted to Cloud, could not reply
+  # there. The legacy flag on the contact marks every inbox as gone at once.
   def latest_member_conversation(group_contact)
     return if group_contact.additional_attributes&.dig('group_left').present?
 
     group_contact.conversations.joins(:contact_inbox).where(contact_inboxes: { group_left_at: nil })
-                 .order(last_activity_at: :desc, id: :desc).first
+                 .includes(inbox: :channel).order(last_activity_at: :desc, id: :desc)
+                 .find { |conversation| Whatsapp::Groups::Admission.handles_groups?(conversation.inbox) }
   end
 
   def retire_other_threads(group_contact, latest)

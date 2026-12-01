@@ -27,6 +27,18 @@ RSpec.describe Whatsapp::Groups::OwnerBackfill do
     expect(note.content).to include(second_inbox.name, "##{latest.display_id}")
   end
 
+  it 'does not make an inbox converted to Cloud the owner, even where it was last active' do
+    capable = thread_in(first_row, last_activity_at: 2.days.ago)
+    thread_in(second_row, last_activity_at: 1.hour.ago)
+    second_inbox.channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+
+    described_class.new.perform
+
+    expect(first_row.reload).to be_group_owner
+    expect(second_row.reload).to be_group_hidden
+    expect(capable.reload).to be_open
+  end
+
   it 'leaves a group with no conversation hidden' do
     described_class.new.perform
 

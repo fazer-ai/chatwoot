@@ -31,4 +31,20 @@ RSpec.describe Whatsapp::SendOnWhatsappService do
 
     expect(message.reload.sent_via_inbox_id).to eq(old_channel.inbox.id)
   end
+
+  # The same interleaving across providers: the message still names a Baileys inbox while its
+  # conversation moved to a native one. Choosing the provider and sending read the same snapshot.
+  it 'sends and records through one inbox when the conversation moved to another provider' do
+    baileys = create(:channel_whatsapp, account: account, phone_number: '+5541900000013', provider: 'baileys',
+                                        validate_provider_config: false, sync_templates: false)
+    message = create(:message, conversation: conversation, account: account, inbox: new_channel.inbox, message_type: :outgoing, content: 'oi')
+    message.inbox_id = baileys.inbox.id
+    senders = []
+    allow_any_instance_of(Channel::Whatsapp).to receive(:send_message) { |channel, *| (senders << channel.inbox) && '3EB0MIX' } # rubocop:disable RSpec/AnyInstance
+
+    described_class.new(message: message).perform
+
+    expect(senders).to eq([baileys.inbox])
+    expect(message.reload.sent_via_inbox_id).to eq(baileys.inbox.id)
+  end
 end

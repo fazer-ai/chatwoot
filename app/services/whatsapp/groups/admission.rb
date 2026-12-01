@@ -74,12 +74,16 @@ class Whatsapp::Groups::Admission
     owner unless owner.nil? || owner.group_left? || !handles_groups?(owner.inbox)
   end
 
-  # Whether an inbox's provider takes part in WhatsApp groups at all.
+  # Whether an inbox's provider takes part in WhatsApp groups at all. The provider's own
+  # capability, not the kill switch: with groups off nothing is filed anyway, and an owner
+  # chosen while they are off has to still count once they are turned back on.
   def self.handles_groups?(inbox)
     channel = inbox&.channel
     return false unless channel.is_a?(Channel::Whatsapp)
+    return true if channel.provider == 'baileys'
 
-    channel.provider == 'baileys' || (channel.session_provider? && channel.session_capabilities.include?('groups'))
+    descriptor = channel.session_provider? && Whatsapp::Session::Registry.descriptor(channel.provider)
+    descriptor.present? && descriptor.capabilities.include?('groups')
   end
 
   # Whether something the group sent at `time` was sent while it was filed. The owner's row

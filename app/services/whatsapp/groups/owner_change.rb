@@ -63,6 +63,8 @@ class Whatsapp::Groups::OwnerChange
   # (Admission#admits_history_at?). A move between two filing owners keeps the boundary.
   def filed_since(previous)
     return Time.current if previous.nil? || previous.group_left?
+    # An owner whose provider stopped handling groups filed nothing since.
+    return Time.current unless Whatsapp::Groups::Admission.handles_groups?(previous.inbox)
 
     previous.group_filed_since
   end

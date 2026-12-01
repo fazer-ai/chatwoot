@@ -28,15 +28,18 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   # message has to go out through the same one, and a group's conversation can move to another
   # inbox after its reply was queued or failed (Whatsapp::Groups::SendingInbox). A retry
   # through another inbox records that one instead.
-  #
-  # The inbox this send actually goes out through, which is not the same snapshot on every path:
-  # a session provider sends through the message's own inbox (Whatsapp::Session::Outbound::
-  # MessageSender), which a move committed after this job loaded the message does not change.
   def record_sending_number
-    sending_id = channel.try(:session_provider?) ? message.inbox_id : inbox.id
-    return if message.sent_via_inbox_id == sending_id
+    return if message.sent_via_inbox_id == inbox.id
 
-    message.update_columns(sent_via_inbox_id: sending_id) # rubocop:disable Rails/SkipsModelValidations
+    message.update_columns(sent_via_inbox_id: inbox.id) # rubocop:disable Rails/SkipsModelValidations
+  end
+
+  # The message's own inbox, not its conversation's: a session provider sends through the
+  # message's inbox (Whatsapp::Session::Outbound::MessageSender), and a group conversation can
+  # move to another inbox between loading the message and loading its conversation. Choosing
+  # the provider, sending and recording which number sent all read this one snapshot.
+  def inbox
+    message.inbox
   end
 
   def send_contact_info_request

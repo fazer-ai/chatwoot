@@ -230,6 +230,17 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(channels).to eq([first_inbox.channel])
   end
 
+  it 'starts a new boundary when the previous owner had stopped handling groups' do
+    first_row.update!(group_role: :owner, group_filed_since: 1.week.ago)
+    first_inbox.channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+
+    freeze_time do
+      described_class.new(contact_inbox: second_row).perform
+
+      expect(second_row.reload.group_filed_since).to eq(Time.current)
+    end
+  end
+
   it 'refuses an inbox whose provider does not handle groups' do
     second_inbox.channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
 
