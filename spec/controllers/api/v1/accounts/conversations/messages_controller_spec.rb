@@ -395,12 +395,31 @@ RSpec.describe 'Conversation Messages API', type: :request do
       expect(conversation.messages.last.sent_via_inbox_id).to eq(reply_inbox.id)
     end
 
-    it 'revokes a deleted send-as reply through its own job class' do
+    it 'refuses the send_as path without a pick, creating nothing' do
+      post "#{url}/send_as", params: { content: 'oi' }, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(conversation.messages.count).to eq(0)
+    end
+
+    it 'retries a send-as reply on its own path' do
+      create(:inbox_member, user: agent, inbox: reply_inbox)
+      failed = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
+                                content: 'oi', status: :failed, sent_via_inbox_id: reply_inbox.id)
+      clear_enqueued_jobs
+
+      post "#{url}/#{failed.id}/retry_send_as", headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:success)
+      expect(Whatsapp::Groups::SendAsReplyJob).to have_been_enqueued.with(failed.id)
+    end
+
+    it 'revokes a deleted send-as reply through its own job class, on its own path' do
       create(:inbox_member, user: agent, inbox: reply_inbox)
       sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
                               content: 'oi', source_id: 'SENTAS6', sent_via_inbox_id: reply_inbox.id)
 
-      delete "#{url}/#{sent.id}", headers: agent.create_new_auth_token, as: :json
+      delete "#{url}/#{sent.id}/send_as", headers: agent.create_new_auth_token, as: :json
 
       expect(Whatsapp::Groups::SendAsDeleteJob).to have_been_enqueued.with(sent.id)
     end

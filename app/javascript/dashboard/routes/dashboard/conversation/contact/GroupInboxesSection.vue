@@ -54,6 +54,11 @@ const makeOwner = inbox =>
     t('GROUP.OWNERSHIP.OWNER_CHANGED', { inboxName: inbox.inbox_name })
   );
 
+// Taking reply away is its own operation, never `hidden`: on a row that became the owner
+// meanwhile, `hidden` would hide the whole group.
+const roleRequest = (inbox, role) =>
+  role === 'hidden' && inbox.role === 'reply' ? 'reply_off' : role;
+
 const setRole = (inbox, role) => {
   if (role === inbox.role) return;
   if (role === 'owner') {
@@ -67,8 +72,7 @@ const setRole = (inbox, role) => {
       WhatsappGroupsAPI.setInboxGroupRole(
         inbox.inbox_id,
         props.contactId,
-        role,
-        inbox.role
+        roleRequest(inbox, role)
       ),
     role === 'reply'
       ? t('GROUP.OWNERSHIP.REPLY_SET', { inboxName: inbox.inbox_name })

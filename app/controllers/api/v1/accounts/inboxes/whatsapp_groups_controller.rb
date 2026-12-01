@@ -4,7 +4,9 @@
 # the inbox, a page at a time; changing a role is for administrators.
 class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::BaseController
   PER_PAGE = 100
-  ROLES = %w[owner reply hidden].freeze
+  # `reply_off` takes the reply role away and nothing else; a server without reply inboxes does
+  # not know it and refuses it, where `hidden` on a row that became the owner hides the group.
+  ROLES = %w[owner reply hidden reply_off].freeze
 
   before_action :fetch_inbox
   before_action -> { authorize @inbox, :show? }, only: :index
@@ -66,15 +68,13 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     case role
     when 'owner' then Whatsapp::Groups::OwnerChange.new(contact_inbox: membership).perform
     when 'reply' then Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).enable!
+    when 'reply_off' then Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).disable!
     else hide_here(membership)
     end
   end
 
-  # Hiding the owner hides the group; hiding a reply inbox only stops it from sending there. A
-  # caller that saw the row as a reply inbox only takes that away, even if the row became the
-  # owner meanwhile: hiding the whole group is asked for on the owner, never inferred.
+  # Hiding the owner hides the group; hiding a reply inbox only stops it from sending there.
   def hide_here(membership)
-    return Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).disable! if params[:expected_role] == 'reply'
     return Whatsapp::Groups::Hide.new(group_contact: membership.contact, expected_owner: membership).perform if membership.group_owner?
 
     Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).disable!

@@ -49,6 +49,22 @@ describe('#ConversationAPI', () => {
       );
     });
 
+    it('#retry and #delete a send-as reply through its own paths', () => {
+      messageAPI.retry(12, 5, { sentViaInboxId: 9 });
+      messageAPI.retry(12, 6);
+      messageAPI.delete(12, 5, { sentViaInboxId: 9 });
+      messageAPI.delete(12, 6);
+
+      expect(axiosMock.post.mock.calls.map(([url]) => url)).toEqual([
+        '/api/v1/conversations/12/messages/5/retry_send_as',
+        '/api/v1/conversations/12/messages/6/retry',
+      ]);
+      expect(axiosMock.delete.mock.calls.map(([url]) => url)).toEqual([
+        '/api/v1/conversations/12/messages/5/send_as',
+        '/api/v1/conversations/12/messages/6',
+      ]);
+    });
+
     it('#getPreviousMessages', () => {
       messageAPI.getPreviousMessages({
         conversationId: 12,

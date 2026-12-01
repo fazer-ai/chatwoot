@@ -128,10 +128,10 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
     end
 
     # A stale panel taking reply away from a row that became the owner meanwhile.
-    it 'does not hide the group when the caller saw the row as a reply inbox' do
+    it 'takes reply away with reply_off, which never hides the group' do
       row.update!(group_role: :owner)
 
-      patch "#{base_url}/#{group_contact.id}", params: { role: 'hidden', expected_role: 'reply' }, headers: admin.create_new_auth_token, as: :json
+      patch "#{base_url}/#{group_contact.id}", params: { role: 'reply_off' }, headers: admin.create_new_auth_token, as: :json
 
       expect(row.reload).to be_group_owner
     end

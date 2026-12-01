@@ -474,6 +474,7 @@ const payloadForContextMenu = computed(() => {
     content_attributes: props.contentAttributes,
     content: displayedContent.value,
     conversation_id: props.conversationId,
+    sent_via_inbox_id: props.sentViaInboxId,
   };
 });
 

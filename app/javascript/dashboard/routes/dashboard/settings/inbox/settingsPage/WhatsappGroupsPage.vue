@@ -88,11 +88,12 @@ const savedMessage = (group, role) => {
 const setRole = async (group, role) => {
   savingId.value = group.contact_id;
   try {
+    // Taking reply away is its own operation, never `hidden`, which on a row that became the
+    // owner meanwhile would hide the whole group.
     await WhatsappGroupsAPI.setInboxGroupRole(
       props.inbox.id,
       group.contact_id,
-      role,
-      group.role
+      role === 'hidden' && group.role === 'reply' ? 'reply_off' : role
     );
     useAlert(savedMessage(group, role));
     await fetchGroups();

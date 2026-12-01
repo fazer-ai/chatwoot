@@ -77,8 +77,7 @@ describe('GroupInboxesSection', () => {
     expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
       1,
       4,
-      'reply',
-      'hidden'
+      'reply'
     );
 
     await picker.setValue('owner');
@@ -104,6 +103,33 @@ describe('GroupInboxesSection', () => {
 
     expect(wrapper.find('[data-testid="group-inbox-role"]').exists()).toBe(
       false
+    );
+  });
+
+  // Never `hidden`: on a row that became the owner meanwhile it would hide the group.
+  it('takes reply away with its own operation', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValue({
+      data: {
+        payload: [
+          { inbox_id: 1, inbox_name: 'Loja', role: 'reply', left: false },
+        ],
+      },
+    });
+    WhatsappGroupsAPI.setInboxGroupRole.mockResolvedValue({});
+
+    const wrapper = mount(GroupInboxesSection, {
+      props: { contactId: 6, isAdmin: true },
+      global: { stubs: { ConfirmButton: true } },
+    });
+    await flushPromises();
+    await wrapper
+      .find('[data-testid="group-inbox-role"] select')
+      .setValue('hidden');
+
+    expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
+      1,
+      6,
+      'reply_off'
     );
   });
 });

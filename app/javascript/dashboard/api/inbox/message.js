@@ -119,8 +119,9 @@ class MessageApi extends ApiClient {
     });
   }
 
-  delete(conversationID, messageId) {
-    return axios.delete(`${this.url}/${conversationID}/messages/${messageId}`);
+  delete(conversationID, messageId, { sentViaInboxId } = {}) {
+    const path = sentViaInboxId ? `${messageId}/send_as` : messageId;
+    return axios.delete(`${this.url}/${conversationID}/messages/${path}`);
   }
 
   editContent(conversationID, messageId, content) {
@@ -130,9 +131,12 @@ class MessageApi extends ApiClient {
     );
   }
 
-  retry(conversationID, messageId) {
+  // A reply sent as a group's reply inbox retries and deletes through its own paths, which a
+  // server without send-as refuses instead of acting through the owner's number.
+  retry(conversationID, messageId, { sentViaInboxId } = {}) {
+    const action = sentViaInboxId ? 'retry_send_as' : 'retry';
     return axios.post(
-      `${this.url}/${conversationID}/messages/${messageId}/retry`
+      `${this.url}/${conversationID}/messages/${messageId}/${action}`
     );
   }
 

@@ -218,10 +218,13 @@ Rails.application.routes.draw do
                 post :auto_translate, on: :collection if ChatwootApp.enterprise?
                 # A reply sent as a group's reply inbox (Whatsapp::Groups::SendAs). Its own path so
                 # that a server without send-as answers 404 instead of sending it as the owner.
-                post :send_as, on: :collection, action: :create
+                post :send_as, on: :collection, action: :create, defaults: { send_as_route: true }
                 member do
                   post :translate
                   post :retry
+                  # Retry and delete of a send-as reply, for the same reason as `send_as`.
+                  post :retry_send_as, action: :retry
+                  delete :send_as, action: :destroy, as: :destroy_send_as
                   patch :edit_content
                   post :fetch_media
                 end

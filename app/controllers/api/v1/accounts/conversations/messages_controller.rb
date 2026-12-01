@@ -10,6 +10,9 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   end
 
   def create
+    # The send_as path exists only for a pick: without one it would send as the owner.
+    return render json: { error: I18n.t('errors.whatsapp.send_as_not_allowed') }, status: :unprocessable_entity if send_as_route_without_pick?
+
     user = Current.user || @resource
     mb = Messages::MessageBuilder.new(user, @conversation, params)
     @message = mb.perform
@@ -118,6 +121,10 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
     Whatsapp::Groups::SendAs.check_sender!(user: Current.user || @resource, message: message)
   rescue Whatsapp::Groups::SendAs::NotAllowed => e
     render json: { error: e.message }, status: :unprocessable_entity
+  end
+
+  def send_as_route_without_pick?
+    params[:send_as_route].present? && params[:send_as_inbox_id].blank?
   end
 
   # A delete revokes through the number that sent the message, so it takes access to that inbox.
