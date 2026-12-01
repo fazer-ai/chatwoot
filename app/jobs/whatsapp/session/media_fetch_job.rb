@@ -10,13 +10,14 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   retry_on Whatsapp::Session::Errors::ProviderUnavailable, wait: :polynomially_longer, attempts: 3
 
   # `content` is a serialized Model::Content::Media, `chat` the serialized Address the
-  # event carried.
-  def perform(message, content, chat = nil)
+  # event carried, and `inbox_id` the inbox whose delivery the reference came with: a
+  # reference only means something to the session that issued it, and a group message's
+  # row can move to another inbox, or be filed by another member, before this runs.
+  def perform(message, content, chat = nil, inbox_id = nil)
     return if message.attachments.any?
-    return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat) } if imported?(message)
+    return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat, inbox_id) } if imported?(message)
 
-    # The inbox that delivered a relayed group message, which may not be the one it is filed in.
-    channel = Whatsapp::Groups::Admission.media_channel(message)
+    channel = delivering_channel(message, inbox_id)
     media = Whatsapp::Session::Model::Content.from_h(content)
     refusal = conversion_refusal(channel, media)
     return give_up(message, refusal) if refusal
@@ -42,6 +43,13 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   end
 
   private
+
+  # Jobs queued before the inbox was carried, and paths that queue without one, fall back to
+  # the inbox that delivered a relayed group message, or the row's own.
+  def delivering_channel(message, inbox_id)
+    inbox = Inbox.find_by(id: inbox_id, account_id: message.account_id) if inbox_id.present?
+    inbox&.channel || Whatsapp::Groups::Admission.media_channel(message)
+  end
 
   def imported?(message)
     message.content_attributes&.dig('imported').present? && !Import::SilentWrite.on?

@@ -33,6 +33,8 @@ RSpec.describe Whatsapp::Groups::Admission do
     model::InboundMessage.new(**attributes, **overrides)
   end
 
+  def reaction_time = (1.minute.from_now.to_f * 1000).to_i
+
   def member_number = model::Party.new(phone: member_channel.phone_number.delete('+'), lid: nil, push_name: nil)
 
   def deliver(channel, payload)
@@ -146,7 +148,7 @@ RSpec.describe Whatsapp::Groups::Admission do
       deliver_message(member_channel, inbound('3EB0TARGET'))
 
       deliver(member_channel, model::Events::MessageReaction.new(id: '3EB0REACT', chat: group, sender: author, from_me: false,
-                                                                 target_id: '3EB0TARGET', emoji: '👍', timestamp: 1_755_440_000_456))
+                                                                 target_id: '3EB0TARGET', emoji: '👍', timestamp: reaction_time))
 
       reaction = Message.find_by(source_id: '3EB0REACT')
       expect(reaction.conversation).to eq(Message.find_by(source_id: '3EB0TARGET').conversation)
@@ -243,10 +245,28 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(Message.find_by(source_id: '3EB0LATE').content).to eq('agora legível')
     end
 
+    it 'files no reaction made while the group was hidden, however late it arrives' do
+      deliver_message(member_channel, inbound('3EB0TGT3'))
+      made_before = ((owner_inbox.contact_inboxes.find_by(source_id: group.id).group_filed_since - 1.minute).to_f * 1000).to_i
+      reaction = model::Events::MessageReaction.new(id: '3EB0OLDREACT', chat: group, sender: author, from_me: false,
+                                                    target_id: '3EB0TGT3', emoji: '👍', timestamp: made_before)
+
+      expect(deliver(member_channel, reaction)).to eq(:ignored)
+      expect(Message.find_by(source_id: '3EB0OLDREACT')).to be_nil
+    end
+
+    it 'applies no roster snapshot from a member that joins a group another inbox owns' do
+      info = model::GroupInfo.new(group: group, subject: 'Equipe',
+                                  participants: [model::GroupInfo::Participant.new(party: model::Party.new(phone: '5541977776666'),
+                                                                                   role: 'admin')])
+
+      expect { deliver(member_channel, model::Events::GroupJoined.new(info: info)) }.not_to change(GroupMember, :count)
+    end
+
     it 'waits for the reaction a relayed removal overtook' do
       deliver_message(member_channel, inbound('3EB0TGT2'))
       removal = model::Events::MessageReaction.new(id: '3EB0UNREACT', chat: group, sender: author, from_me: false,
-                                                   target_id: '3EB0TGT2', emoji: '', timestamp: 1_755_440_000_789)
+                                                   target_id: '3EB0TGT2', emoji: '', timestamp: reaction_time)
 
       expect(deliver(member_channel, removal)).to eq(:deferred)
     end

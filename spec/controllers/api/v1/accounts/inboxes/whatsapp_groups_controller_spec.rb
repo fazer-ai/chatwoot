@@ -34,6 +34,15 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(response.parsed_body['payload'].first['owner_inbox']).to eq('id' => other_inbox.id, 'name' => other_inbox.name)
     end
 
+    it 'lists a blocked group as not shown, even in the inbox configured as its owner' do
+      row.update!(group_role: :owner)
+      group_contact.update!(blocked: true)
+
+      get base_url, headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['payload'].first).to include('role' => 'owner', 'shown_here' => false)
+    end
+
     it 'lists a group whose owner left it as hidden, since nothing is filed there' do
       owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
       owner.mark_group_left!

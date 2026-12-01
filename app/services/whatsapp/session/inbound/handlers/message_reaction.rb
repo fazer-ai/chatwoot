@@ -18,9 +18,16 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   def group_reaction
     admission = group_admission
     return :ignored unless admission&.filed?
+    # Made while the group was hidden, and delivered or replayed after it was shown.
+    return :ignored unless admission.admits_history_at?(reacted_at)
     return relay(admission) if admission.relayed?
 
     apply
+  end
+
+  def reacted_at
+    millis = payload.timestamp.to_i
+    millis.positive? ? Time.zone.at(millis / 1000.0) : nil
   end
 
   def actionable?
@@ -92,7 +99,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   # A reaction in a group another inbox owns, filed against the target in the owner's
   # conversation and read as the owner sees it: what the owner's number did is the owner's.
   def relay(admission)
-    outcome = admission.with_lock do
+    outcome = admission.with_lock(sent_at: reacted_at) do
       sender = payload.from_me ? admission.delivering_number_contact : group_result&.sender_contact
       owner_side = admission.owner_authored?(sender)
       reactor = sender unless owner_side

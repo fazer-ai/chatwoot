@@ -96,7 +96,7 @@ const setRole = async (group, role) => {
 
 const statusOf = group => {
   if (group.left) return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.LEFT');
-  if (group.role === 'owner')
+  if (group.role === 'owner' && group.shown_here !== false)
     return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNER');
   if (group.owner_inbox) {
     return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNED_BY', {

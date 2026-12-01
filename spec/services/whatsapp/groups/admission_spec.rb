@@ -57,6 +57,15 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(yielded_owner).to eq(second_inbox)
     end
 
+    it 'files nothing sent before the group was shown again while the delivery waited' do
+      admission.owner
+      Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
+      Whatsapp::Groups::OwnerChange.new(contact_inbox: first_row).perform
+
+      expect(admission.with_lock(sent_at: 1.minute.ago) { :filed }).to be_nil
+      expect(admission.with_lock(sent_at: 1.minute.from_now) { :filed }).to eq(:filed)
+    end
+
     it 'files nothing when the group was hidden while the delivery waited' do
       admission.owner
       Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
@@ -81,6 +90,15 @@ RSpec.describe Whatsapp::Groups::Admission do
     Whatsapp::Session::Inbound::MessageWriter.fetch_media_for(message, nil, inbox: first_inbox)
 
     expect(Whatsapp::Session::Inbound::MessageWriter).not_to have_received(:media_in)
+  end
+
+  it 'fetches a queued file through the inbox whose reference it carries, wherever the row is now' do
+    message = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox,
+                               content_attributes: { described_class::DELIVERED_BY => second_inbox.id })
+    job = Whatsapp::Session::MediaFetchJob.new
+
+    expect(job.send(:delivering_channel, message, first_inbox.id)).to eq(first_inbox.channel)
+    expect(job.send(:delivering_channel, message, nil)).to eq(second_inbox.channel)
   end
 
   it 'records activity at most once a minute' do

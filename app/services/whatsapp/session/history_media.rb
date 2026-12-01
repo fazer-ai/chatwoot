@@ -79,9 +79,9 @@ module Whatsapp::Session::HistoryMedia
   # is delivered again: a job queued straight away would download it even after the
   # operator turned the option off or narrowed the window, which the drain checks before
   # every file. The reference it came with this time is kept for when it is asked for.
-  def route(message, inbound, media)
+  def route(message, inbound, media, inbox: nil)
     if message.content_attributes&.dig('imported').blank?
-      return Whatsapp::Session::MediaFetchJob.perform_later(message, media.to_h, inbound.chat&.to_h)
+      return Whatsapp::Session::MediaFetchJob.perform_later(message, media.to_h, inbound.chat&.to_h, inbox&.id)
     end
 
     defer(message, inbound)

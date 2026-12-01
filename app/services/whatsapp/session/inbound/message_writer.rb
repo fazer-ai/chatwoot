@@ -60,7 +60,7 @@ class Whatsapp::Session::Inbound::MessageWriter
     return if media.nil? || media.ref.blank?
     return if message.attachments.any? || Whatsapp::Session::Inbound::MessageAttributes.given_up?(message)
 
-    Whatsapp::Session::HistoryMedia.route(message, inbound, media)
+    Whatsapp::Session::HistoryMedia.route(message, inbound, media, inbox: inbox)
   end
 
   # Replaces the placeholder a message left behind with the message itself.
@@ -177,8 +177,10 @@ class Whatsapp::Session::Inbound::MessageWriter
     recovered[Message::RECOVERED_BODY] = Digest::SHA256.hexdigest(recovered_body.to_s)
     recovered[RECOVERY_OWED] = { 'at' => Time.current.to_i, 'body' => recovered[Message::RECOVERED_BODY] }
 
+    # The recovering delivery's reference is the one queued next: a relay stamps its inbox in
+    # `recovered`, the row's own inbox takes back another member's mark (Admission.media_channel).
     message.content_attributes = message.content_attributes.merge(recovered.compact)
-                                        .except('is_unsupported', 'unsupported_reason')
+                                        .except('is_unsupported', 'unsupported_reason', *(@relay ? [] : [Whatsapp::Groups::Admission::DELIVERED_BY]))
   end
 
   # The union of what the placeholder was told and what the message itself carries. The
@@ -328,7 +330,8 @@ class Whatsapp::Session::Inbound::MessageWriter
   # A rich card carries its header image, video or document in `media`, which is the
   # same downloadable reference a plain media message has: without this the card is
   # stored with its text and no attachment.
-  def enqueue_media_fetch(message) = self.class.fetch_media_for(message, inbound)
+  # Through the inbox that delivered this copy: a relay's, or the thread's own.
+  def enqueue_media_fetch(message) = self.class.fetch_media_for(message, inbound, inbox: @relay&.delivered_by || conversation.inbox)
 
   # One message per shared contact, each with a native contact attachment, so the
   # dashboard renders them in the contact bubble instead of as plain text.

@@ -236,11 +236,13 @@ class ContactInbox < ApplicationRecord
     update!(group_left_at: Time.current)
   end
 
+  # An owner that comes back files again from now on: nothing was filed while it was out, and
+  # what the group sent meanwhile is not kept (Whatsapp::Groups::Admission#admits_history_at?).
   def mark_group_rejoined!
     convert_legacy_group_left!
     return if group_left_at.nil?
 
-    update!(group_left_at: nil)
+    update!(group_left_at: nil, group_filed_since: group_owner? ? Time.current : group_filed_since)
   end
 
   private

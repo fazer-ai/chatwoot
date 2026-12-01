@@ -7,7 +7,7 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     described_class.new(contact_inbox: first_row).perform
 
     expect(first_row.reload).to be_group_owner
-    expect(Contacts::SyncGroupJob).to have_received(:perform_later).with(group_contact, channel: first_inbox.channel).once
+    expect(Contacts::SyncGroupJob).to have_received(:perform_later).with(group_contact, channel: first_inbox.channel, reroute: true).once
   end
 
   it "moves the previous owner's conversation and its history to the new owner" do
@@ -69,15 +69,26 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(second_row.reload).to be_group_hidden
   end
 
-  it "tells the old inbox's agents the thread moved" do
-    first_row.update!(group_role: :owner)
-    agent = create(:user, account: account, role: :agent)
-    create(:inbox_member, user: agent, inbox: first_inbox)
-    thread_in(first_row)
+  it 'starts a new boundary when the group moves away from an owner that had left it' do
+    first_row.update!(group_role: :owner, group_filed_since: 2.days.ago)
+    first_row.mark_group_left!
 
-    expect { described_class.new(contact_inbox: second_row).perform }
-      .to have_enqueued_job(ActionCableBroadcastJob)
-      .with([agent.pubsub_token], Events::Types::CONVERSATION_UPDATED, hash_including(inbox_id: second_inbox.id))
+    freeze_time do
+      described_class.new(contact_inbox: second_row).perform
+
+      expect(second_row.reload.group_filed_since).to eq(Time.current)
+    end
+  end
+
+  it 'starts a new boundary when an owner that had left comes back' do
+    first_row.update!(group_role: :owner, group_filed_since: 2.days.ago)
+    first_row.mark_group_left!
+
+    freeze_time do
+      first_row.mark_group_rejoined!
+
+      expect(first_row.reload.group_filed_since).to eq(Time.current)
+    end
   end
 
   it 'refuses an inbox whose number left the group' do

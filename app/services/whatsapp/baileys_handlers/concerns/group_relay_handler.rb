@@ -30,7 +30,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   end
 
   def relay_group_message(admission)
-    admission.with_lock { file_relayed_message(admission) }
+    admission.with_lock(sent_at: group_message_sent_at) { file_relayed_message(admission) }
   ensure
     @filing_admission = nil
     @relayed_incoming = nil

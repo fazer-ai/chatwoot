@@ -832,7 +832,7 @@ RSpec.describe 'Contacts API', type: :request do
              as: :json
 
         expect(response).to have_http_status(:accepted)
-        expect(Contacts::SyncGroupJob).to have_been_enqueued.with(contact, channel: whatsapp_channel, strict: true)
+        expect(Contacts::SyncGroupJob).to have_been_enqueued.with(contact, channel: whatsapp_channel)
       end
 
       # An agent with no claim to any inbox this group is in is refused, the same way the
@@ -868,7 +868,7 @@ RSpec.describe 'Contacts API', type: :request do
                params: { inbox_id: first.inbox.id }, headers: agent.create_new_auth_token, as: :json
 
           expect(response).to have_http_status(:accepted)
-          expect(Contacts::SyncGroupJob).to have_been_enqueued.with(contact, channel: first, strict: true)
+          expect(Contacts::SyncGroupJob).to have_been_enqueued.with(contact, channel: first)
         end
 
         # Only the group's owner syncs it (Whatsapp::Groups::Admission), and a request is not
@@ -898,7 +898,7 @@ RSpec.describe 'Contacts API', type: :request do
                headers: agent.create_new_auth_token, as: :json
 
           expect(response).to have_http_status(:accepted)
-          expect(Contacts::SyncGroupJob).to have_been_enqueued.with(contact, channel: first, strict: true)
+          expect(Contacts::SyncGroupJob).to have_been_enqueued.with(contact, channel: first)
         end
 
         it 'refuses an inbox the agent is not on' do

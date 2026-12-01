@@ -211,6 +211,23 @@ describe Whatsapp::Groups::Admission do
     end
   end
 
+  context 'when the member inbox kept a copy from before the group had an owner' do
+    it "applies the member's edit to the owner's copy" do
+      deliver(member_inbox, group_message('KEPT0'))
+      make_owner(owner_inbox)
+      deliver(owner_inbox, group_message('KEPT1', text: 'antes'))
+      retired = create(:conversation, account: account, inbox: member_inbox, contact: group_contact,
+                                      contact_inbox: member_inbox.contact_inboxes.find_by(source_id: group_source_id), status: :resolved)
+      create(:message, conversation: retired, account: account, inbox: member_inbox, source_id: 'KEPT1', content: 'antes')
+      edit = { key: { id: 'KEPT1', remoteJid: group_jid, fromMe: false, participant: "#{author_lid}@lid" },
+               update: { message: { editedMessage: { message: { conversation: 'depois' } } } } }
+
+      deliver(member_inbox, edit, event: 'messages.update')
+
+      expect(owner_inbox.messages.find_by(source_id: 'KEPT1').content).to eq('depois')
+    end
+  end
+
   context 'with a roster sync' do
     it 'applies no roster through an inbox that does not own the group' do
       deliver(member_inbox, group_message('SEEN6'))

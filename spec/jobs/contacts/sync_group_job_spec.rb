@@ -47,16 +47,17 @@ RSpec.describe Contacts::SyncGroupJob do
     # The roster and the thread it writes to belong to the owner (Whatsapp::Groups::Admission),
     # whichever member inbox saw the event that asked for the sync.
     it "syncs through the group's owner whichever inbox asked" do
-      described_class.perform_now(contact, soft: true, channel: member_channel)
+      described_class.perform_now(contact, soft: true, channel: member_channel, reroute: true)
 
       expect(Contacts::SyncGroupService).to have_received(:new).with(contact: contact, soft: true, channel: owner_channel)
     end
 
-    it 'runs a strict request only through the inbox it named' do
-      described_class.perform_now(contact, force: true, channel: member_channel, strict: true)
+    # Including one queued before `reroute` existed, which named the inbox a person asked through.
+    it 'runs a request that names a channel only through that channel' do
+      described_class.perform_now(contact, force: true, channel: member_channel)
       expect(Contacts::SyncGroupService).not_to have_received(:new)
 
-      described_class.perform_now(contact, force: true, channel: owner_channel, strict: true)
+      described_class.perform_now(contact, force: true, channel: owner_channel)
       expect(Contacts::SyncGroupService).to have_received(:new).with(contact: contact, soft: false, channel: owner_channel)
     end
 

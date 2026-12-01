@@ -22,7 +22,9 @@ module Whatsapp::BaileysHandlers::MessagesUpdate
   end
 
   def handle_update
-    return handle_relayed_group_update unless find_message_by_source_id(raw_message_id)
+    # The owner's copy first, for a group this inbox only delivers for: a copy it kept from
+    # before the group had an owner is retired history.
+    return handle_relayed_group_update if find_relayed_group_message(raw_message_id) || !find_message_by_source_id(raw_message_id)
 
     update_status if @raw_message.dig(:update, :status).present?
     handle_edited_content if @raw_message.dig(:update, :message).present?

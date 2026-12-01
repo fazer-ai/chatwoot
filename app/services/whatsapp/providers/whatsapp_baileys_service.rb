@@ -409,16 +409,22 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     # Applied under the owner's chat lock, which hiding the group and moving its owner take
     # too, and only while this inbox still owns it: the roster files every member as a
     # contact, which a hidden group must not do (Whatsapp::Groups::Admission).
-    apply_as_owner(group_contact, inbox) { apply_group_metadata(group_contact, inbox, metadata, soft) }
-    true
+    # False when it was skipped, so nothing announces a sync that did not happen.
+    applied = apply_as_owner(group_contact, inbox) { apply_group_metadata(group_contact, inbox, metadata, soft) }
+    applied == true
   end
 
+  # The lease is the long one a roster sync holds: building the participants can ask the
+  # provider for a picture per member.
   def apply_as_owner(group_contact, inbox)
     owner = Whatsapp::Groups::Admission.filing_owner(group_contact)
-    return unless owner&.inbox_id == inbox.id
+    return false unless owner&.inbox_id == inbox.id
 
-    Whatsapp::Groups::Admission.with_owner_lock(owner, group_contact) do
-      yield if Whatsapp::Groups::Admission.filing_owner(group_contact)&.id == owner.id
+    Whatsapp::Groups::Admission.with_owner_lock(owner, group_contact, ttl: Whatsapp::Session::Inbound::Locks::GROUP_SYNC_LOCK_TTL) do
+      next false unless Whatsapp::Groups::Admission.filing_owner(group_contact)&.id == owner.id
+
+      yield
+      true
     end
   end
 

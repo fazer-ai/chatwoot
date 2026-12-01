@@ -122,7 +122,7 @@ class Whatsapp::Session::Inbound::GroupResolver
     return unless inbox.channel.respond_to?(:session_capabilities)
     return unless inbox.channel.session_capabilities.include?('group_management')
 
-    Contacts::SyncGroupJob.set(wait: SYNC_DELAY).perform_later(group_contact, channel: inbox.channel)
+    Contacts::SyncGroupJob.set(wait: SYNC_DELAY).perform_later(group_contact, channel: inbox.channel, reroute: true)
   end
 
   def resolve_sender

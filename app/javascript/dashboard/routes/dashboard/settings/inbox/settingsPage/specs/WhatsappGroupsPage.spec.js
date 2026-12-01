@@ -34,6 +34,7 @@ const GROUPS = [
     owner_inbox: null,
   },
   { contact_id: 5, name: 'Left', role: 'hidden', left: true },
+  { contact_id: 6, name: 'Blocked', role: 'owner', shown_here: false },
 ];
 
 const mountPage = async () => {
@@ -68,7 +69,7 @@ describe('WhatsappGroupsPage', () => {
     const wrapper = await mountPage();
     const rows = wrapper.findAll('[data-testid="whatsapp-group-row"]');
 
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     expect(rows[0].text()).toContain(
       'INBOX_MGMT.WHATSAPP_GROUPS.STATUS.HIDDEN'
     );
@@ -81,6 +82,9 @@ describe('WhatsappGroupsPage', () => {
     );
     expect(rows[4].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.LEFT');
     expect(rows[4].find('button').exists()).toBe(false);
+    expect(rows[5].text()).toContain(
+      'INBOX_MGMT.WHATSAPP_GROUPS.STATUS.HIDDEN'
+    );
   });
 
   it('loads the next page of groups on request', async () => {

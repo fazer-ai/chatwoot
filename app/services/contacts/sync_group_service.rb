@@ -10,7 +10,9 @@ class Contacts::SyncGroupService
     conversation = owner_serialized { find_or_create_sync_conversation(channel) }
     raise ActionController::BadRequest, I18n.t('contacts.sync_group.no_supported_inbox') if conversation.blank?
 
-    channel.sync_group(conversation, soft: soft)
+    # A provider that skipped the sync, because the group stopped being this inbox's while it
+    # was fetching, answers false or nil: nothing is announced for a roster nobody applied.
+    return contact.reload unless channel.sync_group(conversation, soft: soft)
 
     contact.reload
     dispatch_group_synced_event

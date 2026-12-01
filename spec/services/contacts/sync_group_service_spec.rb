@@ -71,6 +71,18 @@ RSpec.describe Contacts::SyncGroupService do
       expect(channel).to have_received(:sync_group).with(conversation, soft: false)
     end
 
+    it 'announces nothing when the provider skipped the sync' do
+      channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
+      contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))
+      create(:contact_inbox, contact: contact, inbox: channel.inbox, group_role: :owner)
+      allow(channel).to receive(:sync_group).and_return(false)
+      allow(Rails.configuration.dispatcher).to receive(:dispatch)
+
+      described_class.new(contact: contact, channel: channel).perform
+
+      expect(Rails.configuration.dispatcher).not_to have_received(:dispatch).with(Events::Types::CONTACT_GROUP_SYNCED, any_args)
+    end
+
     it 'dispatches contact_group_synced event' do
       channel = create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false)
       contact = create(:contact, account: channel.account, group_type: :group, identifier: ['group', 'g.us'].join('@'))

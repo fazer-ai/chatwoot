@@ -36,7 +36,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::GroupActivity do
   it 'asks for the soft sync on the inbox that saw the activity' do
     dispatch
 
-    expect(Contacts::SyncGroupJob).to have_been_enqueued.with(anything, soft: true, channel: channel)
+    expect(Contacts::SyncGroupJob).to have_been_enqueued.with(anything, soft: true, channel: channel, reroute: true)
   end
 
   # The job's 15 minute cooldown reads `group_last_synced_at`, which the syncer writes and

@@ -241,3 +241,5 @@ app/models/concerns/composed_attachment_checks.rb: Check recorded video notes be
 # combination no client produces; the worst case is a circle in the dashboard for a video the
 # widget plays as a rectangle.
 app/builders/messages/message_builder.rb: Keep source-ID-tagged widget replies as ordinary videos  # PR#1018
+app/services/whatsapp/groups/owner_change.rb: Send a removal, not conversation data, to former inbox members  # PR#1028 r3: the dashboard has no event that removes a conversation, and sending the moved thread to agents who lost access leaks it, so they drop it on reload, as when removed from an inbox
+app/services/whatsapp/groups/owner_change.rb: Remove transferred threads from the old inbox's dashboard  # PR#1028 r2: same decision as the entry above

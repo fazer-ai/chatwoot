@@ -70,7 +70,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
     message = inbox.messages.find_by(source_id: '3EB0IMG1')
     expect(message.content).to eq('olha isso')
     expect(message.attachments).to be_empty
-    expect(Whatsapp::Session::MediaFetchJob).to have_been_enqueued.with(message, hash_including('kind' => 'image'), anything)
+    expect(Whatsapp::Session::MediaFetchJob).to have_been_enqueued.with(message, hash_including('kind' => 'image'), anything, anything)
   end
 
   # The message and chat locks it runs under last 30 seconds: a download that outlived them
@@ -86,7 +86,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
 
     message = inbox.messages.find_by(source_id: '3EB0IMG1')
     expect(message.attachments).to be_empty
-    expect(Whatsapp::Session::MediaFetchJob).to have_been_enqueued.with(message, hash_including('kind' => 'image'), anything)
+    expect(Whatsapp::Session::MediaFetchJob).to have_been_enqueued.with(message, hash_including('kind' => 'image'), anything, anything)
   end
 
   # The file did not come with the message: `media.download_failed` is what says whether it

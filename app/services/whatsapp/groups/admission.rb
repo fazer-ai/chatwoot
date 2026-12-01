@@ -103,22 +103,29 @@ class Whatsapp::Groups::Admission
   # same keys (self.with_owner_lock), so the decision is read again once they are held: a
   # delivery that waited on an owner change files into the new owner, and one that waited
   # on a hide files nothing. Yields nothing, and returns nil, when the group stopped being
-  # filed. When this inbox became the owner meanwhile, its own chat lock is already held.
-  def with_lock
+  # filed, or when what is being filed was sent (`sent_at`) before the group was filed again.
+  # When this inbox became the owner meanwhile, its own chat lock is already held.
+  def with_lock(sent_at: nil, &)
     LOCK_ATTEMPTS.times do
-      return unless filed?
+      return unless filed? && admits_history_at?(sent_at)
       return yield if owner.inbox_id == inbox.id
 
-      expected = owner
-      outcome = self.class.with_owner_lock(expected, group_contact) do
-        refresh!
-        next :moved unless filed? && owner.id == expected.id
-
-        [:filed, yield]
-      end
+      outcome = locked_decision(owner, sent_at, &)
       return outcome.last if outcome.is_a?(Array)
+      return if outcome == :sent_while_hidden
     end
     nil
+  end
+
+  # The decision read again under the lock of the owner it was made for.
+  def locked_decision(expected, sent_at)
+    self.class.with_owner_lock(expected, group_contact) do
+      refresh!
+      next :moved unless filed? && owner.id == expected.id
+      next :sent_while_hidden unless admits_history_at?(sent_at)
+
+      [:filed, yield]
+    end
   end
 
   # Runs the block with the group's current owner row (nil when it has none) while that
@@ -148,8 +155,15 @@ class Whatsapp::Groups::Admission
     end
   end
 
-  def self.with_owner_lock(owner, group_contact, &)
-    Whatsapp::Session::Inbound::Locks.with_chat_lock(owner.inbox, group_contact.identifier, owner.source_id, wait: LOCK_WAIT, &)
+  # `ttl` is the lease: a roster sync holds it for as long as applying a large group takes.
+  def self.with_owner_lock(owner, group_contact, ttl: Whatsapp::Session::Inbound::Locks::CHAT_LOCK_TTL, &)
+    Whatsapp::Session::Inbound::Locks.with_chat_lock(owner.inbox, group_contact.identifier, owner.source_id, wait: LOCK_WAIT, ttl: ttl, &)
+  end
+
+  # Raised under the contact row lock when the owner is not the one the caller locked.
+  def self.ensure_owner!(group_contact, expected)
+    current = ContactInbox.where(contact_id: group_contact.id).group_owner.first
+    raise OwnerMoved unless current&.id == expected&.id
   end
 
   def refresh!
@@ -218,17 +232,6 @@ class Whatsapp::Groups::Admission
     attributes[:phone_number] = "+#{phone}" if phone
     attributes[:identifier] = "#{lid}@lid" if lid
     attributes
-  end
-
-  # The inbox whose delivery just gave a stored group message its content becomes the one
-  # its file is fetched through: its media reference is the one about to be queued.
-  def self.claim_delivery!(message, inbox)
-    attributes = message.content_attributes.to_h
-    current = attributes[DELIVERED_BY]
-    return if current.blank? || current.to_i == inbox.id
-
-    claimed = inbox.id == message.inbox_id ? attributes.except(DELIVERED_BY) : attributes.merge(DELIVERED_BY => inbox.id)
-    message.update_columns(content_attributes: claimed) # rubocop:disable Rails/SkipsModelValidations
   end
 
   # Where a relayed message's file is fetched from: the inbox that delivered it, which is

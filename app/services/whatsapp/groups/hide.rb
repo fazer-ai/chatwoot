@@ -15,7 +15,7 @@ class Whatsapp::Groups::Hide
   # right after cannot have a fresh thread resolved by this.
   def perform
     retired = self.class.quietly(announce: true) do
-      Whatsapp::Groups::Admission.under_current_owner(group_contact) { hide_and_retire }
+      Whatsapp::Groups::Admission.under_current_owner(group_contact) { |owner| hide_and_retire(owner) }
     end
     self.class.refresh_unread_counts(retired)
     group_contact
@@ -46,8 +46,11 @@ class Whatsapp::Groups::Hide
 
   private
 
-  def hide_and_retire
+  # `owner` is the one whose chat lock is held. Another one appearing before the contact row
+  # lock (an activation of a group that had none) is retried under its lock.
+  def hide_and_retire(owner)
     group_contact.with_lock do
+      Whatsapp::Groups::Admission.ensure_owner!(group_contact, owner)
       ContactInbox.where(contact_id: group_contact.id).group_owner.find_each { |row| row.update!(group_role: :hidden) }
       group_contact.conversations.where(status: OPEN_STATUSES).to_a.each { |conversation| self.class.retire(conversation) }
     end

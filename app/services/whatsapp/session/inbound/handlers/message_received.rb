@@ -164,9 +164,6 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     # having been evaluated, and a recovery without that record runs no rules. One mechanism rather than
     # a guard here repeating it.
     dispatch_recovery(stored, writer_for(stored).recovered_body)
-    # This delivery's media reference is the one about to be queued, so the file is fetched
-    # through this inbox from now on (a group row another member stored first).
-    Whatsapp::Groups::Admission.claim_delivery!(stored, inbox)
     # The debt the write recorded, paid now that the announcement is on the queue. Same order as the
     # redelivery path and for the same reason (#646).
     settle_recovery_debt(stored)
@@ -257,7 +254,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   # A copy already stored goes through the same duplicate handling as the owner's own, so a
   # readable delivery still replaces a placeholder another member stored first.
   def relay_group(resolver, admission)
-    outcome = admission.with_lock { file_relayed(resolver, admission) }
+    outcome = admission.with_lock(sent_at: message.sent_at) { file_relayed(resolver, admission) }
     outcome || :ignored
   end
 
