@@ -26,11 +26,17 @@ class Whatsapp::Session::Inbound::MessageAttributes
   # `relay` is set for a group message relayed into its owner's conversation by another
   # member inbox (Whatsapp::Groups::Relay): it is read from the owner's side, and it names
   # the inbox that delivered it, which is where its file is fetched.
-  def initialize(inbound:, imported: false, relay: nil)
+  # `via` is the inbox of the thread being written to. The inbox delivering this copy is that
+  # one or a relay's, and is kept with a file the import defers: the row can move to another
+  # inbox before the drain asks for it.
+  def initialize(inbound:, imported: false, relay: nil, via: nil)
     @inbound = inbound
     @imported = imported
     @relay = relay
+    @via = via
   end
+
+  def source_inbox = @relay&.delivered_by || @via
 
   def to_h
     origin.merge(quote, body, delivery).compact
@@ -138,7 +144,8 @@ class Whatsapp::Session::Inbound::MessageAttributes
       # The chat the file is asked for under: the provider files a history message in the
       # chat the event named, which for a direct chat is not always the address the
       # contact was resolved to (see Whatsapp::Session::HistoryMedia.chat_for).
-      pending_chat: (inbound.chat&.to_h if pending)
+      pending_chat: (inbound.chat&.to_h if pending),
+      pending_media_inbox: (source_inbox&.id if pending)
     }
   end
 

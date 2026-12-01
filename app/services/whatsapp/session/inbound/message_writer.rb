@@ -268,7 +268,7 @@ class Whatsapp::Session::Inbound::MessageWriter
 
   # Built here and read by the recovery too, so a placeholder that later receives its
   # message settles under the same attributes the writing path would have given it.
-  def attributes = @attributes ||= Whatsapp::Session::Inbound::MessageAttributes.new(inbound: inbound, imported: imported, relay: @relay)
+  def attributes = @attributes ||= Whatsapp::Session::Inbound::MessageAttributes.new(inbound: inbound, imported: imported, relay: @relay, via: inbox)
 
   def content_attributes = attributes.to_h
 
@@ -331,7 +331,7 @@ class Whatsapp::Session::Inbound::MessageWriter
   # same downloadable reference a plain media message has: without this the card is
   # stored with its text and no attachment.
   # Through the inbox that delivered this copy: a relay's, or the thread's own.
-  def enqueue_media_fetch(message) = self.class.fetch_media_for(message, inbound, inbox: @relay&.delivered_by || conversation.inbox)
+  def enqueue_media_fetch(message) = self.class.fetch_media_for(message, inbound, inbox: attributes.source_inbox)
 
   # One message per shared contact, each with a native contact attachment, so the
   # dashboard renders them in the contact bubble instead of as plain text.

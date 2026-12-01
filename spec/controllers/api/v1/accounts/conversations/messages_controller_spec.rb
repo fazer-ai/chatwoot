@@ -994,7 +994,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
     it 'queues the download of a history file that is still missing' do
       expect do
         post url, headers: admin.create_new_auth_token, as: :json
-      end.to have_enqueued_job(Whatsapp::Session::MediaFetchJob).with(message, pending_media, anything)
+      end.to have_enqueued_job(Whatsapp::Session::MediaFetchJob).with(message, pending_media, anything, anything)
 
       expect(response).to have_http_status(:accepted)
     end

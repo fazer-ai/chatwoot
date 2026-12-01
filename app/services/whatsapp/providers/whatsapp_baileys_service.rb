@@ -443,16 +443,19 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
   end
 
   # Answers the participants it filed, or nil when the group stopped being this inbox's to
-  # file. The block state is read from the row, not from the copy loaded before the fetch.
+  # file. The writes run under the group contact's row lock, which moving the owner, hiding
+  # the group and blocking it all take to commit, so none of them lands halfway through a
+  # roster however long it takes: the owner and the block state are read under it.
   def apply_as_owner(group_contact, inbox)
     owner = Whatsapp::Groups::Admission.filing_owner(group_contact.reload)
     return unless owner&.inbox_id == inbox.id
 
-    # The long lease: filing a large roster's contacts is many writes.
     Whatsapp::Groups::Admission.with_owner_lock(owner, group_contact, ttl: Whatsapp::Session::Inbound::Locks::GROUP_SYNC_LOCK_TTL) do
-      next unless Whatsapp::Groups::Admission.filing_owner(group_contact.reload)&.id == owner.id
+      group_contact.with_lock do
+        next unless Whatsapp::Groups::Admission.filing_owner(group_contact)&.id == owner.id
 
-      yield
+        yield
+      end
     end
   end
 

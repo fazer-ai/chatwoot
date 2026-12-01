@@ -108,6 +108,14 @@ RSpec.describe Whatsapp::Groups::Admission do
     expect(job.send(:delivering_channel, message, 0)).to be_nil
   end
 
+  it 'queues a deferred file with the inbox recorded next to its reference' do
+    message = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox,
+                               content_attributes: { 'pending_media' => { 'kind' => 'image' }, 'pending_media_inbox' => second_inbox.id })
+
+    expect { Whatsapp::Session::HistoryMedia.enqueue(message) }
+      .to have_enqueued_job(Whatsapp::Session::MediaFetchJob).with(message, { 'kind' => 'image' }, anything, second_inbox.id)
+  end
+
   it 'records activity at most once a minute' do
     admission.record_activity!(at: Time.current)
     first = second_row.reload.group_last_activity_at
