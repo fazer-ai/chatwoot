@@ -467,7 +467,8 @@ describe Whatsapp::SendOnWhatsappService do
       end
 
       it 'uses identifier as recipient_id for group contacts' do
-        conversation.contact.update!(identifier: '123456789123456789@g.us', group_type: :group)
+        # A group contact with a phone number too still gets the group JID, never a private chat.
+        conversation.contact.update!(identifier: '123456789123456789@g.us', group_type: :group, phone_number: '+5511977776666')
         message = create(:message, message_type: :outgoing, content: 'test', conversation: conversation)
 
         allow(whatsapp_channel).to receive(:send_message).with('123456789123456789@g.us', message).and_return('msg_group')
@@ -707,7 +708,8 @@ describe Whatsapp::SendOnWhatsappService do
         end
 
         it 'uses identifier as recipient_id for group contacts' do
-          conversation.contact.update!(identifier: '120363123456789@g.us', group_type: :group)
+          # A group contact with a phone number too still gets the group JID, never a private chat.
+          conversation.contact.update!(identifier: '120363123456789@g.us', group_type: :group, phone_number: '+5511977776666')
           create(:message, message_type: :incoming, content: 'test', conversation: conversation)
           message = create(:message, message_type: :outgoing, content: 'test', conversation: conversation)
 

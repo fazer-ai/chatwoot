@@ -409,7 +409,7 @@ class Channel::Whatsapp < ApplicationRecord # rubocop:disable Metrics/ClassLengt
   def delete_message(message, conversation:)
     return unless provider_service.respond_to?(:delete_message)
 
-    recipient_id = if provider == 'zapi'
+    recipient_id = if provider == 'zapi' && !conversation.contact.group_type_group?
                      conversation.contact.phone_number.presence || conversation.contact.identifier
                    else
                      conversation.contact.identifier || conversation.contact.phone_number

@@ -266,3 +266,8 @@ config/routes.rb: Make edits fail closed on servers without send-as support  # d
 app/services/whatsapp/baileys_handlers/concerns/group_relay_handler.rb: Use the indexed reservation lookup for participant relays  # deferred to #1025 (PR#1030 r8)
 app/javascript/dashboard/components-next/message/MessageMeta.vue: Break message groups when the sending inbox changes  # deferred to #1025 (PR#1030 r8)
 app/services/whatsapp/session/outbound/announcement_guard.rb: Resolve the send-as channel once for the announcement check  # deferred to #1025 (PR#1030 r8)
+app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Record voice notes for the selected sending provider  # deferred to #1025 (PR#1030 r9)
+app/services/whatsapp/session/inbound/coverage.rb: Count confirmed send-as traffic for the sending inbox's coverage  # deferred to #1025 (PR#1030 r9)
+app/services/whatsapp/session/inbound/handlers/message_received.rb: Check the matched reservation under the message lock  # deferred to #1025 (PR#1030 r9)
+app/javascript/dashboard/components/widgets/conversation/GroupSendAsPicker.vue: Preserve the selected number across private notes in the same chat  # deferred to #1025 (PR#1030 r9)
+app/javascript/dashboard/components-next/message/MessageMeta.vue: Keep send-as attribution visible when the inbox name is unavailable  # deferred to #1025 (PR#1030 r9)

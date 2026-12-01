@@ -96,6 +96,29 @@ RSpec.describe Whatsapp::Groups::SendAs do
     expect(message.reload.external_error).to eq(I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
   end
 
+  # uazapi picks its own id: the owner's delivery carries it without the reservation, and can
+  # arrive before the send response stores it.
+  describe "the owner's delivery of a uazapi reply before its id is stored" do
+    let!(:sent) do
+      create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
+                       sent_via_inbox_id: member_inbox.id, content_attributes: { pending_source_id: '3EB0TRACK0001' })
+    end
+
+    it 'is deferred, then read as a duplicate of the reply once the id is stored' do
+      expect(deliver(owner_channel, inbound('UAZAPIID0001', sender: member_number))).to eq(:deferred)
+      expect(conversation.messages.incoming.where(source_id: 'UAZAPIID0001')).to be_empty
+
+      sent.update!(source_id: 'UAZAPIID0001')
+      expect { deliver(owner_channel, inbound('UAZAPIID0001', sender: member_number)) }.not_to change(Message, :count)
+    end
+
+    it 'is filed once the send stopped being in flight' do
+      sent.update_columns(updated_at: 5.minutes.ago) # rubocop:disable Rails/SkipsModelValidations
+
+      expect { deliver(owner_channel, inbound('UAZAPIID0002', sender: member_number)) }.to change(Message, :count).by(1)
+    end
+  end
+
   describe 'receipts' do
     let!(:sent) do
       create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',

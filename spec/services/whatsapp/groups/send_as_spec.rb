@@ -131,6 +131,20 @@ describe Whatsapp::Groups::SendAs do
       expect(message.conversation).to eq(conversation)
     end
 
+    # A group contact can carry a phone number too; the reply still goes to the group, never
+    # to a private chat with that number.
+    it 'sends to the group JID even when the group contact has a phone number' do
+      group_contact.update_columns(phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      to_group = stub_request(:post, %r{member\.baileys\.test/connections/\+?5511900000002/send-message})
+                 .with { |request| request.body.include?(group_jid) }
+                 .to_return(status: 200, body: { data: { key: { id: 'SENTAS8' } } }.to_json, headers: { 'Content-Type' => 'application/json' })
+
+      Whatsapp::SendOnWhatsappService.new(message: message).perform
+
+      expect(to_group).to have_been_made.once
+      expect(a_request(:post, /send-message/).with { |request| request.body.include?('5511977776666@s.whatsapp.net') }).not_to have_been_made
+    end
+
     it 'fails, sending nothing, when the inbox stopped being a reply inbox while the send was queued' do
       message
       Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
