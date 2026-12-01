@@ -260,3 +260,9 @@ app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Use the s
 app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Avoid broadcasting send-as typing from the owner's number  # deferred to #1025 (PR#1030 r4)
 app/javascript/dashboard/api/inbox/message.js: Protect retries when message history omits the sending inbox  # PR#1030 r7: a dashboard served by an old process has no send-as at all; mixed versions are bounded by the deploy, which ships web and workers from one release tag, and the send, retry and delete paths already fail closed on old servers
 app/javascript/dashboard/api/inbox/message.js: Protect deletes when message history omits the sending inbox  # PR#1030 r7: same as the retry entry above
+app/builders/messages/message_builder.rb: Recheck sending-inbox access when toggling an existing reaction  # deferred to #1025 (PR#1030 r8)
+app/builders/messages/message_builder.rb: Reject deliverable message types that would lose the sender pick  # deferred to #1025 (PR#1030 r8)
+config/routes.rb: Make edits fail closed on servers without send-as support  # deferred to #1025 (PR#1030 r8)
+app/services/whatsapp/baileys_handlers/concerns/group_relay_handler.rb: Use the indexed reservation lookup for participant relays  # deferred to #1025 (PR#1030 r8)
+app/javascript/dashboard/components-next/message/MessageMeta.vue: Break message groups when the sending inbox changes  # deferred to #1025 (PR#1030 r8)
+app/services/whatsapp/session/outbound/announcement_guard.rb: Resolve the send-as channel once for the announcement check  # deferred to #1025 (PR#1030 r8)
