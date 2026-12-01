@@ -17,6 +17,18 @@ export const pendingGroupNavigation = {
     }, TIMEOUT_MS);
   },
 
+  // The conversation may be here already: the group's join event or its first roster sync
+  // can broadcast it before the create request answers. Returns its id when it is, and
+  // otherwise waits for it like `set`.
+  findOrWait(groupJid, conversations = []) {
+    const existing = conversations.find(
+      conversation => conversation.meta?.sender?.identifier === groupJid
+    );
+    if (existing) return existing.id;
+    this.set(groupJid);
+    return null;
+  },
+
   consume() {
     const jid = pendingJid;
     pendingJid = null;

@@ -128,7 +128,7 @@
       "TITLE": "Inboxes in this group",
       "DESCRIPTION": "The conversation lives in the owner inbox and receives the group's messages from every number in it.",
       "OWNER": "owner",
-      "MEMBER": "member",
+      "NOT_SHOWN": "hidden",
       "MAKE_OWNER": "Make owner",
       "OWNER_CHANGED": "The conversation moved to {inboxName}.",
       "HIDE": "Hide this group",

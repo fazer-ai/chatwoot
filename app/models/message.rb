@@ -20,6 +20,7 @@
 #  conversation_id           :integer          not null
 #  inbox_id                  :integer          not null
 #  sender_id                 :bigint
+#  sent_via_inbox_id         :bigint
 #  source_id                 :text
 #
 # Indexes

@@ -60,7 +60,7 @@ const roleOf = inbox => {
   if (inbox.left) return t('GROUP.OWNERSHIP.LEFT');
   return inbox.role === 'owner'
     ? t('GROUP.OWNERSHIP.OWNER')
-    : t('GROUP.OWNERSHIP.MEMBER');
+    : t('GROUP.OWNERSHIP.NOT_SHOWN');
 };
 
 onMounted(fetchInboxes);

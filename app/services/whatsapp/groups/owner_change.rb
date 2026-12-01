@@ -28,7 +28,6 @@ class Whatsapp::Groups::OwnerChange
 
     previous, moved = outcome
     sync_roster if previous.nil?
-    reindex(moved)
     refresh_unread_counts(moved)
     announce(moved)
     contact_inbox
@@ -53,7 +52,9 @@ class Whatsapp::Groups::OwnerChange
       Whatsapp::Groups::Admission.ensure_owner!(group_contact, previous)
       previous&.update!(group_role: :hidden)
       contact_inbox.update!(group_role: :owner, group_filed_since: filed_since(previous))
-      [previous, previous ? move_conversations(previous) : []]
+      moved = previous ? move_conversations(previous) : []
+      reindex(moved)
+      [previous, moved]
     end
   end
 
@@ -69,24 +70,40 @@ class Whatsapp::Groups::OwnerChange
   def move_conversations(previous)
     previous.conversations.to_a.each do |conversation|
       conversation.update!(inbox_id: inbox.id, contact_inbox_id: contact_inbox.id, assignee_id: kept_assignee(conversation),
-                           additional_attributes: sent_from(conversation, previous), **kept_bot(conversation))
+                           **kept_bot(conversation))
       moved_changes[conversation.id] = conversation.previous_changes.slice('inbox_id', 'assignee_id')
+      keep_sending_number(conversation, previous)
       keep_pending_media_source(conversation, previous)
       move_records(conversation)
     end
   end
 
+  # What the old number already sent stays its message: WhatsApp takes an edit or a revoke
+  # only from the number that sent it (Whatsapp::Groups::SendingInbox). A send dispatched
+  # from now on records the number that dispatches it, so a reply still queued goes out,
+  # and is later edited, through the new owner.
+  def keep_sending_number(conversation, previous)
+    conversation.messages.outgoing.where(sent_via_inbox_id: nil).where.not(source_id: nil)
+                .update_all(sent_via_inbox_id: previous.inbox_id) # rubocop:disable Rails/SkipsModelValidations
+  end
+
   # A file still waiting for its bytes is fetched through the session whose reference it is.
   # One written before descriptors carried their inbox would resolve to the new owner after
-  # the move, so the old inbox is written on it first.
+  # the move, so the old inbox is written on it first. One statement that adds the key to the
+  # row as it is when it runs, so an edit or a delete landing meanwhile is not written over,
+  # and only for files still waiting: a downloaded one keeps its descriptor but has its
+  # attachment. Written back the way `store` keeps the column, as an encoded JSON string.
   def keep_pending_media_source(conversation, previous)
-    pending = conversation.messages.where("((content_attributes #>> '{}')::jsonb ->> 'pending_media') IS NOT NULL")
-    pending.find_each do |message|
-      attributes = message.content_attributes.to_h
-      next if attributes['pending_media_inbox'].present? || attributes[Whatsapp::Groups::Admission::DELIVERED_BY].present?
-
-      message.update_columns(content_attributes: attributes.merge('pending_media_inbox' => previous.inbox_id)) # rubocop:disable Rails/SkipsModelValidations
-    end
+    document = "(messages.content_attributes #>> '{}')::jsonb"
+    conversation.messages
+                .where("#{document} ->> 'pending_media' IS NOT NULL")
+                .where("#{document} ->> 'pending_media_inbox' IS NULL")
+                .where("#{document} ->> ? IS NULL", Whatsapp::Groups::Admission::DELIVERED_BY)
+                .where('NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.message_id = messages.id)')
+                .update_all([ # rubocop:disable Rails/SkipsModelValidations
+                              "content_attributes = to_json((#{document} || jsonb_build_object('pending_media_inbox', ?::bigint))::text)",
+                              previous.inbox_id
+                            ])
   end
 
   # Its messages, and the follow-ups that go out with the thread and would otherwise be
@@ -115,24 +132,14 @@ class Whatsapp::Groups::OwnerChange
     end
   end
 
-  # What the old number sent stays its message after the move: an edit or a delete of one
-  # has to go out through that number, not through the new owner's
-  # (Whatsapp::Groups::SendingInbox). Recorded as the last message id the old inbox wrote.
-  def sent_from(conversation, previous)
-    attributes = conversation.additional_attributes.to_h
-    last_id = conversation.messages.maximum(:id)
-    return attributes if last_id.nil?
-
-    senders = Array(attributes[Whatsapp::Groups::SendingInbox::KEY])
-    attributes.merge(Whatsapp::Groups::SendingInbox::KEY => senders + [{ 'inbox_id' => previous.inbox_id, 'through_message_id' => last_id }])
-  end
-
   # Search authorizes a hit by the inbox it was indexed under, and the move above changed
-  # that without a callback. Queued in bulk, the same way an import indexes.
+  # that without a callback. Queued inside the move's transaction, so a move that commits has
+  # its reindex on the queue, and one the queue refused rolls back and can be retried whole
+  # (Whatsapp::Groups::ReindexJob waits for the commit it was queued from).
   def reindex(moved)
-    return if moved.empty? || !ChatwootApp.advanced_search_allowed? || !Message.respond_to?(:reindex)
+    return if moved.empty? || !ChatwootApp.advanced_search_allowed?
 
-    Message.where(conversation_id: moved.map(&:id)).reindex(mode: :async)
+    Whatsapp::Groups::ReindexJob.perform_later(moved.map(&:id), inbox.id)
   end
 
   # The new inbox's agents get the thread. The old inbox's agents lose access to it, and the

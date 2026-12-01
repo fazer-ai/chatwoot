@@ -128,7 +128,7 @@
       "TITLE": "Caixas neste grupo",
       "DESCRIPTION": "A conversa fica na caixa dona e recebe as mensagens do grupo vindas de todos os números que estão nele.",
       "OWNER": "dona",
-      "MEMBER": "participante",
+      "NOT_SHOWN": "oculto",
       "MAKE_OWNER": "Tornar dona",
       "OWNER_CHANGED": "A conversa foi movida para {inboxName}.",
       "HIDE": "Ocultar este grupo",

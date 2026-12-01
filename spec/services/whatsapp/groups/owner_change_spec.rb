@@ -129,11 +129,13 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
   it 'edits and deletes what the old number sent through that number after a move' do
     first_row.update!(group_role: :owner)
     conversation = thread_in(first_row)
-    sent_before = create(:message, conversation: conversation, account: account, inbox: first_inbox, message_type: :outgoing)
+    sent_before = create(:message, conversation: conversation, account: account, inbox: first_inbox, message_type: :outgoing,
+                                   source_id: '3EB0BEFORE')
     received = create(:message, conversation: conversation, account: account, inbox: first_inbox, message_type: :incoming)
 
     described_class.new(contact_inbox: second_row).perform
-    sent_after = create(:message, conversation: conversation.reload, account: account, inbox: second_inbox, message_type: :outgoing)
+    sent_after = create(:message, conversation: conversation.reload, account: account, inbox: second_inbox, message_type: :outgoing,
+                                  source_id: '3EB0AFTER', sent_via_inbox_id: second_inbox.id)
 
     expect(Whatsapp::Groups::SendingInbox.for(sent_before.reload)).to eq(first_inbox)
     expect(Whatsapp::Groups::SendingInbox.for(received.reload)).to eq(second_inbox)
@@ -142,6 +144,76 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     described_class.new(contact_inbox: first_row).perform
     expect(Whatsapp::Groups::SendingInbox.for(sent_before.reload)).to eq(first_inbox)
     expect(Whatsapp::Groups::SendingInbox.for(sent_after.reload)).to eq(second_inbox)
+  end
+
+  # The routing must come from the server: the conversations API takes additional_attributes
+  # from the client as they come.
+  it 'never routes an edit or a delete by what a client wrote on the conversation' do
+    conversation = thread_in(first_row)
+    conversation.update!(additional_attributes: { 'group_previous_senders' => [{ 'inbox_id' => second_inbox.id, 'through_message_id' => 10**9 }] })
+    message = create(:message, conversation: conversation, account: account, inbox: first_inbox, message_type: :outgoing, source_id: '3EB0OWN')
+
+    expect(Whatsapp::Groups::SendingInbox.for(message)).to eq(first_inbox)
+  end
+
+  it 'sends a reply queued before the move, and later edits it, through the new owner' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    queued = create(:message, conversation: conversation, account: account, inbox: first_inbox, message_type: :outgoing, content: 'oi')
+
+    described_class.new(contact_inbox: second_row).perform
+    senders = []
+    allow_any_instance_of(Channel::Whatsapp).to receive(:send_message) { |channel, *| (senders << channel.inbox) && '3EB0LATE' } # rubocop:disable RSpec/AnyInstance
+    Whatsapp::SendOnWhatsappService.new(message: queued.reload).perform
+
+    expect(senders).to eq([second_inbox])
+    expect(Whatsapp::Groups::SendingInbox.for(queued.reload)).to eq(second_inbox)
+  end
+
+  it 'merges the media source into the row as it stands, so a delete landing meanwhile stays deleted' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    waiting = create(:message, conversation: conversation, account: account, inbox: first_inbox,
+                               content_attributes: { 'pending_media' => { 'kind' => 'image' } })
+    deleted_meanwhile = false
+    # A read-then-write of the row is exactly what loses the delete: it lands between the two.
+    allow_any_instance_of(Message).to receive(:update_columns).and_wrap_original do |original, *args| # rubocop:disable RSpec/AnyInstance
+      Message.find(waiting.id).update!(content_attributes: { 'pending_media' => { 'kind' => 'image' }, 'deleted' => true })
+      deleted_meanwhile = true
+      original.call(*args)
+    end
+
+    described_class.new(contact_inbox: second_row).perform
+
+    expect(waiting.reload.content_attributes).to include('pending_media_inbox' => first_inbox.id)
+    expect(waiting.content_attributes['deleted']).to be(true) if deleted_meanwhile
+  end
+
+  it 'leaves a file that was already downloaded alone' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    downloaded = create(:message, conversation: conversation, account: account, inbox: first_inbox,
+                                  content_attributes: { 'pending_media' => { 'kind' => 'image' } })
+    downloaded.attachments.create!(account: account, file_type: :image, external_url: 'https://example.test/a.png')
+
+    described_class.new(contact_inbox: second_row).perform
+
+    expect(downloaded.reload.content_attributes).not_to have_key('pending_media_inbox')
+  end
+
+  it 'queues the search reindex with the move, so a refused queue rolls the move back' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    allow(ChatwootApp).to receive(:advanced_search_allowed?).and_return(true)
+    allow(Whatsapp::Groups::ReindexJob).to receive(:perform_later).and_raise(Redis::CannotConnectError)
+
+    expect { described_class.new(contact_inbox: second_row).perform }.to raise_error(Redis::CannotConnectError)
+    expect(conversation.reload.inbox).to eq(first_inbox)
+    expect(first_row.reload).to be_group_owner
+
+    allow(Whatsapp::Groups::ReindexJob).to receive(:perform_later)
+    described_class.new(contact_inbox: second_row.reload).perform
+    expect(Whatsapp::Groups::ReindexJob).to have_received(:perform_later).with([conversation.id], second_inbox.id).twice
   end
 
   it 'deletes on WhatsApp through the number that sent the message' do

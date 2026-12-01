@@ -41,4 +41,17 @@ describe('GroupInboxesSection', () => {
     expect(wrapper.text()).toContain('Second group inbox');
     expect(wrapper.text()).not.toContain('First group inbox');
   });
+
+  // The same word the inbox's Groups tab uses for a group that is not shown there.
+  it('labels an inbox that does not own the group as hidden', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(membership('Loja'));
+
+    const wrapper = mount(GroupInboxesSection, {
+      props: { contactId: 3, isAdmin: true },
+      global: { stubs: { NextButton: true, ConfirmButton: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('GROUP.OWNERSHIP.NOT_SHOWN');
+  });
 });

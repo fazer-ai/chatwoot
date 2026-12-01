@@ -128,7 +128,7 @@
       "TITLE": "Bandejas en este grupo",
       "DESCRIPTION": "La conversación está en la bandeja propietaria y recibe los mensajes del grupo de todos los números que están en él.",
       "OWNER": "propietaria",
-      "MEMBER": "participante",
+      "NOT_SHOWN": "oculto",
       "MAKE_OWNER": "Hacer propietaria",
       "OWNER_CHANGED": "La conversación se movió a {inboxName}.",
       "HIDE": "Ocultar este grupo",
