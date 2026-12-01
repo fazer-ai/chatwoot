@@ -57,7 +57,9 @@ class Whatsapp::Groups::Hide
       Whatsapp::Groups::Admission.ensure_owner!(group_contact, owner)
       next [] if @expected_owner && owner&.id != @expected_owner.id
 
-      ContactInbox.where(contact_id: group_contact.id).group_owner.find_each { |row| row.update!(group_role: :hidden) }
+      # Every member inbox goes back to hidden, a reply inbox included: a hidden group has no
+      # conversation to send from.
+      ContactInbox.where(contact_id: group_contact.id).where.not(group_role: :hidden).find_each { |row| row.update!(group_role: :hidden) }
       # An administrator's choice: no thread reopened later makes the group adopt an owner again.
       # On the memberships, which only the server writes, not on the editable contact.
       ContactInbox.where(contact_id: group_contact.id).update_all(group_hidden_at: Time.current) # rubocop:disable Rails/SkipsModelValidations

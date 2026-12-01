@@ -16,6 +16,7 @@ export const buildCreatePayload = ({
   isVoiceMessage = false,
   emailHtmlContent,
   forwardedAttachmentIds,
+  sendAsInboxId,
 }) => {
   let payload;
   if (files && files.length !== 0) {
@@ -49,6 +50,9 @@ export const buildCreatePayload = ({
     forwardedAttachmentIds?.forEach(id => {
       payload.append('forwarded_attachment_ids[]', id);
     });
+    if (sendAsInboxId) {
+      payload.append('send_as_inbox_id', sendAsInboxId);
+    }
   } else {
     payload = {
       content: message,
@@ -62,6 +66,7 @@ export const buildCreatePayload = ({
       template_params: templateParams,
       email_html_content: emailHtmlContent,
       forwarded_attachment_ids: forwardedAttachmentIds,
+      send_as_inbox_id: sendAsInboxId,
     };
   }
   return payload;
@@ -87,6 +92,7 @@ class MessageApi extends ApiClient {
     isVoiceMessage = false,
     emailHtmlContent,
     forwardedAttachmentIds,
+    sendAsInboxId,
   }) {
     return axios({
       method: 'post',
@@ -105,6 +111,7 @@ class MessageApi extends ApiClient {
         isVoiceMessage,
         emailHtmlContent,
         forwardedAttachmentIds,
+        sendAsInboxId,
       }),
     });
   }

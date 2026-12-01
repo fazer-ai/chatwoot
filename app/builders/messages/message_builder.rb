@@ -400,7 +400,15 @@ class Messages::MessageBuilder
       echo_id: @params[:echo_id],
       source_id: @params[:source_id]
     }.merge(external_created_at).merge(automation_rule_id).merge(campaign_id)
-      .deep_merge(template_params).merge(zapi_args).deep_merge(scheduled_message_metadata)
+      .deep_merge(template_params).merge(zapi_args).deep_merge(scheduled_message_metadata).merge(send_as)
+  end
+
+  # The number of a WhatsApp group's member inbox to send through, checked by the server
+  # (Whatsapp::Groups::SendAs).
+  def send_as
+    Whatsapp::Groups::SendAs.attributes_for(
+      user: @user, conversation: @conversation, inbox_id: @params[:send_as_inbox_id], outgoing: @message_type == 'outgoing' && !@private
+    )
   end
 
   def email_inbox?

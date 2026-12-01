@@ -290,9 +290,18 @@
         "OWNED_BY": "shown in {inboxName}",
         "HIDDEN": "hidden",
         "OWNED_ELSEWHERE": "shown in another inbox",
-        "LEFT": "this number left the group"
+        "LEFT": "this number left the group",
+        "REPLY": "replies in the group"
       },
-      "LOAD_MORE": "Load more groups"
+      "LOAD_MORE": "Load more groups",
+      "ROLE_LABEL": "Role in {groupName}",
+      "ROLES": {
+        "HIDDEN": "Hidden",
+        "OWNER": "Owner",
+        "REPLY": "Reply"
+      },
+      "REPLY_SET": "This number can now send in the group from its conversation.",
+      "REPLY_REMOVED": "This number no longer sends in the group."
     }
   }
 }

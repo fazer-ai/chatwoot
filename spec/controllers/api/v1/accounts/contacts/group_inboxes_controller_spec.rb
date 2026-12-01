@@ -45,6 +45,33 @@ RSpec.describe 'Contact Group Inboxes API', type: :request do
     expect(first_row.reload).to be_group_hidden
   end
 
+  it 'sets a member inbox to reply, keeping the owner' do
+    patch "#{base_url}/#{second_inbox.id}", params: { role: 'reply' }, headers: admin.create_new_auth_token, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(second_row.reload).to be_group_reply
+    expect(first_row.reload).to be_group_owner
+
+    patch "#{base_url}/#{second_inbox.id}", params: { role: 'hidden' }, headers: admin.create_new_auth_token, as: :json
+
+    expect(second_row.reload).to be_group_hidden
+  end
+
+  it 'refuses to hide the owner row alone, which is hiding the group' do
+    patch "#{base_url}/#{first_inbox.id}", params: { role: 'hidden' }, headers: admin.create_new_auth_token, as: :json
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(first_row.reload).to be_group_owner
+  end
+
+  it 'takes the reply role away when the group is hidden' do
+    second_row.update!(group_role: :reply)
+
+    post "#{base_url}/hide", headers: admin.create_new_auth_token, as: :json
+
+    expect(second_row.reload).to be_group_hidden
+  end
+
   it 'hides the group' do
     post "#{base_url}/hide", headers: admin.create_new_auth_token, as: :json
 

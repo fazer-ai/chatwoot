@@ -57,6 +57,8 @@ pt_BR:
       messaging_window_closed_for_automation: A Meta só aceita resposta automática até 24 horas depois da última mensagem do contato. Assuma a conversa para responder como agente.
     whatsapp:
       group_not_shown_here: Não enviada porque este grupo agora é atendido em outra caixa. Responda na conversa do grupo lá.
+      send_as_not_allowed: Esta caixa não pode enviar neste grupo. Escolha uma caixa configurada para responder nele e à qual você tenha acesso.
+      send_as_no_longer_allowed: Não enviada porque a caixa escolhida para o envio não pode mais responder neste grupo.
       group_announcement_only: Somente administradores podem enviar mensagens neste grupo
       group_description_cannot_be_removed: O WhatsApp não permite remover a descrição de um grupo depois que ela existe. Substitua o texto em vez de apagá-lo.
     inboxes:

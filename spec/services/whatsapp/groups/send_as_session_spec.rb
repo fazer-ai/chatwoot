@@ -1,0 +1,78 @@
+require 'rails_helper'
+
+# The session layer side of sending as a group's reply inbox (Whatsapp::Groups::SendAs): the
+# native connector and uazapi.
+RSpec.describe Whatsapp::Groups::SendAs do
+  let(:model) { Whatsapp::Session::Model }
+  let(:account) { create(:account) }
+  let(:owner_channel) do
+    create(:channel_whatsapp, account: account, phone_number: '+5541900000001', provider: 'native', validate_provider_config: false,
+                              sync_templates: false)
+  end
+  let(:member_channel) do
+    create(:channel_whatsapp, account: account, phone_number: '+5541900000002', provider: 'uazapi', validate_provider_config: false,
+                              sync_templates: false)
+  end
+  let(:owner_inbox) { owner_channel.inbox }
+  let(:member_inbox) { member_channel.inbox }
+  let(:group) { model::Address.group('120363041234567890') }
+  let(:author) { model::Party.new(phone: '5541999990000', lid: '182736451928374', push_name: 'Ana Souza') }
+  let(:member_number) { model::Party.new(phone: member_channel.phone_number.delete('+'), lid: nil, push_name: nil) }
+  let(:group_contact) { Contact.find_by!(account: account, identifier: group.to_jid) }
+  let(:conversation) { owner_inbox.conversations.find_by!(contact: group_contact) }
+  let(:member_row) { member_inbox.contact_inboxes.find_by!(source_id: group.id) }
+
+  around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
+  before do
+    allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
+    allow(Contacts::SyncGroupJob).to receive(:perform_later)
+    allow(Whatsapp::Groups::DescribeJob).to receive(:perform_later)
+    deliver(owner_channel, inbound('3EB0SEED1'))
+    Whatsapp::Groups::OwnerChange.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group.id)).perform
+    deliver(member_channel, inbound('3EB0SEED2'))
+    Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable!
+  end
+
+  def inbound(id, from_me: false, sender: author)
+    model::InboundMessage.new(id: id, chat: group, sender: sender, from_me: from_me, timestamp: (1.minute.from_now.to_f * 1000).to_i,
+                              content: model::Content::Text.new(body: 'oi'))
+  end
+
+  def deliver(channel, message)
+    Whatsapp::Session::Inbound::Dispatcher.dispatch(channel, model::Event.build(model::Events::MessageReceived.new(message: message),
+                                                                                epoch: 1, seq: 1))
+  end
+
+  describe 'the echo of a reply sent as the member' do
+    let!(:sent) do
+      create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
+                       sent_via_inbox_id: member_inbox.id, content_attributes: { pending_source_id: '3EB0SENDAS1' })
+    end
+
+    it "is matched on the member's own delivery, filling the id the send had not stored" do
+      expect { deliver(member_channel, inbound('3EB0SENDAS1', from_me: true, sender: member_number)) }.not_to change(Message, :count)
+      expect(sent.reload.source_id).to eq('3EB0SENDAS1')
+    end
+
+    it "is matched on the owner's delivery, where it reads as the member's message" do
+      expect { deliver(owner_channel, inbound('3EB0SENDAS1', sender: member_number)) }.not_to change(Message, :count)
+      expect(sent.reload.source_id).to eq('3EB0SENDAS1')
+    end
+  end
+
+  it "sends through the member's session and keeps the message in the owner's conversation" do
+    message = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
+                               sent_via_inbox_id: member_inbox.id)
+    backends = {}
+    allow(Whatsapp::Session::Registry).to receive(:backend_for) do |channel|
+      backends[channel.id] ||= Whatsapp::Session::Backends::Fake.new(channel)
+    end
+
+    Whatsapp::Session::Outbound::MessageSender.new(message).perform
+
+    expect(backends.keys).to eq([member_channel.id])
+    expect(backends[member_channel.id].last_command.to.id).to eq(group.id)
+    expect(message.reload.conversation).to eq(conversation)
+  end
+end

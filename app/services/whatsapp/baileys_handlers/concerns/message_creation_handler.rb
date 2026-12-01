@@ -58,8 +58,12 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   # meanwhile would otherwise reopen it or open a stray new one just to hold a message that is
   # already stored. The lookup spans every conversation the contact has in this inbox, since that
   # is where the sent message can be, and answers with the conversation actually holding it.
-  def confirm_reserved_outgoing_message(contact)
-    return false if incoming?
+  #
+  # `any_direction` is for a group: a reply sent as another member inbox (Whatsapp::Groups::SendAs)
+  # comes back to the owner as that member's incoming message, under the id the owner's thread
+  # reserved for it.
+  def confirm_reserved_outgoing_message(contact, any_direction: false)
+    return false if incoming? && !any_direction
 
     reserved = Message.where(conversation_id: contact.conversations.where(inbox_id: inbox.id).select(:id))
                       .where(message_type: :outgoing)

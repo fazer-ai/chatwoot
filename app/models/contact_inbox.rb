@@ -43,8 +43,10 @@ class ContactInbox < ApplicationRecord
   # What this inbox does with a WhatsApp group it is in (only meaningful on a group contact's
   # row). A group starts hidden in every inbox: nothing it sends is filed until an inbox is
   # made its owner, and then everything is filed once, in the owner's conversation, whichever
-  # member inbox delivered it (Whatsapp::Groups::Admission).
-  enum :group_role, { hidden: 0, owner: 1 }, prefix: :group
+  # member inbox delivered it (Whatsapp::Groups::Admission). A reply inbox files nothing either,
+  # like a hidden one, but agents can send in the group through its number from the owner's
+  # conversation (Whatsapp::Groups::SendAs).
+  enum :group_role, { hidden: 0, owner: 1, reply: 2 }, prefix: :group
   validate :single_group_owner, if: -> { group_owner? && will_save_change_to_group_role? }
 
   # A merge moves this row under a contact with its own phone, and a session inbox sends to

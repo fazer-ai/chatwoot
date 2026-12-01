@@ -337,6 +337,58 @@ RSpec.describe 'Conversation Messages API', type: :request do
     end
   end
 
+  # A group's reply inbox can send from the owner's conversation, through its own number
+  # (Whatsapp::Groups::SendAs). Which number a message leaves through is decided here, by the
+  # server, from what the sender may use.
+  describe 'sending in a WhatsApp group as a reply inbox' do
+    let(:owner_inbox) do
+      create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
+    end
+    let(:reply_inbox) do
+      create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
+    end
+    let(:agent) { create(:user, account: account, role: :agent) }
+    let(:group_contact) { create(:contact, account: account, identifier: ['120363000000000012', 'g.us'].join('@'), group_type: :group) }
+    let(:owner_row) { create(:contact_inbox, contact: group_contact, inbox: owner_inbox, source_id: '120363000000000012', group_role: :owner) }
+    let(:conversation) do
+      create(:conversation, account: account, inbox: owner_inbox, contact: group_contact, contact_inbox: owner_row, group_type: :group)
+    end
+    let(:url) { "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}/messages" }
+
+    around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
+    before do
+      create(:contact_inbox, contact: group_contact, inbox: reply_inbox, source_id: '120363000000000012', group_role: :reply)
+      create(:inbox_member, user: agent, inbox: owner_inbox)
+    end
+
+    it 'records the reply inbox for an agent of it' do
+      create(:inbox_member, user: agent, inbox: reply_inbox)
+
+      post url, params: { content: 'oi', send_as_inbox_id: reply_inbox.id }, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:success)
+      expect(conversation.messages.last.sent_via_inbox_id).to eq(reply_inbox.id)
+      expect(response.parsed_body['sent_via_inbox_id']).to eq(reply_inbox.id)
+    end
+
+    it 'refuses a reply inbox the agent is not a member of, and stores nothing' do
+      post url, params: { content: 'oi', send_as_inbox_id: reply_inbox.id, sent_via_inbox_id: reply_inbox.id },
+                headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(conversation.messages.count).to eq(0)
+    end
+
+    it 'ignores a client that writes the column directly' do
+      create(:inbox_member, user: agent, inbox: reply_inbox)
+
+      post url, params: { content: 'oi', sent_via_inbox_id: reply_inbox.id }, headers: agent.create_new_auth_token, as: :json
+
+      expect(conversation.messages.last.sent_via_inbox_id).to be_nil
+    end
+  end
+
   describe 'GET /api/v1/accounts/{account.id}/conversations/:id/messages' do
     let(:conversation) { create(:conversation, account: account) }
 

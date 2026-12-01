@@ -290,9 +290,18 @@
         "OWNED_BY": "exibido em {inboxName}",
         "HIDDEN": "oculto",
         "OWNED_ELSEWHERE": "exibido em outra caixa",
-        "LEFT": "este número saiu do grupo"
+        "LEFT": "este número saiu do grupo",
+        "REPLY": "responde no grupo"
       },
-      "LOAD_MORE": "Carregar mais grupos"
+      "LOAD_MORE": "Carregar mais grupos",
+      "ROLE_LABEL": "Papel em {groupName}",
+      "ROLES": {
+        "HIDDEN": "Oculto",
+        "OWNER": "Dona",
+        "REPLY": "Responde"
+      },
+      "REPLY_SET": "Este número agora pode enviar no grupo a partir da conversa dele.",
+      "REPLY_REMOVED": "Este número não envia mais no grupo."
     }
   }
 }

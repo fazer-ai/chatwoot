@@ -11,6 +11,7 @@ import { useKeyboardEvents } from 'dashboard/composables/useKeyboardEvents';
 import ReplyToMessage from './ReplyToMessage.vue';
 import AttachmentPreview from 'dashboard/components/widgets/AttachmentsPreview.vue';
 import ReplyTopPanel from 'dashboard/components/widgets/WootWriter/ReplyTopPanel.vue';
+import GroupSendAsPicker from './GroupSendAsPicker.vue';
 import ReplyEmailHead from './ReplyEmailHead.vue';
 import ReplyBottomPanel from 'dashboard/components/widgets/WootWriter/ReplyBottomPanel.vue';
 import CopilotReplyBottomPanel from 'dashboard/components/widgets/WootWriter/CopilotReplyBottomPanel.vue';
@@ -91,6 +92,7 @@ export default {
     ReplyEmailHead,
     ReplyToMessage,
     ReplyTopPanel,
+    GroupSendAsPicker,
     ContentTemplates,
     WhatsappTemplates,
     WootMessageEditor,
@@ -194,6 +196,9 @@ export default {
     return {
       message: '',
       inReplyTo: {},
+      // The reply inbox a group reply goes out through, or null for the owner's own number.
+      // Picked per conversation: GroupSendAsPicker is keyed on it and resets on mount.
+      sendAsInboxId: null,
       isFocused: false,
       showEmojiPicker: false,
       attachedFiles: [],
@@ -1559,6 +1564,9 @@ export default {
         private: this.isPrivate,
         sender: this.sender,
       };
+      if (this.sendAsInboxId && this.isGroupConversation && !this.isPrivate) {
+        messagePayload.sendAsInboxId = this.sendAsInboxId;
+      }
       // Tells the server whether the reply ends with the thread added here, so
       // transcripts never strip a quote the agent wrote.
       if (this.isAnEmailChannel && !this.isPrivate) {
@@ -1735,6 +1743,13 @@ export default {
       @toggle-editor-size="toggleEditorSize"
       @toggle-copilot="copilot.toggleEditor"
       @execute-copilot-action="executeCopilotAction"
+    />
+    <GroupSendAsPicker
+      v-if="isGroupConversation && !isOnPrivateNote && groupContactId"
+      :key="currentChat.id"
+      v-model="sendAsInboxId"
+      :contact-id="groupContactId"
+      :owner-inbox-id="currentChat.inbox_id"
     />
     <ArticleSearchPopover
       v-if="showArticleSearchPopover && connectedPortalSlug"

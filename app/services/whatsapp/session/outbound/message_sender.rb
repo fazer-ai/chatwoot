@@ -45,7 +45,9 @@ class Whatsapp::Session::Outbound::MessageSender
   def model = Whatsapp::Session::Model
   def outbound = Whatsapp::Session::Outbound
 
-  def channel = message.inbox.channel
+  # The number the message leaves through: its own inbox, or the group member inbox it was
+  # sent as (Whatsapp::Groups::SendAs).
+  def channel = Whatsapp::Groups::SendAs.sending_inbox(message).channel
   def backend = channel.session_backend
   def conversation = message.conversation
   def reaction? = message.content_attributes['is_reaction'].present?

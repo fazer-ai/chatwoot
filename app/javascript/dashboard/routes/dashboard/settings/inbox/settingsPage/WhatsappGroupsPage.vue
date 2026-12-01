@@ -8,9 +8,12 @@ import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
 import SettingsSection from 'dashboard/components/SettingsSection.vue';
 import Avatar from 'next/avatar/Avatar.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
+import Select from 'dashboard/components-next/select/Select.vue';
 
 // The WhatsApp groups this inbox's number is in. A group is hidden until an inbox is made
 // its owner; then the group is one conversation there, fed by every number that is in it.
+// An inbox set to reply files nothing, but agents can send in the group through its number
+// from the owner's conversation.
 const props = defineProps({
   inbox: { type: Object, required: true },
 });
@@ -73,6 +76,15 @@ const loadMore = async () => {
   }
 };
 
+// Hiding the owner hides the group; hiding a reply inbox only stops it from sending there.
+const savedMessage = (group, role) => {
+  if (role === 'owner') return t('INBOX_MGMT.WHATSAPP_GROUPS.OWNED');
+  if (role === 'reply') return t('INBOX_MGMT.WHATSAPP_GROUPS.REPLY_SET');
+  return group.role === 'owner'
+    ? t('INBOX_MGMT.WHATSAPP_GROUPS.HIDDEN')
+    : t('INBOX_MGMT.WHATSAPP_GROUPS.REPLY_REMOVED');
+};
+
 const setRole = async (group, role) => {
   savingId.value = group.contact_id;
   try {
@@ -81,11 +93,7 @@ const setRole = async (group, role) => {
       group.contact_id,
       role
     );
-    useAlert(
-      role === 'owner'
-        ? t('INBOX_MGMT.WHATSAPP_GROUPS.OWNED')
-        : t('INBOX_MGMT.WHATSAPP_GROUPS.HIDDEN')
-    );
+    useAlert(savedMessage(group, role));
     await fetchGroups();
   } catch {
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
@@ -94,8 +102,29 @@ const setRole = async (group, role) => {
   }
 };
 
+// A number that left the group can be neither owner nor reply, and the owner already sends.
+const roleOptions = group => [
+  { value: 'hidden', label: t('INBOX_MGMT.WHATSAPP_GROUPS.ROLES.HIDDEN') },
+  {
+    value: 'owner',
+    label: t('INBOX_MGMT.WHATSAPP_GROUPS.ROLES.OWNER'),
+    disabled: group.left,
+  },
+  {
+    value: 'reply',
+    label: t('INBOX_MGMT.WHATSAPP_GROUPS.ROLES.REPLY'),
+    disabled: group.left || group.role === 'owner',
+  },
+];
+
+const onRoleChange = (group, role) => {
+  if (role !== group.role) setRole(group, role);
+};
+
 const statusOf = group => {
   if (group.left) return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.LEFT');
+  if (group.role === 'reply')
+    return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.REPLY');
   if (group.role === 'owner' && group.shown_here !== false)
     return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNER');
   if (group.owner_inbox) {
@@ -167,25 +196,19 @@ onMounted(fetchGroups);
               {{ detailsOf(group) }}
             </span>
           </div>
-          <template v-if="isAdmin">
-            <NextButton
-              v-if="group.role !== 'owner' && !group.left"
-              sm
-              faded
-              :label="t('INBOX_MGMT.WHATSAPP_GROUPS.MAKE_OWNER')"
-              :is-loading="savingId === group.contact_id"
-              @click="setRole(group, 'owner')"
-            />
-            <NextButton
-              v-else-if="group.role === 'owner'"
-              sm
-              faded
-              ruby
-              :label="t('INBOX_MGMT.WHATSAPP_GROUPS.HIDE')"
-              :is-loading="savingId === group.contact_id"
-              @click="setRole(group, 'hidden')"
-            />
-          </template>
+          <Select
+            v-if="isAdmin"
+            :model-value="group.role"
+            :options="roleOptions(group)"
+            :disabled="savingId === group.contact_id"
+            :aria-label="
+              t('INBOX_MGMT.WHATSAPP_GROUPS.ROLE_LABEL', {
+                groupName: group.name,
+              })
+            "
+            data-testid="whatsapp-group-role"
+            @update:model-value="role => onRoleChange(group, role)"
+          />
         </li>
       </ul>
       <NextButton

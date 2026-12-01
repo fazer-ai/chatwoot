@@ -136,6 +136,11 @@
     },
     "RICH": {
       "VIEW_OPTIONS": "Ver opções"
+    },
+    "GROUP_SEND_AS": {
+      "LABEL": "Enviar como",
+      "DISCONNECTED": "{inboxName} (desconectada)",
+      "SENT_VIA": "Enviada por {inboxName}"
     }
   },
   "CONVERSATION_SIDEBAR": {

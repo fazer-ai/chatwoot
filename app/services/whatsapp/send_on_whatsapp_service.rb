@@ -7,14 +7,19 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     Channel::Whatsapp
   end
 
+  # The number the message leaves through: its own inbox's, or the group member inbox it was sent
+  # as (Whatsapp::Groups::SendAs). The conversation stays the owner's either way.
+  def channel
+    @channel ||= Whatsapp::Groups::SendAs.sending_inbox(message)&.channel
+  end
+
   def perform_reply
     if template_params.present?
       tag_contact_info_template_request
       return send_template_message
     end
     return send_contact_info_request if contact_info_request?
-    # Queued before the group's owner changed, or written in a thread the change closed.
-    return fail_outside_group unless Whatsapp::Groups::Admission.replies_through?(message.conversation)
+    return if group_send_refused?
 
     if message.conversation.can_reply?
       return channel.provider == 'baileys' ? send_baileys_session_message : send_session_message
@@ -23,6 +28,19 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.message_outside_messaging_window'))
   rescue CustomExceptions::WhatsappContactInfoRequestError => e
     message.update_under_lock!(status: :failed, external_error: e.message)
+  end
+
+  # Queued before the group's owner changed, written in a thread the change closed, or sent as
+  # an inbox that can no longer send in the group. The reason goes on the message.
+  def group_send_refused?
+    unless Whatsapp::Groups::Admission.replies_through?(message.conversation)
+      fail_outside_group
+      return true
+    end
+    return false if Whatsapp::Groups::SendAs.still_allowed?(message)
+
+    fail_send_as
+    true
   end
 
   # Whether the group's owner changed, or the group was blocked, while the send waited
@@ -37,8 +55,18 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     end
   end
 
+  # The same question for the inbox the message was sent as: its role may have changed, or its
+  # number left the group, while the send waited.
+  def send_as_allowed_after_wait?
+    ActiveRecord::Base.uncached { Whatsapp::Groups::SendAs.still_allowed?(message) }
+  end
+
   def fail_outside_group
     message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
+  end
+
+  def fail_send_as
+    message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
   end
 
   def send_contact_info_request
@@ -90,6 +118,7 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
       # hitting the provider: the agent may have deleted the message while this job was queued.
       next if deleted_in_database?
       next fail_outside_group unless replies_through_after_wait?
+      next fail_send_as unless send_as_allowed_after_wait?
 
       send_session_message
     end

@@ -135,7 +135,11 @@
       "HIDE_CONFIRM": "Hide and resolve?",
       "HIDDEN": "The group is hidden.",
       "SAVE_ERROR": "Could not change this group.",
-      "LEFT": "left the group"
+      "LEFT": "left the group",
+      "REPLY": "reply",
+      "ROLE_LABEL": "Role of {inboxName}",
+      "REPLY_SET": "{inboxName} can now send in this group from its conversation.",
+      "REPLY_REMOVED": "{inboxName} no longer sends in this group."
     }
   }
 }

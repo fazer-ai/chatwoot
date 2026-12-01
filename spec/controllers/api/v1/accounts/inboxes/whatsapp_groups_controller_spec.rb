@@ -108,9 +108,33 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
     end
 
     it 'refuses a role it does not know' do
+      patch "#{base_url}/#{group_contact.id}", params: { role: 'admin' }, headers: admin.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+    end
+
+    it 'sets the inbox to reply, and back to hidden without touching the owner' do
+      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
+
+      patch "#{base_url}/#{group_contact.id}", params: { role: 'reply' }, headers: admin.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(row.reload).to be_group_reply
+
+      patch "#{base_url}/#{group_contact.id}", params: { role: 'hidden' }, headers: admin.create_new_auth_token, as: :json
+
+      expect(row.reload).to be_group_hidden
+      expect(owner.reload).to be_group_owner
+    end
+
+    # The owner already sends; making it reply would leave the group with no conversation.
+    it 'refuses to set the owner to reply' do
+      row.update!(group_role: :owner)
+
       patch "#{base_url}/#{group_contact.id}", params: { role: 'reply' }, headers: admin.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:unprocessable_entity)
+      expect(row.reload).to be_group_owner
     end
   end
 end
