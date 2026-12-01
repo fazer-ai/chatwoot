@@ -104,7 +104,8 @@ const setRole = async (group, role) => {
   }
 };
 
-// A number that left the group can be neither owner nor reply, and the owner already sends.
+// A number that left the group can be neither owner nor reply, the owner already sends, and a
+// provider that cannot send under the reserved id never takes reply.
 const roleOptions = group => [
   { value: 'hidden', label: t('INBOX_MGMT.WHATSAPP_GROUPS.ROLES.HIDDEN') },
   {
@@ -115,7 +116,7 @@ const roleOptions = group => [
   {
     value: 'reply',
     label: t('INBOX_MGMT.WHATSAPP_GROUPS.ROLES.REPLY'),
-    disabled: group.left || group.role === 'owner',
+    disabled: group.left || group.role === 'owner' || !group.can_reply,
   },
 ];
 

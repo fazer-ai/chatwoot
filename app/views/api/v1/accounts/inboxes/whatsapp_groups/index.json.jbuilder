@@ -12,6 +12,8 @@ json.payload @memberships do |membership|
   # blocked group, or one whose number left it, files nothing.
   json.shown_here owner&.id == membership.id
   json.left membership.group_left?
+  # Only a provider that sends under the reserved id can take the reply role (Whatsapp::Groups::SendAs).
+  json.can_reply @can_reply
   json.last_activity_at membership.group_last_activity_at&.to_i
   json.shown_elsewhere elsewhere.present?
   json.owner_inbox do

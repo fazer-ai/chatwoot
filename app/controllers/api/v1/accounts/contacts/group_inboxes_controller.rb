@@ -15,7 +15,7 @@ class Api::V1::Accounts::Contacts::GroupInboxesController < Api::V1::Accounts::C
   # which of them owns it, is not for an agent who has no access to them.
   def index
     visible = Current.user ? Current.user.assigned_inboxes : Current.account.inboxes
-    @memberships = @contact.contact_inboxes.where(inbox_id: visible.select(:id)).includes(:inbox).order(:id)
+    @memberships = @contact.contact_inboxes.where(inbox_id: visible.select(:id)).includes(inbox: :channel).order(:id)
   end
 
   def update

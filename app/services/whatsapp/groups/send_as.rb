@@ -30,14 +30,15 @@ class Whatsapp::Groups::SendAs
     conversation.contact_inbox&.source_id.to_s.split('@').first.presence
   end
 
-  # The copy of a reply's echo the owner filed as a participant's message before the send stored
-  # its id: a provider that picks its own id (uazapi) gives the owner's delivery that id without
-  # the reservation, so it cannot be matched until now. The same WhatsApp id in the same
-  # conversation is the same message, so the copy goes and the reply stays.
-  def self.retire_early_echo(message)
-    return if message.sent_via_inbox_id.blank? || message.source_id.blank?
+  # Whether an inbox can send in a group as a reply inbox: it takes part in groups, and its
+  # provider sends under the id this app reserves (`echo_by_reserved_id`). That id is what the
+  # owner and every other member recognise the reply's echo by. A provider that picks its own id
+  # (uazapi) would hand the owner an echo nothing can match until the send returns, filed in the
+  # meantime as a participant's message.
+  def self.sends_as?(inbox)
+    return false unless Whatsapp::Groups::Admission.handles_groups?(inbox)
 
-    message.conversation.messages.incoming.where(source_id: message.source_id).where.not(id: message.id).find_each(&:destroy!)
+    Whatsapp::Session::Registry.capabilities_for(inbox.channel).include?('echo_by_reserved_id')
   end
 
   def self.id_like?(value)
@@ -65,7 +66,7 @@ class Whatsapp::Groups::SendAs
   def self.reply_membership(group_contact_id, inbox)
     membership = ContactInbox.find_by(contact_id: group_contact_id, inbox_id: inbox.id)
     return unless membership&.group_reply? && membership.group_left_at.nil?
-    return unless Whatsapp::Groups::Admission.handles_groups?(inbox)
+    return unless sends_as?(inbox)
 
     membership
   end

@@ -144,7 +144,6 @@ class Whatsapp::Session::Outbound::MessageSender
     return if outcome == :stale
 
     Whatsapp::Groups::SendAsDeleteJob.for(message).perform_later(message.id) if outcome == :revoke
-    Whatsapp::Groups::SendAs.retire_early_echo(message)
     result.message_id
   end
 

@@ -157,6 +157,17 @@ describe Whatsapp::Groups::SendAs do
       expect(to_group).to have_been_made.once
     end
 
+    it "revokes in the group of the conversation's membership even when the contact's identifier was cleared" do
+      message.update!(source_id: 'SENTAS10')
+      message.conversation.contact.update_columns(identifier: nil, phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      revoke = stub_request(:any, /member\.baileys\.test/).with { |request| request.body.to_s.include?(group_jid) }
+                                                          .to_return(status: 200, body: {}.to_json, headers: { 'Content-Type' => 'application/json' })
+
+      Messages::DeleteOnChannelJob.perform_now(message.id)
+
+      expect(revoke).to have_been_made.at_least_once
+    end
+
     it 'fails, sending nothing, when the inbox stopped being a reply inbox while the send was queued' do
       message
       Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!

@@ -34,6 +34,17 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(response.parsed_body['payload'].first['owner_inbox']).to eq('id' => other_inbox.id, 'name' => other_inbox.name)
     end
 
+    it 'says whether the inbox can take the reply role in its groups' do
+      get base_url, headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['payload'].first).to include('can_reply' => true)
+
+      inbox.channel.update_columns(provider: 'uazapi') # rubocop:disable Rails/SkipsModelValidations
+      get base_url, headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['payload'].first).to include('can_reply' => false)
+    end
+
     it 'lists a blocked group as not shown, even in the inbox configured as its owner' do
       row.update!(group_role: :owner)
       group_contact.update!(blocked: true)

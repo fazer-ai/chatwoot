@@ -80,11 +80,16 @@ const setRole = (inbox, role) => {
   );
 };
 
-// The owner row has no picker: hiding the group is the button below.
-const roleOptions = [
+// The owner row has no picker: hiding the group is the button below. A provider that cannot
+// send under the reserved id never takes reply.
+const roleOptions = inbox => [
   { value: 'hidden', label: t('GROUP.OWNERSHIP.NOT_SHOWN') },
   { value: 'owner', label: t('GROUP.OWNERSHIP.OWNER') },
-  { value: 'reply', label: t('GROUP.OWNERSHIP.REPLY') },
+  {
+    value: 'reply',
+    label: t('GROUP.OWNERSHIP.REPLY'),
+    disabled: !inbox.can_reply,
+  },
 ];
 
 const hideGroup = () =>
@@ -133,7 +138,7 @@ watch(
         <Select
           v-if="isAdmin && inbox.role !== 'owner' && !inbox.left"
           :model-value="inbox.role"
-          :options="roleOptions"
+          :options="roleOptions(inbox)"
           :disabled="busy"
           :aria-label="
             t('GROUP.OWNERSHIP.ROLE_LABEL', { inboxName: inbox.inbox_name })
