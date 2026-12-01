@@ -4,6 +4,7 @@
 #
 #  id                          :bigint           not null, primary key
 #  group_filed_since           :datetime
+#  group_hidden_at             :datetime
 #  group_last_activity_at      :datetime
 #  group_left_at               :datetime
 #  group_role                  :integer          default("hidden"), not null

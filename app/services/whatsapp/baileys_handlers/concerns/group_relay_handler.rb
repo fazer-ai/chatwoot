@@ -58,7 +58,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   def group_media_wanted?
     return false if find_message_by_source_id(raw_message_id)
 
-    admission = group_admission_for_chat
+    admission = group_admission_for_chat || first_delivery_admission
     return false unless admission&.filed? && admission.admits_history_at?(group_message_sent_at)
 
     admission.stored_message(raw_message_id).nil?
@@ -126,6 +126,20 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
 
     admission = group_admission_for_chat
     admission.nil? || !admission.filed?
+  end
+
+  # The first delivery through an inbox that has not recorded the group yet: decided as the
+  # membership it is about to record, unsaved, so an owned group's file is still fetched before
+  # the lock. Nil for a group the account does not know.
+  def first_delivery_admission
+    jid = @raw_message.dig(:key, :remoteJid)
+    return if jid.blank? || jid_type != 'group'
+
+    group_contact = inbox.account.contacts.find_by(identifier: jid)
+    return if group_contact.nil?
+
+    membership = ContactInbox.new(contact: group_contact, inbox: inbox, source_id: jid.split('@').first)
+    Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: membership)
   end
 
   # Only for a key that names its chat: a receipt can carry the message id alone.

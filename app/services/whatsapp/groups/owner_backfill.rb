@@ -48,15 +48,19 @@ class Whatsapp::Groups::OwnerBackfill
     new.send(:latest_member_conversation, group_contact, created_in: window)&.contact_inbox
   end
 
-  # The deploy window, when the group has a thread opened in it and nobody hid the group since.
+  # The deploy window, when the group has a group thread opened in it and nobody hid the group
+  # since. Only threads the provider filed as group threads: one an agent opens through the API
+  # for a group contact is not, and is no choice of owner.
   def self.cutover_threads_window(group_contact)
-    return if group_contact.blocked? || group_contact.additional_attributes.to_h['group_hidden_at'].present?
+    return if group_contact.blocked?
 
     at = GlobalConfig.get_value(CUTOVER_KEY).to_i
     return if at.zero?
 
     window = Time.zone.at(at)..(Time.zone.at(at) + CUTOVER_WINDOW)
-    window if group_contact.conversations.exists?(created_at: window)
+    return unless group_contact.conversations.exists?(created_at: window, group_type: :group)
+
+    window unless ContactInbox.where(contact_id: group_contact.id).where.not(group_hidden_at: nil).exists?
   end
 
   def backfill(group_contact, created_in: nil)
@@ -91,7 +95,7 @@ class Whatsapp::Groups::OwnerBackfill
     members = ContactInbox.where(contact_id: group_contact.id, group_left_at: nil).includes(inbox: :channel)
     eligible = members.select { |row| Whatsapp::Groups::Admission.handles_groups?(row.inbox) }.map(&:id)
     threads = group_contact.conversations.where(contact_inbox_id: eligible)
-    threads = threads.where(created_at: created_in) if created_in
+    threads = threads.where(created_at: created_in, group_type: :group) if created_in
     threads.order(last_activity_at: :desc, id: :desc).first
   end
 

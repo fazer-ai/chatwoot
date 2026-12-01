@@ -150,6 +150,35 @@ describe Whatsapp::Groups::Admission do
       expect { deliver(member_inbox, group_message('AFTER3')) }.not_to change(Message, :count)
       expect(row.reload).to be_group_hidden
     end
+
+    # Contact attributes are editable through the API, the hide decision is not.
+    it "keeps the hide decision when the group contact's attributes are edited" do
+      record_cutover(1.hour.ago)
+      deliver(member_inbox, group_message('HID9'))
+      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
+      make_owner(member_inbox)
+      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
+      Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
+      group_contact.update!(additional_attributes: {})
+      thread.update!(status: :open)
+
+      expect(thread.can_reply?).to be(false)
+      expect { deliver(member_inbox, group_message('AFTER4')) }.not_to change(Message, :count)
+    end
+
+    # A thread an agent opens through the API for a group contact is not a group thread, and
+    # no choice of owner.
+    it 'adopts nothing from a thread an agent opened through the API' do
+      record_cutover(1.hour.ago)
+      deliver(member_inbox, group_message('HID10'))
+      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
+      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row)
+      thread.update_columns(group_type: :individual) # rubocop:disable Rails/SkipsModelValidations
+
+      expect(thread.reload.can_reply?).to be(false)
+      expect { deliver(member_inbox, group_message('AFTER5')) }.not_to change(Message, :count)
+      expect(row.reload).to be_group_hidden
+    end
   end
 
   context 'when the delivering inbox owns the group' do
@@ -226,6 +255,20 @@ describe Whatsapp::Groups::Admission do
 
       expect(fetched_inside_lock).to eq([false])
       expect(Message.find_by(source_id: 'PIC2').attachments.count).to eq(1)
+    end
+
+    # The member inbox has not recorded the group yet: its first delivery is a photo.
+    it 'fetches the media of a first delivery through a member that had not seen the group' do
+      third_channel = baileys_channel('+5511900000003', 'https://third.baileys.test')
+      third_media = stub_request(:get, third_channel.media_url('PIC4')).to_return(status: 200, body: 'jpeg')
+      photo = { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } }
+
+      deliver(third_channel.inbox, group_message('PIC4', message: photo))
+
+      expect(third_media).to have_been_requested.once
+      message = Message.find_by(source_id: 'PIC4')
+      expect(message.inbox).to eq(owner_inbox)
+      expect(message.attachments.count).to eq(1)
     end
 
     it "fetches the owner's own media before taking its chat lock" do
