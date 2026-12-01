@@ -23,13 +23,14 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
     result = @resolver.perform
     @group_contact = result.group_contact
     @group_contact_inbox = result.group_contact_inbox
-    @conversation = @resolver.conversation_for(@group_contact_inbox)
+    @conversation = @resolver.event_conversation
     @activity = inbound::GroupActivityWriter.new(conversation: @conversation, actor: payload.actor)
 
     apply_subject
     apply_description
     apply_settings
-    apply_participants
+    # Members are filed as contacts, which a hidden group must not do.
+    apply_participants if @resolver.admission.filed?
     dispatch_group_synced
   end
 

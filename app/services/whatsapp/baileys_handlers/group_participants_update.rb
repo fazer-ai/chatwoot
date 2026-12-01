@@ -14,7 +14,7 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
 
     with_contact_lock(group_jid) do
       group_contact_inbox = find_or_create_group_contact_inbox_by_jid(group_jid)
-      conversation = find_or_create_group_conversation(group_contact_inbox)
+      conversation = group_event_conversation(group_contact_inbox)
       group_contact = group_contact_inbox.contact
 
       contacts = participants.filter_map { |participant| find_or_create_participant_contact(participant) }
@@ -46,6 +46,8 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
   end
 
   def create_participant_activity(conversation, action, contacts, author_jid)
+    return if conversation.nil?
+
     locale = inbox.account.locale || I18n.default_locale
     action = resolve_effective_action(action, author_jid, contacts)
 

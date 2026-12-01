@@ -108,6 +108,8 @@ en:
       internal_chat_mention: You have been mentioned in %{name}
       internal_chat_new_message: New message from %{name}
   conversations:
+    groups:
+      moved_to_owner: "This group is now answered in the %{inbox_name} inbox, conversation #%{conversation_id}. This conversation was closed so the group has a single thread."
     activity:
       group_participants:
         add:

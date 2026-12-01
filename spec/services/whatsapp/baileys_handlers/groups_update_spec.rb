@@ -1,6 +1,8 @@
 require 'rails_helper'
 
 describe Whatsapp::BaileysHandlers::GroupsUpdate do
+  include_context 'with groups owned by the inbox that sees them first'
+
   let(:webhook_verify_token) { 'valid_token' }
   let!(:whatsapp_channel) do
     create(:channel_whatsapp,

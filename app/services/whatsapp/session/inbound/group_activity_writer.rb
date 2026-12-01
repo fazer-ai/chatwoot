@@ -10,7 +10,10 @@ class Whatsapp::Session::Inbound::GroupActivityWriter
     @actor = actor
   end
 
+  # A nil conversation is a group this inbox writes no activity for (GroupResolver#event_conversation).
   def write(key, **params)
+    return if conversation.nil?
+
     conversation.messages.create!(
       account_id: conversation.account_id,
       inbox_id: conversation.inbox_id,
@@ -20,6 +23,8 @@ class Whatsapp::Session::Inbound::GroupActivityWriter
   end
 
   def write_participants(action, contacts)
+    return if conversation.nil?
+
     names = contacts.map { |contact| contact.name.presence || contact.phone_number || contact.identifier }
     conversation.messages.create!(
       account_id: conversation.account_id,

@@ -238,8 +238,18 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
 
   # A group is the one chat whose author changes from message to message, so its sender is
   # resolved per message while the group contact and its threads are resolved once.
+  #
+  # Only for a group this inbox owns (Whatsapp::Groups::Admission). A hidden group's history
+  # is not filed anywhere, and another member's history of a group someone else owns is the
+  # owner's to import: merging two phones' archives of the same thread would interleave two
+  # partial copies of it.
   def import_group_run(run, archived)
     @group_contact_inbox, @group_contact = find_or_create_group_contact
+    admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
+    admission.record_activity!(at: sent_at_of(run.last) || Time.current)
+    return [] unless admission.filed?
+    return [] if admission.relayed?
+
     file_slices(@group_contact_inbox, run, archived) do |conversation, raw|
       @raw_message = raw
       resolve_group_sender_contact

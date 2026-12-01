@@ -17,11 +17,14 @@ class Whatsapp::Session::Inbound::MessageWriter
   # `imported` marks a row the history import is writing rather than one that just
   # arrived. It changes two things and deliberately nothing else: the row is dated to when
   # it was sent, and WhatsApp is not told it was received.
-  def initialize(conversation:, inbound:, sender: nil, imported: false)
+  # `relay` is set when a group message is relayed into its owner's conversation by another
+  # member inbox (Whatsapp::Groups::Relay): it is read from the owner's side.
+  def initialize(conversation:, inbound:, sender: nil, imported: false, relay: nil)
     @conversation = conversation
     @inbound = inbound
     @sender = sender
     @imported = imported
+    @relay = relay
   end
 
   # The media an inbound message carries, whichever shape holds it, or nil. Says nothing
@@ -215,7 +218,8 @@ class Whatsapp::Session::Inbound::MessageWriter
 
   def inbox = conversation.inbox
   def content = inbound.content
-  def incoming? = inbound.incoming?
+
+  def incoming? = attributes.incoming?
 
   # The kind of content, as the string the contract names it by. Never as a class: a
   # class captured before a reload no longer matches the payload's own, and every branch
@@ -255,11 +259,10 @@ class Whatsapp::Session::Inbound::MessageWriter
 
   # Built here and read by the recovery too, so a placeholder that later receives its
   # message settles under the same attributes the writing path would have given it.
-  def attributes
-    @attributes ||= Whatsapp::Session::Inbound::MessageAttributes.new(inbound: inbound, imported: imported)
-  end
+  def attributes = @attributes ||= Whatsapp::Session::Inbound::MessageAttributes.new(inbound: inbound, imported: imported, relay: @relay)
 
   def content_attributes = attributes.to_h
+
   def unsupported? = attributes.unsupported?
 
   # The reasons a message may still arrive under the id its placeholder was published
@@ -343,8 +346,10 @@ class Whatsapp::Session::Inbound::MessageWriter
     # Never for an import. These are messages the contact sent long ago, or while nobody
     # was watching, and reading them is an agent's act: acknowledging on their behalf puts
     # the second tick on the contact's screen for a message no human has opened, and with
-    # `mark_as_read` on it empties the unread badge of the whole chat on the phone.
-    return messages if imported
+    # `mark_as_read` on it empties the unread badge of the whole chat on the phone. Nor for a
+    # relayed group message: filing it in the owner's thread is not the delivering phone
+    # reading anything.
+    return messages if imported || @relay
     return messages unless incoming? && messages.present?
 
     inbox.channel.received_messages(messages, conversation)

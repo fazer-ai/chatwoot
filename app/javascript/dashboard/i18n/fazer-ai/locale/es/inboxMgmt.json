@@ -268,6 +268,28 @@
     "BUSINESS_HOURS": {
       "RESTRICT_ASSIGNMENT": "Solo asignar conversaciones dentro del horario de atención",
       "RESTRICT_ASSIGNMENT_HELP": "Fuera del horario indicado arriba, los agentes no pueden asignar conversaciones de esta bandeja, ni a sí mismos ni a otras personas, y la asignación automática no las reparte. Con la asignación V2, lo que llegó con la bandeja cerrada se reparte cuando abre. Los administradores pueden asignar en cualquier momento."
+    },
+    "TABS": {
+      "WHATSAPP_GROUPS": "Grupos"
+    },
+    "WHATSAPP_GROUPS": {
+      "TITLE": "Grupos de WhatsApp",
+      "DESCRIPTION": "Los grupos en los que participa este número. Un grupo queda oculto hasta que una bandeja se define como su propietaria: desde entonces, los mensajes del grupo, de cualquier número que esté en él, van a una sola conversación en esa bandeja. Los mensajes enviados mientras el grupo está oculto no se guardan.",
+      "LOADING": "Cargando grupos…",
+      "EMPTY": "Ningún grupo ha tenido actividad en este número todavía.",
+      "LOAD_ERROR": "No se pudieron cargar los grupos de esta bandeja.",
+      "SAVE_ERROR": "No se pudo cambiar este grupo.",
+      "MEMBERS": "{count} participantes",
+      "LAST_ACTIVITY": "activo {time}",
+      "MAKE_OWNER": "Mostrar en esta bandeja",
+      "HIDE": "Ocultar",
+      "OWNED": "La conversación del grupo ahora está en esta bandeja.",
+      "HIDDEN": "El grupo quedó oculto.",
+      "STATUS": {
+        "OWNER": "visible en esta bandeja",
+        "OWNED_BY": "visible en {inboxName}",
+        "HIDDEN": "oculto"
+      }
     }
   }
 }

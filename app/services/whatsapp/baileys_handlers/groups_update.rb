@@ -20,14 +20,15 @@ module Whatsapp::BaileysHandlers::GroupsUpdate
 
     with_contact_lock(group_jid) do
       group_contact_inbox = find_or_create_group_contact_inbox_by_jid(group_jid)
-      conversation = find_or_create_group_conversation(group_contact_inbox)
+      conversation = group_event_conversation(group_contact_inbox)
       author_name = resolve_author_name(update[:author])
+      group_contact = group_contact_inbox.contact
 
       update_group_subject(group_contact_inbox, update[:subject], conversation, author_name) if update.key?(:subject)
-      update_group_description(conversation, update, author_name) if update.key?(:desc)
-      persist_invite_code_update(conversation, update) if update.key?(:inviteCode)
+      update_group_description(group_contact, conversation, update, author_name) if update.key?(:desc)
+      persist_invite_code_update(group_contact, update) if update.key?(:inviteCode)
       create_group_activity(conversation, 'invite_link_reset', author_name: author_name) if update.key?(:inviteCode)
-      persist_settings_changes(conversation, update)
+      persist_settings_changes(group_contact, update)
       process_group_settings_changes(conversation, update, author_name)
 
       dispatch_group_synced_event(group_contact_inbox.contact)
@@ -43,9 +44,8 @@ module Whatsapp::BaileysHandlers::GroupsUpdate
     create_group_activity(conversation, 'subject_changed', author_name: author_name, value: subject)
   end
 
-  def update_group_description(conversation, update, author_name)
+  def update_group_description(contact, conversation, update, author_name)
     desc = update[:desc]
-    contact = conversation.contact
 
     current_attrs = contact.additional_attributes || {}
     new_attrs = current_attrs.merge('description' => desc.presence)
@@ -70,8 +70,7 @@ module Whatsapp::BaileysHandlers::GroupsUpdate
     end
   end
 
-  def persist_settings_changes(conversation, update)
-    contact = conversation.contact
+  def persist_settings_changes(contact, update)
     settings = {}
     TRACKED_SETTINGS.each do |setting|
       next unless update.key?(setting.to_sym)
@@ -84,8 +83,7 @@ module Whatsapp::BaileysHandlers::GroupsUpdate
     contact.update!(additional_attributes: new_attrs) if new_attrs != contact.additional_attributes
   end
 
-  def persist_invite_code_update(conversation, update)
-    contact = conversation.contact
+  def persist_invite_code_update(contact, update)
     invite_code = update[:inviteCode]
     return if invite_code.blank?
 

@@ -268,6 +268,28 @@
     "BUSINESS_HOURS": {
       "RESTRICT_ASSIGNMENT": "Only assign conversations during business hours",
       "RESTRICT_ASSIGNMENT_HELP": "Outside the hours above, agents cannot assign this inbox's conversations, to themselves or to anyone else, and automatic assignment does not hand them out. With assignment V2, what arrived while closed is handed out once the inbox opens. Administrators can still assign at any time."
+    },
+    "TABS": {
+      "WHATSAPP_GROUPS": "Groups"
+    },
+    "WHATSAPP_GROUPS": {
+      "TITLE": "WhatsApp groups",
+      "DESCRIPTION": "The groups this number is in. A group stays hidden until an inbox is made its owner: from then on its messages, from every number in the group, go to a single conversation in that inbox. Messages sent while a group is hidden are not kept.",
+      "LOADING": "Loading groups…",
+      "EMPTY": "No group has had activity on this number yet.",
+      "LOAD_ERROR": "Could not load the groups of this inbox.",
+      "SAVE_ERROR": "Could not change this group.",
+      "MEMBERS": "{count} members",
+      "LAST_ACTIVITY": "active {time}",
+      "MAKE_OWNER": "Show in this inbox",
+      "HIDE": "Hide",
+      "OWNED": "The group's conversation now lives in this inbox.",
+      "HIDDEN": "The group is hidden.",
+      "STATUS": {
+        "OWNER": "shown in this inbox",
+        "OWNED_BY": "shown in {inboxName}",
+        "HIDDEN": "hidden"
+      }
     }
   }
 }

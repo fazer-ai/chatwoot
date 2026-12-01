@@ -3,6 +3,8 @@ require 'rails_helper'
 RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
   subject(:dispatch) { Whatsapp::Session::Inbound::Dispatcher.dispatch(channel, event) }
 
+  include_context 'with groups owned by the inbox that sees them first'
+
   let(:channel) { create(:channel_whatsapp, provider: 'native', validate_provider_config: false, sync_templates: false) }
   let(:inbox) { channel.inbox }
   let(:backend) { Whatsapp::Session::Backends::Fake.new(channel) }

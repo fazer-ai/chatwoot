@@ -16,8 +16,11 @@ class Whatsapp::Session::Inbound::Handlers::GroupActivity < Whatsapp::Session::I
   def refresh(group)
     inbound::Locks.with_chat_lock(inbox, group.id) do
       resolver = inbound::GroupResolver.new(inbox: inbox, group: group)
+      # Recorded for the Groups tab, and nothing else unless this inbox owns the group.
+      conversation = resolver.event_conversation
+      next if conversation.nil?
+
       result = resolver.perform
-      conversation = resolver.conversation_for(result.group_contact_inbox)
 
       # Only where the sync can actually run. The job's own 15 minute cooldown reads
       # `group_last_synced_at`, which the syncer writes and a refused sync never reaches,

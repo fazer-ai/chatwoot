@@ -15,7 +15,8 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     return if message.attachments.any?
     return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat) } if imported?(message)
 
-    channel = message.inbox.channel
+    # The inbox that delivered a relayed group message, which may not be the one it is filed in.
+    channel = Whatsapp::Groups::Admission.media_channel(message)
     media = Whatsapp::Session::Model::Content.from_h(content)
     refusal = conversion_refusal(channel, media)
     return give_up(message, refusal) if refusal

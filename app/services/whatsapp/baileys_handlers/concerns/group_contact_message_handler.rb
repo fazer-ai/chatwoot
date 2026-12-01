@@ -2,6 +2,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
   extend ActiveSupport::Concern
   include GroupConversationHandler
   include Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler
+  include Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
 
   private
 
@@ -28,6 +29,8 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
   def process_group_message
     @group_contact_inbox, @group_contact = find_or_create_group_contact
 
+    return if group_message_diverted?
+
     # The echo of a message Chatwoot sent under a reserved id is already stored; confirming it
     # before the conversation is picked keeps it from reopening (or opening) a group thread for it.
     return if confirm_reserved_outgoing_message(@group_contact)
@@ -36,17 +39,8 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
 
     # Reaction removals don't produce a new Message row; handle them before
     # find_or_create_group_conversation so a blank webhook can't create a
-    # stray group thread. The sender-blank guard only matters for incoming
-    # removals: with `sender: nil` the lookup would accidentally match a
-    # senderless outgoing row. The outgoing (fromMe) branch ignores the
-    # sender argument entirely (it scopes by sender_id IS NULL itself), so
-    # gating multi-device removals on @sender_contact would leave the row
-    # stuck active.
-    if reaction_removal?
-      return if incoming? && @sender_contact.blank?
-
-      return mark_existing_reaction_as_removed(sender: @sender_contact)
-    end
+    # stray group thread.
+    return remove_group_reaction(@sender_contact) if reaction_removal?
 
     # A reaction must land in the conversation holding the target message, not
     # follow the reopen policy: reacting to a message in a resolved group thread
@@ -59,6 +53,16 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
       sender: @sender_contact,
       attach_media: should_attach_media?
     )
+  end
+
+  # The sender-blank guard only matters for incoming removals: with `sender: nil` the
+  # lookup would accidentally match a senderless outgoing row. The outgoing (fromMe) branch
+  # ignores the sender argument entirely (it scopes by sender_id IS NULL itself), so gating
+  # multi-device removals on the sender would leave the row stuck active.
+  def remove_group_reaction(sender)
+    return if incoming? && sender.blank?
+
+    mark_existing_reaction_as_removed(sender: sender)
   end
 
   def resolve_group_sender_contact

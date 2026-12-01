@@ -23,13 +23,21 @@ class Whatsapp::Session::Inbound::MessageAttributes
     attributes['is_unsupported'].present? && attributes[HISTORY_MEDIA].blank?
   end
 
-  def initialize(inbound:, imported: false)
+  # `relay` is set for a group message relayed into its owner's conversation by another
+  # member inbox (Whatsapp::Groups::Relay): it is read from the owner's side, and it names
+  # the inbox that delivered it, which is where its file is fetched.
+  def initialize(inbound:, imported: false, relay: nil)
     @inbound = inbound
     @imported = imported
+    @relay = relay
   end
 
   def to_h
-    origin.merge(quote, body).compact
+    origin.merge(quote, body, delivery).compact
+  end
+
+  def incoming?
+    @relay.nil? ? inbound.incoming? : @relay.incoming
   end
 
   # A rich card with no text and no media header renders as an empty bubble, which is
@@ -52,7 +60,10 @@ class Whatsapp::Session::Inbound::MessageAttributes
 
   def content = inbound.content
   def content_type = content&.wire_type
-  def incoming? = inbound.incoming?
+
+  def delivery
+    { Whatsapp::Groups::Admission::DELIVERED_BY => @relay&.delivered_by&.id }
+  end
 
   # A card with readable text stays a card: only its header is missing, and marking the whole
   # row unsupported would hide the text and buttons it does have.

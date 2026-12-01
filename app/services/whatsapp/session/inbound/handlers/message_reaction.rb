@@ -3,6 +3,13 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   def perform
     return :ignored unless actionable?
 
+    if payload.chat.group?
+      admission = group_admission
+      # Nothing is filed for a hidden group, and its reactions have nothing to land on.
+      return :ignored unless admission&.filed?
+      return relay(admission) if admission.relayed?
+    end
+
     inbound::Locks.with_chat_lock(inbox, chat_lock_ids) do
       payload.removal? ? remove : add
     end
@@ -74,6 +81,34 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
     # nil when a newer reaction from the same sender is already on the bubble, which is
     # what an emoji swap looks like when its two halves arrive the wrong way round.
     written.nil? ? :ignored : :handled
+  end
+
+  # A reaction in a group another inbox owns, filed against the target in the owner's
+  # conversation and read as the owner sees it: what the owner's number did is the owner's.
+  def relay(admission)
+    admission.with_lock do
+      store = relayed_store(admission)
+      payload.removal? ? relay_removal(store) : relay_addition(admission, store)
+    end
+  end
+
+  def relayed_store(admission)
+    sender = payload.from_me ? admission.delivering_number_contact : group_result&.sender_contact
+    owner_side = admission.owner_authored?(sender)
+    inbound::ReactionStore.new(inbox: admission.owner_inbox, reaction: payload.with(from_me: owner_side), sender: (sender unless owner_side))
+  end
+
+  def relay_removal(store)
+    store.remove ? :handled : :ignored
+  end
+
+  def relay_addition(admission, store)
+    return :duplicate if admission.stored_message(payload.id)
+
+    target = admission.stored_message(payload.target_id)
+    return :deferred if target.nil?
+
+    store.write(target.conversation).nil? ? :ignored : :handled
   end
 
   # Who the reaction is filed under: the contact of a 1:1 chat, the author in a group.

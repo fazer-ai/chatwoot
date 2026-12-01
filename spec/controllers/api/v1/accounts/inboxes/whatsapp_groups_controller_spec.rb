@@ -1,0 +1,71 @@
+require 'rails_helper'
+
+RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
+  let(:account) { create(:account) }
+  let(:inbox) { create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox }
+  let(:other_inbox) { create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox }
+  let(:admin) { create(:user, account: account, role: :administrator) }
+  let(:agent) { create(:user, account: account, role: :agent) }
+  let(:group_contact) do
+    create(:contact, account: account, identifier: ['120363000000000010', 'g.us'].join('@'), group_type: :group, name: 'Equipe',
+                     additional_attributes: { 'group_size' => 12 })
+  end
+  let!(:row) { create(:contact_inbox, contact: group_contact, inbox: inbox, source_id: '120363000000000010', group_last_activity_at: 1.hour.ago) }
+  let(:base_url) { "/api/v1/accounts/#{account.id}/inboxes/#{inbox.id}/whatsapp_groups" }
+
+  before { allow(Contacts::SyncGroupJob).to receive(:perform_later) }
+
+  describe 'GET index' do
+    it "lists the inbox's groups with the inbox that owns each one" do
+      create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
+      create(:contact_inbox, contact: create(:contact, account: account), inbox: inbox)
+      create(:inbox_member, user: agent, inbox: inbox)
+
+      get base_url, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:success)
+      payload = response.parsed_body['payload']
+      expect(payload.size).to eq(1)
+      expect(payload.first).to include('contact_id' => group_contact.id, 'name' => 'Equipe', 'size' => 12, 'role' => 'hidden',
+                                       'owner_inbox' => { 'id' => other_inbox.id, 'name' => other_inbox.name })
+    end
+
+    it 'refuses an agent who cannot see the inbox' do
+      get base_url, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unauthorized)
+    end
+  end
+
+  describe 'PATCH update' do
+    it 'makes the inbox the owner' do
+      patch "#{base_url}/#{group_contact.id}", params: { role: 'owner' }, headers: admin.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(row.reload).to be_group_owner
+    end
+
+    it 'hides a group the inbox owns' do
+      row.update!(group_role: :owner)
+
+      patch "#{base_url}/#{group_contact.id}", params: { role: 'hidden' }, headers: admin.create_new_auth_token, as: :json
+
+      expect(row.reload).to be_group_hidden
+    end
+
+    it 'refuses an agent' do
+      create(:inbox_member, user: agent, inbox: inbox)
+
+      patch "#{base_url}/#{group_contact.id}", params: { role: 'owner' }, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unauthorized)
+      expect(row.reload).to be_group_hidden
+    end
+
+    it 'refuses a role it does not know' do
+      patch "#{base_url}/#{group_contact.id}", params: { role: 'reply' }, headers: admin.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+    end
+  end
+end

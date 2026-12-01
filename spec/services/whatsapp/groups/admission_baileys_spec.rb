@@ -1,0 +1,224 @@
+require 'rails_helper'
+
+# A group is hidden until an inbox owns it, and once owned it is one conversation in the
+# owner, fed by every member inbox (Whatsapp::Groups::Admission).
+describe Whatsapp::Groups::Admission do
+  let(:account) { create(:account) }
+  let(:token) { 'valid_token' }
+  let(:owner_channel) { baileys_channel('+5511900000001', 'https://owner.baileys.test') }
+  let(:member_channel) { baileys_channel('+5511900000002', 'https://member.baileys.test') }
+  let(:owner_inbox) { owner_channel.inbox }
+  let(:member_inbox) { member_channel.inbox }
+  let(:group_jid) { ['120363000000000001', 'g.us'].join('@') }
+  let(:group_source_id) { '120363000000000001' }
+  let(:author_phone) { '5511912345678' }
+  let(:author_lid) { '98765432' }
+  let(:timestamp) { Time.current.to_i }
+
+  around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
+  before do
+    stub_request(:get, /profile-picture-url/).to_return(status: 200, body: { data: { profilePictureUrl: nil } }.to_json)
+    stub_request(:get, /group-metadata/).to_return(status: 200, body: { data: { subject: 'Equipe', participants: [] } }.to_json)
+  end
+
+  # The factory points every Baileys channel at one provider address; each inbox gets its
+  # own here, so a download can be told apart by the inbox that made it.
+  def baileys_channel(phone, url)
+    channel = create(:channel_whatsapp, account: account, phone_number: phone, provider: 'baileys', validate_provider_config: false,
+                                        received_messages: false, provider_config: { 'webhook_verify_token' => token })
+    channel.update_column(:provider_config, channel.provider_config.merge('provider_url' => url)) # rubocop:disable Rails/SkipsModelValidations
+    channel.reload
+  end
+
+  def deliver(inbox, *messages, event: 'messages.upsert')
+    data = event == 'messages.upsert' ? { type: 'notify', messages: messages } : messages
+    Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: { webhookVerifyToken: token, event: event, data: data }).perform
+  end
+
+  # `author` is the participant's address and its alternate, as a LID-addressed group carries them.
+  def group_message(id, text: 'Oi grupo', from_me: false, author: ["#{author_lid}@lid", "#{author_phone}@s.whatsapp.net"], message: nil)
+    key = { id: id, remoteJid: group_jid, fromMe: from_me }
+    unless from_me
+      key[:participant] = author.first
+      key[:participantAlt] = author.last
+    end
+    { key: key, pushName: 'Autora', messageTimestamp: timestamp, message: message || { conversation: text } }
+  end
+
+  def group_contact = Contact.find_by(account: account, identifier: group_jid)
+
+  def make_owner(inbox)
+    row = ContactInbox.find_or_create_by!(inbox: inbox, source_id: group_source_id) do |ci|
+      ci.contact = group_contact || create(:contact, account: account, identifier: group_jid, group_type: :group, name: 'Equipe')
+    end
+    Whatsapp::Groups::OwnerChange.new(contact_inbox: row).perform
+  end
+
+  context 'when no inbox owns the group' do
+    it 'files nothing and records that the inbox is in the group' do
+      expect { deliver(member_inbox, group_message('HID1')) }
+        .to not_change(Conversation, :count).and not_change(Message, :count)
+
+      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
+      expect(row.group_role).to eq('hidden')
+      expect(row.group_last_activity_at).to be_present
+      expect(Contact.where(account: account, phone_number: "+#{author_phone}")).to be_empty
+    end
+
+    it 'downloads no media for it' do
+      deliver(member_inbox, group_message('HID2', message: { imageMessage: { mimetype: 'image/jpeg', url: 'https://x/y' } }))
+
+      expect(a_request(:get, /media/)).not_to have_been_made
+    end
+  end
+
+  context 'when the delivering inbox owns the group' do
+    before { make_owner(owner_inbox) }
+
+    it 'files the message in its own conversation, as before' do
+      expect { deliver(owner_inbox, group_message('OWN1')) }.to change(owner_inbox.conversations, :count).by(1)
+
+      message = owner_inbox.messages.find_by(source_id: 'OWN1')
+      expect(message.conversation.contact).to eq(group_contact)
+      expect(message.content_attributes).not_to have_key(Whatsapp::Groups::Admission::DELIVERED_BY)
+    end
+  end
+
+  context 'when another inbox owns the group' do
+    before do
+      deliver(member_inbox, group_message('SEEN'))
+      make_owner(owner_inbox)
+    end
+
+    it "files the message in the owner's conversation and nowhere else" do
+      expect { deliver(member_inbox, group_message('REL1')) }.to change(Message, :count).by(1)
+
+      message = Message.find_by(source_id: 'REL1')
+      expect(message.inbox).to eq(owner_inbox)
+      expect(message.conversation.inbox).to eq(owner_inbox)
+      expect(message).to be_incoming
+      expect(message.sender.phone_number).to eq("+#{author_phone}")
+      expect(member_inbox.conversations).to be_empty
+    end
+
+    it 'files a message delivered by both inboxes once' do
+      deliver(member_inbox, group_message('TWICE'))
+      deliver(owner_inbox, group_message('TWICE'))
+      deliver(member_inbox, group_message('TWICE'))
+
+      expect(Message.where(source_id: 'TWICE').count).to eq(1)
+    end
+
+    it 'downloads the media once, through the inbox that delivered it' do
+      member_media = stub_request(:get, member_channel.media_url('PIC1')).to_return(status: 200, body: 'jpeg')
+      owner_media = stub_request(:get, owner_channel.media_url('PIC1')).to_return(status: 200, body: 'jpeg')
+      photo = { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } }
+
+      deliver(member_inbox, group_message('PIC1', message: photo))
+      deliver(owner_inbox, group_message('PIC1', message: photo))
+
+      expect(member_media).to have_been_requested.once
+      expect(owner_media).not_to have_been_requested
+      expect(Message.find_by(source_id: 'PIC1').attachments.count).to eq(1)
+    end
+
+    it "files the member phone's own message as that participant's" do
+      deliver(member_inbox, group_message('MINE', from_me: true))
+
+      message = Message.find_by(source_id: 'MINE')
+      expect(message).to be_incoming
+      expect(message.inbox).to eq(owner_inbox)
+      expect(message.sender.phone_number).to eq(member_channel.phone_number)
+    end
+
+    it "files what the owner's number wrote as the owner's own message" do
+      owner_digits = owner_channel.phone_number.delete('+')
+      deliver(member_inbox, group_message('BYOWNER', author: ["#{owner_digits}@s.whatsapp.net", nil]))
+
+      message = Message.find_by(source_id: 'BYOWNER')
+      expect(message).to be_outgoing
+      expect(message.sender).to be_nil
+    end
+
+    it "does not file the echo of an agent's reply the owner has reserved the id for" do
+      conversation = owner_inbox.conversations.first || create(:conversation, account: account, inbox: owner_inbox,
+                                                                              contact: group_contact, group_type: :group,
+                                                                              contact_inbox: owner_inbox.contact_inboxes.first)
+      create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
+                       content_attributes: { pending_source_id: 'ECHO1' })
+      owner_digits = owner_channel.phone_number.delete('+')
+
+      expect { deliver(member_inbox, group_message('ECHO1', author: ["#{owner_digits}@s.whatsapp.net", nil])) }
+        .not_to change(Message, :count)
+    end
+
+    it 'applies a revoke the member inbox reports' do
+      deliver(member_inbox, group_message('GONE'))
+      revoke = group_message('REVOKE1', message: { protocolMessage: { type: 'REVOKE', key: { id: 'GONE' } } })
+
+      deliver(member_inbox, revoke)
+
+      expect(Message.find_by(source_id: 'GONE').deleted_by_contact).to be(true)
+    end
+
+    it 'applies an edit the member inbox reports' do
+      deliver(member_inbox, group_message('EDITME', text: 'antes'))
+      update = { key: { id: 'EDITME', remoteJid: group_jid, fromMe: false, participant: "#{author_lid}@lid" },
+                 update: { message: { editedMessage: { message: { conversation: 'depois' } } } } }
+
+      deliver(member_inbox, update, event: 'messages.update')
+
+      expect(Message.find_by(source_id: 'EDITME').content).to eq('depois')
+    end
+  end
+
+  context 'when the group is blocked' do
+    before do
+      make_owner(owner_inbox)
+      group_contact.update!(blocked: true)
+    end
+
+    it 'files nothing, even in the owner' do
+      expect { deliver(owner_inbox, group_message('BLK1')) }.not_to change(Message, :count)
+    end
+  end
+
+  context 'with a group event' do
+    let(:subject_change) { [{ id: group_jid, subject: 'Novo nome', author: "#{author_lid}@lid" }] }
+
+    it 'renames a hidden group without opening a conversation' do
+      deliver(member_inbox, group_message('SEEN2'))
+
+      expect { deliver(member_inbox, *subject_change, event: 'groups.update') }.not_to change(Conversation, :count)
+      expect(group_contact.reload.name).to eq('Novo nome')
+    end
+
+    it "writes the activity line once, from the owner's own report" do
+      deliver(member_inbox, group_message('SEEN3'))
+      make_owner(owner_inbox)
+      deliver(owner_inbox, group_message('SEEN4'))
+
+      deliver(member_inbox, *subject_change, event: 'groups.update')
+      deliver(owner_inbox, *subject_change, event: 'groups.update')
+
+      expect(Message.where(message_type: :activity).count).to eq(1)
+    end
+  end
+
+  context 'with groups.activity' do
+    it 'records nothing when groups are turned off' do
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
+        deliver(member_inbox, { jid: group_jid, unreadCount: 3, lastMessageAt: timestamp }, event: 'groups.activity')
+      end
+
+      expect(group_contact).to be_nil
+    end
+
+    it 'records the activity of a hidden group without opening a conversation' do
+      expect { deliver(member_inbox, { jid: group_jid, unreadCount: 3 }, event: 'groups.activity') }.not_to change(Conversation, :count)
+
+      expect(member_inbox.contact_inboxes.find_by(source_id: group_source_id).group_last_activity_at).to be_present
+    end
+  end
+end

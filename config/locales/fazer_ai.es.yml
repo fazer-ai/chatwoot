@@ -108,6 +108,8 @@ es:
       internal_chat_mention: Le mencionaron en %{name}
       internal_chat_new_message: Mensaje nuevo de %{name}
   conversations:
+    groups:
+      moved_to_owner: "Este grupo ahora se atiende en la bandeja %{inbox_name}, conversación #%{conversation_id}. Esta conversación se cerró para que el grupo tenga un solo hilo."
     activity:
       group_participants:
         add:

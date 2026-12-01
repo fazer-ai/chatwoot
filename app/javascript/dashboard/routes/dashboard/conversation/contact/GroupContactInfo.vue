@@ -27,6 +27,8 @@ import DropdownMenu from 'dashboard/components-next/dropdown-menu/DropdownMenu.v
 import Accordion from 'dashboard/components-next/Accordion/Accordion.vue';
 import TeleportWithDirection from 'dashboard/components-next/TeleportWithDirection.vue';
 import BaileysGroupOptions from './BaileysGroupOptions.vue';
+import GroupInboxesSection from './GroupInboxesSection.vue';
+import { useAdmin } from 'dashboard/composables/useAdmin';
 
 const props = defineProps({
   contact: {
@@ -50,6 +52,7 @@ const inbox = computed(
 // the one they have open, so the server has to act as that one and not as whichever
 // contact inbox came first.
 const inboxId = computed(() => currentChat.value?.inbox_id);
+const { isAdmin } = useAdmin();
 
 const contactProfileLink = computed(
   () => `/app/accounts/${route.params.accountId}/contacts/${props.contact.id}`
@@ -1136,6 +1139,14 @@ useEventListener(sidebarScrollRef, 'scroll', closeMemberMenu);
           </div>
         </div>
       </div>
+
+      <Accordion
+        v-if="supportsGroups"
+        :title="t('GROUP.OWNERSHIP.TITLE')"
+        class="mt-4"
+      >
+        <GroupInboxesSection :contact-id="contact.id" :is-admin="isAdmin" />
+      </Accordion>
 
       <Accordion
         v-if="supportsGroups && !isGroupLeft"

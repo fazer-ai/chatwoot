@@ -360,6 +360,9 @@ Rails.application.routes.draw do
               resource :group_admin, only: [:update], controller: 'group_admin' do
                 post :leave, on: :member
               end
+              resources :group_inboxes, only: [:index, :update] do
+                post :hide, on: :collection
+              end
               resources :labels, only: [:create, :index]
               resources :notes
               get :attachments, to: 'attachments#index'
@@ -428,6 +431,7 @@ Rails.application.routes.draw do
             get :message_templates, on: :member
             post :set_agent_bot, on: :member
             resources :agent_bot_observers, only: [:index, :create, :destroy], module: :inboxes
+            resources :whatsapp_groups, only: [:index, :update], module: :inboxes
             post :setup_channel_provider, on: :member
             post :request_pairing_code, on: :member
             post :import_whatsapp_session, on: :member

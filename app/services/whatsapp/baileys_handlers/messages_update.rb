@@ -1,6 +1,7 @@
 module Whatsapp::BaileysHandlers::MessagesUpdate
   include Whatsapp::BaileysHandlers::Helpers
   include BaileysHelper
+  include Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
 
   class MessageNotFoundError < StandardError; end
 
@@ -21,9 +22,19 @@ module Whatsapp::BaileysHandlers::MessagesUpdate
   end
 
   def handle_update
-    raise MessageNotFoundError unless find_message_by_source_id(raw_message_id)
+    return handle_relayed_group_update unless find_message_by_source_id(raw_message_id)
 
     update_status if @raw_message.dig(:update, :status).present?
+    handle_edited_content if @raw_message.dig(:update, :message).present?
+  end
+
+  # Not stored under this inbox: a message of a group this inbox does not file, which is
+  # dropped, or one filed in the owner's conversation by another member inbox. Only its edit
+  # is this inbox's to apply there: its delivery and read ticks are about this phone.
+  def handle_relayed_group_update
+    return if hidden_group_chat?
+    raise MessageNotFoundError unless find_relayed_group_message(raw_message_id)
+
     handle_edited_content if @raw_message.dig(:update, :message).present?
   end
 

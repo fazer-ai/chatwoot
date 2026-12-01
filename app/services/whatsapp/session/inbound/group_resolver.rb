@@ -24,12 +24,32 @@ class Whatsapp::Session::Inbound::GroupResolver
   end
 
   def perform
-    group_contact_inbox, group_contact = find_or_create_group_contact
+    group_contact_inbox, group_contact = group_records
     sender_contact = resolve_sender
     track_membership(group_contact, sender_contact) if sender_contact
     sync_unless_known(group_contact)
 
     Result.new(group_contact_inbox: group_contact_inbox, group_contact: group_contact, sender_contact: sender_contact)
+  end
+
+  # The group contact and this inbox's row for it, and nothing else: what a hidden group is
+  # allowed to leave behind, so it is resolved before anything that would file the message.
+  def group_records
+    @group_records ||= find_or_create_group_contact
+  end
+
+  def admission
+    @admission ||= Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: group_records.first)
+  end
+
+  # The thread a group event writes its activity line in, or nil: a hidden group has none,
+  # and only the owner writes one, since every member reports the same event.
+  def event_conversation
+    admission.record_activity!
+    return unless admission.filed?
+    return if admission.relayed?
+
+    conversation_for(group_records.first)
   end
 
   # The thread of the group, honouring the same reopen rules as a 1:1 conversation.
@@ -99,6 +119,8 @@ class Whatsapp::Session::Inbound::GroupResolver
   # also lets a `group.joined` arriving alongside the first message fill the name first,
   # which the job's cooldown then reads as work already done.
   def sync_unless_known(group_contact)
+    # A roster sync files every member as a contact, which a hidden group must not do.
+    return unless admission.filed?
     return if group_contact.additional_attributes&.dig('group_last_synced_at').present?
     return unless inbox.channel.respond_to?(:session_capabilities)
     return unless inbox.channel.session_capabilities.include?('group_management')

@@ -108,6 +108,8 @@ pt_BR:
       internal_chat_mention: Você foi mencionado em %{name}
       internal_chat_new_message: Nova mensagem de %{name}
   conversations:
+    groups:
+      moved_to_owner: "Este grupo agora é atendido na caixa %{inbox_name}, conversa #%{conversation_id}. Esta conversa foi encerrada para que o grupo tenha uma única conversa."
     activity:
       group_participants:
         add:

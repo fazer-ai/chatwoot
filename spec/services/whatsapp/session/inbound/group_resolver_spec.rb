@@ -3,6 +3,8 @@ require 'rails_helper'
 RSpec.describe Whatsapp::Session::Inbound::GroupResolver do
   subject(:resolve) { described_class.new(inbox: inbox, group: group, sender: sender, subject: 'Equipe de Vendas').perform }
 
+  include_context 'with groups owned by the inbox that sees them first'
+
   let(:channel) do
     create(:channel_whatsapp, provider: 'native', phone_number: '+5541988887777',
                               validate_provider_config: false, sync_templates: false)

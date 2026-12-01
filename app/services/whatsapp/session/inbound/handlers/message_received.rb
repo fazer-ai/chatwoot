@@ -221,12 +221,36 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     :handled
   end
 
+  # Hidden until an inbox owns the group, and filed in the owner's conversation when that is
+  # another inbox (Whatsapp::Groups::Admission). Only the group contact is resolved before
+  # asking: a hidden group leaves no participant contact behind.
   def handle_group
     resolver = inbound::GroupResolver.new(inbox: inbox, group: message.chat, sender: message.sender)
-    group = resolver.perform
+    admission = resolver.admission
+    admission.record_activity!
+    return :ignored unless admission.filed?
+    return relay_group(resolver, admission) if admission.relayed?
 
+    group = resolver.perform
     write(resolver.conversation_for(group.group_contact_inbox), group.sender_contact)
     :handled
+  end
+
+  # Read as the owner sees it: this phone's own message is a participant's, and what the
+  # owner's number wrote is the owner's own message. The file is fetched through this inbox,
+  # which delivered it and is connected, while the owner may not be.
+  def relay_group(resolver, admission)
+    admission.with_lock do
+      next :duplicate if admission.stored_message(message.id, message.client_ref)
+
+      sender = resolver.perform.sender_contact
+      sender ||= admission.delivering_number_contact unless message.incoming?
+      incoming = !admission.owner_authored?(sender)
+      resolver.add_member(admission.group_contact, sender) if incoming && sender
+      inbound::MessageWriter.new(conversation: admission.owner_conversation, inbound: message, sender: (sender if incoming),
+                                 relay: Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: incoming)).perform
+      :handled
+    end
   end
 
   def write(conversation, sender)
