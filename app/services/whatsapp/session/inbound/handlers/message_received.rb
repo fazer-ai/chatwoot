@@ -298,7 +298,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     return if message.id.blank?
     return unless Whatsapp::Session::Outbound::SourceIdReservation.assign(reserved, { source_id: message.id }) == :revoke
 
-    Messages::DeleteOnChannelJob.perform_later(reserved.id)
+    Whatsapp::Groups::SendAsDeleteJob.for(reserved).perform_later(reserved.id)
   end
 
   # What the owner's threads already hold, or what a closed thread keeps: asked again under

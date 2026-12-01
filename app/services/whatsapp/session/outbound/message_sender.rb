@@ -138,7 +138,7 @@ class Whatsapp::Session::Outbound::MessageSender
     outcome = outbound::SourceIdReservation.assign(message, attributes, reservation: reserved_id)
     return if outcome == :stale
 
-    Messages::DeleteOnChannelJob.perform_later(message.id) if outcome == :revoke
+    Whatsapp::Groups::SendAsDeleteJob.for(message).perform_later(message.id) if outcome == :revoke
     result.message_id
   end
 

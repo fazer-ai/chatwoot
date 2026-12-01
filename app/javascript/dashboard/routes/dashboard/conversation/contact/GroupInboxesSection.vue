@@ -67,7 +67,8 @@ const setRole = (inbox, role) => {
       WhatsappGroupsAPI.setInboxGroupRole(
         inbox.inbox_id,
         props.contactId,
-        role
+        role,
+        inbox.role
       ),
     role === 'reply'
       ? t('GROUP.OWNERSHIP.REPLY_SET', { inboxName: inbox.inbox_name })

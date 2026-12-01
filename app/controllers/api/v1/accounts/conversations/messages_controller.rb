@@ -169,7 +169,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   def delete_message_on_channel
     return unless @conversation.inbox.channel.respond_to?(:delete_message)
 
-    ::Messages::DeleteOnChannelJob.perform_later(message.id)
+    Whatsapp::Groups::SendAsDeleteJob.for(message).perform_later(message.id)
   end
 
   # One claim, not two. Both halves used to run in sequence and the first flipped the very status

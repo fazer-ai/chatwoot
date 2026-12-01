@@ -77,7 +77,8 @@ describe('GroupInboxesSection', () => {
     expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
       1,
       4,
-      'reply'
+      'reply',
+      'hidden'
     );
 
     await picker.setValue('owner');

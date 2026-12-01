@@ -127,6 +127,15 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(owner.reload).to be_group_owner
     end
 
+    # A stale panel taking reply away from a row that became the owner meanwhile.
+    it 'does not hide the group when the caller saw the row as a reply inbox' do
+      row.update!(group_role: :owner)
+
+      patch "#{base_url}/#{group_contact.id}", params: { role: 'hidden', expected_role: 'reply' }, headers: admin.create_new_auth_token, as: :json
+
+      expect(row.reload).to be_group_owner
+    end
+
     # The owner already sends; making it reply would leave the group with no conversation.
     it 'refuses to set the owner to reply' do
       row.update!(group_role: :owner)

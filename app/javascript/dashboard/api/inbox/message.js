@@ -94,9 +94,12 @@ class MessageApi extends ApiClient {
     forwardedAttachmentIds,
     sendAsInboxId,
   }) {
+    // A reply sent as a group's reply inbox goes to its own path, which a server without send-as
+    // refuses instead of sending it through the owner's number.
+    const path = sendAsInboxId ? 'messages/send_as' : 'messages';
     return axios({
       method: 'post',
-      url: `${this.url}/${conversationId}/messages`,
+      url: `${this.url}/${conversationId}/${path}`,
       data: buildCreatePayload({
         message,
         isPrivate,

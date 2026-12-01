@@ -91,7 +91,8 @@ const setRole = async (group, role) => {
     await WhatsappGroupsAPI.setInboxGroupRole(
       props.inbox.id,
       group.contact_id,
-      role
+      role,
+      group.role
     );
     useAlert(savedMessage(group, role));
     await fetchGroups();

@@ -18,10 +18,12 @@ class WhatsappGroupsAPI extends ApiClient {
     });
   }
 
-  setInboxGroupRole(inboxId, contactId, role) {
+  // `expectedRole` is the role the caller saw: taking `reply` away from a row that has since
+  // become the owner must not hide the whole group.
+  setInboxGroupRole(inboxId, contactId, role, expectedRole) {
     return axios.patch(
       `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/${contactId}`,
-      { role }
+      { role, expected_role: expectedRole }
     );
   }
 

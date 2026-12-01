@@ -138,7 +138,8 @@ describe('WhatsappGroupsPage', () => {
     expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
       7,
       1,
-      'owner'
+      'owner',
+      'hidden'
     );
   });
 
@@ -151,7 +152,8 @@ describe('WhatsappGroupsPage', () => {
     expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
       7,
       2,
-      'hidden'
+      'hidden',
+      'owner'
     );
   });
 
@@ -167,7 +169,8 @@ describe('WhatsappGroupsPage', () => {
     expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
       7,
       1,
-      'reply'
+      'reply',
+      'hidden'
     );
   });
 

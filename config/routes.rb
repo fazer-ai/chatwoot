@@ -216,6 +216,9 @@ Rails.application.routes.draw do
               resources :campaign_history, only: [:index] if ChatwootApp.enterprise?
               resources :messages, only: [:index, :create, :destroy, :update] do
                 post :auto_translate, on: :collection if ChatwootApp.enterprise?
+                # A reply sent as a group's reply inbox (Whatsapp::Groups::SendAs). Its own path so
+                # that a server without send-as answers 404 instead of sending it as the owner.
+                post :send_as, on: :collection, action: :create
                 member do
                   post :translate
                   post :retry

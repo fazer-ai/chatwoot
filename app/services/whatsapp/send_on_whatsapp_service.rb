@@ -212,7 +212,7 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     # share one row lock, which is what makes the answer unambiguous.
     return unless Whatsapp::Session::Outbound::SourceIdReservation.assign(message, { source_id: message_id }) == :revoke
 
-    ::Messages::DeleteOnChannelJob.perform_later(message.id)
+    Whatsapp::Groups::SendAsDeleteJob.for(message).perform_later(message.id)
   end
 
   # Reads the flag straight from the database: a full `message.reload` would also drop the cached

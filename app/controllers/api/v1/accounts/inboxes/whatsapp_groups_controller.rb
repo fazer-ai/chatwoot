@@ -70,8 +70,11 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     end
   end
 
-  # Hiding the owner hides the group; hiding a reply inbox only stops it from sending there.
+  # Hiding the owner hides the group; hiding a reply inbox only stops it from sending there. A
+  # caller that saw the row as a reply inbox only takes that away, even if the row became the
+  # owner meanwhile: hiding the whole group is asked for on the owner, never inferred.
   def hide_here(membership)
+    return Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).disable! if params[:expected_role] == 'reply'
     return Whatsapp::Groups::Hide.new(group_contact: membership.contact, expected_owner: membership).perform if membership.group_owner?
 
     Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).disable!

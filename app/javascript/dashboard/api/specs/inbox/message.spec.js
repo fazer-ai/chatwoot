@@ -29,6 +29,26 @@ describe('#ConversationAPI', () => {
       window.axios = originalAxios;
     });
 
+    // A server without send-as answers 404 on this path instead of sending as the owner.
+    it('#create posts a send-as reply to its own path', () => {
+      const request = vi.fn(() => Promise.resolve());
+      window.axios = Object.assign(request, axiosMock);
+
+      messageAPI.create({
+        conversationId: 12,
+        message: 'oi',
+        sendAsInboxId: 9,
+      });
+      messageAPI.create({ conversationId: 12, message: 'oi' });
+
+      expect(request.mock.calls[0][0].url).toBe(
+        '/api/v1/conversations/12/messages/send_as'
+      );
+      expect(request.mock.calls[1][0].url).toBe(
+        '/api/v1/conversations/12/messages'
+      );
+    });
+
     it('#getPreviousMessages', () => {
       messageAPI.getPreviousMessages({
         conversationId: 12,

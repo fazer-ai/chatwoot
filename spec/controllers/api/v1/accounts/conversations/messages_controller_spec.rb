@@ -385,6 +385,26 @@ RSpec.describe 'Conversation Messages API', type: :request do
       expect(sent.reload.content).to eq('oi')
     end
 
+    # Its own path, so a server without send-as refuses it instead of sending as the owner.
+    it 'takes the pick on the send_as path too' do
+      create(:inbox_member, user: agent, inbox: reply_inbox)
+
+      post "#{url}/send_as", params: { content: 'oi', send_as_inbox_id: reply_inbox.id }, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:success)
+      expect(conversation.messages.last.sent_via_inbox_id).to eq(reply_inbox.id)
+    end
+
+    it 'revokes a deleted send-as reply through its own job class' do
+      create(:inbox_member, user: agent, inbox: reply_inbox)
+      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
+                              content: 'oi', source_id: 'SENTAS6', sent_via_inbox_id: reply_inbox.id)
+
+      delete "#{url}/#{sent.id}", headers: agent.create_new_auth_token, as: :json
+
+      expect(Whatsapp::Groups::SendAsDeleteJob).to have_been_enqueued.with(sent.id)
+    end
+
     it 'refuses a reply inbox the agent is not a member of, and stores nothing' do
       post url, params: { content: 'oi', send_as_inbox_id: reply_inbox.id, sent_via_inbox_id: reply_inbox.id },
                 headers: agent.create_new_auth_token, as: :json

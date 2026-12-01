@@ -91,6 +91,13 @@ RSpec.describe SidekiqDeathHandler do
       allow(ChatwootExceptionTracker).to receive(:new).and_return(instance_double(ChatwootExceptionTracker, capture_exception: true))
     end
 
+    # A group reply sent as another member inbox dies under its own class.
+    it 'marks a dead send-as reply failed too' do
+      described_class.call(job_for('Whatsapp::Groups::SendAsReplyJob', [message.id]), exception)
+
+      expect(message.reload).to have_attributes(status: 'failed', external_error: reason)
+    end
+
     it 'marks it failed with a sentence the agent can read' do
       described_class.call(job_for('SendReplyJob', [message.id]), exception)
 
