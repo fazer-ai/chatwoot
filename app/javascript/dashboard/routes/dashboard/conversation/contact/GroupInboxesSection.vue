@@ -60,11 +60,13 @@ const setRole = (inbox, role) => {
     makeOwner(inbox);
     return;
   }
+  // Through the inbox's own groups endpoint, which a server without the reply role refuses for
+  // `reply` instead of reading it as making the inbox the owner.
   run(
     () =>
-      WhatsappGroupsAPI.setGroupInboxRole(
-        props.contactId,
+      WhatsappGroupsAPI.setInboxGroupRole(
         inbox.inbox_id,
+        props.contactId,
         role
       ),
     role === 'reply'

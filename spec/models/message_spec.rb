@@ -197,6 +197,7 @@ RSpec.describe Message do
           unread_count: message.conversation.unread_incoming_messages.count
         },
         sentiment: {},
+        sent_via_inbox_id: nil,
         sender: message.sender.push_event_data,
         echo_id: 'random-echo_id'
       }

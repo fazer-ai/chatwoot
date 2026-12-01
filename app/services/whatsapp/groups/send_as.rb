@@ -61,6 +61,18 @@ class Whatsapp::Groups::SendAs
     new(user: user, conversation: message.conversation, inbox_id: message.sent_via_inbox_id).checked_inbox
   end
 
+  # Access to the inbox the message was sent as, without asking its role. Nothing to check when
+  # that inbox is gone: no revoke can go out through it.
+  def self.check_access!(user:, message:)
+    return if message.sent_via_inbox_id.blank?
+
+    inbox = sending_inbox(message)
+    return if inbox.nil?
+
+    checker = new(user: user, conversation: message.conversation, inbox_id: inbox.id)
+    raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless checker.accessible?(inbox)
+  end
+
   # The channel an edit or a revoke of the message goes through: the number that sent it. Nil
   # when the inbox it was sent as is gone, since another number cannot edit or revoke it.
   def self.sending_channel(message)
@@ -81,6 +93,10 @@ class Whatsapp::Groups::SendAs
     raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') if self.class.reply_membership(@conversation.contact_id, inbox).nil?
 
     inbox
+  end
+
+  def accessible?(inbox)
+    accessible_inboxes.exists?(id: inbox.id)
   end
 
   private

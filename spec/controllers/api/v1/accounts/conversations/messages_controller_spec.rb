@@ -370,6 +370,19 @@ RSpec.describe 'Conversation Messages API', type: :request do
       expect(response).to have_http_status(:success)
       expect(conversation.messages.last.sent_via_inbox_id).to eq(reply_inbox.id)
       expect(response.parsed_body['sent_via_inbox_id']).to eq(reply_inbox.id)
+      # Its own job class: a worker that ignores the sender cannot take it.
+      expect(Whatsapp::Groups::SendAsReplyJob).to have_been_enqueued.with(conversation.messages.last.id)
+    end
+
+    # The delete revokes through that number.
+    it 'refuses a delete of a reply sent through an inbox the agent is not a member of' do
+      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
+                              content: 'oi', source_id: 'SENTAS5', sent_via_inbox_id: reply_inbox.id)
+
+      delete "#{url}/#{sent.id}", headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(sent.reload.content).to eq('oi')
     end
 
     it 'refuses a reply inbox the agent is not a member of, and stores nothing' do

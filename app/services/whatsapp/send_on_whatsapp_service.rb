@@ -65,8 +65,10 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
   end
 
+  # Through the send side's failure writer: an echo may have confirmed an earlier attempt while
+  # this one waited, and a confirmed message is not failed by a send that never went out.
   def fail_send_as
-    message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
+    Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
   end
 
   def send_contact_info_request

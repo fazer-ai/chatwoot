@@ -3,6 +3,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
 
   before_action :ensure_api_inbox, only: :update
   before_action :check_sender!, only: [:edit_content, :retry]
+  before_action :check_sender_access!, only: :destroy
 
   def index
     @messages = message_finder.perform
@@ -51,7 +52,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
     return if message.blank?
     return head :unprocessable_entity unless claim_message_for_retry
 
-    ::SendReplyJob.perform_later(message.id)
+    Whatsapp::Groups::SendAsReplyJob.for(message).perform_later(message.id)
   rescue StandardError => e
     render_rescued_error(e)
   end
@@ -115,6 +116,14 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   # sent as another number goes out through that number (Whatsapp::Groups::SendAs).
   def check_sender!
     Whatsapp::Groups::SendAs.check_sender!(user: Current.user || @resource, message: message)
+  rescue Whatsapp::Groups::SendAs::NotAllowed => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
+
+  # A delete revokes through the number that sent the message, so it takes access to that inbox.
+  # Its role is not asked: taking the role away must not leave a message nobody can delete.
+  def check_sender_access!
+    Whatsapp::Groups::SendAs.check_access!(user: Current.user || @resource, message: message)
   rescue Whatsapp::Groups::SendAs::NotAllowed => e
     render json: { error: e.message }, status: :unprocessable_entity
   end

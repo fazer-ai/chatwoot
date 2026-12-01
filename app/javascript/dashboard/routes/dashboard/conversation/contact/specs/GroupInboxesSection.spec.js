@@ -12,7 +12,7 @@ vi.mock('dashboard/api/whatsappGroups', () => ({
     groupInboxes: vi.fn(),
     makeOwner: vi.fn(),
     hideGroup: vi.fn(),
-    setGroupInboxRole: vi.fn(),
+    setInboxGroupRole: vi.fn(),
   },
 }));
 
@@ -62,7 +62,7 @@ describe('GroupInboxesSection', () => {
 
   it('sets a member inbox to reply, and makes another the owner, from its picker', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValue(membership('Loja'));
-    WhatsappGroupsAPI.setGroupInboxRole.mockResolvedValue({});
+    WhatsappGroupsAPI.setInboxGroupRole.mockResolvedValue({});
     WhatsappGroupsAPI.makeOwner.mockResolvedValue({});
 
     const wrapper = mount(GroupInboxesSection, {
@@ -74,9 +74,9 @@ describe('GroupInboxesSection', () => {
 
     await picker.setValue('reply');
     await flushPromises();
-    expect(WhatsappGroupsAPI.setGroupInboxRole).toHaveBeenCalledWith(
-      4,
+    expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
       1,
+      4,
       'reply'
     );
 

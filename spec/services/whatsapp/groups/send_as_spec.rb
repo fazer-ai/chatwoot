@@ -173,6 +173,20 @@ describe Whatsapp::Groups::SendAs do
       expect(a_request(:post, /send-message/)).not_to have_been_made
       expect(message.reload).to be_failed
     end
+
+    # An echo confirmed an earlier attempt while this one waited: the refusal does not fail it.
+    it 'leaves a message an echo confirmed meanwhile as it is' do
+      service = Whatsapp::SendOnWhatsappService.new(message: message)
+      allow(service).to receive(:with_baileys_channel_lock_on_outgoing_message).and_wrap_original do |original, *args, &block|
+        Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
+        message.update_columns(source_id: 'SENTAS0', status: Message.statuses[:delivered]) # rubocop:disable Rails/SkipsModelValidations
+        original.call(*args, &block)
+      end
+
+      service.perform
+
+      expect(message.reload).to be_delivered
+    end
   end
 
   # The reply sent as the member comes back twice: on the member as its own phone's message, and
