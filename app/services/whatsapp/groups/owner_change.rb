@@ -21,7 +21,7 @@ class Whatsapp::Groups::OwnerChange
     raise NotAGroup, "contact ##{group_contact.id} is not a group" unless group_contact.group_type_group?
     # A session inbox converted to Cloud keeps its rows, and could neither receive the group
     # nor reply there: refused like a non-member.
-    raise NotAMember, "inbox ##{inbox.id} does not handle groups" unless handles_groups?
+    raise NotAMember, "inbox ##{inbox.id} does not handle groups" unless Whatsapp::Groups::Admission.handles_groups?(inbox)
 
     outcome = Whatsapp::Groups::Admission.under_current_owner(group_contact) { |previous| change_owner(previous) }
     return contact_inbox if outcome.nil?
@@ -94,17 +94,26 @@ class Whatsapp::Groups::OwnerChange
   # and only for files still waiting: a downloaded one keeps its descriptor but has its
   # attachment. Written back the way `store` keeps the column, as an encoded JSON string.
   def keep_pending_media_source(conversation, previous)
-    document = "(messages.content_attributes #>> '{}')::jsonb"
-    conversation.messages
-                .where("#{document} ->> 'pending_media' IS NOT NULL")
-                .where("#{document} ->> 'pending_media_inbox' IS NULL")
-                .where("#{document} ->> ? IS NULL", Whatsapp::Groups::Admission::DELIVERED_BY)
-                .where('NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.message_id = messages.id)')
-                .update_all([ # rubocop:disable Rails/SkipsModelValidations
-                              "content_attributes = to_json((#{document} || jsonb_build_object('pending_media_inbox', ?::bigint))::text)",
-                              previous.inbox_id
-                            ])
+    document = stored_document
+    waiting = conversation.messages.where.missing(:attachments)
+                          .where(json_value(document, 'pending_media').not_eq(nil))
+                          .where(json_value(document, 'pending_media_inbox').eq(nil))
+                          .where(json_value(document, Whatsapp::Groups::Admission::DELIVERED_BY).eq(nil))
+    source = Arel::Nodes::NamedFunction.new('jsonb_build_object', [quoted('pending_media_inbox'), quoted(previous.inbox_id)])
+    merged = Arel::Nodes::InfixOperation.new('||', document, source)
+    waiting.update_all( # rubocop:disable Rails/SkipsModelValidations
+      content_attributes: Arel::Nodes::NamedFunction.new('to_json', [Arel::Nodes::NamedFunction.new('CAST', [merged.as('text')])])
+    )
   end
+
+  # The column as `store` keeps it, an encoded JSON string, read as a document.
+  def stored_document
+    unwrapped = Arel::Nodes::InfixOperation.new('#>>', Message.arel_table[:content_attributes], quoted('{}'))
+    Arel::Nodes::NamedFunction.new('CAST', [unwrapped.as('jsonb')])
+  end
+
+  def json_value(document, key) = Arel::Nodes::InfixOperation.new('->>', document, quoted(key))
+  def quoted(value) = Arel::Nodes.build_quoted(value)
 
   # Its messages, and the follow-ups that go out with the thread and would otherwise be
   # destroyed with the old inbox.
@@ -116,13 +125,6 @@ class Whatsapp::Groups::OwnerChange
   end
 
   def moved_changes = (@moved_changes ||= {})
-
-  def handles_groups?
-    channel = inbox.channel
-    return false unless channel.is_a?(Channel::Whatsapp)
-
-    channel.provider == 'baileys' || (channel.session_provider? && channel.session_capabilities.include?('groups'))
-  end
 
   # The cached unread counts are kept per inbox, and the event announcing the move does not
   # say which inbox the thread left: told here, with both.

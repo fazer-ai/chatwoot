@@ -25,6 +25,14 @@ RSpec.describe Whatsapp::Groups::Admission do
     expect(admission.admits_history_at?(2.minutes.from_now)).to be(true)
   end
 
+  it 'files nothing through an owner whose provider no longer handles groups' do
+    first_row.update!(group_role: :owner)
+    first_inbox.channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+
+    expect(described_class.filing_owner(group_contact.reload)).to be_nil
+    expect(described_class.new(inbox: second_inbox, group_contact_inbox: second_row.reload)).not_to be_filed
+  end
+
   it 'files nothing for a blocked group' do
     group_contact.update!(blocked: true)
 

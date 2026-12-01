@@ -59,8 +59,11 @@ class Whatsapp::Groups::Admission
   # A blocked group is hidden everywhere, whatever its owner, and so is a group whose owner's
   # number has left it: that inbox can no longer reply there, and an administrator picks
   # another one.
+  #
+  # And one whose owner's provider no longer handles groups: a session inbox converted to
+  # Cloud keeps its rows, and a thread there could not reply to the group.
   def filed?
-    owner.present? && !owner.group_left? && !group_contact.blocked?
+    owner.present? && !owner.group_left? && !group_contact.blocked? && self.class.handles_groups?(owner.inbox)
   end
 
   # The owner's row for a group contact, when the group is filed at all.
@@ -68,7 +71,15 @@ class Whatsapp::Groups::Admission
     return if group_contact.blocked?
 
     owner = ContactInbox.where(contact_id: group_contact.id).group_owner.first
-    owner unless owner.nil? || owner.group_left?
+    owner unless owner.nil? || owner.group_left? || !handles_groups?(owner.inbox)
+  end
+
+  # Whether an inbox's provider takes part in WhatsApp groups at all.
+  def self.handles_groups?(inbox)
+    channel = inbox&.channel
+    return false unless channel.is_a?(Channel::Whatsapp)
+
+    channel.provider == 'baileys' || (channel.session_provider? && channel.session_capabilities.include?('groups'))
   end
 
   # Whether something the group sent at `time` was sent while it was filed. The owner's row

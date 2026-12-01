@@ -11,7 +11,11 @@ RSpec.describe Contacts::SyncGroupJob do
   let!(:owner_row) { create(:contact_inbox, contact: contact, inbox: owner_channel.inbox, source_id: '12345', group_role: :owner) }
   let(:service) { instance_double(Contacts::SyncGroupService, perform: contact) }
 
-  before { allow(Contacts::SyncGroupService).to receive(:new).and_return(service) }
+  # A session inbox owns a group only while its provider takes part in groups.
+  before do
+    allow(Contacts::SyncGroupService).to receive(:new).and_return(service)
+    allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
+  end
 
   describe '#perform' do
     it 'calls SyncGroupService when group_last_synced_at is nil' do

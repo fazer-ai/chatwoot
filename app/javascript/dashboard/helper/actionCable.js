@@ -208,6 +208,7 @@ class ActionCableConnector extends BaseActionCableConnector {
     this.app.$store.dispatch('addConversation', data);
     this.fetchConversationStats();
 
+    pendingGroupNavigation.remember(data.meta?.sender?.identifier, data.id);
     const pendingJid = pendingGroupNavigation.consume();
     if (pendingJid && data.meta?.sender?.identifier === pendingJid) {
       emitter.emit(BUS_EVENTS.NAVIGATE_TO_GROUP, { conversationId: data.id });

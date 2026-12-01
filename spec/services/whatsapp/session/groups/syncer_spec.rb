@@ -20,7 +20,11 @@ RSpec.describe Whatsapp::Session::Groups::Syncer do
   let(:info) { model::GroupInfo.new(group: group, subject: 'Equipe de Vendas') }
 
   # The roster is applied only by the group's owner (Whatsapp::Groups::Admission).
-  before { create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890', group_role: :owner) }
+  # A session inbox owns a group only while its provider takes part in groups.
+  before do
+    create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890', group_role: :owner)
+    allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
+  end
 
   it 'brings the name in line with what the provider reports' do
     sync

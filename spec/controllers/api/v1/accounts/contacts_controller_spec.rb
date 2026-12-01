@@ -823,7 +823,7 @@ RSpec.describe 'Contacts API', type: :request do
     context 'when it is an authenticated user' do
       # The refresh runs through a session, so the inbox it runs as is the agent's own.
       it 'enqueues SyncGroupJob as the inbox the agent is on and returns accepted' do
-        whatsapp_channel = create(:channel_whatsapp, account: account, validate_provider_config: false, sync_templates: false)
+        whatsapp_channel = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false)
         create(:contact_inbox, contact: contact, inbox: whatsapp_channel.inbox, source_id: '12345678901234567890', group_role: :owner)
         create(:inbox_member, user: agent, inbox: whatsapp_channel.inbox)
 
@@ -853,8 +853,8 @@ RSpec.describe 'Contacts API', type: :request do
       # inboxes. Syncing through whichever came first can run the refresh over a session
       # that is not even connected, and it is not the one the agent is looking at.
       context 'when the group is in two inboxes' do
-        let(:first) { create(:channel_whatsapp, account: account, validate_provider_config: false, sync_templates: false) }
-        let(:second) { create(:channel_whatsapp, account: account, validate_provider_config: false, sync_templates: false) }
+        let(:first) { create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false) }
+        let(:second) { create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false) }
 
         before do
           create(:contact_inbox, contact: contact, inbox: first.inbox, source_id: '12345678901234567890', group_role: :owner)

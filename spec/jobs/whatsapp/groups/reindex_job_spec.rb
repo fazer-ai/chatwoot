@@ -23,8 +23,23 @@ RSpec.describe Whatsapp::Groups::ReindexJob do
     expect(reindexed).to eq([[[conversation.id], { mode: :async }]])
   end
 
-  it 'waits for a move that has not committed yet' do
-    expect { described_class.new.perform([conversation.id], second_inbox.id) }.to raise_error(described_class::NotMovedYet)
+  it 'waits for a move that has not committed yet, on its own short retry' do
+    conversation
+    freeze_time do
+      expect { described_class.perform_now([conversation.id], second_inbox.id) }
+        .to have_enqueued_job(described_class).at(a_value_between(5.seconds.from_now, 6.seconds.from_now))
+    end
     expect(reindexed).to be_empty
+  end
+
+  it 'reindexes the surviving threads when one of them was deleted meanwhile' do
+    create(:message, conversation: conversation, account: account, inbox: first_inbox)
+    gone = thread_in(first_row)
+    ids = [conversation.id, gone.id]
+    gone.destroy!
+
+    described_class.new.perform(ids, first_inbox.id)
+
+    expect(reindexed).to eq([[[conversation.id], { mode: :async }]])
   end
 end
