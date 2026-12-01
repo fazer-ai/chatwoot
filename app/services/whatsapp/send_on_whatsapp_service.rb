@@ -28,6 +28,8 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.message_outside_messaging_window'))
   rescue CustomExceptions::WhatsappContactInfoRequestError => e
     message.update_under_lock!(status: :failed, external_error: e.message)
+  rescue Whatsapp::Groups::SendAs::UnknownGroup
+    Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.group_address_unknown'))
   end
 
   # Queued before the group's owner changed, written in a thread the change closed, or sent as

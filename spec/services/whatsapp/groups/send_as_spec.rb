@@ -157,6 +157,17 @@ describe Whatsapp::Groups::SendAs do
       expect(to_group).to have_been_made.once
     end
 
+    # A membership an API request made before only the provider could, under the contact's phone.
+    it 'fails, sending nothing, when the membership holds a phone instead of the group id' do
+      message.conversation.contact_inbox.update_columns(source_id: '5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      sent = stub_request(:post, /send-message/)
+
+      Whatsapp::SendOnWhatsappService.new(message: message.reload).perform
+
+      expect(sent).not_to have_been_made
+      expect(message.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_address_unknown'))
+    end
+
     it "revokes in the group of the conversation's membership even when the contact's identifier was cleared" do
       message.update!(source_id: 'SENTAS10')
       message.conversation.contact.update_columns(identifier: nil, phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations

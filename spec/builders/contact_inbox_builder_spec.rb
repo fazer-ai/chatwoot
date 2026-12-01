@@ -413,6 +413,18 @@ describe ContactInboxBuilder do
         expect { contact.reload }.to(raise_error { |error| expect(error.class.name).to eq('ActiveRecord::RecordNotFound') })
       end
 
+      it 'never merges a person into a group that carries the canonical phone' do
+        group = create(:contact, phone_number: canonical_phone, account: account, group_type: :group,
+                                 identifier: ['120363000000000096', 'g.us'].join('@'))
+        allow_any_instance_of(Channel::Whatsapp).to receive(:on_whatsapp) # rubocop:disable RSpec/AnyInstance
+          .and_return({ 'jid' => canonical_jid, 'exists' => true })
+
+        contact_inbox = described_class.new(contact: contact, inbox: baileys_inbox, validate_whatsapp_phone: true, from_api: true).perform
+
+        expect(contact_inbox.contact_id).to eq(contact.id)
+        expect(group.reload.contact_inboxes).to be_empty
+      end
+
       it 'does nothing when on_whatsapp returns the same canonical phone' do
         allow_any_instance_of(Channel::Whatsapp).to receive(:on_whatsapp) # rubocop:disable RSpec/AnyInstance
           .and_return({ 'jid' => "#{contact.phone_number.delete('+')}@s.whatsapp.net", 'exists' => true })

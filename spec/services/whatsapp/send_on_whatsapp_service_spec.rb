@@ -710,12 +710,12 @@ describe Whatsapp::SendOnWhatsappService do
 
         # The group's membership names the JID, never the contact's editable identifier or phone.
         it "uses the group membership's JID as recipient_id for group contacts" do
-          conversation.contact.update!(identifier: '120363123456789@g.us', group_type: :group, phone_number: '+5511977776666')
-          conversation.contact_inbox.update!(source_id: '120363123456789')
+          conversation.contact.update!(identifier: ['120363123456789012', 'g.us'].join('@'), group_type: :group, phone_number: '+5511977776666')
+          conversation.contact_inbox.update!(source_id: '120363123456789012')
           create(:message, message_type: :incoming, content: 'test', conversation: conversation)
           message = create(:message, message_type: :outgoing, content: 'test', conversation: conversation)
 
-          expect(whatsapp_channel).to receive(:send_message).with('120363123456789@g.us', message).and_return('msg_group')
+          expect(whatsapp_channel).to receive(:send_message).with(['120363123456789012', 'g.us'].join('@'), message).and_return('msg_group')
 
           described_class.new(message: message).perform
         end

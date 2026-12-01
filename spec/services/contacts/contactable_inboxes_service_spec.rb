@@ -28,6 +28,21 @@ describe Contacts::ContactableInboxesService do
       expect(contactable_inboxes).to include({ source_id: contact.phone_number, inbox: sms_inbox })
     end
 
+    # Replies to a group go to its membership's source_id, which only the provider records.
+    it 'offers a WhatsApp group only through the numbers recorded in it, under the group id' do
+      member = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
+      create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false)
+      left = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
+      group = create(:contact, account: account, phone_number: '+5511999990001', identifier: ['120363000000000097', 'g.us'].join('@'),
+                               group_type: :group)
+      create(:contact_inbox, contact: group, inbox: member, source_id: '120363000000000097')
+      create(:contact_inbox, contact: group, inbox: left, source_id: '120363000000000097').mark_group_left!
+
+      whatsapp = described_class.new(contact: group).get.select { |row| row[:inbox].channel_type == 'Channel::Whatsapp' }
+
+      expect(whatsapp).to eq([{ source_id: '120363000000000097', inbox: member }])
+    end
+
     it 'doest not return the non contactable inboxes for the contact' do
       facebook_channel = create(:channel_facebook_page, account: account)
       facebook_inbox = create(:inbox, channel: facebook_channel, account: account)

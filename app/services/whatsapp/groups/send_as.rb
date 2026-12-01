@@ -8,6 +8,13 @@
 # through any inbox of the account.
 class Whatsapp::Groups::SendAs
   class NotAllowed < StandardError; end
+  # A group conversation whose membership does not hold a group's JID. Its reply, edit or
+  # revoke goes nowhere rather than to whatever else the contact carries.
+  class UnknownGroup < StandardError; end
+
+  # A WhatsApp group's JID: 18 digits today, `<creator's phone>-<timestamp>` for an old group.
+  # Never a phone number, which is at most 15 digits.
+  GROUP_ID = /\A(?:\d{16,}|\d+-\d+)\z/
 
   # The attributes a new message takes for the inbox the sender picked. Nothing for no pick,
   # for the conversation's own inbox, and for anything that is not an outgoing public reply.
@@ -23,11 +30,16 @@ class Whatsapp::Groups::SendAs
   end
 
   # The group a group conversation is addressed to: the id its membership (contact inbox) was
-  # created under, which no contact edit changes. Nil for any other conversation.
+  # created under, which no contact edit changes. Nil for any other conversation. A membership
+  # written before the API stopped making them (ContactInboxBuilder) may hold a phone instead:
+  # raises UnknownGroup then.
   def self.group_id(conversation)
     return unless conversation.contact&.group_type_group?
 
-    conversation.contact_inbox&.source_id.to_s.split('@').first.presence
+    id = conversation.contact_inbox&.source_id.to_s.split('@').first
+    return id if id&.match?(GROUP_ID)
+
+    raise UnknownGroup, "conversation ##{conversation.id} has no group JID on its membership"
   end
 
   # Whether an inbox can send in a group as a reply inbox: it takes part in groups, and its

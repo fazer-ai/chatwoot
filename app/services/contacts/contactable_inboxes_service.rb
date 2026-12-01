@@ -48,10 +48,18 @@ class Contacts::ContactableInboxesService
   end
 
   def whatsapp_contactable_inbox(inbox)
+    return whatsapp_group_inbox(inbox) if @contact.group_type_group?
     return if @contact.phone_number.blank?
 
     # Remove the plus since thats the format 360 dialog uses
     { source_id: @contact.phone_number.delete('+'), inbox: inbox }
+  end
+
+  # A group is reached only through a number the provider recorded in it, under the group's own
+  # id (ContactInboxBuilder makes no membership from a request), never through its phone.
+  def whatsapp_group_inbox(inbox)
+    membership = inbox.contact_inboxes.find_by(contact: @contact, group_left_at: nil)
+    { source_id: membership.source_id, inbox: inbox } if membership
   end
 
   def sms_contactable_inbox(inbox)
