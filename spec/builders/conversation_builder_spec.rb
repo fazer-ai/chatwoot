@@ -101,7 +101,7 @@ describe ConversationBuilder do
       # A group's other row may address something else (Whatsapp::Groups::SendAs.group_id).
       it "reuses only the group membership's own conversation" do
         group = create(:contact, account: account, identifier: ['120363000000000091', 'g.us'].join('@'), group_type: :group)
-        stale = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: 'legacy-api-row')
+        stale = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '42')
         create(:conversation, contact_inbox: stale, inbox: whatsapp_inbox, contact: group)
         membership = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '120363000000000091')
 
