@@ -393,6 +393,28 @@ RSpec.describe 'Conversation Messages API', type: :request do
       expect(failed.reload).to be_failed
     end
 
+    # The edit goes out through that number too, so it takes the same access.
+    it 'refuses an edit of a reply sent through an inbox the agent is not a member of, keeping the text' do
+      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
+                              content: 'oi', source_id: 'SENTAS3', sent_via_inbox_id: reply_inbox.id)
+
+      patch "#{url}/#{sent.id}/edit_content", params: { content: 'ola' }, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(sent.reload.content).to eq('oi')
+    end
+
+    it 'refuses an edit once the inbox it was sent through is gone' do
+      create(:inbox_member, user: agent, inbox: reply_inbox)
+      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
+                              content: 'oi', source_id: 'SENTAS4', sent_via_inbox_id: reply_inbox.id + 1000)
+
+      patch "#{url}/#{sent.id}/edit_content", params: { content: 'ola' }, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(sent.reload.content).to eq('oi')
+    end
+
     it 'ignores a client that writes the column directly' do
       create(:inbox_member, user: agent, inbox: reply_inbox)
 

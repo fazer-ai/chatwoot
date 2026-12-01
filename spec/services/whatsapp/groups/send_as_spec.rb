@@ -83,6 +83,8 @@ describe Whatsapp::Groups::SendAs do
       Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable!
 
       expect { attributes("#{owner_inbox.id}x") }.to raise_error(described_class::NotAllowed)
+      [false, [], ' '].each { |value| expect { attributes(value) }.to raise_error(described_class::NotAllowed) }
+      expect(attributes('')).to eq({})
     end
 
     # Admission.replies_through? says yes to any conversation that is not a WhatsApp group thread.
@@ -188,7 +190,8 @@ describe Whatsapp::Groups::SendAs do
       expect(sent.reload.source_id).to eq('SENDAS1')
     end
 
-    it "is matched on the owner's delivery, where it reads as the member's message" do
+    it "is matched on the owner's delivery, where it reads as the member's message, even after the role was taken away" do
+      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
       member_digits = member_channel.phone_number.delete('+')
 
       expect { deliver(owner_inbox, group_message('SENDAS1', author: ["#{member_digits}@s.whatsapp.net", nil])) }

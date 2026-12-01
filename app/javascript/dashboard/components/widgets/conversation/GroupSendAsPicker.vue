@@ -31,20 +31,24 @@ const offline = id => {
   return !!connection?.connection && isProviderOffline(connection);
 };
 
-// A response for a group the composer has since moved away from is dropped. A pick that is
-// no longer a reply inbox after a refresh goes back to the owner.
-const fetchMemberships = async ({ keepPick = false } = {}) => {
+// Only the latest request's answer is applied: one for a group the composer moved away from,
+// or overtaken by a refresh of the same group, is dropped. A refresh that fails keeps what the
+// picker had, the pick included, since nothing showed that the picked inbox lost its role.
+let latestRequest = 0;
+const fetchMemberships = async ({ refresh = false } = {}) => {
+  latestRequest += 1;
+  const request = latestRequest;
   const contactId = props.contactId;
-  if (!keepPick) {
+  if (!refresh) {
     memberships.value = [];
     modelValue.value = null;
   }
   if (!contactId) return;
   try {
     const { data } = await WhatsappGroupsAPI.groupInboxes(contactId);
-    if (contactId === props.contactId) memberships.value = data.payload;
+    if (request === latestRequest) memberships.value = data.payload;
   } catch {
-    if (contactId === props.contactId) memberships.value = [];
+    if (request === latestRequest && !refresh) memberships.value = [];
   }
 };
 
@@ -92,7 +96,7 @@ watch(replyInboxes, rows => {
 
 // A role changed in the group panel of this same group.
 const onRolesChanged = contactId => {
-  if (contactId === props.contactId) fetchMemberships({ keepPick: true });
+  if (contactId === props.contactId) fetchMemberships({ refresh: true });
 };
 
 watch(

@@ -276,20 +276,18 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     :handled
   end
 
-  # On the owner: a participant's message is the echo of a reply sent as that member only when
-  # the group has a reply inbox, and without one the lookup would run for every message of it.
+  # On the owner, a participant's message can only be the echo of a reply sent as that member:
+  # the lookup is held to those, in the reservation window, whatever the member's role is now.
   def owner_echo?(admission)
-    return false if message.incoming? && !Whatsapp::Groups::SendAs.reply_inboxes?(admission.group_contact)
-
-    reserved_group_echo?(admission)
+    reserved_group_echo?(admission, sent_as_only: message.incoming?)
   end
 
   # The echo of a reply sent from the owner's conversation under a reserved id, through the
   # owner's number or a member inbox it was sent as (Whatsapp::Groups::SendAs): already stored,
   # whoever the echo reads as having written it. The id the send may not have stored yet is
   # filled in, by the same rule EchoMatcher applies to a direct echo.
-  def reserved_group_echo?(admission)
-    reserved = admission.reserved_message(message.id, message.client_ref)
+  def reserved_group_echo?(admission, sent_as_only: false)
+    reserved = admission.reserved_message(message.id, message.client_ref, sent_as_only: sent_as_only)
     return false if reserved.nil?
 
     claim_reserved_id(reserved)

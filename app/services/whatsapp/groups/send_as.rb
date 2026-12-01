@@ -11,13 +11,19 @@ class Whatsapp::Groups::SendAs
 
   # The attributes a new message takes for the inbox the sender picked. Nothing for no pick,
   # for the conversation's own inbox, and for anything that is not an outgoing public reply.
+  # Only an omitted pick (nil or the empty string a form sends) means the conversation's own
+  # number. Any other value that is not an id is refused, never read as one: `"12x".to_i` is
+  # 12, and `false`, `[]` or blanks are not an omission either.
   def self.attributes_for(user:, conversation:, inbox_id:, outgoing:)
-    return {} if inbox_id.blank? || !outgoing
-    # An id that is not one is refused, not read as some inbox: `"12x".to_i` is 12.
-    raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless inbox_id.to_s.match?(/\A[1-9]\d*\z/)
+    return {} if inbox_id.nil? || inbox_id == '' || !outgoing
+    raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless id_like?(inbox_id)
     return {} if inbox_id.to_i == conversation.inbox_id
 
     { sent_via_inbox_id: new(user: user, conversation: conversation, inbox_id: inbox_id).checked_inbox.id }
+  end
+
+  def self.id_like?(value)
+    (value.is_a?(String) || value.is_a?(Integer)) && value.to_s.match?(/\A[1-9]\d*\z/)
   end
 
   # The inbox a message leaves through: the one it was sent as, or its own.
@@ -38,13 +44,6 @@ class Whatsapp::Groups::SendAs
     inbox.present? && reply_membership(message.conversation.contact_id, inbox).present?
   end
 
-  # Whether any member inbox of the group can send in it. Only then can a participant's
-  # message on the owner be the echo of a reply sent as that member, so only then is it worth
-  # looking for one among the owner's reserved ids.
-  def self.reply_inboxes?(group_contact)
-    ContactInbox.where(contact_id: group_contact.id).group_reply.exists?
-  end
-
   def self.reply_membership(group_contact_id, inbox)
     membership = ContactInbox.find_by(contact_id: group_contact_id, inbox_id: inbox.id)
     return unless membership&.group_reply? && membership.group_left_at.nil?
@@ -53,9 +52,10 @@ class Whatsapp::Groups::SendAs
     membership
   end
 
-  # A retry is a new request to send through that number, so it takes the same access the
-  # first send took, checked for whoever retries.
-  def self.check_retry!(user:, message:)
+  # A retry or an edit is a new request to act through that number, so it takes the same access
+  # the first send took, checked for whoever asks. An inbox that is gone refuses too: no other
+  # number can retry or edit what it sent.
+  def self.check_sender!(user:, message:)
     return if message.sent_via_inbox_id.blank?
 
     new(user: user, conversation: message.conversation, inbox_id: message.sent_via_inbox_id).checked_inbox

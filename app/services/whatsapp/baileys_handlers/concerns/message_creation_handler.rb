@@ -67,8 +67,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
 
     reserved = Message.where(conversation_id: contact.conversations.where(inbox_id: inbox.id).select(:id))
                       .where(message_type: :outgoing)
-                      .where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' = ?", raw_message_id)
-                      .first
+    # A participant's message can only be the echo of a reply sent as that member, sent within
+    # the reservation window: held to those, the lookup stays off the group's history.
+    reserved = reserved.where.not(sent_via_inbox_id: nil).where(created_at: Whatsapp::Groups::Admission::RESERVATION_WINDOW.ago..) if incoming?
+    reserved = reserved.where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' = ?", raw_message_id).first
     return false if reserved.nil?
 
     confirm_source_id(reserved) if reserved.source_id.blank?

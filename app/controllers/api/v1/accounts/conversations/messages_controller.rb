@@ -2,6 +2,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   include Events::Types
 
   before_action :ensure_api_inbox, only: :update
+  before_action :check_sender!, only: [:edit_content, :retry]
 
   def index
     @messages = message_finder.perform
@@ -48,8 +49,6 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
 
   def retry
     return if message.blank?
-
-    Whatsapp::Groups::SendAs.check_retry!(user: Current.user || @resource, message: message)
     return head :unprocessable_entity unless claim_message_for_retry
 
     ::SendReplyJob.perform_later(message.id)
@@ -111,6 +110,14 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   end
 
   private
+
+  # Before acting through the number that sent the message: an edit or a retry of a group reply
+  # sent as another number goes out through that number (Whatsapp::Groups::SendAs).
+  def check_sender!
+    Whatsapp::Groups::SendAs.check_sender!(user: Current.user || @resource, message: message)
+  rescue Whatsapp::Groups::SendAs::NotAllowed => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
 
   def translation_provider
     'google_translate'

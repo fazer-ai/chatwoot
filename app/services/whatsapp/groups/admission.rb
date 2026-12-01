@@ -247,13 +247,16 @@ class Whatsapp::Groups::Admission
   # reply, arriving through another member before the send returned, must not be filed as
   # somebody's message. Only the owner's own recent sends can hold one, which keeps the
   # lookup off the group's history.
-  def reserved_message(*ids)
+  #
+  # `sent_as_only` is for a participant's message on the owner: it can only be the echo of a reply
+  # sent as that member (Whatsapp::Groups::SendAs), whatever its role is now.
+  def reserved_message(*ids, sent_as_only: false)
     ids = ids.flatten.compact_blank
     return if ids.empty?
 
-    owner_messages.where(message_type: :outgoing, created_at: RESERVATION_WINDOW.ago..)
-                  .where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' IN (?)", ids)
-                  .order(:id).first
+    scope = owner_messages.where(message_type: :outgoing, created_at: RESERVATION_WINDOW.ago..)
+    scope = scope.where.not(sent_via_inbox_id: nil) if sent_as_only
+    scope.where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' IN (?)", ids).order(:id).first
   end
 
   def owner_messages

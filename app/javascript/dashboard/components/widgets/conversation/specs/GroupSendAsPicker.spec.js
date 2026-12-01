@@ -35,14 +35,23 @@ const store = createStore({
 
 const memberships = rows => ({ data: { payload: rows } });
 
-const mountPicker = (props = {}) =>
-  mount(GroupSendAsPicker, {
+let mounted = [];
+const mountPicker = (props = {}) => {
+  const wrapper = mount(GroupSendAsPicker, {
     props: { contactId: 7, ownerInboxId: 1, modelValue: null, ...props },
     global: { plugins: [store] },
   });
+  mounted.push(wrapper);
+  return wrapper;
+};
 
 describe('GroupSendAsPicker', () => {
   beforeEach(() => vi.clearAllMocks());
+  // Every picker listens on the shared emitter until it unmounts.
+  afterEach(() => {
+    mounted.forEach(wrapper => wrapper.unmount());
+    mounted = [];
+  });
 
   it('lists the reply inboxes after the owner, and an offline one cannot be picked', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
@@ -124,7 +133,50 @@ describe('GroupSendAsPicker', () => {
     expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
       false
     );
+    expect(WhatsappGroupsAPI.groupInboxes).toHaveBeenCalledTimes(2);
     expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([null]);
-    wrapper.unmount();
+  });
+
+  it('keeps the pick when a refresh fails', async () => {
+    WhatsappGroupsAPI.groupInboxes
+      .mockResolvedValueOnce(
+        memberships([
+          { inbox_id: 2, inbox_name: 'Sales', role: 'reply', left: false },
+        ])
+      )
+      .mockRejectedValueOnce(new Error('offline'));
+
+    const wrapper = mountPicker();
+    await flushPromises();
+    await wrapper.find('select').setValue('2');
+    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, 7);
+    await flushPromises();
+
+    expect(wrapper.find('select').element.value).toBe('2');
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([2]);
+  });
+
+  it('applies only the latest answer for the same group', async () => {
+    let answerFirst;
+    WhatsappGroupsAPI.groupInboxes
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            answerFirst = resolve;
+          })
+      )
+      .mockResolvedValueOnce(
+        memberships([
+          { inbox_id: 2, inbox_name: 'Sales', role: 'reply', left: false },
+        ])
+      );
+
+    const wrapper = mountPicker();
+    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, 7);
+    await flushPromises();
+    answerFirst(memberships([]));
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('CONVERSATION.GROUP_SEND_AS.LABEL');
   });
 });
