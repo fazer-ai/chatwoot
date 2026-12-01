@@ -1,10 +1,12 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useStore } from 'vuex';
 import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
 import Select from 'dashboard/components-next/select/Select.vue';
 import { isProviderOffline } from 'dashboard/helper/whatsapp';
+import { emitter } from 'shared/helpers/mitt';
+import { BUS_EVENTS } from 'shared/constants/busEvents';
 
 // Which number a reply in a WhatsApp group goes out through. The conversation lives in the
 // group's owner inbox; a member inbox set to reply can also send there, and the message stays
@@ -29,11 +31,14 @@ const offline = id => {
   return !!connection?.connection && isProviderOffline(connection);
 };
 
-// A response for a group the composer has since moved away from is dropped.
-const fetchMemberships = async () => {
+// A response for a group the composer has since moved away from is dropped. A pick that is
+// no longer a reply inbox after a refresh goes back to the owner.
+const fetchMemberships = async ({ keepPick = false } = {}) => {
   const contactId = props.contactId;
-  memberships.value = [];
-  modelValue.value = null;
+  if (!keepPick) {
+    memberships.value = [];
+    modelValue.value = null;
+  }
   if (!contactId) return;
   try {
     const { data } = await WhatsappGroupsAPI.groupInboxes(contactId);
@@ -76,7 +81,31 @@ const selected = computed({
   },
 });
 
-watch(() => props.contactId, fetchMemberships, { immediate: true });
+watch(replyInboxes, rows => {
+  if (
+    modelValue.value &&
+    !rows.some(row => row.inbox_id === modelValue.value)
+  ) {
+    modelValue.value = null;
+  }
+});
+
+// A role changed in the group panel of this same group.
+const onRolesChanged = contactId => {
+  if (contactId === props.contactId) fetchMemberships({ keepPick: true });
+};
+
+watch(
+  () => props.contactId,
+  () => fetchMemberships(),
+  { immediate: true }
+);
+onMounted(() =>
+  emitter.on(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, onRolesChanged)
+);
+onBeforeUnmount(() =>
+  emitter.off(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, onRolesChanged)
+);
 </script>
 
 <!-- eslint-disable-next-line vue/no-root-v-if -->

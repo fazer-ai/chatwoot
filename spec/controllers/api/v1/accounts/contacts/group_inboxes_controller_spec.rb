@@ -57,6 +57,14 @@ RSpec.describe 'Contact Group Inboxes API', type: :request do
     expect(second_row.reload).to be_group_hidden
   end
 
+  # Only a request with no role at all is the old one that meant owner.
+  it 'refuses a blank role instead of moving the ownership' do
+    patch "#{base_url}/#{second_inbox.id}", params: { role: '' }, headers: admin.create_new_auth_token, as: :json
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(first_row.reload).to be_group_owner
+  end
+
   it 'refuses to hide the owner row alone, which is hiding the group' do
     patch "#{base_url}/#{first_inbox.id}", params: { role: 'hidden' }, headers: admin.create_new_auth_token, as: :json
 

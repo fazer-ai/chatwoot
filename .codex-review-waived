@@ -250,3 +250,6 @@ app/services/whatsapp/session/inbound/handlers/message_received.rb: Reconcile re
 app/services/whatsapp/groups/admission.rb: Exclude retired threads from canonical message lookups  # deferred to #1029 (PR#1028 r11)
 app/services/whatsapp/session/inbound/coverage.rb: Credit a relay to the inbox that actually received it  # deferred to #1029 (PR#1028 r13)
 app/services/whatsapp/groups/owner_change.rb: Apply revokes and edits to history kept in the former owner  # deferred to #1029 (PR#1028 r13)
+app/services/whatsapp/session/outbound/announcement_guard.rb: Evaluate announcement permissions for the selected number  # deferred to #1025 (PR#1030 r1)
+app/services/whatsapp/session/outbound/message_sender.rb: Build quote and reaction keys relative to the sending session  # deferred to #1025 (PR#1030 r1)
+app/builders/messages/message_builder.rb: Validate video notes against the effective sending provider  # deferred to #1025 (PR#1030 r1)

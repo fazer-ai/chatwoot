@@ -22,12 +22,12 @@ module Whatsapp::BaileysHandlers::MessagesUpdate
   end
 
   def handle_update
-    return handle_relayed_group_update unless find_message_by_source_id(raw_message_id)
+    return handle_relayed_group_update unless find_message_by_source_id(raw_message_id) || find_sent_as_message(raw_message_id)
 
     # Delivery and read ticks are about this phone, so they land on this inbox's copy. An
     # edit lands on the owner's copy first, for a group this inbox only delivers for: a copy
     # it kept from before the group had an owner is retired history.
-    update_status if @raw_message.dig(:update, :status).present?
+    update_status if @raw_message.dig(:update, :status).present? && !sent_as_another_inbox?
     return if @raw_message.dig(:update, :message).blank?
 
     find_relayed_group_message(raw_message_id)

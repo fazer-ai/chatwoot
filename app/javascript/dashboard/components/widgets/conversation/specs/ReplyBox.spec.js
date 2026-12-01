@@ -1305,11 +1305,16 @@ describe('ReplyBox', () => {
     const WHATSAPP = { channel_type: 'Channel::Whatsapp', provider: 'baileys' };
     const GROUP = { ...REPLIABLE, group_type: 'group' };
 
-    it('carries the picked inbox on a public group reply', () => {
+    // A WhatsApp reply goes out split (sendMessageAsMultipleMessages), each part on its own.
+    it('carries the picked inbox on every part of a public group reply', () => {
       const { wrapper } = mountWith({ inbox: WHATSAPP, chat: GROUP });
       wrapper.vm.sendAsInboxId = 9;
+      wrapper.vm.message = 'oi';
 
       expect(wrapper.vm.getMessagePayload('oi').sendAsInboxId).toBe(9);
+      const parts = wrapper.vm.getMultipleMessagesPayload('oi');
+      expect(parts.length).toBeGreaterThan(0);
+      expect(parts.every(part => part.sendAsInboxId === 9)).toBe(true);
     });
 
     it('leaves it out of a private note and of a conversation that is not a group', async () => {

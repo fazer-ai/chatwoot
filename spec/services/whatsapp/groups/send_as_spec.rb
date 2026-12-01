@@ -79,6 +79,22 @@ describe Whatsapp::Groups::SendAs do
       expect { attributes(member_inbox.id, user: outsider) }.to raise_error(described_class::NotAllowed)
     end
 
+    it 'refuses an id that is not one rather than reading a number out of it' do
+      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable!
+
+      expect { attributes("#{owner_inbox.id}x") }.to raise_error(described_class::NotAllowed)
+    end
+
+    # Admission.replies_through? says yes to any conversation that is not a WhatsApp group thread.
+    it "refuses a thread of the group outside the owner inbox's WhatsApp channel" do
+      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable!
+      api_inbox = create(:inbox, account: account)
+      create(:inbox_member, user: agent, inbox: api_inbox)
+      api_thread = create(:conversation, account: account, inbox: api_inbox, contact: group_contact, group_type: :group)
+
+      expect { attributes(member_inbox.id, thread: api_thread) }.to raise_error(described_class::NotAllowed)
+    end
+
     # A thread of the group left in a previous owner is closed for sending, through any number.
     it "refuses outside the owner's conversation" do
       third_channel = baileys_channel('+5511900000003', 'https://third.baileys.test')
@@ -124,6 +140,24 @@ describe Whatsapp::Groups::SendAs do
       expect(message.external_error).to eq(I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
     end
 
+    it 'sends nothing through the other number once groups are switched off' do
+      message
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') { Whatsapp::SendOnWhatsappService.new(message: message).perform }
+
+      expect(a_request(:post, /member\.baileys\.test/)).not_to have_been_made
+    end
+
+    it "revokes through the reply inbox's number" do
+      message.update!(source_id: 'SENTAS2')
+      revoke = stub_request(:any, /member\.baileys\.test/).to_return(status: 200, body: {}.to_json, headers: { 'Content-Type' => 'application/json' })
+      owner_revoke = stub_request(:any, /owner\.baileys\.test/)
+
+      Messages::DeleteOnChannelJob.perform_now(message.id)
+
+      expect(revoke).to have_been_made.at_least_once
+      expect(owner_revoke).not_to have_been_made
+    end
+
     # Taken away while the send waited on the channel's lock, after the check before it passed.
     it 'reads the role again once the send lock is held' do
       service = Whatsapp::SendOnWhatsappService.new(message: message)
@@ -160,6 +194,35 @@ describe Whatsapp::Groups::SendAs do
       expect { deliver(owner_inbox, group_message('SENDAS1', author: ["#{member_digits}@s.whatsapp.net", nil])) }
         .not_to change(Message, :count)
       expect(sent.reload.source_id).to eq('SENDAS1')
+    end
+  end
+
+  # Its ticks come to the number that sent it; on the owner it is a member's message.
+  describe 'receipts' do
+    let!(:sent) do
+      create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
+                       sent_via_inbox_id: member_inbox.id, source_id: 'SENDAS7', status: :sent)
+    end
+
+    before { Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable! }
+
+    def status_update(inbox, status, from_me:)
+      Whatsapp::IncomingMessageBaileysService.new(
+        inbox: inbox, params: { webhookVerifyToken: token, event: 'messages.update',
+                                data: [{ key: { id: 'SENDAS7', remoteJid: group_jid, fromMe: from_me }, update: { status: status } }] }
+      ).perform
+    end
+
+    it 'moves the reply forward on the number that sent it' do
+      status_update(member_inbox, 3, from_me: true)
+
+      expect(sent.reload.status).to eq('delivered')
+    end
+
+    it "ignores the owner's phone reading it" do
+      status_update(owner_inbox, 4, from_me: false)
+
+      expect(sent.reload.status).to eq('sent')
     end
   end
 end

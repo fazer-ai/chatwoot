@@ -48,6 +48,8 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
 
   def retry
     return if message.blank?
+
+    Whatsapp::Groups::SendAs.check_retry!(user: Current.user || @resource, message: message)
     return head :unprocessable_entity unless claim_message_for_retry
 
     ::SendReplyJob.perform_later(message.id)
@@ -186,11 +188,14 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
     Rails.logger.info "Cleared older source ID #{previous_source_id} for message #{message.id}"
   end
 
+  # Through the number that sent the message, which for a group reply sent as another member
+  # inbox is not the conversation's (Whatsapp::Groups::SendAs).
   def edit_message_on_channel(new_content, original_content)
-    return unless @conversation.inbox.channel.respond_to?(:edit_message)
+    channel = Whatsapp::Groups::SendAs.sending_channel(message)
+    return unless channel.respond_to?(:edit_message)
     return if message.source_id.blank?
 
-    @conversation.inbox.channel.edit_message(message, new_content, conversation: @conversation)
+    channel.edit_message(message, new_content, conversation: @conversation)
   rescue StandardError => e
     Rails.logger.error "Failed to edit message on channel: #{e.message}"
     was_already_edited = message.previous_content != original_content

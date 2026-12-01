@@ -722,6 +722,7 @@ export default {
   watch: {
     currentChat(conversation, oldConversation) {
       if (oldConversation && oldConversation.id !== conversation.id) {
+        this.sendAsInboxId = null;
         // Only update email fields when switching to a completely different conversation (by ID)
         // This prevents overwriting user input (e.g., CC/BCC fields) when performing actions
         // like self-assign or other updates that do not actually change the conversation context
@@ -1497,6 +1498,14 @@ export default {
 
       return payload;
     },
+    // The reply inbox picked in a group (GroupSendAsPicker) goes on every public part of the
+    // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
+    setSendAsInPayload(payload) {
+      if (!this.sendAsInboxId || !this.isGroupConversation || payload.private) {
+        return payload;
+      }
+      return { ...payload, sendAsInboxId: this.sendAsInboxId };
+    },
     getMultipleMessagesPayload(message) {
       const multipleMessagePayload = [];
 
@@ -1520,7 +1529,9 @@ export default {
             isVoiceMessage: attachment.isVoiceMessage || false,
           };
 
-          attachmentPayload = this.setReplyToInPayload(attachmentPayload);
+          attachmentPayload = this.setSendAsInPayload(
+            this.setReplyToInPayload(attachmentPayload)
+          );
           multipleMessagePayload.push(attachmentPayload);
           // For WhatsApp, only the first attachment gets a caption
           if (!this.isAnInstagramChannel) caption = '';
@@ -1543,7 +1554,9 @@ export default {
           sender: this.sender,
         };
 
-        messagePayload = this.setReplyToInPayload(messagePayload);
+        messagePayload = this.setSendAsInPayload(
+          this.setReplyToInPayload(messagePayload)
+        );
 
         multipleMessagePayload.push(messagePayload);
       }
@@ -1564,9 +1577,6 @@ export default {
         private: this.isPrivate,
         sender: this.sender,
       };
-      if (this.sendAsInboxId && this.isGroupConversation && !this.isPrivate) {
-        messagePayload.sendAsInboxId = this.sendAsInboxId;
-      }
       // Tells the server whether the reply ends with the thread added here, so
       // transcripts never strip a quote the agent wrote.
       if (this.isAnEmailChannel && !this.isPrivate) {
@@ -1574,7 +1584,9 @@ export default {
           email_quote_appended: finalMessage !== signedMessage,
         };
       }
-      messagePayload = this.setReplyToInPayload(messagePayload);
+      messagePayload = this.setSendAsInPayload(
+        this.setReplyToInPayload(messagePayload)
+      );
 
       if (this.attachedFiles?.length) {
         messagePayload.files = [];
@@ -1927,7 +1939,7 @@ export default {
         :message="message"
         :portal-slug="connectedPortalSlug"
         :new-conversation-modal-active="newConversationModalActive"
-        :show-schedule-options="!isPrivate"
+        :show-schedule-options="!isPrivate && !sendAsInboxId"
         @select-whatsapp-template="openWhatsappTemplateModal"
         @select-content-template="openContentTemplateModal"
         @toggle-insert-article="toggleInsertArticle"

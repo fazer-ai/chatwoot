@@ -2,6 +2,8 @@
 import { onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAlert } from 'dashboard/composables';
+import { emitter } from 'shared/helpers/mitt';
+import { BUS_EVENTS } from 'shared/constants/busEvents';
 import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
 import ConfirmButton from 'dashboard/components-next/button/ConfirmButton.vue';
 import Select from 'dashboard/components-next/select/Select.vue';
@@ -36,6 +38,8 @@ const run = async (request, success) => {
   try {
     await request();
     useAlert(success);
+    // The composer's send-as picker lists the reply inboxes of the same group.
+    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, props.contactId);
     await fetchInboxes();
   } catch {
     useAlert(t('GROUP.OWNERSHIP.SAVE_ERROR'));

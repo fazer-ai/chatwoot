@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createStore } from 'vuex';
 import GroupSendAsPicker from '../GroupSendAsPicker.vue';
 import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
+import { emitter } from 'shared/helpers/mitt';
+import { BUS_EVENTS } from 'shared/constants/busEvents';
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual('vue-i18n');
@@ -40,6 +42,8 @@ const mountPicker = (props = {}) =>
   });
 
 describe('GroupSendAsPicker', () => {
+  beforeEach(() => vi.clearAllMocks());
+
   it('lists the reply inboxes after the owner, and an offline one cannot be picked', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
       memberships([
@@ -93,5 +97,34 @@ describe('GroupSendAsPicker', () => {
     expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
       false
     );
+  });
+
+  // Set in the group panel of the open conversation, the composer is told.
+  it('refreshes after a role change in the same group, dropping a pick that stopped being a reply inbox', async () => {
+    const sales = {
+      inbox_id: 2,
+      inbox_name: 'Sales',
+      role: 'reply',
+      left: false,
+    };
+    WhatsappGroupsAPI.groupInboxes
+      .mockResolvedValueOnce(memberships([sales]))
+      .mockResolvedValueOnce(memberships([{ ...sales, role: 'hidden' }]));
+
+    const wrapper = mountPicker();
+    await flushPromises();
+    await wrapper.find('select').setValue('2');
+    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, 99);
+    await flushPromises();
+    expect(WhatsappGroupsAPI.groupInboxes).toHaveBeenCalledTimes(1);
+
+    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, 7);
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
+      false
+    );
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([null]);
+    wrapper.unmount();
   });
 });

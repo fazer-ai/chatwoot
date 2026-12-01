@@ -35,7 +35,9 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
 
     # The echo of a message Chatwoot sent under a reserved id is already stored; confirming it
     # before the conversation is picked keeps it from reopening (or opening) a group thread for it.
-    return if confirm_reserved_outgoing_message(@group_contact, any_direction: true)
+    # A participant's message is looked up there too when the group has a reply inbox: it may be
+    # the echo of a reply sent as that member (Whatsapp::Groups::SendAs).
+    return if confirm_reserved_outgoing_message(@group_contact, any_direction: incoming? && Whatsapp::Groups::SendAs.reply_inboxes?(@group_contact))
 
     resolve_group_sender_contact
 

@@ -380,6 +380,19 @@ RSpec.describe 'Conversation Messages API', type: :request do
       expect(conversation.messages.count).to eq(0)
     end
 
+    # A retry sends through that number again, so it takes the access the first send took.
+    it 'refuses a retry through the reply inbox by an agent who is not its member' do
+      failed = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
+                                content: 'oi', status: :failed, sent_via_inbox_id: reply_inbox.id)
+      allow(SendReplyJob).to receive(:perform_later)
+
+      post "#{url}/#{failed.id}/retry", headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(SendReplyJob).not_to have_received(:perform_later)
+      expect(failed.reload).to be_failed
+    end
+
     it 'ignores a client that writes the column directly' do
       create(:inbox_member, user: agent, inbox: reply_inbox)
 

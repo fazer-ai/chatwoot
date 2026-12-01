@@ -200,6 +200,20 @@ module Whatsapp::IncomingMessageServiceHelpers # rubocop:disable Metrics/ModuleL
     @message = inbox.messages.find_by(source_id: source_id)
   end
 
+  # A group reply an agent sent through this number from the owner's conversation
+  # (Whatsapp::Groups::SendAs): stored in the owner inbox, ticked by this one.
+  def find_sent_as_message(source_id)
+    return if source_id.blank?
+
+    @message = Message.find_by(account_id: inbox.account_id, sent_via_inbox_id: inbox.id, source_id: source_id)
+  end
+
+  # The reverse: on the owner, that reply reads as the member's message, and its ticks here
+  # are about the owner's phone, not about the recipients.
+  def sent_as_another_inbox?
+    @message.sent_via_inbox_id.present? && @message.sent_via_inbox_id != inbox.id
+  end
+
   def message_under_process?
     key = format(Redis::RedisKeys::MESSAGE_SOURCE_KEY, id: "#{inbox.id}_#{messages_data.first[:id]}")
     Redis::Alfred.get(key)

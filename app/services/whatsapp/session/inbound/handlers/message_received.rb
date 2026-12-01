@@ -243,7 +243,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     # A relay asks about retired copies under the owner's lock (already_filed).
     return relay_group(resolver, admission) if admission.relayed?
     return :duplicate if admission.filed_in_retired_thread?(message.id)
-    return :handled if reserved_group_echo?(admission)
+    return :handled if owner_echo?(admission)
 
     group = resolver.perform
     write(resolver.conversation_for(group.group_contact_inbox), group.sender_contact)
@@ -274,6 +274,14 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     inbound::MessageWriter.new(conversation: admission.owner_conversation, inbound: message, sender: (sender if incoming),
                                relay: Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: incoming)).perform
     :handled
+  end
+
+  # On the owner: a participant's message is the echo of a reply sent as that member only when
+  # the group has a reply inbox, and without one the lookup would run for every message of it.
+  def owner_echo?(admission)
+    return false if message.incoming? && !Whatsapp::Groups::SendAs.reply_inboxes?(admission.group_contact)
+
+    reserved_group_echo?(admission)
   end
 
   # The echo of a reply sent from the owner's conversation under a reserved id, through the

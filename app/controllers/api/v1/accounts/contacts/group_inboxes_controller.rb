@@ -27,7 +27,7 @@ class Api::V1::Accounts::Contacts::GroupInboxesController < Api::V1::Accounts::C
   # owner is hiding the group, which is `hide`.
   def update
     membership = @contact.contact_inboxes.find_by!(inbox_id: params[:id])
-    case params[:role].presence || 'owner'
+    case params.key?(:role) ? params[:role].to_s : 'owner'
     when 'owner' then Whatsapp::Groups::OwnerChange.new(contact_inbox: membership).perform
     when 'reply' then Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).enable!
     when 'hidden'

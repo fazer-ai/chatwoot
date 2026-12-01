@@ -87,4 +87,31 @@ RSpec.describe Whatsapp::Groups::SendAs do
     expect(Whatsapp::Session::Registry).not_to have_received(:backend_for)
     expect(message.reload.external_error).to eq(I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
   end
+
+  describe 'receipts' do
+    let!(:sent) do
+      create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
+                       sent_via_inbox_id: member_inbox.id, source_id: '3EB0SENDAS9', status: :sent)
+    end
+
+    def receipt(channel, type)
+      Whatsapp::Session::Inbound::Dispatcher.dispatch(
+        channel, model::Event.build(model::Events::MessageReceipt.new(chat: group, message_ids: [sent.source_id], type: type, participant: nil,
+                                                                      error: nil, timestamp: nil))
+      )
+    end
+
+    it 'moves the reply forward on the receipts of the number that sent it' do
+      receipt(member_channel, 'delivered')
+
+      expect(sent.reload.status).to eq('delivered')
+    end
+
+    # On the owner it is a member's message: the owner's phone reading it is not a recipient.
+    it "ignores the owner's own read of it" do
+      receipt(owner_channel, 'read')
+
+      expect(sent.reload.status).to eq('sent')
+    end
+  end
 end

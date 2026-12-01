@@ -13,6 +13,8 @@ class Whatsapp::Groups::SendAs
   # for the conversation's own inbox, and for anything that is not an outgoing public reply.
   def self.attributes_for(user:, conversation:, inbox_id:, outgoing:)
     return {} if inbox_id.blank? || !outgoing
+    # An id that is not one is refused, not read as some inbox: `"12x".to_i` is 12.
+    raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless inbox_id.to_s.match?(/\A[1-9]\d*\z/)
     return {} if inbox_id.to_i == conversation.inbox_id
 
     { sent_via_inbox_id: new(user: user, conversation: conversation, inbox_id: inbox_id).checked_inbox.id }
@@ -27,11 +29,20 @@ class Whatsapp::Groups::SendAs
 
   # Whether the inbox a message was sent as can still send it: read again at send time, since
   # the role may have changed, or the number left the group, while the send was queued.
+  # With groups switched off nothing more goes out through another number, queued or retried.
   def self.still_allowed?(message)
     return true if message.sent_via_inbox_id.blank?
+    return false unless Whatsapp::Session::Registry.groups_enabled?
 
     inbox = sending_inbox(message)
     inbox.present? && reply_membership(message.conversation.contact_id, inbox).present?
+  end
+
+  # Whether any member inbox of the group can send in it. Only then can a participant's
+  # message on the owner be the echo of a reply sent as that member, so only then is it worth
+  # looking for one among the owner's reserved ids.
+  def self.reply_inboxes?(group_contact)
+    ContactInbox.where(contact_id: group_contact.id).group_reply.exists?
   end
 
   def self.reply_membership(group_contact_id, inbox)
@@ -40,6 +51,20 @@ class Whatsapp::Groups::SendAs
     return unless Whatsapp::Groups::Admission.handles_groups?(inbox)
 
     membership
+  end
+
+  # A retry is a new request to send through that number, so it takes the same access the
+  # first send took, checked for whoever retries.
+  def self.check_retry!(user:, message:)
+    return if message.sent_via_inbox_id.blank?
+
+    new(user: user, conversation: message.conversation, inbox_id: message.sent_via_inbox_id).checked_inbox
+  end
+
+  # The channel an edit or a revoke of the message goes through: the number that sent it. Nil
+  # when the inbox it was sent as is gone, since another number cannot edit or revoke it.
+  def self.sending_channel(message)
+    sending_inbox(message)&.channel
   end
 
   def initialize(user:, conversation:, inbox_id:)
@@ -60,11 +85,15 @@ class Whatsapp::Groups::SendAs
 
   private
 
-  # Only the owner's conversation of a shown group sends at all (Admission.replies_through?).
+  # Only the conversation of a shown group in its owner inbox sends as another number. Asked
+  # of the owner directly: Admission.replies_through? says yes to every conversation that is
+  # not a WhatsApp group thread, an API inbox's included.
   def group_thread?
-    @conversation.contact&.group_type_group? &&
-      Whatsapp::Session::Registry.groups_enabled? &&
-      Whatsapp::Groups::Admission.replies_through?(@conversation)
+    contact = @conversation.contact
+    return false unless contact&.group_type_group? && Whatsapp::Session::Registry.groups_enabled?
+    return false unless Whatsapp::Groups::Admission.filing_owner(contact)&.inbox_id == @conversation.inbox_id
+
+    Whatsapp::Groups::Admission.replies_through?(@conversation)
   end
 
   # Sending as an inbox takes being one of its members: an administrator is one of every
