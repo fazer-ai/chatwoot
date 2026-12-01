@@ -123,6 +123,20 @@ describe Whatsapp::Groups::SendAs do
       expect(message.reload).to be_failed
       expect(message.external_error).to eq(I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
     end
+
+    # Taken away while the send waited on the channel's lock, after the check before it passed.
+    it 'reads the role again once the send lock is held' do
+      service = Whatsapp::SendOnWhatsappService.new(message: message)
+      allow(service).to receive(:with_baileys_channel_lock_on_outgoing_message).and_wrap_original do |original, *args, &block|
+        Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
+        original.call(*args, &block)
+      end
+
+      service.perform
+
+      expect(a_request(:post, /send-message/)).not_to have_been_made
+      expect(message.reload).to be_failed
+    end
   end
 
   # The reply sent as the member comes back twice: on the member as its own phone's message, and

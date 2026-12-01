@@ -75,4 +75,16 @@ RSpec.describe Whatsapp::Groups::SendAs do
     expect(backends[member_channel.id].last_command.to.id).to eq(group.id)
     expect(message.reload.conversation).to eq(conversation)
   end
+
+  it 'fails, sending nothing, when the member stopped being a reply inbox while the send was queued' do
+    message = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
+                               sent_via_inbox_id: member_inbox.id)
+    Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
+    allow(Whatsapp::Session::Registry).to receive(:backend_for)
+
+    Whatsapp::SendOnWhatsappService.new(message: message).perform
+
+    expect(Whatsapp::Session::Registry).not_to have_received(:backend_for)
+    expect(message.reload.external_error).to eq(I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
+  end
 end
