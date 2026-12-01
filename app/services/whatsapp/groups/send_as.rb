@@ -30,17 +30,26 @@ class Whatsapp::Groups::SendAs
   end
 
   # The group a group conversation is addressed to: the id its membership (contact inbox) was
-  # created under, which no contact edit changes. Nil for any other conversation. A membership
-  # written before the API stopped making them (ContactInboxBuilder) may hold a phone instead:
-  # raises UnknownGroup then.
+  # created under, which no contact edit changes. Nil for any other conversation.
+  #
+  # A membership written by an API request before only the provider could make one
+  # (ContactInboxBuilder) may hold a phone, or another group's id: raises UnknownGroup when the
+  # id is not a group's, or is the one another group contact of the account is known by.
   def self.group_id(conversation)
-    return unless conversation.contact&.group_type_group?
+    contact = conversation.contact
+    return unless contact&.group_type_group?
 
     id = conversation.contact_inbox&.source_id.to_s.split('@').first
-    return id if id&.match?(GROUP_ID)
+    return id if id&.match?(GROUP_ID) && !another_groups_id?(contact, id)
 
     raise UnknownGroup, I18n.t('errors.whatsapp.group_address_unknown')
   end
+
+  def self.another_groups_id?(contact, id)
+    Contact.where(account_id: contact.account_id).group_type_group.where.not(id: contact.id)
+           .exists?(identifier: "#{id}@g.us")
+  end
+  private_class_method :another_groups_id?
 
   # Raises UnknownGroup for a group conversation whose membership holds no group id, so an edit
   # or a revoke is refused before the message changes rather than failing on the provider.

@@ -168,6 +168,17 @@ describe Whatsapp::Groups::SendAs do
       expect(message.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_address_unknown'))
     end
 
+    it "fails, sending nothing, when the membership holds another group's id" do
+      create(:contact, account: account, identifier: ['120363000000000092', 'g.us'].join('@'), group_type: :group)
+      message.conversation.contact_inbox.update_columns(source_id: '120363000000000092') # rubocop:disable Rails/SkipsModelValidations
+      sent = stub_request(:post, /send-message/)
+
+      Whatsapp::SendOnWhatsappService.new(message: message.reload).perform
+
+      expect(sent).not_to have_been_made
+      expect(message.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_address_unknown'))
+    end
+
     it "revokes in the group of the conversation's membership even when the contact's identifier was cleared" do
       message.update!(source_id: 'SENTAS10')
       message.conversation.contact.update_columns(identifier: nil, phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations

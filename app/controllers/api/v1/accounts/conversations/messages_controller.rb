@@ -127,7 +127,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   # A message already on WhatsApp is edited or revoked in its group, which a membership holding
   # no group id cannot name (Whatsapp::Groups::SendAs.group_id).
   def check_group_address!
-    return if message.source_id.blank?
+    return if message.source_id.blank? || !@conversation.inbox.channel.is_a?(Channel::Whatsapp)
 
     Whatsapp::Groups::SendAs.ensure_group_address!(@conversation)
   rescue Whatsapp::Groups::SendAs::UnknownGroup => e

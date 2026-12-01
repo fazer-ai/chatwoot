@@ -27,8 +27,12 @@ class ContactInboxBuilder
     from_api && @inbox.channel_type == 'Channel::Whatsapp' && @contact.group_type_group?
   end
 
+  # The one the caller named, when the contact has it here; else the one the group still counts
+  # the number in.
   def existing_group_membership
-    @contact.contact_inboxes.find_by!(inbox: @inbox)
+    memberships = @contact.contact_inboxes.where(inbox: @inbox)
+    (source_id.present? && memberships.find_by(source_id: source_id)) ||
+      memberships.order(Arel.sql('group_left_at IS NOT NULL'), :id).first!
   end
 
   # Providers that address a contact by the exact number registered on WhatsApp, rather

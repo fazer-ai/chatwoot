@@ -144,6 +144,15 @@ describe ContactInboxBuilder do
           expect(group.contact_inboxes.count).to eq(1)
         end
 
+        it 'returns the membership the caller named when the contact has another one in the inbox' do
+          stale = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '5511999990000')
+          membership = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099')
+
+          expect(described_class.new(contact: group, inbox: whatsapp_inbox, source_id: membership.source_id,
+                                     from_api: true).perform).to eq(membership)
+          expect(described_class.new(contact: group, inbox: whatsapp_inbox, source_id: stale.source_id, from_api: true).perform).to eq(stale)
+        end
+
         it 'records the membership a provider reports' do
           membership = described_class.new(contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099').perform
 
