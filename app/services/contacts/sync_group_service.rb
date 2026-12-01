@@ -7,10 +7,12 @@ class Contacts::SyncGroupService
     channel = self.channel || contact.group_channel
     raise ActionController::BadRequest, I18n.t('contacts.sync_group.no_supported_inbox') unless syncable?(channel)
 
-    conversation = find_or_create_sync_conversation(channel)
+    conversation = sync_conversation(channel)
     raise ActionController::BadRequest, I18n.t('contacts.sync_group.no_supported_inbox') if conversation.blank?
 
-    channel.sync_group(conversation, soft: soft)
+    # A provider that skipped the sync, because the group stopped being this inbox's while it
+    # was fetching, answers false or nil: nothing is announced for a roster nobody applied.
+    return contact.reload unless channel.sync_group(conversation, soft: soft)
 
     contact.reload
     dispatch_group_synced_event
@@ -39,27 +41,34 @@ class Contacts::SyncGroupService
     Whatsapp::Session::Registry.capabilities_for(channel).include?('group_management')
   end
 
-  def find_or_create_sync_conversation(channel)
+  # The providers read only the contact, the inbox and the membership off what they are
+  # handed, and check the ownership again under the owner's chat lock around their own writes,
+  # so nothing here waits on a busy chat or reads its threads.
+  def sync_conversation(channel)
     contact_inbox = sync_contact_inbox(channel)
-    return nil if contact_inbox.blank?
-
-    contact_inbox.conversations.where(status: %i[open pending]).last ||
-      contact_inbox.conversations.order(created_at: :desc).first ||
-      create_group_conversation(contact_inbox)
+    unsaved_group_conversation(contact_inbox) if contact_inbox.present?
   end
 
   # A caller that supplied a channel means "sync this group as that inbox sees it", so
   # the thread has to come from that inbox too. Taking the contact's first contact_inbox
   # would drive the supplied channel with a conversation belonging to another one, and
   # write the result into whichever inbox happened to be first.
+  #
+  # Only the group's owner keeps a thread for it (Whatsapp::Groups::Admission): a sync asked
+  # through any other inbox, or of a hidden group, has nowhere to file and is refused.
   def sync_contact_inbox(channel)
-    return contact.contact_inboxes.first if self.channel.blank?
+    owner = Whatsapp::Groups::Admission.filing_owner(contact)
+    return if owner.nil?
+    return owner if self.channel.blank? || owner.inbox_id == channel.inbox.id
 
-    contact.contact_inboxes.find_by(inbox: channel.inbox)
+    nil
   end
 
-  def create_group_conversation(contact_inbox)
-    Conversation.create!(
+  # The sync files the roster and the group's details, not a conversation: the group's next
+  # message opens that (Whatsapp::Groups::OwnerChange), and an empty thread opened by showing
+  # the group would be assigned to somebody with nothing in it.
+  def unsaved_group_conversation(contact_inbox)
+    Conversation.new(
       account_id: contact_inbox.inbox.account_id,
       inbox_id: contact_inbox.inbox_id,
       contact_id: contact.id,

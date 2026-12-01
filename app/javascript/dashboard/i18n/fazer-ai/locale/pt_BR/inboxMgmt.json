@@ -268,6 +268,31 @@
     "BUSINESS_HOURS": {
       "RESTRICT_ASSIGNMENT": "Só atribuir conversas dentro do horário de funcionamento",
       "RESTRICT_ASSIGNMENT_HELP": "Fora do horário acima, os agentes não conseguem atribuir conversas desta caixa, nem a si mesmos nem a outras pessoas, e a atribuição automática não as distribui. Com a atribuição V2, o que chegou com a caixa fechada é distribuído quando ela abre. Administradores continuam podendo atribuir a qualquer hora."
+    },
+    "TABS": {
+      "WHATSAPP_GROUPS": "Grupos"
+    },
+    "WHATSAPP_GROUPS": {
+      "TITLE": "Grupos do WhatsApp",
+      "DESCRIPTION": "Os grupos de que este número participa. Um grupo fica oculto até que uma caixa seja definida como dona dele: a partir daí, as mensagens do grupo, vindas de qualquer número que esteja nele, vão para uma única conversa nessa caixa. Mensagens enviadas enquanto o grupo está oculto não são guardadas.",
+      "LOADING": "Carregando grupos…",
+      "EMPTY": "Nenhum grupo teve atividade neste número ainda.",
+      "LOAD_ERROR": "Não foi possível carregar os grupos desta caixa.",
+      "SAVE_ERROR": "Não foi possível alterar este grupo.",
+      "MEMBERS": "{count} participantes",
+      "LAST_ACTIVITY": "ativo {time}",
+      "MAKE_OWNER": "Exibir nesta caixa",
+      "HIDE": "Ocultar",
+      "OWNED": "A conversa do grupo agora fica nesta caixa.",
+      "HIDDEN": "O grupo foi ocultado.",
+      "STATUS": {
+        "OWNER": "exibido nesta caixa",
+        "OWNED_BY": "exibido em {inboxName}",
+        "HIDDEN": "oculto",
+        "OWNED_ELSEWHERE": "exibido em outra caixa",
+        "LEFT": "este número saiu do grupo"
+      },
+      "LOAD_MORE": "Carregar mais grupos"
     }
   }
 }

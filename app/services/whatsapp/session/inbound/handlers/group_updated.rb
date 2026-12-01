@@ -23,13 +23,15 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
     result = @resolver.perform
     @group_contact = result.group_contact
     @group_contact_inbox = result.group_contact_inbox
-    @conversation = @resolver.conversation_for(@group_contact_inbox)
+    @conversation = @resolver.event_conversation
     @activity = inbound::GroupActivityWriter.new(conversation: @conversation, actor: payload.actor)
 
     apply_subject
     apply_description
     apply_settings
-    apply_participants
+    # Members are filed as contacts, which a hidden group must not do: only whether this
+    # inbox's own number is still in it is recorded.
+    @resolver.admission.filed? ? apply_participants : track_own_membership
     dispatch_group_synced
   end
 
@@ -70,6 +72,17 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
       contacts.each { |contact| apply_membership(action, contact) }
       @activity.write_participants(activity_action(action, parties), contacts)
       resolve_conversations_if_left(action, contacts)
+    end
+  end
+
+  def track_own_membership
+    @group_contact_inbox.mark_group_left! if own_number_in?('leave')
+    @group_contact_inbox.mark_group_rejoined! if own_number_in?('join')
+  end
+
+  def own_number_in?(action)
+    Array(changes.public_send(action)).any? do |party|
+      Whatsapp::Session::Owner.owns_party?(channel, phone: party.try(:phone), lid: party.try(:lid))
     end
   end
 

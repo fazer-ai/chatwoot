@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_11_25_100456) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_01_135844) do
   create_schema "whatsapp_connector"
 
   # These extensions should be enabled to support this database
@@ -864,6 +864,10 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_25_100456) do
     t.string "pubsub_token"
     t.datetime "group_left_at"
     t.datetime "whatsapp_missing_checked_at"
+    t.integer "group_role", default: 0, null: false
+    t.datetime "group_last_activity_at"
+    t.datetime "group_filed_since"
+    t.datetime "group_hidden_at"
     t.index ["contact_id"], name: "index_contact_inboxes_on_contact_id"
     t.index ["contact_id", "inbox_id"], name: "index_contact_inboxes_on_contact_id_and_inbox_id"
     t.index ["inbox_id", "source_id"], name: "index_contact_inboxes_on_inbox_id_and_source_id", unique: true

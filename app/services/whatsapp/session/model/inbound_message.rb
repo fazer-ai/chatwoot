@@ -23,7 +23,7 @@ class Whatsapp::Session::Model::InboundMessage < Data.define(
   end
 
   def sent_at
-    Time.zone.at(timestamp / 1000.0)
+    Time.zone.at(timestamp / 1000.0) if timestamp
   end
 
   # The party that wrote the message: in a group it is the participant, in a 1:1 chat the

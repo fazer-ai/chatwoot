@@ -10,14 +10,17 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   retry_on Whatsapp::Session::Errors::ProviderUnavailable, wait: :polynomially_longer, attempts: 3
 
   # `content` is a serialized Model::Content::Media, `chat` the serialized Address the
-  # event carried.
-  def perform(message, content, chat = nil)
+  # event carried, and `inbox_id` the inbox whose delivery the reference came with: a
+  # reference only means something to the session that issued it, and a group message's
+  # row can move to another inbox, or be filed by another member, before this runs.
+  def perform(message, content, chat = nil, inbox_id = nil)
+    @attempted = content
     return if message.attachments.any?
-    return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat) } if imported?(message)
+    return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat, inbox_id) } if imported?(message)
 
-    channel = message.inbox.channel
+    channel = delivering_channel(message, inbox_id)
     media = Whatsapp::Session::Model::Content.from_h(content)
-    refusal = conversion_refusal(channel, media)
+    refusal = refusal_for(channel, media)
     return give_up(message, refusal) if refusal
 
     payload = channel.session_backend.download_media(download_command(message, media, chat))
@@ -41,6 +44,23 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   end
 
   private
+
+  def refusal_for(channel, media)
+    return 'the inbox that issued the reference is gone' if channel.nil?
+
+    conversion_refusal(channel, media)
+  end
+
+  # Jobs queued before the inbox was carried fall back to the inbox that delivered a relayed
+  # group message, or the row's own. A named inbox that no longer exists answers nil: its
+  # reference means nothing to any other session.
+  # A deferred file carries the inbox on its row, since the drain queues it without one.
+  def delivering_channel(message, inbox_id)
+    inbox_id ||= message.content_attributes.to_h['pending_media_inbox']
+    return Whatsapp::Groups::Admission.media_channel(message) if inbox_id.blank?
+
+    Inbox.find_by(id: inbox_id, account_id: message.account_id)&.channel
+  end
 
   def imported?(message)
     message.content_attributes&.dig('imported').present? && !Import::SilentWrite.on?
@@ -84,13 +104,24 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     # The same file can be asked for twice at once (the drain and the button), and the other
     # ask may have attached it by now: marking it unsupported would hide the file it got.
     message.with_lock do
-      next if message.attachments.any?
+      next if message.attachments.any? || superseded?(message)
 
       message.update!(is_unsupported: true)
     end
-    return if message.content_attributes&.dig(history_media).blank?
+    drop_history_mark(message)
+  end
+
+  def drop_history_mark(message)
+    return if message.content_attributes&.dig(history_media).blank? || superseded?(message)
 
     message.with_lock { message.update!(content_attributes: message.content_attributes.except(history_media)) }
+  end
+
+  # A later delivery, another member's or a new owner's, replaced the reference this job was
+  # asking for: the refusal is about a file the row no longer points at.
+  def superseded?(message)
+    pending = message.content_attributes.to_h['pending_media']
+    pending.present? && @attempted.present? && pending != @attempted
   end
 
   # A history card whose header is gone keeps its text and buttons, so it is not marked
@@ -98,7 +129,7 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # delivery from asking again.
   def spare_card(message)
     message.with_lock do
-      next if message.attachments.any?
+      next if message.attachments.any? || superseded?(message)
 
       message.update!(content_attributes: message.content_attributes.except(history_media).merge('media_unavailable' => true))
     end

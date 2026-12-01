@@ -6,13 +6,16 @@ class Whatsapp::Session::Inbound::ReactionStore
   # and every predicate below has to cast before it can index into it.
   JSON_COLUMN = "(content_attributes#>>'{}')::jsonb".freeze
 
-  attr_reader :inbox, :reaction, :sender
+  attr_reader :inbox, :reaction, :sender, :delivered_by
 
   # `sender` is the Contact that reacted, nil for a reaction sent from the phone.
-  def initialize(inbox:, reaction:, sender: nil)
+  # `delivered_by` is the member inbox that relayed a group reaction into its owner
+  # (Whatsapp::Groups::Admission), stamped so it does not count as the owner's coverage.
+  def initialize(inbox:, reaction:, sender: nil, delivered_by: nil)
     @inbox = inbox
     @reaction = reaction
     @sender = sender
+    @delivered_by = delivered_by
   end
 
   # True when *this sender* still has a reaction on this target. Asked before the sender
@@ -70,7 +73,7 @@ class Whatsapp::Session::Inbound::ReactionStore
       in_reply_to_external_id: reaction.target_id,
       external_created_at: created_at,
       external_sender_name: ('WhatsApp' if reaction.from_me)
-    }.compact
+    }.merge(Whatsapp::Groups::Admission::DELIVERED_BY => delivered_by&.id).compact
   end
 
   # WhatsApp delivers a removal as a reaction with an empty emoji. The stored row is

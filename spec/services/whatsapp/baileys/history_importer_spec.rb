@@ -1,6 +1,8 @@
 require 'rails_helper'
 
 describe Whatsapp::Baileys::HistoryImporter do
+  include_context 'with groups owned by the inbox that sees them first'
+
   let!(:whatsapp_channel) do
     create(:channel_whatsapp,
            provider: 'baileys',

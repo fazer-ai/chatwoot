@@ -3,6 +3,8 @@ require 'rails_helper'
 # The connector's slices: one chat each, typed by `sync`, with the chat's name and whether
 # the phone has anything older.
 RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
+  include_context 'with groups owned by the inbox that sees them first'
+
   let(:channel) { create(:channel_whatsapp, provider: 'native', validate_provider_config: false, sync_templates: false) }
   let(:inbox) { channel.inbox }
   let(:model) { Whatsapp::Session::Model }

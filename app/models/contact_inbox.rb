@@ -3,7 +3,11 @@
 # Table name: contact_inboxes
 #
 #  id                          :bigint           not null, primary key
+#  group_filed_since           :datetime
+#  group_hidden_at             :datetime
+#  group_last_activity_at      :datetime
 #  group_left_at               :datetime
+#  group_role                  :integer          default("hidden"), not null
 #  hmac_verified               :boolean          default(FALSE)
 #  pubsub_token                :string
 #  whatsapp_missing_checked_at :datetime
@@ -15,11 +19,12 @@
 #
 # Indexes
 #
-#  index_contact_inboxes_on_contact_id              (contact_id)
-#  index_contact_inboxes_on_inbox_id                (inbox_id)
-#  index_contact_inboxes_on_inbox_id_and_source_id  (inbox_id,source_id) UNIQUE
-#  index_contact_inboxes_on_pubsub_token            (pubsub_token) UNIQUE
-#  index_contact_inboxes_on_source_id               (source_id)
+#  index_contact_inboxes_on_contact_id               (contact_id)
+#  index_contact_inboxes_on_contact_id_and_inbox_id  (contact_id,inbox_id)
+#  index_contact_inboxes_on_inbox_id                 (inbox_id)
+#  index_contact_inboxes_on_inbox_id_and_source_id   (inbox_id,source_id) UNIQUE
+#  index_contact_inboxes_on_pubsub_token             (pubsub_token) UNIQUE
+#  index_contact_inboxes_on_source_id                (source_id)
 #
 
 class ContactInbox < ApplicationRecord
@@ -34,6 +39,13 @@ class ContactInbox < ApplicationRecord
   belongs_to :inbox
 
   has_many :conversations, dependent: :destroy_async
+
+  # What this inbox does with a WhatsApp group it is in (only meaningful on a group contact's
+  # row). A group starts hidden in every inbox: nothing it sends is filed until an inbox is
+  # made its owner, and then everything is filed once, in the owner's conversation, whichever
+  # member inbox delivered it (Whatsapp::Groups::Admission).
+  enum :group_role, { hidden: 0, owner: 1 }, prefix: :group
+  validate :single_group_owner, if: -> { group_owner? && will_save_change_to_group_role? }
 
   # A merge moves this row under a contact with its own phone, and a session inbox sends to
   # the contact's phone: the "no WhatsApp" answer was about the old one.
@@ -212,6 +224,12 @@ class ContactInbox < ApplicationRecord
   # clears it and they never left.
   def group_left? = group_left_at.present? || legacy_group_left?
 
+  def group_owner_elsewhere
+    return if contact_id.blank?
+
+    ContactInbox.where(contact_id: contact_id).group_owner.where.not(id: id).first
+  end
+
   def mark_group_left!
     convert_legacy_group_left!
     return if group_left_at.present?
@@ -219,14 +237,23 @@ class ContactInbox < ApplicationRecord
     update!(group_left_at: Time.current)
   end
 
+  # An owner that comes back files again from now on: nothing was filed while it was out, and
+  # what the group sent meanwhile is not kept (Whatsapp::Groups::Admission#admits_history_at?).
   def mark_group_rejoined!
     convert_legacy_group_left!
     return if group_left_at.nil?
 
-    update!(group_left_at: nil)
+    update!(group_left_at: nil, group_filed_since: group_owner? ? Time.current : group_filed_since)
   end
 
   private
+
+  # One conversation per group needs one owner per group. Changing the owner goes through
+  # Whatsapp::Groups::OwnerChange, which demotes the previous one first under a lock on the
+  # group contact, so this only catches a write that skipped it.
+  def single_group_owner
+    errors.add(:group_role, :taken) if group_owner_elsewhere.present?
+  end
 
   # The migration that introduced the column deleted `group_left` from every contact, so
   # a truthy one can only have been written by a worker from the release before it: the

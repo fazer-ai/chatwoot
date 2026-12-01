@@ -50,7 +50,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed do
     # recovery unreachable, since MediaFetchJob stands down on `is_unsupported`.
     it 'asks for the bytes instead of giving up on them' do
       expect { dispatch }.to have_enqueued_job(Whatsapp::Session::MediaFetchJob)
-        .with(message, pending_media, chat.to_h)
+        .with(message, pending_media, chat.to_h, channel.inbox.id)
 
       expect(message.reload.content_attributes['is_unsupported']).to be_nil
     end
@@ -66,6 +66,8 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed do
       expect(Redis::Alfred.zrangebyscore(Whatsapp::Session::HistoryMedia.queue_key(inbox), '-inf', '+inf')).to eq([message.id.to_s])
       # Rendered while it waits, with the button, even if the drain never gets to it.
       expect(message.reload.content_attributes['is_unsupported']).to be(true)
+      # Fetched later through this session, even if the group moves to another inbox first.
+      expect(message.content_attributes['pending_media_inbox']).to eq(inbox.id)
     ensure
       Redis::Alfred.delete(Whatsapp::Session::HistoryMedia.queue_key(inbox))
       Redis::Alfred.delete(Whatsapp::Session::HistoryMediaJob.scheduled_key(inbox))

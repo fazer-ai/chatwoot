@@ -57,9 +57,41 @@ class Whatsapp::Session::Inbound::Handlers::Base
   # single id, which is how the Baileys layer and the Cloud provider store it too.
   # Anything mutating a message by that id therefore has to reach every row, or a revoke
   # takes one card off the screen and leaves the rest of the share behind.
+  # Falls back, for a group this inbox does not own, to the owner's conversation, where a
+  # message another member delivered first was filed: an edit, a revoke or a reaction that
+  # reaches this inbox names it by id all the same.
   def find_messages(source_id)
     return Message.none if source_id.blank?
 
-    inbox.messages.where(source_id: source_id).order(:id)
+    own = inbox.messages.where(source_id: source_id).order(:id)
+    return own unless relay_lookup?
+
+    admission = group_admission
+    return own unless admission&.relayed?
+
+    # The owner's copy first: a copy this inbox kept from before the group had an owner is
+    # retired history, and an edit or a revoke has to reach the one agents work in.
+    relayed = relayed_group_messages(admission, source_id)
+    relayed.exists? ? relayed : own
+  end
+
+  def relayed_group_messages(admission, source_id)
+    admission.owner_messages.where(source_id: source_id).order(:id)
+  end
+
+  # Whether this event describes the shared message itself (its arrival, an edit, a revoke, a
+  # reaction), which every member sees the same, rather than something about this device.
+  def relay_lookup? = true
+
+  # The admission of the group the event is about, without creating anything: an event about
+  # a group this inbox never recorded is about a group nothing was filed for.
+  def group_admission
+    chat = payload.try(:chat)
+    return unless chat.respond_to?(:group?) && chat.group?
+
+    group_contact_inbox = inbox.contact_inboxes.find_by(source_id: chat.id)
+    return if group_contact_inbox.nil?
+
+    Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: group_contact_inbox)
   end
 end

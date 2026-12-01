@@ -6,8 +6,8 @@ class Whatsapp::Session::Inbound::Handlers::GroupPictureChanged < Whatsapp::Sess
 
     inbound::Locks.with_chat_lock(inbox, payload.group.id) do
       resolver = inbound::GroupResolver.new(inbox: inbox, group: payload.group)
+      conversation = resolver.event_conversation
       result = resolver.perform
-      conversation = resolver.conversation_for(result.group_contact_inbox)
 
       inbound::GroupActivityWriter.new(conversation: conversation, actor: payload.actor).write('icon_changed')
       refresh_avatar(result.group_contact)

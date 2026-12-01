@@ -1,6 +1,8 @@
 require 'rails_helper'
 
 describe Whatsapp::BaileysHandlers::MessagesUpsert do
+  include_context 'with groups owned by the inbox that sees them first'
+
   let(:webhook_verify_token) { 'valid_token' }
   let!(:whatsapp_channel) do
     create(:channel_whatsapp,
@@ -838,9 +840,12 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
       expect(sender.identifier).to eq("#{sender_lid}@lid")
     end
 
+    # A group's file is fetched before the chat lock, and only for a group already filed here:
+    # the group is seen once first, which is when this context makes the inbox its owner.
     it 'processes a group image message with attachment' do
       stub_request(:get, whatsapp_channel.media_url('grp_img_001'))
         .to_return(status: 200, body: 'fake image data')
+      Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: build_params(build_group_raw_message(id: 'grp_seen_001', text: 'oi'))).perform
 
       raw_message = {
         key: { id: 'grp_img_001', remoteJid: group_jid, participant: "#{sender_lid}@lid",

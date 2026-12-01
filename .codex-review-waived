@@ -241,3 +241,12 @@ app/models/concerns/composed_attachment_checks.rb: Check recorded video notes be
 # combination no client produces; the worst case is a circle in the dashboard for a video the
 # widget plays as a rectangle.
 app/builders/messages/message_builder.rb: Keep source-ID-tagged widget replies as ordinary videos  # PR#1018
+app/services/whatsapp/groups/owner_change.rb: Refresh the roster when a previously hidden group is shown again  # deferred to #1029 (PR#1028 r12)
+app/jobs/whatsapp/session/media_fetch_job.rb: Clear the history-media marker under the same refusal check  # deferred to #1029 (PR#1028 r12)
+app/models/contact_inbox.rb: Enforce single ownership when a membership changes contacts  # deferred to #1029 (PR#1028 r12)
+app/services/whatsapp/groups/admission.rb: Match fresh send reservations on older retried messages  # deferred to #1029 (PR#1028 r12)
+app/services/whatsapp/session/inbound/handlers/base.rb: Drop session edits and revokes for deliberately unfiled messages  # deferred to #1029 (PR#1028 r12)
+app/services/whatsapp/session/inbound/handlers/message_received.rb: Reconcile relayed echoes without the sender’s tracking token  # deferred to #1029 (PR#1028 r11)
+app/services/whatsapp/groups/admission.rb: Exclude retired threads from canonical message lookups  # deferred to #1029 (PR#1028 r11)
+app/services/whatsapp/session/inbound/coverage.rb: Credit a relay to the inbox that actually received it  # deferred to #1029 (PR#1028 r13)
+app/services/whatsapp/groups/owner_change.rb: Apply revokes and edits to history kept in the former owner  # deferred to #1029 (PR#1028 r13)

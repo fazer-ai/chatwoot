@@ -13,6 +13,8 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
       return send_template_message
     end
     return send_contact_info_request if contact_info_request?
+    # Queued before the group's owner changed, or written in a thread the change closed.
+    return fail_outside_group unless Whatsapp::Groups::Admission.replies_through?(message.conversation)
 
     if message.conversation.can_reply?
       return channel.provider == 'baileys' ? send_baileys_session_message : send_session_message
@@ -21,6 +23,22 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.message_outside_messaging_window'))
   rescue CustomExceptions::WhatsappContactInfoRequestError => e
     message.update_under_lock!(status: :failed, external_error: e.message)
+  end
+
+  # Whether the group's owner changed, or the group was blocked, while the send waited
+  # (Whatsapp::Groups::OwnerChange). Uncached, and with the group contact read again: the same
+  # queries ran before the wait, and a change another worker committed meanwhile clears
+  # neither this job's query cache nor the contact it already loaded.
+  def replies_through_after_wait?
+    conversation = message.conversation
+    ActiveRecord::Base.uncached do
+      conversation.contact&.reload
+      Whatsapp::Groups::Admission.replies_through?(conversation)
+    end
+  end
+
+  def fail_outside_group
+    message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
   end
 
   def send_contact_info_request
@@ -71,6 +89,7 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
       # Waiting on the channel lock can take minutes when the inbox is busy, so re-check right before
       # hitting the provider: the agent may have deleted the message while this job was queued.
       next if deleted_in_database?
+      next fail_outside_group unless replies_through_after_wait?
 
       send_session_message
     end

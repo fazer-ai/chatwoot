@@ -401,22 +401,78 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     group_contact = conversation.contact
     inbox = conversation.inbox
 
-    return true if conversation.contact_inbox&.group_left?
+    return false unless syncs_here?(conversation, group_contact, inbox)
 
     metadata = group_metadata(group_contact.identifier)
     raise ProviderUnavailableError, 'Could not fetch group metadata' if metadata.blank?
 
+    # Everything the provider is asked for is asked first, and only the writes run under the
+    # owner's chat lock, which hiding the group and moving its owner take too, and only while
+    # this inbox still files the group: the roster files every member as a contact, which a
+    # hidden group must not do (Whatsapp::Groups::Admission). False when it was skipped.
+    remote = fetch_group_extras(group_contact, soft)
+    participants = apply_as_owner(group_contact, inbox) { apply_group_metadata(group_contact, inbox, metadata, remote) }
+    return false if participants.nil?
+
+    participants.each { |entry| try_update_participant_avatar(entry[:contact]) } unless soft
+    true
+  end
+
+  # Nothing is fetched or applied otherwise, and the caller announces nothing: this inbox left
+  # the group, or is not where it is filed (checked again under the lock before any write).
+  def syncs_here?(conversation, group_contact, inbox)
+    return false if conversation.contact_inbox&.group_left?
+
+    Whatsapp::Groups::Admission.filing_owner(group_contact)&.inbox_id == inbox.id
+  end
+
+  def fetch_group_extras(group_contact, soft)
+    return {} if soft
+
+    {
+      invite_code: safely_fetched { group_invite_code(group_contact.identifier) },
+      join_requests: safely_fetched { group_join_requests(group_contact.identifier) }
+    }
+  end
+
+  def safely_fetched
+    yield
+  rescue StandardError => e
+    Rails.logger.error "Failed to fetch group details: #{e.message}"
+    nil
+  end
+
+  # Answers the participants it filed, or nil when the group stopped being this inbox's to
+  # file. The writes run under the group contact's row lock, which moving the owner, hiding
+  # the group and blocking it all take to commit, so none of them lands halfway through a
+  # roster however long it takes: the owner and the block state are read under it.
+  def apply_as_owner(group_contact, inbox)
+    owner = Whatsapp::Groups::Admission.filing_owner(group_contact.reload)
+    return unless owner&.inbox_id == inbox.id
+
+    Whatsapp::Groups::Admission.with_owner_lock(owner, group_contact, ttl: Whatsapp::Session::Inbound::Locks::GROUP_SYNC_LOCK_TTL) do
+      group_contact.with_lock do
+        next unless Whatsapp::Groups::Admission.filing_owner(group_contact)&.id == owner.id
+
+        yield
+      end
+    end
+  end
+
+  def apply_group_metadata(group_contact, inbox, metadata, remote)
     update_group_contact_info(group_contact, metadata)
     persist_group_settings(group_contact, metadata)
-    persist_invite_code(group_contact) unless soft
-    persist_pending_join_requests(group_contact, inbox) unless soft
-    Channels::Whatsapp::BaileysUpdateGroupAvatarJob.perform_later(group_contact) unless soft
+    persist_invite_code(group_contact, remote[:invite_code]) if remote.key?(:invite_code)
+    persist_pending_join_requests(group_contact, inbox, remote[:join_requests]) if remote.key?(:join_requests)
+    Channels::Whatsapp::BaileysUpdateGroupAvatarJob.perform_later(group_contact) if remote.present?
 
-    participant_contacts = build_participant_contacts(metadata[:participants], inbox, skip_avatars: soft)
+    # In one order every sync shares, so two groups filing the same new people at once take
+    # their rows in the same sequence instead of waiting on each other.
+    participants = Array(metadata[:participants]).sort_by { |participant| [participant[:phoneNumber].to_s, participant[:id].to_s] }
+    participant_contacts = build_participant_contacts(participants, inbox, skip_avatars: true)
     sync_group_members(group_contact, participant_contacts)
     persist_sync_status(group_contact)
-
-    true
+    participant_contacts
   end
 
   def media_url(media_id)
@@ -1142,17 +1198,15 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     group_contact.merge_json_column!(:additional_attributes, merge: { 'group_last_synced_at' => Time.current.to_i })
   end
 
-  def persist_invite_code(group_contact)
-    code = group_invite_code(group_contact.identifier)
+  def persist_invite_code(group_contact, code)
     return if code.blank?
 
     group_contact.merge_json_column!(:additional_attributes, merge: { 'invite_code' => code })
-  rescue StandardError => e
-    Rails.logger.error "Failed to fetch invite code for group #{group_contact.identifier}: #{e.message}"
   end
 
-  def persist_pending_join_requests(group_contact, inbox)
-    raw_requests = group_join_requests(group_contact.identifier)
+  def persist_pending_join_requests(group_contact, inbox, raw_requests)
+    return if raw_requests.nil?
+
     requests = raw_requests.filter_map do |req|
       contact = find_or_create_participant_contact({ id: req['jid'], phoneNumber: req['phone_number'] }, inbox)
       next if contact.blank?
@@ -1161,8 +1215,6 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     end
 
     group_contact.merge_json_column!(:additional_attributes, merge: { 'pending_join_requests' => requests })
-  rescue StandardError => e
-    Rails.logger.error "Failed to fetch pending join requests for group #{group_contact.identifier}: #{e.message}"
   end
 
   public
@@ -1300,7 +1352,10 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     invalid_payload
   ].freeze
 
+  # A group chat lock another job holds (a history import, a long roster) says nothing about
+  # the socket either. The constant is resolved at the call, not frozen in a list.
   def channel_error_exempt?(error)
+    return true if error.is_a?(Whatsapp::Session::Inbound::Locks::Busy)
     return false unless error.respond_to?(:code)
 
     NON_CHANNEL_DOWN_CODES.include?(error.code)
