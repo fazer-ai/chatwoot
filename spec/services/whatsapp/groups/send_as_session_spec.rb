@@ -55,6 +55,13 @@ RSpec.describe Whatsapp::Groups::SendAs do
       expect(sent.reload.source_id).to eq('3EB0SENDAS1')
     end
 
+    it "is matched on the owner's delivery for an old row a retry reserved a fresh id on" do
+      sent.update_columns(created_at: 3.days.ago) # rubocop:disable Rails/SkipsModelValidations
+
+      expect { deliver(owner_channel, inbound('3EB0SENDAS1', sender: member_number)) }.not_to change(Message, :count)
+      expect(sent.reload.source_id).to eq('3EB0SENDAS1')
+    end
+
     it "is matched on the owner's delivery, where it reads as the member's message, even after the role was taken away" do
       Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
       expect { deliver(owner_channel, inbound('3EB0SENDAS1', sender: member_number)) }.not_to change(Message, :count)

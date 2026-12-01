@@ -249,13 +249,15 @@ class Whatsapp::Groups::Admission
   # lookup off the group's history.
   #
   # `sent_as_only` is for a participant's message on the owner: it can only be the echo of a reply
-  # sent as that member (Whatsapp::Groups::SendAs), whatever its role is now.
+  # sent as that member (Whatsapp::Groups::SendAs), whatever its role is now. Those are few and
+  # indexed (index_messages_on_sent_via_conversation), so their lookup needs no window, and an
+  # old row a retry reserved a fresh id on is still found.
   def reserved_message(*ids, sent_as_only: false)
     ids = ids.flatten.compact_blank
     return if ids.empty?
 
-    scope = owner_messages.where(message_type: :outgoing, created_at: RESERVATION_WINDOW.ago..)
-    scope = scope.where.not(sent_via_inbox_id: nil) if sent_as_only
+    scope = owner_messages.where(message_type: :outgoing)
+    scope = sent_as_only ? scope.where.not(sent_via_inbox_id: nil) : scope.where(created_at: RESERVATION_WINDOW.ago..)
     scope.where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' IN (?)", ids).order(:id).first
   end
 

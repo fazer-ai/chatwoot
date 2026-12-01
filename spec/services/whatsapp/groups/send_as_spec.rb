@@ -190,6 +190,16 @@ describe Whatsapp::Groups::SendAs do
       expect(sent.reload.source_id).to eq('SENDAS1')
     end
 
+    # A retry reserves a fresh id on the original row, which can be days old.
+    it "is matched on the owner's delivery for an old row a retry reserved a fresh id on" do
+      sent.update_columns(created_at: 3.days.ago) # rubocop:disable Rails/SkipsModelValidations
+      member_digits = member_channel.phone_number.delete('+')
+
+      expect { deliver(owner_inbox, group_message('SENDAS1', author: ["#{member_digits}@s.whatsapp.net", nil])) }
+        .not_to change(Message, :count)
+      expect(sent.reload.source_id).to eq('SENDAS1')
+    end
+
     it "is matched on the owner's delivery, where it reads as the member's message, even after the role was taken away" do
       Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
       member_digits = member_channel.phone_number.delete('+')

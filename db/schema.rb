@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_01_144831) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_01_144832) do
   create_schema "whatsapp_connector"
 
   # These extensions should be enabled to support this database
@@ -1776,6 +1776,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_01_144831) do
     t.index ["conversation_id", "account_id", "created_at"], name: "index_messages_on_conv_account_created_desc", order: { created_at: :desc }
     t.index ["conversation_id", "account_id", "message_type", "created_at"], name: "index_messages_on_conversation_account_type_created"
     t.index ["conversation_id"], name: "index_messages_on_conversation_id"
+    t.index ["conversation_id", "account_id"], name: "index_messages_on_sent_via_conversation", where: "(sent_via_inbox_id IS NOT NULL)"
     t.index ["created_at"], name: "index_messages_on_created_at"
     t.index ["inbox_id"], name: "index_messages_on_inbox_id"
     t.index ["sender_type", "sender_id", "created_at"], name: "index_messages_on_sender_and_created"
