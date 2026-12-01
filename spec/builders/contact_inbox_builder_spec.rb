@@ -124,6 +124,33 @@ describe ContactInboxBuilder do
     describe 'whatsapp inbox' do
       let(:whatsapp_inbox) { create(:channel_whatsapp, account: account, sync_templates: false, validate_provider_config: false).inbox }
 
+      # The membership's source_id is the group's JID, which replies are addressed to.
+      describe 'for a group contact' do
+        let(:group) do
+          create(:contact, account: account, phone_number: '+5511999990000', identifier: ['120363000000000099', 'g.us'].join('@'), group_type: :group)
+        end
+
+        it 'never makes a membership from an API caller' do
+          expect { described_class.new(contact: group, inbox: whatsapp_inbox, source_id: '5511999990000', from_api: true).perform }
+            .to raise_error(ActiveRecord::RecordNotFound)
+          expect { described_class.new(contact: group, inbox: whatsapp_inbox, from_api: true).perform }.to raise_error(ActiveRecord::RecordNotFound)
+          expect(group.contact_inboxes).to be_empty
+        end
+
+        it 'returns the membership the provider recorded, whatever source_id is given' do
+          membership = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099')
+
+          expect(described_class.new(contact: group, inbox: whatsapp_inbox, source_id: '5511999990000', from_api: true).perform).to eq(membership)
+          expect(group.contact_inboxes.count).to eq(1)
+        end
+
+        it 'records the membership a provider reports' do
+          membership = described_class.new(contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099').perform
+
+          expect(membership.source_id).to eq('120363000000000099')
+        end
+      end
+
       it 'does not create contact inbox when contact inbox already exists with the source id provided' do
         existing_contact_inbox = create(:contact_inbox, contact: contact, inbox: whatsapp_inbox, source_id: contact.phone_number&.delete('+'))
         contact_inbox = described_class.new(

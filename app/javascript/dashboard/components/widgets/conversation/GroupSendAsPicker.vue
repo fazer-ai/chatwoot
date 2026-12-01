@@ -55,7 +55,10 @@ const fetchMemberships = async ({ refresh = false } = {}) => {
 const replyInboxes = computed(() =>
   memberships.value.filter(
     row =>
-      row.role === 'reply' && !row.left && row.inbox_id !== props.ownerInboxId
+      row.role === 'reply' &&
+      row.can_reply &&
+      !row.left &&
+      row.inbox_id !== props.ownerInboxId
   )
 );
 

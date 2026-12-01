@@ -16,9 +16,17 @@ vi.mock('dashboard/api/whatsappGroups', () => ({
   },
 }));
 
-const membership = name => ({
+const membership = (name, canReply = true) => ({
   data: {
-    payload: [{ inbox_id: 1, inbox_name: name, role: 'hidden', left: false }],
+    payload: [
+      {
+        inbox_id: 1,
+        inbox_name: name,
+        role: 'hidden',
+        left: false,
+        can_reply: canReply,
+      },
+    ],
   },
 });
 
@@ -72,6 +80,7 @@ describe('GroupInboxesSection', () => {
     await flushPromises();
     const picker = wrapper.find('[data-testid="group-inbox-role"] select');
 
+    expect(picker.findAll('option')[2].attributes('disabled')).toBeUndefined();
     await picker.setValue('reply');
     await flushPromises();
     expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
@@ -83,6 +92,19 @@ describe('GroupInboxesSection', () => {
     await picker.setValue('owner');
     await flushPromises();
     expect(WhatsappGroupsAPI.makeOwner).toHaveBeenCalledWith(4, 1);
+  });
+
+  it('offers no reply on a provider that cannot send under the reserved id', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValue(membership('Loja', false));
+
+    const wrapper = mount(GroupInboxesSection, {
+      props: { contactId: 4, isAdmin: true },
+      global: { stubs: { ConfirmButton: true } },
+    });
+    await flushPromises();
+    const picker = wrapper.find('[data-testid="group-inbox-role"] select');
+
+    expect(picker.findAll('option')[2].attributes('disabled')).toBeDefined();
   });
 
   // The owner already sends, and hiding it is the button below the list.

@@ -2,9 +2,13 @@
 # For Specific Channels like whatsapp, email etc . it smartly generated appropriate the source id when none is provided.
 
 class ContactInboxBuilder
-  pattr_initialize [:contact, :inbox, :source_id, { hmac_verified: false, validate_whatsapp_phone: false }]
+  # `from_api` marks a caller's request (the conversations, contacts and contact inboxes APIs), as
+  # opposed to a provider recording what it received.
+  pattr_initialize [:contact, :inbox, :source_id, { hmac_verified: false, validate_whatsapp_phone: false, from_api: false }]
 
   def perform
+    return existing_group_membership if api_group_request?
+
     normalize_phone_for_whatsapp! if validate_whatsapp_phone && whatsapp_session_inbox? && number_check.answerable?
     @source_id ||= generate_source_id
     return if source_id.blank?
@@ -15,6 +19,17 @@ class ContactInboxBuilder
   end
 
   private
+
+  # A WhatsApp group's membership holds the group's JID, which replies, edits and revokes are
+  # addressed to (Whatsapp::Groups::SendAs.group_id), and only the provider records one. An API
+  # caller's source_id or the contact's phone never makes one.
+  def api_group_request?
+    from_api && @inbox.channel_type == 'Channel::Whatsapp' && @contact.group_type_group?
+  end
+
+  def existing_group_membership
+    @contact.contact_inboxes.find_by!(inbox: @inbox)
+  end
 
   # Providers that address a contact by the exact number registered on WhatsApp, rather
   # than by the account's canonical phone. Z-API is frozen legacy and keeps its current

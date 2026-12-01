@@ -35,7 +35,7 @@ const GROUPS = [
   },
   { contact_id: 5, name: 'Left', role: 'hidden', left: true },
   { contact_id: 6, name: 'Blocked', role: 'owner', shown_here: false },
-];
+].map(group => ({ can_reply: true, ...group }));
 
 const mountPage = async () => {
   WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
@@ -162,6 +162,9 @@ describe('WhatsappGroupsPage', () => {
     expect(
       roleSelect(wrapper, 1).findAll('option')[2].attributes('disabled')
     ).toBeDefined();
+    expect(
+      roleSelect(wrapper, 0).findAll('option')[2].attributes('disabled')
+    ).toBeUndefined();
     await roleSelect(wrapper, 0).setValue('reply');
 
     expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
@@ -169,6 +172,20 @@ describe('WhatsappGroupsPage', () => {
       1,
       'reply'
     );
+  });
+
+  it('offers no reply on a provider that cannot send under the reserved id', async () => {
+    WhatsappGroupsAPI.inboxGroups.mockResolvedValueOnce({
+      data: {
+        payload: [{ ...GROUPS[0], can_reply: false }],
+        meta: { page: 1, has_more: false },
+      },
+    });
+    const wrapper = await mountPage();
+
+    expect(
+      roleSelect(wrapper, 0).findAll('option')[2].attributes('disabled')
+    ).toBeDefined();
   });
 
   it('offers no change to an agent', async () => {
