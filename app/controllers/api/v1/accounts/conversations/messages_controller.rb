@@ -35,7 +35,9 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
       # with, and dropping the reservation would leave its echo unmatchable — the deleted content
       # would come back as a fresh incoming-looking message. The forward marker survives too, so
       # replies to a deleted forward stay out of this conversation.
-      deleted_attributes = message.content_attributes.slice('forwarded_message_id')
+      # The relay marker too: it says which inbox received the message, and the history import's
+      # coverage reads it (Whatsapp::Session::Inbound::Coverage).
+      deleted_attributes = message.content_attributes.slice('forwarded_message_id', Whatsapp::Groups::Admission::DELIVERED_BY)
                                   .merge(deleted: true, pending_source_id: message.pending_source_id).compact
       message.update!(content: I18n.t('conversations.messages.deleted'), content_type: :text, content_attributes: deleted_attributes)
       message.attachments.destroy_all

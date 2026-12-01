@@ -56,6 +56,7 @@ en:
       messaging_window_closed: Meta's reply window for this contact has closed. It reopens when the contact sends a new message.
       messaging_window_closed_for_automation: Meta only accepts automated replies within 24 hours of the contact's last message. Take over the conversation to reply as an agent.
     whatsapp:
+      group_not_shown_here: Not sent because this group is now answered in another inbox. Reply in the group's conversation there.
       group_announcement_only: Only administrators are allowed to send messages in this group
       group_description_cannot_be_removed: WhatsApp does not allow a group description to be removed once it is set. Replace the text instead.
     inboxes:
@@ -110,7 +111,7 @@ en:
   conversations:
     groups:
       moved_to_owner: "This group is now answered in the %{inbox_name} inbox, conversation #%{conversation_id}. This conversation was closed so the group has a single thread."
-      owner_changed: "This group is now answered in the %{inbox_name} inbox, where its next message opens a new conversation. This conversation was closed and keeps the history."
+      owner_changed: "This group is now answered in another inbox, where its next message opens a new conversation. This conversation was closed and keeps the history."
     activity:
       group_participants:
         add:

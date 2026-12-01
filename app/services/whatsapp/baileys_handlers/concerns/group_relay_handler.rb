@@ -18,6 +18,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     return true unless admission.filed?
     # Sent while the group was hidden, and delivered or replayed only after it was shown.
     return true unless admission.admits_history_at?(group_message_sent_at)
+    return true if admission.filed_in_retired_thread?(raw_message_id)
     return false unless admission.relayed?
 
     relay_group_message(admission)

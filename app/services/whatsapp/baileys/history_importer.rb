@@ -250,8 +250,7 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
     return [] unless admission.filed?
     return [] if admission.relayed?
 
-    # What the group sent while it was hidden is not kept, whenever an import brings it.
-    run = run.select { |raw| admission.admits_history_at?(sent_at_of(raw)) }
+    run = admitted(admission, run)
     return [] if run.empty?
 
     file_slices(@group_contact_inbox, run, archived) do |conversation, raw|
@@ -260,6 +259,13 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
       add_group_member(@group_contact, @sender_contact) if @sender_contact
       write(conversation, @sender_contact, raw)
     end
+  end
+
+  # What the group sent while it was hidden is not kept, whenever an import brings it, and
+  # neither is what a previous owner already filed in the thread a change of owner closed.
+  def admitted(admission, run)
+    run.select { |raw| admission.admits_history_at?(sent_at_of(raw)) }
+       .reject { |raw| admission.filed_in_retired_thread?(raw.dig(:key, :id)) }
   end
 
   # Hands each message of the run to the block with the thread it is filed in. A gap is

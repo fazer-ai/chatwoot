@@ -13,6 +13,8 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
       return send_template_message
     end
     return send_contact_info_request if contact_info_request?
+    # Queued before the group's owner changed, or written in a thread the change closed.
+    return fail_outside_group unless Whatsapp::Groups::Admission.replies_through?(message.conversation)
 
     if message.conversation.can_reply?
       return channel.provider == 'baileys' ? send_baileys_session_message : send_session_message
@@ -21,6 +23,10 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.message_outside_messaging_window'))
   rescue CustomExceptions::WhatsappContactInfoRequestError => e
     message.update_under_lock!(status: :failed, external_error: e.message)
+  end
+
+  def fail_outside_group
+    message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
   end
 
   def send_contact_info_request

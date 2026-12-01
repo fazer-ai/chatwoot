@@ -222,6 +222,18 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(Message.find_by(source_id: '3EB0NOTIME').inbox).to eq(owner_inbox)
     end
 
+    # The change keeps the group's boundary: what the old owner already filed stays in its
+    # closed thread, and what it never got is filed once, in the new owner.
+    it 'files a message delivered across a change of owner once' do
+      deliver_message(owner_channel, inbound('3EB0BEFORE'))
+      make_owner(member_inbox)
+
+      expect(deliver_message(member_channel, inbound('3EB0BEFORE'))).to eq(:duplicate)
+      expect(Message.where(source_id: '3EB0BEFORE').count).to eq(1)
+      expect(deliver_message(member_channel, inbound('3EB0LATE'))).to eq(:handled)
+      expect(member_inbox.messages.find_by(source_id: '3EB0LATE')).to be_present
+    end
+
     it 'ignores a download failure another phone reports for a file this one delivered' do
       deliver_message(member_channel, inbound('3EB0FILE'))
       message = Message.find_by(source_id: '3EB0FILE')

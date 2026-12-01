@@ -248,3 +248,5 @@ app/services/whatsapp/groups/admission.rb: Match fresh send reservations on olde
 app/services/whatsapp/session/inbound/handlers/base.rb: Drop session edits and revokes for deliberately unfiled messages  # deferred to #1029 (PR#1028 r12)
 app/services/whatsapp/session/inbound/handlers/message_received.rb: Reconcile relayed echoes without the sender’s tracking token  # deferred to #1029 (PR#1028 r11)
 app/services/whatsapp/groups/admission.rb: Exclude retired threads from canonical message lookups  # deferred to #1029 (PR#1028 r11)
+app/services/whatsapp/session/inbound/coverage.rb: Credit a relay to the inbox that actually received it  # deferred to #1029 (PR#1028 r13)
+app/services/whatsapp/groups/owner_change.rb: Apply revokes and edits to history kept in the former owner  # deferred to #1029 (PR#1028 r13)

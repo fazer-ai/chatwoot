@@ -31,7 +31,7 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(conversation.reload).to have_attributes(status: 'resolved', inbox: first_inbox)
     expect(message.reload.inbox).to eq(first_inbox)
     note = conversation.messages.where(private: true).last
-    expect(note.content).to include(second_inbox.name)
+    expect(note.content).to eq(I18n.t('conversations.groups.owner_changed'))
     expect(second_inbox.conversations).to be_empty
     expect(Contacts::SyncGroupJob).not_to have_received(:perform_later)
   end
@@ -45,14 +45,39 @@ RSpec.describe Whatsapp::Groups::OwnerChange do
     expect(ActionCableListener.instance).to have_received(:conversation_status_changed)
   end
 
-  it 'files the group in the new owner only from the change on' do
+  # A message sent before the change and delivered after it is still filed once.
+  it 'keeps the boundary of a group that was filed until the change' do
+    since = 2.days.ago.change(usec: 0)
+    first_row.update!(group_role: :owner, group_filed_since: since)
+
+    described_class.new(contact_inbox: second_row).perform
+
+    expect(second_row.reload.group_filed_since).to eq(since)
+  end
+
+  it 'starts a new boundary when the previous owner had left the group' do
     first_row.update!(group_role: :owner, group_filed_since: 2.days.ago)
+    first_row.mark_group_left!
 
     freeze_time do
       described_class.new(contact_inbox: second_row).perform
 
       expect(second_row.reload.group_filed_since).to eq(Time.current)
     end
+  end
+
+  # The group is answered from its owner's conversation now, and a reply from the old number
+  # would split it again.
+  it 'stops the closed thread from sending to the group' do
+    first_row.update!(group_role: :owner)
+    conversation = thread_in(first_row)
+    queued = create(:message, conversation: conversation, account: account, inbox: first_inbox, message_type: :outgoing, content: 'oi')
+
+    described_class.new(contact_inbox: second_row).perform
+    Whatsapp::SendOnWhatsappService.new(message: queued.reload).perform
+
+    expect(conversation.reload.can_reply?).to be(false)
+    expect(queued.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
   end
 
   it 'retries under the new owner when the owner changed before its lock was held' do

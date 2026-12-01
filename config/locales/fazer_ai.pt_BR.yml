@@ -56,6 +56,7 @@ pt_BR:
       messaging_window_closed: A janela de resposta da Meta para este contato fechou. Ela reabre quando o contato enviar uma nova mensagem.
       messaging_window_closed_for_automation: A Meta só aceita resposta automática até 24 horas depois da última mensagem do contato. Assuma a conversa para responder como agente.
     whatsapp:
+      group_not_shown_here: Não enviada porque este grupo agora é atendido em outra caixa. Responda na conversa do grupo lá.
       group_announcement_only: Somente administradores podem enviar mensagens neste grupo
       group_description_cannot_be_removed: O WhatsApp não permite remover a descrição de um grupo depois que ela existe. Substitua o texto em vez de apagá-lo.
     inboxes:
@@ -110,7 +111,7 @@ pt_BR:
   conversations:
     groups:
       moved_to_owner: "Este grupo agora é atendido na caixa %{inbox_name}, conversa #%{conversation_id}. Esta conversa foi encerrada para que o grupo tenha uma única conversa."
-      owner_changed: "Este grupo agora é atendido na caixa %{inbox_name}, onde a próxima mensagem abre uma nova conversa. Esta conversa foi encerrada e guarda o histórico."
+      owner_changed: "Este grupo agora é atendido em outra caixa, onde a próxima mensagem abre uma nova conversa. Esta conversa foi encerrada e guarda o histórico."
     activity:
       group_participants:
         add:

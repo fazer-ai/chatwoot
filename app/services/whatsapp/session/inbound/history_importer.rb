@@ -201,6 +201,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
     return if admission.relayed?
     # What the group sent while it was hidden is not kept, whenever an import brings it.
     return unless admission.admits_history_at?(message.sent_at)
+    return if admission.filed_in_retired_thread?(message.id)
 
     group = resolver.perform
     conversation = track(resolver.conversation_for(group.group_contact_inbox, archived: archived, occurred_at: message.sent_at))

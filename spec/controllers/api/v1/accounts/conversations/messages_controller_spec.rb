@@ -409,6 +409,19 @@ RSpec.describe 'Conversation Messages API', type: :request do
         expect(message.reload.content_attributes['bcc_emails']).to be_nil
       end
 
+      # Which inbox received a relayed group message is what keeps it out of the owner's history
+      # coverage (Whatsapp::Session::Inbound::Coverage), deleted or not.
+      it 'keeps the relay marker while wiping the other content attributes' do
+        marker = Whatsapp::Groups::Admission::DELIVERED_BY
+        message.update!(content_attributes: message.content_attributes.merge(marker => 42))
+
+        delete "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}/messages/#{message.id}",
+               headers: agent.create_new_auth_token,
+               as: :json
+
+        expect(message.reload.content_attributes).to include(marker => 42, 'deleted' => true)
+      end
+
       # The provider id reserved before an in-flight send is the only handle on the message once the
       # send response is lost, so the delete must not wipe it along with the rest.
       it 'keeps the reserved provider id while wiping the other content attributes' do

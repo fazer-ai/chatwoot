@@ -45,9 +45,10 @@ class Whatsapp::Groups::OwnerChange
   # hold while they file (Admission#with_lock), so none of them writes into the old thread
   # after it was closed. Membership is checked here too, under the lock.
   #
-  # The new owner files what the group sends from this instant (Admission#admits_history_at?):
-  # what came before stays in the old thread, and a late delivery of it does not open the
-  # new one.
+  # A group that was filed until now keeps its boundary, so a message sent before the change
+  # and delivered after it is still filed once, in the new owner (one already in the old
+  # thread is not filed again, Admission#filed_in_retired_thread?). A group nothing was filed
+  # for until now starts filing at this instant.
   def change_owner(previous)
     group_contact.with_lock do
       # The destination's row is locked with the role change, so a leave reported for it
@@ -58,9 +59,14 @@ class Whatsapp::Groups::OwnerChange
 
       Whatsapp::Groups::Admission.ensure_owner!(group_contact, previous)
       previous&.update!(group_role: :hidden)
-      contact_inbox.update!(group_role: :owner, group_filed_since: Time.current)
+      contact_inbox.update!(group_role: :owner, group_filed_since: filed_since(previous))
       [previous, retire_other_threads]
     end
+  end
+
+  def filed_since(previous)
+    filing = previous.present? && !previous.group_left? && Whatsapp::Groups::Admission.handles_groups?(previous.inbox)
+    filing ? previous.group_filed_since : Time.current
   end
 
   # Every open thread of the group outside the new owner, with a private note that never
@@ -75,7 +81,8 @@ class Whatsapp::Groups::OwnerChange
 
   def note(conversation)
     I18n.with_locale(conversation.account.locale || I18n.default_locale) do
-      I18n.t('conversations.groups.owner_changed', inbox_name: inbox.name)
+      # Without the new inbox's name: agents of this inbox may not be allowed to see it.
+      I18n.t('conversations.groups.owner_changed')
     end
   end
 
