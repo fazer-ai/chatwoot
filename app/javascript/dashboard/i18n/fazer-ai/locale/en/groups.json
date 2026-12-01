@@ -130,7 +130,7 @@
       "OWNER": "owner",
       "NOT_SHOWN": "hidden",
       "MAKE_OWNER": "Make owner",
-      "OWNER_CHANGED": "The conversation moved to {inboxName}.",
+      "OWNER_CHANGED": "The group is now answered in {inboxName}. Its next message opens a conversation there.",
       "HIDE": "Hide this group",
       "HIDE_CONFIRM": "Hide and resolve?",
       "HIDDEN": "The group is hidden.",

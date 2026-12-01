@@ -130,7 +130,7 @@
       "OWNER": "propietaria",
       "NOT_SHOWN": "oculto",
       "MAKE_OWNER": "Hacer propietaria",
-      "OWNER_CHANGED": "La conversación se movió a {inboxName}.",
+      "OWNER_CHANGED": "El grupo ahora se atiende en {inboxName}. Su próximo mensaje abre una conversación allí.",
       "HIDE": "Ocultar este grupo",
       "HIDE_CONFIRM": "¿Ocultar y resolver?",
       "HIDDEN": "El grupo quedó oculto.",

@@ -8,7 +8,6 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   end
 
   def perform_reply
-    record_sending_number
     if template_params.present?
       tag_contact_info_template_request
       return send_template_message
@@ -22,24 +21,6 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.message_outside_messaging_window'))
   rescue CustomExceptions::WhatsappContactInfoRequestError => e
     message.update_under_lock!(status: :failed, external_error: e.message)
-  end
-
-  # The number this send goes out through, recorded before it does: an edit or a revoke of the
-  # message has to go out through the same one, and a group's conversation can move to another
-  # inbox after its reply was queued or failed (Whatsapp::Groups::SendingInbox). A retry
-  # through another inbox records that one instead.
-  def record_sending_number
-    return if message.sent_via_inbox_id == inbox.id
-
-    message.update_columns(sent_via_inbox_id: inbox.id) # rubocop:disable Rails/SkipsModelValidations
-  end
-
-  # The message's own inbox, not its conversation's: a session provider sends through the
-  # message's inbox (Whatsapp::Session::Outbound::MessageSender), and a group conversation can
-  # move to another inbox between loading the message and loading its conversation. Choosing
-  # the provider, sending and recording which number sent all read this one snapshot.
-  def inbox
-    message.inbox
   end
 
   def send_contact_info_request

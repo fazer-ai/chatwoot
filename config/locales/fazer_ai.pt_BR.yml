@@ -110,6 +110,7 @@ pt_BR:
   conversations:
     groups:
       moved_to_owner: "Este grupo agora é atendido na caixa %{inbox_name}, conversa #%{conversation_id}. Esta conversa foi encerrada para que o grupo tenha uma única conversa."
+      owner_changed: "Este grupo agora é atendido na caixa %{inbox_name}, onde a próxima mensagem abre uma nova conversa. Esta conversa foi encerrada e guarda o histórico."
     activity:
       group_participants:
         add:

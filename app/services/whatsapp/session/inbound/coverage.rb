@@ -38,11 +38,23 @@ module Whatsapp::Session::Inbound::Coverage
   # It is also the truer reading. The column says when this inbox was covering the
   # channel, and a message filed after the fact is evidence of an import, not of an inbox
   # that was listening.
+  #
+  # So are group messages another member inbox delivered into this one, the group's owner
+  # (Whatsapp::Groups::Admission): they say that inbox was listening, not this one, and an
+  # owner offline while a member relayed would otherwise read its own outage as covered.
   def watermark(inbox)
     inbox.messages
          .where.not(source_id: nil)
          .where.not(Import::IMPORTED_SQL)
+         .where(delivered_by_another_inbox.eq(nil))
          .maximum(:created_at)
+  end
+
+  # The relay marker, read off the column the way `store` keeps it (an encoded JSON string).
+  def delivered_by_another_inbox
+    stored = Arel::Nodes::InfixOperation.new('#>>', Message.arel_table[:content_attributes], Arel::Nodes.build_quoted('{}'))
+    document = Arel::Nodes::NamedFunction.new('CAST', [stored.as('jsonb')])
+    Arel::Nodes::InfixOperation.new('->>', document, Arel::Nodes.build_quoted(Whatsapp::Groups::Admission::DELIVERED_BY))
   end
 
   # True when the message arrived after the inbox stopped covering the channel: nobody

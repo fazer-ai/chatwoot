@@ -130,7 +130,7 @@
       "OWNER": "dona",
       "NOT_SHOWN": "oculto",
       "MAKE_OWNER": "Tornar dona",
-      "OWNER_CHANGED": "A conversa foi movida para {inboxName}.",
+      "OWNER_CHANGED": "O grupo agora é atendido em {inboxName}. A próxima mensagem dele abre uma conversa lá.",
       "HIDE": "Ocultar este grupo",
       "HIDE_CONFIRM": "Ocultar e resolver?",
       "HIDDEN": "O grupo foi ocultado.",

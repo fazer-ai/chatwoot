@@ -110,6 +110,7 @@ en:
   conversations:
     groups:
       moved_to_owner: "This group is now answered in the %{inbox_name} inbox, conversation #%{conversation_id}. This conversation was closed so the group has a single thread."
+      owner_changed: "This group is now answered in the %{inbox_name} inbox, where its next message opens a new conversation. This conversation was closed and keeps the history."
     activity:
       group_participants:
         add:

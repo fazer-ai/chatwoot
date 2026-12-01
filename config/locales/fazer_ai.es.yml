@@ -110,6 +110,7 @@ es:
   conversations:
     groups:
       moved_to_owner: "Este grupo ahora se atiende en la bandeja %{inbox_name}, conversación #%{conversation_id}. Esta conversación se cerró para que el grupo tenga un solo hilo."
+      owner_changed: "Este grupo ahora se atiende en la bandeja %{inbox_name}, donde el próximo mensaje abre una nueva conversación. Esta conversación se cerró y conserva el historial."
     activity:
       group_participants:
         add:
