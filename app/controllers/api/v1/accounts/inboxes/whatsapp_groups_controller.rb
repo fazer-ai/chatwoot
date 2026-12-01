@@ -42,9 +42,12 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
 
   # The owner each group is actually filed in: one whose number left the group, or of a
   # blocked group, files nothing (Admission#filed?), so the group reads as hidden.
+  # The same rule Whatsapp::Groups::Admission files by, an owner whose provider stopped
+  # handling groups included.
   def filing_owners(contact_ids)
     ContactInbox.group_owner.where(contact_id: contact_ids, group_left_at: nil)
-                .joins(:contact).where(contacts: { blocked: false }).index_by(&:contact_id)
+                .joins(:contact).where(contacts: { blocked: false }).includes(inbox: :channel)
+                .select { |row| Whatsapp::Groups::Admission.handles_groups?(row.inbox) }.index_by(&:contact_id)
   end
 
   # The owners the caller may see by name. Another inbox the caller has no access to is only

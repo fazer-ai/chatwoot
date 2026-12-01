@@ -7,6 +7,8 @@ class Whatsapp::Groups::DescribeJob < ApplicationJob
   queue_as :low
 
   def perform(contact_inbox)
+    # Groups can be turned off after this was queued.
+    return unless Whatsapp::Session::Registry.groups_enabled?
     # The number may have left the group since this was queued.
     return if contact_inbox.reload.group_left?
 

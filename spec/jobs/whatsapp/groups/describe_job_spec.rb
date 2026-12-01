@@ -5,6 +5,15 @@ RSpec.describe Whatsapp::Groups::DescribeJob do
 
   let(:metadata_url) { %r{/group-metadata} }
 
+  # Groups can be turned off after the job was queued.
+  it 'asks nothing while groups are turned off' do
+    request = stub_request(:get, metadata_url)
+
+    with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') { described_class.perform_now(first_row) }
+
+    expect(request).not_to have_been_requested
+  end
+
   it 'keeps the subject and the size of the group' do
     stub_request(:get, metadata_url).to_return(status: 200, body: { subject: 'Diretoria', size: 12 }.to_json,
                                                headers: { 'Content-Type' => 'application/json' })

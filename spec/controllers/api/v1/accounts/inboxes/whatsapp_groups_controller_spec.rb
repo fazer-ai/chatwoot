@@ -43,6 +43,15 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(response.parsed_body['payload'].first).to include('role' => 'owner', 'shown_here' => false)
     end
 
+    it 'lists a group whose owner was converted to Cloud as not shown there' do
+      row.update!(group_role: :owner)
+      inbox.channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+
+      get base_url, headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['payload'].first).to include('shown_here' => false)
+    end
+
     it 'lists a group whose owner left it as hidden, since nothing is filed there' do
       owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
       owner.mark_group_left!
