@@ -18,6 +18,8 @@ describe Whatsapp::Groups::Admission do
   around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
   before do
+    stub_request(:get, /group-invite-code/).to_return(status: 200, body: { code: 'ABC' }.to_json)
+    stub_request(:get, /group-request-participants-list/).to_return(status: 200, body: [].to_json)
     stub_request(:get, /profile-picture-url/).to_return(status: 200, body: { data: { profilePictureUrl: nil } }.to_json)
     stub_request(:get, /group-metadata/).to_return(status: 200, body: { data: { subject: 'Equipe', participants: [] } }.to_json)
   end
@@ -226,6 +228,20 @@ describe Whatsapp::Groups::Admission do
 
       expect(owner_inbox.messages.find_by(source_id: 'KEPT1').content).to eq('depois')
     end
+
+    it "applies this phone's read tick to its own copy" do
+      deliver(member_inbox, group_message('KEPT2'))
+      make_owner(owner_inbox)
+      deliver(owner_inbox, group_message('KEPT3'))
+      retired = create(:conversation, account: account, inbox: member_inbox, contact: group_contact,
+                                      contact_inbox: member_inbox.contact_inboxes.find_by(source_id: group_source_id), status: :resolved)
+      kept = create(:message, conversation: retired, account: account, inbox: member_inbox, source_id: 'KEPT3', message_type: :outgoing)
+      tick = { key: { id: 'KEPT3', remoteJid: group_jid, fromMe: true }, update: { status: 4 } }
+
+      deliver(member_inbox, tick, event: 'messages.update')
+
+      expect(kept.reload.status).to eq('read')
+    end
   end
 
   context 'with a roster sync' do
@@ -238,6 +254,21 @@ describe Whatsapp::Groups::Admission do
       stub_request(:get, /group-metadata/).to_return(status: 200, body: { data: { subject: 'Equipe', participants: roster } }.to_json)
 
       expect { member_channel.sync_group(conversation) }.not_to change(GroupMember, :count)
+    end
+
+    it 'applies no roster when the group is blocked while its metadata is fetched' do
+      deliver(owner_inbox, group_message('SEEN7'))
+      make_owner(owner_inbox)
+      conversation = create(:conversation, account: account, inbox: owner_inbox, contact: group_contact,
+                                           contact_inbox: owner_inbox.contact_inboxes.find_by(source_id: group_source_id))
+      roster = [{ id: '44444444@lid', phoneNumber: '5511944444444@s.whatsapp.net' }]
+      stub_request(:get, /group-metadata/).to_return do
+        Contact.where(id: group_contact.id).update_all(blocked: true) # rubocop:disable Rails/SkipsModelValidations
+        { status: 200, body: { data: { subject: 'Equipe', participants: roster } }.to_json }
+      end
+
+      expect(owner_channel.sync_group(conversation)).to be(false)
+      expect(Contact.where(account: account, identifier: '44444444@lid')).to be_empty
     end
   end
 

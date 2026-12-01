@@ -19,7 +19,7 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
 
     channel = delivering_channel(message, inbox_id)
     media = Whatsapp::Session::Model::Content.from_h(content)
-    refusal = conversion_refusal(channel, media)
+    refusal = refusal_for(channel, media)
     return give_up(message, refusal) if refusal
 
     payload = channel.session_backend.download_media(download_command(message, media, chat))
@@ -44,11 +44,21 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
 
   private
 
-  # Jobs queued before the inbox was carried, and paths that queue without one, fall back to
-  # the inbox that delivered a relayed group message, or the row's own.
+  def refusal_for(channel, media)
+    return 'the inbox that issued the reference is gone' if channel.nil?
+
+    conversion_refusal(channel, media)
+  end
+
+  # Jobs queued before the inbox was carried fall back to the inbox that delivered a relayed
+  # group message, or the row's own. A named inbox that no longer exists answers nil: its
+  # reference means nothing to any other session.
+  # A deferred file carries the inbox on its row, since the drain queues it without one.
   def delivering_channel(message, inbox_id)
-    inbox = Inbox.find_by(id: inbox_id, account_id: message.account_id) if inbox_id.present?
-    inbox&.channel || Whatsapp::Groups::Admission.media_channel(message)
+    inbox_id ||= message.content_attributes.to_h['pending_media_inbox']
+    return Whatsapp::Groups::Admission.media_channel(message) if inbox_id.blank?
+
+    Inbox.find_by(id: inbox_id, account_id: message.account_id)&.channel
   end
 
   def imported?(message)

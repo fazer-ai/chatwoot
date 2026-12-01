@@ -84,7 +84,7 @@ module Whatsapp::Session::HistoryMedia
       return Whatsapp::Session::MediaFetchJob.perform_later(message, media.to_h, inbound.chat&.to_h, inbox&.id)
     end
 
-    defer(message, inbound)
+    defer(message, inbound, inbox: inbox)
     track(message)
   end
 
@@ -99,7 +99,9 @@ module Whatsapp::Session::HistoryMedia
   # Under the lock it looks again, since a download may have landed or given up, or an
   # agent deleted the message, since the caller looked: marking any of them pending would
   # hide the file, ask for one that is gone, or put a deleted message's caption back.
-  def defer(message, inbound)
+  # The inbox the reference came from is kept with it: the row can move to another inbox
+  # (Whatsapp::Groups::OwnerChange) before the drain asks for the file.
+  def defer(message, inbound, inbox: nil)
     media = Whatsapp::Session::Inbound::MessageWriter.media_in(inbound)
     return if media&.ref.blank?
 
@@ -109,7 +111,7 @@ module Whatsapp::Session::HistoryMedia
 
         message.update!(content_attributes: message.content_attributes.merge(
           'is_unsupported' => (true unless readable_card?(message)), Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA => true,
-          'pending_media' => media.to_h, 'pending_chat' => inbound.chat&.to_h
+          'pending_media' => media.to_h, 'pending_chat' => inbound.chat&.to_h, 'pending_media_inbox' => inbox&.id
         ).compact)
       end
     end

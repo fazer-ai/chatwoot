@@ -50,7 +50,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MediaDownloadFailed do
     # recovery unreachable, since MediaFetchJob stands down on `is_unsupported`.
     it 'asks for the bytes instead of giving up on them' do
       expect { dispatch }.to have_enqueued_job(Whatsapp::Session::MediaFetchJob)
-        .with(message, pending_media, chat.to_h)
+        .with(message, pending_media, chat.to_h, channel.inbox.id)
 
       expect(message.reload.content_attributes['is_unsupported']).to be_nil
     end

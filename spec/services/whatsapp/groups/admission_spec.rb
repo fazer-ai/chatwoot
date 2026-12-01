@@ -101,6 +101,13 @@ RSpec.describe Whatsapp::Groups::Admission do
     expect(job.send(:delivering_channel, message, nil)).to eq(second_inbox.channel)
   end
 
+  it 'gives up a queued file whose issuing inbox is gone instead of asking another session' do
+    message = create(:message, conversation: thread_in(first_row), account: account, inbox: first_inbox)
+    job = Whatsapp::Session::MediaFetchJob.new
+
+    expect(job.send(:delivering_channel, message, 0)).to be_nil
+  end
+
   it 'records activity at most once a minute' do
     admission.record_activity!(at: Time.current)
     first = second_row.reload.group_last_activity_at

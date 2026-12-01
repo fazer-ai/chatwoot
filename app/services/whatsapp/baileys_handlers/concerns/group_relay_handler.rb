@@ -78,23 +78,29 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
 
   # A group message stored in the owner's conversation by another member inbox, for the
   # events that only name it by id (an edit, a revoke) and reach this inbox first.
+  # Leaves @message alone when there is none, so a caller that already found its own copy
+  # keeps it.
   def find_relayed_group_message(source_id)
     admission = group_admission_for_chat
     return unless admission&.relayed?
 
-    @message = admission.stored_message(source_id)
+    found = admission.stored_message(source_id)
+    @message = found if found
   end
 
   # Whether the group this event is about is hidden here: its edits and status updates name
   # messages nothing ever filed, and are dropped instead of retried.
   def hidden_group_chat?
+    return false if @raw_message.dig(:key, :remoteJid).blank?
     return false unless jid_type == 'group'
 
     admission = group_admission_for_chat
     admission.nil? || !admission.filed?
   end
 
+  # Only for a key that names its chat: a receipt can carry the message id alone.
   def group_admission_for_chat
+    return if @raw_message.dig(:key, :remoteJid).blank?
     return unless jid_type == 'group'
 
     group_contact_inbox = inbox.contact_inboxes.find_by(source_id: @raw_message[:key][:remoteJid].split('@').first)
