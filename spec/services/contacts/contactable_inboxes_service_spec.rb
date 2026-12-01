@@ -62,6 +62,23 @@ describe Contacts::ContactableInboxesService do
         expect(whatsapp_rows).to contain_exactly({ source_id: '120363000000000097', inbox: whatsapp_inboxes[0] },
                                                  { source_id: '120363000000000097', inbox: whatsapp_inboxes[1] })
       end
+
+      # An older row an API call wrote under a phone, created after the group's own.
+      it 'never offers a row under a phone, even beside the group row in the same inbox' do
+        create(:contact_inbox, contact: group, inbox: whatsapp_inboxes[1], source_id: '5511999990001')
+
+        member_rows = whatsapp_rows.select { |row| row[:inbox] == whatsapp_inboxes[1] }
+
+        expect(member_rows).to eq([{ source_id: '120363000000000097', inbox: whatsapp_inboxes[1] }])
+      end
+
+      # Cloud takes no part in groups: its row could only point at a phone.
+      it 'never offers an inbox whose provider takes no part in groups' do
+        cloud = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false).inbox
+        create(:contact_inbox, contact: group, inbox: cloud, source_id: '120363000000000097')
+
+        expect(whatsapp_rows.pluck(:inbox)).not_to include(cloud)
+      end
     end
 
     it 'doest not return the non contactable inboxes for the contact' do

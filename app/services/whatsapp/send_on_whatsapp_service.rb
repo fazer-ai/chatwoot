@@ -14,12 +14,9 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   end
 
   def perform_reply
-    if template_params.present?
-      tag_contact_info_template_request
-      return send_template_message
-    end
-    return send_contact_info_request if contact_info_request?
     return if group_send_refused?
+    return send_template_reply if template_params.present?
+    return send_contact_info_request if contact_info_request?
 
     if message.conversation.can_reply?
       return channel.provider == 'baileys' ? send_baileys_session_message : send_session_message
@@ -32,9 +29,14 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.group_address_unknown'))
   end
 
-  # Queued before the group's owner changed, written in a thread the change closed, or sent as
-  # an inbox that can no longer send in the group. The reason goes on the message.
+  # In an inbox on the Cloud API, queued before the group's owner changed,
+  # written in a thread the change closed, or sent as an inbox that can no longer send in the
+  # group. The reason goes on the message.
   def group_send_refused?
+    if group_unaddressable?
+      fail_group_unaddressable
+      return true
+    end
     unless Whatsapp::Groups::Admission.replies_through?(message.conversation)
       fail_outside_group
       return true
@@ -61,6 +63,22 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   # number left the group, while the send waited.
   def send_as_allowed_after_wait?
     ActiveRecord::Base.uncached { Whatsapp::Groups::SendAs.still_allowed?(message) }
+  end
+
+  def send_template_reply
+    tag_contact_info_template_request
+    send_template_message
+  end
+
+  # A group conversation in an inbox on the Cloud API, which has no groups, would go out to
+  # whatever its contact inbox holds as an individual chat: a phone at best. The session family
+  # addresses the group itself (recipient_id).
+  def group_unaddressable?
+    message.conversation.contact&.group_type_group? && !channel.session_family?
+  end
+
+  def fail_group_unaddressable
+    message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.group_provider_unsupported'))
   end
 
   def fail_outside_group

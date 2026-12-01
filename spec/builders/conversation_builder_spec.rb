@@ -97,6 +97,18 @@ describe ConversationBuilder do
 
         expect(conversation.id).to eq(existing_conversation.id)
       end
+
+      # A group's other row may address something else (Whatsapp::Groups::SendAs.group_id).
+      it "reuses only the group membership's own conversation" do
+        group = create(:contact, account: account, identifier: ['120363000000000091', 'g.us'].join('@'), group_type: :group)
+        stale = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: 'legacy-api-row')
+        create(:conversation, contact_inbox: stale, inbox: whatsapp_inbox, contact: group)
+        membership = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '120363000000000091')
+
+        conversation = described_class.new(contact_inbox: membership, params: {}).perform
+
+        expect(conversation.contact_inbox_id).to eq(membership.id)
+      end
     end
 
     # An email inbox that continues the contact's open case answers here too, so anything opening a

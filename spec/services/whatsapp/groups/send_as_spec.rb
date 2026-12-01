@@ -168,6 +168,18 @@ describe Whatsapp::Groups::SendAs do
       expect(message.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_address_unknown'))
     end
 
+    # Cloud takes no part in groups: its contact inbox could only point at a phone.
+    it 'fails, sending nothing, a group message in an inbox whose provider takes no part in groups' do
+      owner_channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+      sent = stub_request(:any, /.*/)
+      plain = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi')
+
+      Whatsapp::SendOnWhatsappService.new(message: plain).perform
+
+      expect(sent).not_to have_been_made
+      expect(plain.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_provider_unsupported'))
+    end
+
     it "fails, sending nothing, when the membership holds another group's id" do
       create(:contact, account: account, identifier: ['120363000000000092', 'g.us'].join('@'), group_type: :group)
       message.conversation.contact_inbox.update_columns(source_id: '120363000000000092') # rubocop:disable Rails/SkipsModelValidations

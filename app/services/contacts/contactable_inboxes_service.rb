@@ -60,19 +60,29 @@ class Contacts::ContactableInboxesService
   # only through the one its conversation lives in (Whatsapp::Groups::Admission.replies_through?):
   # another member's thread could not send.
   def whatsapp_group_inbox(inbox)
+    return unless Whatsapp::Groups::Admission.handles_groups?(inbox)
+
     membership = group_memberships[inbox.id]
     { source_id: membership.source_id, inbox: inbox } if membership
   end
 
   def group_memberships
-    @group_memberships ||= begin
-      rows = @contact.contact_inboxes.where(group_left_at: nil).to_a
-      if Whatsapp::Session::Registry.groups_enabled?
-        owner = Whatsapp::Groups::Admission.filing_owner(@contact) || Whatsapp::Groups::OwnerBackfill.candidate(@contact)
-        rows = rows.select { |row| row.id == owner&.id }
-      end
-      rows.index_by(&:inbox_id)
-    end
+    @group_memberships ||= offered_group_rows.group_by(&:inbox_id).transform_values(&:first)
+  end
+
+  def offered_group_rows
+    rows = group_rows_in_group
+    return rows unless Whatsapp::Session::Registry.groups_enabled?
+
+    owner = Whatsapp::Groups::Admission.filing_owner(@contact) || Whatsapp::Groups::OwnerBackfill.candidate(@contact)
+    rows.select { |row| row.id == owner&.id }
+  end
+
+  # Under a group id only, the oldest first: an older row an API call wrote under a phone is
+  # never offered (Whatsapp::Groups::SendAs.group_id would refuse it).
+  def group_rows_in_group
+    @contact.contact_inboxes.where(group_left_at: nil).order(:id).to_a
+            .select { |row| row.source_id.to_s.split('@').first.match?(Whatsapp::Groups::SendAs::GROUP_ID) }
   end
 
   def sms_contactable_inbox(inbox)
