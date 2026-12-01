@@ -47,7 +47,7 @@ class ContactInboxBuilder
   end
 
   def in_group_under_its_id?(row)
-    !row.group_left? && row.source_id.to_s.split('@').first.match?(Whatsapp::Groups::SendAs::GROUP_ID)
+    !row.group_left? && Whatsapp::Groups::SendAs.addresses_group?(@contact, row.source_id)
   end
 
   def group_owner

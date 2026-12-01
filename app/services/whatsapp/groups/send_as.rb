@@ -40,16 +40,19 @@ class Whatsapp::Groups::SendAs
     return unless contact&.group_type_group?
 
     id = conversation.contact_inbox&.source_id.to_s.split('@').first
-    return id if id&.match?(GROUP_ID) && !another_groups_id?(contact, id)
+    return id if addresses_group?(contact, id)
 
     raise UnknownGroup, I18n.t('errors.whatsapp.group_address_unknown')
   end
 
-  def self.another_groups_id?(contact, id)
-    Contact.where(account_id: contact.account_id).group_type_group.where.not(id: contact.id)
-           .exists?(identifier: "#{id}@g.us")
+  # Whether a membership of `contact` under `source_id` names the group: a group JID, and not
+  # the one another group contact of the account is known by.
+  def self.addresses_group?(contact, source_id)
+    id = source_id.to_s.split('@').first
+    return false unless id&.match?(GROUP_ID)
+
+    !Contact.where(account_id: contact.account_id).group_type_group.where.not(id: contact.id).exists?(identifier: "#{id}@g.us")
   end
-  private_class_method :another_groups_id?
 
   # Raises UnknownGroup for a group conversation whose membership holds no group id, so an edit
   # or a revoke is refused before the message changes rather than failing on the provider.

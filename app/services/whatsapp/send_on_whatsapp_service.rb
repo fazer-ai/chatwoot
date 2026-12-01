@@ -29,7 +29,7 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.group_address_unknown'))
   end
 
-  # In an inbox on the Cloud API, queued before the group's owner changed,
+  # In an inbox whose provider takes no part in groups, queued before the group's owner changed,
   # written in a thread the change closed, or sent as an inbox that can no longer send in the
   # group. The reason goes on the message.
   def group_send_refused?
@@ -70,11 +70,14 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     send_template_message
   end
 
-  # A group conversation in an inbox on the Cloud API, which has no groups, would go out to
-  # whatever its contact inbox holds as an individual chat: a phone at best. The session family
-  # addresses the group itself (recipient_id).
+  # A group conversation in an inbox whose provider takes no part in groups (the Cloud API,
+  # Z-API) would go out to whatever its contact inbox holds, which is never the group itself.
+  # The same rule the composer offers inboxes by (Contacts::ContactableInboxesService). An inbox
+  # sent as that is gone is left to the send-as check below.
   def group_unaddressable?
-    message.conversation.contact&.group_type_group? && !channel.session_family?
+    return false if channel.nil?
+
+    message.conversation.contact&.group_type_group? && !Whatsapp::Groups::Admission.handles_groups?(channel.inbox)
   end
 
   def fail_group_unaddressable

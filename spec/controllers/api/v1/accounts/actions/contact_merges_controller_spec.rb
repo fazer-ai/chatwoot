@@ -37,5 +37,20 @@ RSpec.describe 'Contact Merge Action API', type: :request do
         expect(merge_action).to have_received(:perform)
       end
     end
+
+    # A person's threads moved onto a group would be answered in the group.
+    it 'refuses to merge a person into a group with a reason' do
+      agent = create(:user, account: account, role: :agent)
+      base_contact.update!(group_type: :group)
+
+      post "/api/v1/accounts/#{account.id}/actions/contact_merge",
+           params: { base_contact_id: base_contact.id, mergee_contact_id: mergee_contact.id },
+           headers: agent.create_new_auth_token,
+           as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.parsed_body['error']).to eq('a person and a group cannot be merged')
+      expect(mergee_contact.reload).to be_present
+    end
   end
 end

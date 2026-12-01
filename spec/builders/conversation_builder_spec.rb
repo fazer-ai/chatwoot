@@ -79,6 +79,17 @@ describe ConversationBuilder do
 
         expect(conversation.id).to eq(existing_conversation.id)
       end
+
+      # Only a WhatsApp group addresses its membership; elsewhere the contact keeps one thread.
+      it "reuses a group contact's conversation from another of its rows" do
+        group = create(:contact, account: account, group_type: :group)
+        existing_conversation = create(:conversation, contact_inbox: create(:contact_inbox, contact: group, inbox: api_inbox), contact: group,
+                                                      inbox: api_inbox)
+
+        conversation = described_class.new(contact_inbox: create(:contact_inbox, contact: group, inbox: api_inbox), params: {}).perform
+
+        expect(conversation.id).to eq(existing_conversation.id)
+      end
     end
 
     context 'when lock_to_single_conversation is true for whatsapp inbox with multiple contact_inboxes' do

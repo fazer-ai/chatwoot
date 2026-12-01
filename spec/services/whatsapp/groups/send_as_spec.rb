@@ -213,6 +213,17 @@ describe Whatsapp::Groups::SendAs do
       expect(message.external_error).to eq(I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
     end
 
+    it 'fails, sending nothing, when the inbox it was sent as was deleted while the send was queued' do
+      message
+      stub_request(:delete, %r{member\.baileys\.test/connections})
+      member_inbox.destroy!
+
+      expect { Whatsapp::SendOnWhatsappService.new(message: message.reload).perform }.not_to raise_error
+
+      expect(a_request(:post, /send-message/)).not_to have_been_made
+      expect(message.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
+    end
+
     it 'sends nothing through the other number once groups are switched off' do
       message
       with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') { Whatsapp::SendOnWhatsappService.new(message: message).perform }

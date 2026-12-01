@@ -60,10 +60,10 @@ class Contacts::ContactableInboxesService
   # only through the one its conversation lives in (Whatsapp::Groups::Admission.replies_through?):
   # another member's thread could not send.
   def whatsapp_group_inbox(inbox)
-    return unless Whatsapp::Groups::Admission.handles_groups?(inbox)
-
     membership = group_memberships[inbox.id]
-    { source_id: membership.source_id, inbox: inbox } if membership
+    return if membership.nil? || !Whatsapp::Groups::Admission.handles_groups?(inbox)
+
+    { source_id: membership.source_id, inbox: inbox }
   end
 
   def group_memberships
@@ -78,11 +78,11 @@ class Contacts::ContactableInboxesService
     rows.select { |row| row.id == owner&.id }
   end
 
-  # Under a group id only, the oldest first: an older row an API call wrote under a phone is
-  # never offered (Whatsapp::Groups::SendAs.group_id would refuse it).
+  # Only rows that name the group, the oldest first: an older row an API call wrote under a phone
+  # or another group's id is never offered (Whatsapp::Groups::SendAs.group_id would refuse it).
   def group_rows_in_group
     @contact.contact_inboxes.where(group_left_at: nil).order(:id).to_a
-            .select { |row| row.source_id.to_s.split('@').first.match?(Whatsapp::Groups::SendAs::GROUP_ID) }
+            .select { |row| Whatsapp::Groups::SendAs.addresses_group?(@contact, row.source_id) }
   end
 
   def sms_contactable_inbox(inbox)

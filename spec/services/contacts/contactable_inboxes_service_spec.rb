@@ -72,6 +72,18 @@ describe Contacts::ContactableInboxesService do
         expect(member_rows).to eq([{ source_id: '120363000000000097', inbox: whatsapp_inboxes[1] }])
       end
 
+      # An older row an API call wrote under another known group's id.
+      it "never offers a row under another group's id, even when it is older than the group row" do
+        create(:contact, account: account, identifier: ['120363000000000090', 'g.us'].join('@'), group_type: :group)
+        group.contact_inboxes.find_by(inbox: whatsapp_inboxes[1]).destroy!
+        create(:contact_inbox, contact: group, inbox: whatsapp_inboxes[1], source_id: '120363000000000090')
+        create(:contact_inbox, contact: group, inbox: whatsapp_inboxes[1], source_id: '120363000000000097')
+
+        member_rows = whatsapp_rows.select { |row| row[:inbox] == whatsapp_inboxes[1] }
+
+        expect(member_rows).to eq([{ source_id: '120363000000000097', inbox: whatsapp_inboxes[1] }])
+      end
+
       # Cloud takes no part in groups: its row could only point at a phone.
       it 'never offers an inbox whose provider takes no part in groups' do
         cloud = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false).inbox
