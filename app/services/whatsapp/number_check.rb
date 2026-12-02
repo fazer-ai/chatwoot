@@ -46,6 +46,10 @@ class Whatsapp::NumberCheck
     return contact if canonical_phone == contact.phone_number
 
     existing = inbox.account.contacts.where.not(id: contact.id).find_by(phone_number: canonical_phone)
+    # Never across a person and a group: a group contact may carry a phone, and merging the
+    # person into it would make the group answer as that person. Taking the phone then fails
+    # on its uniqueness, and the caller sees why.
+    existing = nil if existing && existing.group_type != contact.group_type
     return ContactMergeAction.new(account: inbox.account, base_contact: existing, mergee_contact: contact).perform if existing
 
     contact.update!(phone_number: canonical_phone)

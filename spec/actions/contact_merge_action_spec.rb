@@ -23,6 +23,14 @@ describe ContactMergeAction do
   end
 
   describe '#perform' do
+    # A person's threads moved onto a group would be answered in the group.
+    it 'refuses to merge a person into a group, moving nothing' do
+      base_contact.update!(group_type: :group)
+
+      expect { contact_merge }.to raise_error(StandardError, 'a person and a group cannot be merged')
+      expect(mergee_contact.reload.conversations.count).to eq(2)
+    end
+
     it 'deletes mergee_contact' do
       contact_merge
       expect { mergee_contact.reload }.to raise_error(ActiveRecord::RecordNotFound)

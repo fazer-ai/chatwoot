@@ -27,6 +27,7 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     @memberships = rows.first(PER_PAGE)
     @owners = filing_owners(@memberships.map(&:contact_id))
     @visible_inboxes = visible_inboxes(@owners.values.map(&:inbox_id))
+    @can_reply = Whatsapp::Groups::SendAs.sends_as?(@inbox)
   end
 
   def update

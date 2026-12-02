@@ -4,6 +4,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   before_action :ensure_api_inbox, only: :update
   before_action :check_sender!, only: [:edit_content, :retry]
   before_action :check_sender_access!, only: :destroy
+  before_action :check_group_address!, only: [:edit_content, :destroy]
 
   def index
     @messages = message_finder.perform
@@ -120,6 +121,16 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   def check_sender!
     Whatsapp::Groups::SendAs.check_sender!(user: Current.user || @resource, message: message)
   rescue Whatsapp::Groups::SendAs::NotAllowed => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
+
+  # A message already on WhatsApp is edited or revoked in its group, which a membership holding
+  # no group id cannot name (Whatsapp::Groups::SendAs.group_id).
+  def check_group_address!
+    return if message.source_id.blank? || !@conversation.inbox.channel.is_a?(Channel::Whatsapp)
+
+    Whatsapp::Groups::SendAs.ensure_group_address!(@conversation)
+  rescue Whatsapp::Groups::SendAs::UnknownGroup => e
     render json: { error: e.message }, status: :unprocessable_entity
   end
 

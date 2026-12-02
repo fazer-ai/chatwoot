@@ -271,3 +271,7 @@ app/services/whatsapp/session/inbound/coverage.rb: Count confirmed send-as traff
 app/services/whatsapp/session/inbound/handlers/message_received.rb: Check the matched reservation under the message lock  # deferred to #1025 (PR#1030 r9)
 app/javascript/dashboard/components/widgets/conversation/GroupSendAsPicker.vue: Preserve the selected number across private notes in the same chat  # deferred to #1025 (PR#1030 r9)
 app/javascript/dashboard/components-next/message/MessageMeta.vue: Keep send-as attribution visible when the inbox name is unavailable  # deferred to #1025 (PR#1030 r9)
+app/services/whatsapp/groups/send_as.rb: Require positive evidence for a legacy group destination  # PR#1033 r6: accepted by the maintainer on 01/12/2026; legacy memberships an API call wrote under another group's id are refused when that id is another group contact's or not a group JID, and the rest is the accepted residual (291 of 291 memberships agreed with their contact on the install measured)
+app/services/whatsapp/groups/send_as.rb: Quarantine conflicting legacy keys from inbound group lookup  # PR#1033 r6: accepted by the maintainer on 01/12/2026; the inbound lookup by source_id predates this PR, tracked in #1025
+app/services/whatsapp/groups/send_as.rb: Preserve confirmed destinations when a group contact is recreated  # deferred to #1025 (PR#1033 r6)
+app/services/contacts/contactable_inboxes_service.rb: Let the global composer find groups without a phone or email  # deferred to #1025 (PR#1033 r7)

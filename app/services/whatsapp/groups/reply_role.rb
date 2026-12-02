@@ -12,12 +12,12 @@ class Whatsapp::Groups::ReplyRole
   end
 
   # Not for the owner, which already sends, nor for a number that left the group or an inbox
-  # whose provider does not take part in groups.
+  # whose provider cannot send as another member (Whatsapp::Groups::SendAs.sends_as?).
   def enable!
     @contact_inbox.contact.with_lock do
       @contact_inbox.reload
       raise NotAllowed if @contact_inbox.group_owner? || @contact_inbox.group_left?
-      raise NotAllowed unless Whatsapp::Groups::Admission.handles_groups?(@contact_inbox.inbox)
+      raise NotAllowed unless Whatsapp::Groups::SendAs.sends_as?(@contact_inbox.inbox)
 
       @contact_inbox.update!(group_role: :reply)
     end

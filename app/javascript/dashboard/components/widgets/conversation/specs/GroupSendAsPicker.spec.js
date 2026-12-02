@@ -57,10 +57,36 @@ describe('GroupSendAsPicker', () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
       memberships([
         { inbox_id: 1, inbox_name: 'Owner', role: 'owner', left: false },
-        { inbox_id: 2, inbox_name: 'Sales', role: 'reply', left: false },
-        { inbox_id: 3, inbox_name: 'Support', role: 'reply', left: false },
+        {
+          inbox_id: 2,
+          inbox_name: 'Sales',
+          role: 'reply',
+          left: false,
+          can_reply: true,
+        },
+        {
+          inbox_id: 3,
+          inbox_name: 'Support',
+          role: 'reply',
+          left: false,
+          can_reply: true,
+        },
         { inbox_id: 4, inbox_name: 'Hidden', role: 'hidden', left: false },
-        { inbox_id: 5, inbox_name: 'Gone', role: 'reply', left: true },
+        {
+          inbox_id: 5,
+          inbox_name: 'Gone',
+          role: 'reply',
+          left: true,
+          can_reply: true,
+        },
+        // A reply inbox whose provider no longer sends under the reserved id.
+        {
+          inbox_id: 6,
+          inbox_name: 'Converted',
+          role: 'reply',
+          left: false,
+          can_reply: false,
+        },
       ])
     );
 
@@ -80,7 +106,13 @@ describe('GroupSendAsPicker', () => {
   it('emits the picked inbox id, and null back on the owner', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
       memberships([
-        { inbox_id: 2, inbox_name: 'Sales', role: 'reply', left: false },
+        {
+          inbox_id: 2,
+          inbox_name: 'Sales',
+          role: 'reply',
+          left: false,
+          can_reply: true,
+        },
       ])
     );
 
@@ -115,6 +147,7 @@ describe('GroupSendAsPicker', () => {
       inbox_name: 'Sales',
       role: 'reply',
       left: false,
+      can_reply: true,
     };
     WhatsappGroupsAPI.groupInboxes
       .mockResolvedValueOnce(memberships([sales]))
@@ -141,7 +174,13 @@ describe('GroupSendAsPicker', () => {
     WhatsappGroupsAPI.groupInboxes
       .mockResolvedValueOnce(
         memberships([
-          { inbox_id: 2, inbox_name: 'Sales', role: 'reply', left: false },
+          {
+            inbox_id: 2,
+            inbox_name: 'Sales',
+            role: 'reply',
+            left: false,
+            can_reply: true,
+          },
         ])
       )
       .mockRejectedValueOnce(new Error('offline'));
@@ -167,7 +206,13 @@ describe('GroupSendAsPicker', () => {
       )
       .mockResolvedValueOnce(
         memberships([
-          { inbox_id: 2, inbox_name: 'Sales', role: 'reply', left: false },
+          {
+            inbox_id: 2,
+            inbox_name: 'Sales',
+            role: 'reply',
+            left: false,
+            can_reply: true,
+          },
         ])
       );
 

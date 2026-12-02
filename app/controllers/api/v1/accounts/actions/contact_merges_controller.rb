@@ -2,6 +2,10 @@ class Api::V1::Accounts::Actions::ContactMergesController < Api::V1::Accounts::B
   before_action :set_base_contact, only: [:create]
   before_action :set_mergee_contact, only: [:create]
 
+  rescue_from ContactMergeAction::CrossTypeMerge do |error|
+    render json: { error: error.message }, status: :unprocessable_entity
+  end
+
   def create
     Rails.logger.info "[CONTACT_MERGE] Agent #{Current.user&.id} merging contact #{@mergee_contact.id} into contact #{@base_contact.id} " \
                       "in account #{Current.account.id}"

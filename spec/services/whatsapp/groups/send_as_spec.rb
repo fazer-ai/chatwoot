@@ -145,6 +145,63 @@ describe Whatsapp::Groups::SendAs do
       expect(a_request(:post, /send-message/).with { |request| request.body.include?('5511977776666@s.whatsapp.net') }).not_to have_been_made
     end
 
+    # The contact's fields are editable; the group is the conversation's membership.
+    it "sends to the group JID of the conversation's membership even when the contact's identifier was cleared" do
+      message.conversation.contact.update_columns(identifier: nil, phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      to_group = stub_request(:post, %r{member\.baileys\.test/connections/\+?5511900000002/send-message})
+                 .with { |request| request.body.include?(group_jid) }
+                 .to_return(status: 200, body: { data: { key: { id: 'SENTAS9' } } }.to_json, headers: { 'Content-Type' => 'application/json' })
+
+      Whatsapp::SendOnWhatsappService.new(message: message.reload).perform
+
+      expect(to_group).to have_been_made.once
+    end
+
+    # A membership an API request made before only the provider could, under the contact's phone.
+    it 'fails, sending nothing, when the membership holds a phone instead of the group id' do
+      message.conversation.contact_inbox.update_columns(source_id: '5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      sent = stub_request(:post, /send-message/)
+
+      Whatsapp::SendOnWhatsappService.new(message: message.reload).perform
+
+      expect(sent).not_to have_been_made
+      expect(message.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_address_unknown'))
+    end
+
+    # Cloud takes no part in groups: its contact inbox could only point at a phone.
+    it 'fails, sending nothing, a group message in an inbox whose provider takes no part in groups' do
+      owner_channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+      sent = stub_request(:any, /.*/)
+      plain = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi')
+
+      Whatsapp::SendOnWhatsappService.new(message: plain).perform
+
+      expect(sent).not_to have_been_made
+      expect(plain.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_provider_unsupported'))
+    end
+
+    it "fails, sending nothing, when the membership holds another group's id" do
+      create(:contact, account: account, identifier: ['120363000000000092', 'g.us'].join('@'), group_type: :group)
+      message.conversation.contact_inbox.update_columns(source_id: '120363000000000092') # rubocop:disable Rails/SkipsModelValidations
+      sent = stub_request(:post, /send-message/)
+
+      Whatsapp::SendOnWhatsappService.new(message: message.reload).perform
+
+      expect(sent).not_to have_been_made
+      expect(message.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_address_unknown'))
+    end
+
+    it "revokes in the group of the conversation's membership even when the contact's identifier was cleared" do
+      message.update!(source_id: 'SENTAS10')
+      message.conversation.contact.update_columns(identifier: nil, phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      revoke = stub_request(:any, /member\.baileys\.test/).with { |request| request.body.to_s.include?(group_jid) }
+                                                          .to_return(status: 200, body: {}.to_json, headers: { 'Content-Type' => 'application/json' })
+
+      Messages::DeleteOnChannelJob.perform_now(message.id)
+
+      expect(revoke).to have_been_made.at_least_once
+    end
+
     it 'fails, sending nothing, when the inbox stopped being a reply inbox while the send was queued' do
       message
       Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
@@ -154,6 +211,17 @@ describe Whatsapp::Groups::SendAs do
       expect(a_request(:post, /send-message/)).not_to have_been_made
       expect(message.reload).to be_failed
       expect(message.external_error).to eq(I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
+    end
+
+    it 'fails, sending nothing, when the inbox it was sent as was deleted while the send was queued' do
+      message
+      stub_request(:delete, %r{member\.baileys\.test/connections})
+      member_inbox.destroy!
+
+      expect { Whatsapp::SendOnWhatsappService.new(message: message.reload).perform }.not_to raise_error
+
+      expect(a_request(:post, /send-message/)).not_to have_been_made
+      expect(message.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
     end
 
     it 'sends nothing through the other number once groups are switched off' do

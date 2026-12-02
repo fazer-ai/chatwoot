@@ -2,9 +2,13 @@
 # For Specific Channels like whatsapp, email etc . it smartly generated appropriate the source id when none is provided.
 
 class ContactInboxBuilder
-  pattr_initialize [:contact, :inbox, :source_id, { hmac_verified: false, validate_whatsapp_phone: false }]
+  # `from_api` marks a caller's request (the conversations, contacts and contact inboxes APIs), as
+  # opposed to a provider recording what it received.
+  pattr_initialize [:contact, :inbox, :source_id, { hmac_verified: false, validate_whatsapp_phone: false, from_api: false }]
 
   def perform
+    return existing_group_membership if api_group_request?
+
     normalize_phone_for_whatsapp! if validate_whatsapp_phone && whatsapp_session_inbox? && number_check.answerable?
     @source_id ||= generate_source_id
     return if source_id.blank?
@@ -15,6 +19,40 @@ class ContactInboxBuilder
   end
 
   private
+
+  # A WhatsApp group's membership holds the group's JID, which replies, edits and revokes are
+  # addressed to (Whatsapp::Groups::SendAs.group_id), and only the provider records one. An API
+  # caller's source_id or the contact's phone never makes one.
+  def api_group_request?
+    from_api && @inbox.channel_type == 'Channel::Whatsapp' && @contact.group_type_group?
+  end
+
+  # The one the caller named, when the contact has it here. Else the one discovery offers
+  # (Contacts::ContactableInboxesService): the group's owner, then a row still in the group under
+  # a group id, then any.
+  def existing_group_membership
+    memberships = @contact.contact_inboxes.where(inbox: @inbox).order(:id).to_a
+    raise ActiveRecord::RecordNotFound, 'no WhatsApp group membership in this inbox' if memberships.empty?
+
+    named_membership(memberships) || offered_membership(memberships) || memberships.first
+  end
+
+  def offered_membership(memberships)
+    owner_id = group_owner&.id
+    memberships.find { |row| row.id == owner_id } || memberships.find { |row| in_group_under_its_id?(row) }
+  end
+
+  def named_membership(memberships)
+    memberships.find { |row| row.source_id == source_id } if source_id.present?
+  end
+
+  def in_group_under_its_id?(row)
+    !row.group_left? && Whatsapp::Groups::SendAs.addresses_group?(@contact, row.source_id)
+  end
+
+  def group_owner
+    Whatsapp::Groups::Admission.filing_owner(@contact) || Whatsapp::Groups::OwnerBackfill.candidate(@contact)
+  end
 
   # Providers that address a contact by the exact number registered on WhatsApp, rather
   # than by the account's canonical phone. Z-API is frozen legacy and keeps its current

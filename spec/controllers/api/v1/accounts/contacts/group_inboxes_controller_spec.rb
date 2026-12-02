@@ -20,6 +20,15 @@ RSpec.describe 'Contact Group Inboxes API', type: :request do
       .to contain_exactly([first_inbox.id, 'owner'], [second_inbox.id, 'hidden'])
   end
 
+  it 'says which member inboxes can take the reply role' do
+    second_inbox.channel.update_columns(provider: 'uazapi') # rubocop:disable Rails/SkipsModelValidations
+
+    get base_url, headers: admin.create_new_auth_token, as: :json
+
+    expect(response.parsed_body['payload'].map { |row| [row['inbox_id'], row['can_reply']] })
+      .to contain_exactly([first_inbox.id, true], [second_inbox.id, false])
+  end
+
   it "lists to an agent only the inboxes the agent can see, without the other's role" do
     create(:inbox_member, user: agent, inbox: second_inbox)
 

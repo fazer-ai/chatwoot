@@ -57,6 +57,8 @@ es:
       messaging_window_closed_for_automation: Meta solo acepta respuestas automáticas hasta 24 horas después del último mensaje del contacto. Toma la conversación para responder como agente.
     whatsapp:
       group_not_shown_here: No se envió porque este grupo ahora se atiende en otra bandeja. Responda en la conversación del grupo allí.
+      group_address_unknown: No se envió porque esta conversación no registra a qué grupo de WhatsApp pertenece.
+      group_provider_unsupported: No se envió porque la conexión de WhatsApp de esta bandeja no envía a grupos.
       send_as_not_allowed: Esta bandeja no puede enviar en este grupo. Elija una bandeja configurada para responder en él a la que tenga acceso.
       send_as_no_longer_allowed: No se envió porque la bandeja elegida para enviar ya no puede responder en este grupo.
       group_announcement_only: Solo los administradores pueden enviar mensajes en este grupo

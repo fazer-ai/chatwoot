@@ -1,7 +1,7 @@
 require 'rails_helper'
 
-# The session layer side of sending as a group's reply inbox (Whatsapp::Groups::SendAs): the
-# native connector and uazapi.
+# The session layer side of sending as a group's reply inbox (Whatsapp::Groups::SendAs): two
+# native connector inboxes, and uazapi, which cannot be one.
 RSpec.describe Whatsapp::Groups::SendAs do
   let(:model) { Whatsapp::Session::Model }
   let(:account) { create(:account) }
@@ -10,7 +10,7 @@ RSpec.describe Whatsapp::Groups::SendAs do
                               sync_templates: false)
   end
   let(:member_channel) do
-    create(:channel_whatsapp, account: account, phone_number: '+5541900000002', provider: 'uazapi', validate_provider_config: false,
+    create(:channel_whatsapp, account: account, phone_number: '+5541900000002', provider: 'native', validate_provider_config: false,
                               sync_templates: false)
   end
   let(:owner_inbox) { owner_channel.inbox }
@@ -25,7 +25,7 @@ RSpec.describe Whatsapp::Groups::SendAs do
   around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
   before do
-    allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
+    allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups echo_by_reserved_id])
     allow(Contacts::SyncGroupJob).to receive(:perform_later)
     allow(Whatsapp::Groups::DescribeJob).to receive(:perform_later)
     deliver(owner_channel, inbound('3EB0SEED1'))
@@ -84,6 +84,19 @@ RSpec.describe Whatsapp::Groups::SendAs do
     expect(message.reload.conversation).to eq(conversation)
   end
 
+  # The contact's identifier and phone are editable; the group is the conversation's membership.
+  it "sends to the group of the conversation's membership even when the contact's identifier was cleared" do
+    group_contact.update_columns(identifier: nil, phone_number: '+5541977776666') # rubocop:disable Rails/SkipsModelValidations
+    message = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
+                               sent_via_inbox_id: member_inbox.id)
+    fake = Whatsapp::Session::Backends::Fake.new(member_channel)
+    allow(Whatsapp::Session::Registry).to receive(:backend_for).and_return(fake)
+
+    Whatsapp::Session::Outbound::MessageSender.new(message).perform
+
+    expect(fake.last_command.to).to have_attributes(kind: 'group', id: group.id)
+  end
+
   it 'fails, sending nothing, when the member stopped being a reply inbox while the send was queued' do
     message = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
                                sent_via_inbox_id: member_inbox.id)
@@ -96,27 +109,28 @@ RSpec.describe Whatsapp::Groups::SendAs do
     expect(message.reload.external_error).to eq(I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
   end
 
-  # uazapi picks its own id: the owner's delivery carries it without the reservation, and can
-  # arrive before the send response stores it.
-  describe "the owner's delivery of a uazapi reply before its id is stored" do
-    let!(:sent) do
-      create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
-                       sent_via_inbox_id: member_inbox.id, content_attributes: { pending_source_id: '3EB0TRACK0001' })
+  # A reply in flight never holds a participant's message back.
+  it "files a participant's message at once while a send-as reply waits for its id" do
+    create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
+                     sent_via_inbox_id: member_inbox.id, content_attributes: { pending_source_id: '3EB0PENDING01' })
+    lid_participant = model::Party.new(phone: nil, lid: '998877665544332', push_name: 'Bia')
+
+    expect(deliver(owner_channel, inbound('3EB0PARTICIPANT1', sender: lid_participant))).to eq(:handled)
+    expect(conversation.messages.incoming.where(source_id: '3EB0PARTICIPANT1')).to exist
+  end
+
+  # uazapi picks its own id, so the echo of a reply sent through it could not be told from a
+  # participant's message until the send returned: it cannot be a reply inbox.
+  it 'refuses the reply role to a provider that does not send under the reserved id' do
+    allow(Whatsapp::Session::Registry).to receive(:capabilities_for) do |channel|
+      channel.provider == 'uazapi' ? %w[groups] : %w[groups echo_by_reserved_id]
     end
+    uazapi_channel = create(:channel_whatsapp, account: account, phone_number: '+5541900000003', provider: 'uazapi',
+                                               validate_provider_config: false, sync_templates: false)
+    deliver(uazapi_channel, inbound('3EB0SEED3'))
+    row = uazapi_channel.inbox.contact_inboxes.find_by!(source_id: group.id)
 
-    it 'is deferred, then read as a duplicate of the reply once the id is stored' do
-      expect(deliver(owner_channel, inbound('UAZAPIID0001', sender: member_number))).to eq(:deferred)
-      expect(conversation.messages.incoming.where(source_id: 'UAZAPIID0001')).to be_empty
-
-      sent.update!(source_id: 'UAZAPIID0001')
-      expect { deliver(owner_channel, inbound('UAZAPIID0001', sender: member_number)) }.not_to change(Message, :count)
-    end
-
-    it 'is filed once the send stopped being in flight' do
-      sent.update_columns(updated_at: 5.minutes.ago) # rubocop:disable Rails/SkipsModelValidations
-
-      expect { deliver(owner_channel, inbound('UAZAPIID0002', sender: member_number)) }.to change(Message, :count).by(1)
-    end
+    expect { Whatsapp::Groups::ReplyRole.new(contact_inbox: row).enable! }.to raise_error(Whatsapp::Groups::ReplyRole::NotAllowed)
   end
 
   describe 'receipts' do
