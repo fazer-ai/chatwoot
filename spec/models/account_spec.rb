@@ -633,6 +633,15 @@ RSpec.describe Account do
       expect(account).to be_valid
     end
 
+    it 'accepts its own logo sent back as a signed blob id' do
+      attach(Rails.root.join('spec/assets/avatar.png').open, 'avatar.png', 'image/png')
+      account.save!
+
+      account.reload.brand_logo_email = account.brand_logo_email.blob.signed_id
+
+      expect(account).to be_valid
+    end
+
     it 'refuses a blob attached in another account' do
       account.brand_logo_email = create(:message, :with_attachment).attachments.first.file.blob.signed_id
 

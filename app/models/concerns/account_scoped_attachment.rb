@@ -7,12 +7,20 @@ module AccountScopedAttachment
   class_methods do
     def validates_attachment_within_account(name)
       validate(if: -> { attachment_changes[name.to_s]&.attachable.is_a?(String) }) do
-        errors.add(name, :invalid) unless AccountBlobFinder.new(attachment_owner_account).accessible?(public_send(name).blob)
+        blob = public_send(name).blob
+        errors.add(name, :invalid) unless attached_only_here?(blob) || AccountBlobFinder.new(attachment_owner_account).accessible?(blob)
       end
     end
   end
 
   private
+
+  # Sending back the blob this record already holds (a form resubmitting the current logo) is not
+  # reuse. It matters for Account, which AccountBlobFinder cannot place in an account because the
+  # table has no account_id.
+  def attached_only_here?(blob)
+    persisted? && blob.attachments.none? { |attachment| attachment.record_type != self.class.polymorphic_name || attachment.record_id != id }
+  end
 
   def attachment_owner_account
     is_a?(Account) ? self : account
