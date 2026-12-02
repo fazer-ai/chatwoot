@@ -642,6 +642,16 @@ RSpec.describe Account do
       expect(account).to be_valid
     end
 
+    it 'accepts a logo taken from its own message sent back by signed id' do
+      message = create(:message, :with_attachment, account: account)
+      signed_id = message.attachments.first.file.blob.signed_id
+      account.update!(brand_logo_email: signed_id)
+
+      account.reload.brand_logo_email = signed_id
+
+      expect(account).to be_valid
+    end
+
     it 'refuses a blob attached in another account' do
       account.brand_logo_email = create(:message, :with_attachment).attachments.first.file.blob.signed_id
 
