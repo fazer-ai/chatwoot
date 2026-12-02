@@ -28,6 +28,71 @@ describe Contacts::ContactableInboxesService do
       expect(contactable_inboxes).to include({ source_id: contact.phone_number, inbox: sms_inbox })
     end
 
+    # Replies to a group go to its membership's source_id, which only the provider records.
+    describe 'for a WhatsApp group' do
+      # The owner, another member, one that left the group, and one never in it.
+      let(:whatsapp_inboxes) do
+        Array.new(4) do
+          create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
+        end
+      end
+      let(:group) do
+        create(:contact, account: account, phone_number: '+5511999990001', identifier: ['120363000000000097', 'g.us'].join('@'), group_type: :group)
+      end
+
+      before do
+        owner, member, left, = whatsapp_inboxes
+        create(:contact_inbox, contact: group, inbox: owner, source_id: '120363000000000097', group_role: :owner)
+        create(:contact_inbox, contact: group, inbox: member, source_id: '120363000000000097')
+        create(:contact_inbox, contact: group, inbox: left, source_id: '120363000000000097').mark_group_left!
+      end
+
+      def whatsapp_rows
+        described_class.new(contact: group).get.select { |row| row[:inbox].channel_type == 'Channel::Whatsapp' }
+      end
+
+      # Another member's thread could not send (Whatsapp::Groups::Admission.replies_through?).
+      it 'offers only the owner while groups are on, under the group id' do
+        with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') do
+          expect(whatsapp_rows).to eq([{ source_id: '120363000000000097', inbox: whatsapp_inboxes[0] }])
+        end
+      end
+
+      it 'offers every number still in the group while groups are off, never through the phone' do
+        expect(whatsapp_rows).to contain_exactly({ source_id: '120363000000000097', inbox: whatsapp_inboxes[0] },
+                                                 { source_id: '120363000000000097', inbox: whatsapp_inboxes[1] })
+      end
+
+      # An older row an API call wrote under a phone, created after the group's own.
+      it 'never offers a row under a phone, even beside the group row in the same inbox' do
+        create(:contact_inbox, contact: group, inbox: whatsapp_inboxes[1], source_id: '5511999990001')
+
+        member_rows = whatsapp_rows.select { |row| row[:inbox] == whatsapp_inboxes[1] }
+
+        expect(member_rows).to eq([{ source_id: '120363000000000097', inbox: whatsapp_inboxes[1] }])
+      end
+
+      # An older row an API call wrote under another known group's id.
+      it "never offers a row under another group's id, even when it is older than the group row" do
+        create(:contact, account: account, identifier: ['120363000000000090', 'g.us'].join('@'), group_type: :group)
+        group.contact_inboxes.find_by(inbox: whatsapp_inboxes[1]).destroy!
+        create(:contact_inbox, contact: group, inbox: whatsapp_inboxes[1], source_id: '120363000000000090')
+        create(:contact_inbox, contact: group, inbox: whatsapp_inboxes[1], source_id: '120363000000000097')
+
+        member_rows = whatsapp_rows.select { |row| row[:inbox] == whatsapp_inboxes[1] }
+
+        expect(member_rows).to eq([{ source_id: '120363000000000097', inbox: whatsapp_inboxes[1] }])
+      end
+
+      # Cloud takes no part in groups: its row could only point at a phone.
+      it 'never offers an inbox whose provider takes no part in groups' do
+        cloud = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false).inbox
+        create(:contact_inbox, contact: group, inbox: cloud, source_id: '120363000000000097')
+
+        expect(whatsapp_rows.pluck(:inbox)).not_to include(cloud)
+      end
+    end
+
     it 'doest not return the non contactable inboxes for the contact' do
       facebook_channel = create(:channel_facebook_page, account: account)
       facebook_inbox = create(:inbox, channel: facebook_channel, account: account)

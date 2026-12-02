@@ -2,12 +2,18 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   include Events::Types
 
   before_action :ensure_api_inbox, only: :update
+  before_action :check_sender!, only: [:edit_content, :retry]
+  before_action :check_sender_access!, only: :destroy
+  before_action :check_group_address!, only: [:edit_content, :destroy]
 
   def index
     @messages = message_finder.perform
   end
 
   def create
+    # The send_as path exists only for a pick: without one it would send as the owner.
+    return render json: { error: I18n.t('errors.whatsapp.send_as_not_allowed') }, status: :unprocessable_entity if send_as_route_without_pick?
+
     user = Current.user || @resource
     mb = Messages::MessageBuilder.new(user, @conversation, params)
     @message = mb.perform
@@ -50,7 +56,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
     return if message.blank?
     return head :unprocessable_entity unless claim_message_for_retry
 
-    ::SendReplyJob.perform_later(message.id)
+    Whatsapp::Groups::SendAsReplyJob.for(message).perform_later(message.id)
   rescue StandardError => e
     render_rescued_error(e)
   end
@@ -110,6 +116,36 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
 
   private
 
+  # Before acting through the number that sent the message: an edit or a retry of a group reply
+  # sent as another number goes out through that number (Whatsapp::Groups::SendAs).
+  def check_sender!
+    Whatsapp::Groups::SendAs.check_sender!(user: Current.user || @resource, message: message)
+  rescue Whatsapp::Groups::SendAs::NotAllowed => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
+
+  # A message already on WhatsApp is edited or revoked in its group, which a membership holding
+  # no group id cannot name (Whatsapp::Groups::SendAs.group_id).
+  def check_group_address!
+    return if message.source_id.blank? || !@conversation.inbox.channel.is_a?(Channel::Whatsapp)
+
+    Whatsapp::Groups::SendAs.ensure_group_address!(@conversation)
+  rescue Whatsapp::Groups::SendAs::UnknownGroup => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
+
+  def send_as_route_without_pick?
+    params[:send_as_route].present? && params[:send_as_inbox_id].blank?
+  end
+
+  # A delete revokes through the number that sent the message, so it takes access to that inbox.
+  # Its role is not asked: taking the role away must not leave a message nobody can delete.
+  def check_sender_access!
+    Whatsapp::Groups::SendAs.check_access!(user: Current.user || @resource, message: message)
+  rescue Whatsapp::Groups::SendAs::NotAllowed => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
+
   def translation_provider
     'google_translate'
   end
@@ -151,7 +187,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   def delete_message_on_channel
     return unless @conversation.inbox.channel.respond_to?(:delete_message)
 
-    ::Messages::DeleteOnChannelJob.perform_later(message.id)
+    Whatsapp::Groups::SendAsDeleteJob.for(message).perform_later(message.id)
   end
 
   # One claim, not two. Both halves used to run in sequence and the first flipped the very status
@@ -186,11 +222,14 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
     Rails.logger.info "Cleared older source ID #{previous_source_id} for message #{message.id}"
   end
 
+  # Through the number that sent the message, which for a group reply sent as another member
+  # inbox is not the conversation's (Whatsapp::Groups::SendAs).
   def edit_message_on_channel(new_content, original_content)
-    return unless @conversation.inbox.channel.respond_to?(:edit_message)
+    channel = Whatsapp::Groups::SendAs.sending_channel(message)
+    return unless channel.respond_to?(:edit_message)
     return if message.source_id.blank?
 
-    @conversation.inbox.channel.edit_message(message, new_content, conversation: @conversation)
+    channel.edit_message(message, new_content, conversation: @conversation)
   rescue StandardError => e
     Rails.logger.error "Failed to edit message on channel: #{e.message}"
     was_already_edited = message.previous_content != original_content

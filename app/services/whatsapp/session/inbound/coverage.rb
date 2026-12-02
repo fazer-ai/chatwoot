@@ -42,11 +42,14 @@ module Whatsapp::Session::Inbound::Coverage
   # So are group messages another member inbox delivered into this one, the group's owner
   # (Whatsapp::Groups::Admission): they say that inbox was listening, not this one, and an
   # owner offline while a member relayed would otherwise read its own outage as covered.
+  # And replies agents sent through another member inbox (Whatsapp::Groups::SendAs), for the
+  # same reason: they went out while that number was connected, whatever the owner's state.
   def watermark(inbox)
     inbox.messages
          .where.not(source_id: nil)
          .where.not(Import::IMPORTED_SQL)
          .where(delivered_by_another_inbox.eq(nil))
+         .where(sent_via_inbox_id: nil)
          .maximum(:created_at)
   end
 

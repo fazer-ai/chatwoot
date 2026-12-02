@@ -145,6 +145,8 @@ const props = defineProps({
   groupWithNext: { type: Boolean, default: false },
   groupWithPrevious: { type: Boolean, default: false },
   inboxId: { type: Number, default: null }, // eslint-disable-line vue/no-unused-properties
+  // The group reply inbox an outgoing message went out through (Whatsapp::Groups::SendAs).
+  sentViaInboxId: { type: Number, default: null }, // eslint-disable-line vue/no-unused-properties
   inboxSupportsReplyTo: { type: Object, default: () => ({}) },
   inboxSupportsEdit: { type: Boolean, default: false },
   inReplyTo: { type: Object, default: null }, // eslint-disable-line vue/no-unused-properties
@@ -472,6 +474,7 @@ const payloadForContextMenu = computed(() => {
     content_attributes: props.contentAttributes,
     content: displayedContent.value,
     conversation_id: props.conversationId,
+    sent_via_inbox_id: props.sentViaInboxId,
   };
 });
 

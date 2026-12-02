@@ -8,12 +8,25 @@ vi.mock('vue-i18n', async () => {
 });
 vi.mock('dashboard/composables', () => ({ useAlert: vi.fn() }));
 vi.mock('dashboard/api/whatsappGroups', () => ({
-  default: { groupInboxes: vi.fn(), makeOwner: vi.fn(), hideGroup: vi.fn() },
+  default: {
+    groupInboxes: vi.fn(),
+    makeOwner: vi.fn(),
+    hideGroup: vi.fn(),
+    setInboxGroupRole: vi.fn(),
+  },
 }));
 
-const membership = name => ({
+const membership = (name, canReply = true) => ({
   data: {
-    payload: [{ inbox_id: 1, inbox_name: name, role: 'hidden', left: false }],
+    payload: [
+      {
+        inbox_id: 1,
+        inbox_name: name,
+        role: 'hidden',
+        left: false,
+        can_reply: canReply,
+      },
+    ],
   },
 });
 
@@ -31,7 +44,7 @@ describe('GroupInboxesSection', () => {
 
     const wrapper = mount(GroupInboxesSection, {
       props: { contactId: 1, isAdmin: true },
-      global: { stubs: { NextButton: true, ConfirmButton: true } },
+      global: { stubs: { ConfirmButton: true } },
     });
     await wrapper.setProps({ contactId: 2 });
     await flushPromises();
@@ -48,10 +61,97 @@ describe('GroupInboxesSection', () => {
 
     const wrapper = mount(GroupInboxesSection, {
       props: { contactId: 3, isAdmin: true },
-      global: { stubs: { NextButton: true, ConfirmButton: true } },
+      global: { stubs: { ConfirmButton: true } },
     });
     await flushPromises();
 
     expect(wrapper.text()).toContain('GROUP.OWNERSHIP.NOT_SHOWN');
+  });
+
+  it('sets a member inbox to reply, and makes another the owner, from its picker', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValue(membership('Loja'));
+    WhatsappGroupsAPI.setInboxGroupRole.mockResolvedValue({});
+    WhatsappGroupsAPI.makeOwner.mockResolvedValue({});
+
+    const wrapper = mount(GroupInboxesSection, {
+      props: { contactId: 4, isAdmin: true },
+      global: { stubs: { ConfirmButton: true } },
+    });
+    await flushPromises();
+    const picker = wrapper.find('[data-testid="group-inbox-role"] select');
+
+    expect(picker.findAll('option')[2].attributes('disabled')).toBeUndefined();
+    await picker.setValue('reply');
+    await flushPromises();
+    expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
+      1,
+      4,
+      'reply'
+    );
+
+    await picker.setValue('owner');
+    await flushPromises();
+    expect(WhatsappGroupsAPI.makeOwner).toHaveBeenCalledWith(4, 1);
+  });
+
+  it('offers no reply on a provider that cannot send under the reserved id', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValue(membership('Loja', false));
+
+    const wrapper = mount(GroupInboxesSection, {
+      props: { contactId: 4, isAdmin: true },
+      global: { stubs: { ConfirmButton: true } },
+    });
+    await flushPromises();
+    const picker = wrapper.find('[data-testid="group-inbox-role"] select');
+
+    expect(picker.findAll('option')[2].attributes('disabled')).toBeDefined();
+  });
+
+  // The owner already sends, and hiding it is the button below the list.
+  it('shows no picker on the owner row', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce({
+      data: {
+        payload: [
+          { inbox_id: 1, inbox_name: 'Loja', role: 'owner', left: false },
+        ],
+      },
+    });
+
+    const wrapper = mount(GroupInboxesSection, {
+      props: { contactId: 5, isAdmin: true },
+      global: { stubs: { ConfirmButton: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="group-inbox-role"]').exists()).toBe(
+      false
+    );
+  });
+
+  // Never `hidden`: on a row that became the owner meanwhile it would hide the group.
+  it('takes reply away with its own operation', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValue({
+      data: {
+        payload: [
+          { inbox_id: 1, inbox_name: 'Loja', role: 'reply', left: false },
+        ],
+      },
+    });
+    WhatsappGroupsAPI.setInboxGroupRole.mockResolvedValue({});
+
+    const wrapper = mount(GroupInboxesSection, {
+      props: { contactId: 6, isAdmin: true },
+      global: { stubs: { ConfirmButton: true } },
+    });
+    await flushPromises();
+    await wrapper
+      .find('[data-testid="group-inbox-role"] select')
+      .setValue('hidden');
+
+    expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
+      1,
+      6,
+      'reply_off'
+    );
   });
 });

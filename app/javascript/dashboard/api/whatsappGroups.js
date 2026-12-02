@@ -18,6 +18,8 @@ class WhatsappGroupsAPI extends ApiClient {
     });
   }
 
+  // `reply_off` takes the reply role away and nothing else, so a row that became the owner
+  // meanwhile is not hidden; `hidden` on the owner hides the group.
   setInboxGroupRole(inboxId, contactId, role) {
     return axios.patch(
       `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/${contactId}`,

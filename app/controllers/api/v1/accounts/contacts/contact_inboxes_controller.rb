@@ -8,7 +8,8 @@ class Api::V1::Accounts::Contacts::ContactInboxesController < Api::V1::Accounts:
       inbox: @inbox,
       source_id: params[:source_id],
       hmac_verified: hmac_verified?,
-      validate_whatsapp_phone: true
+      validate_whatsapp_phone: true,
+      from_api: true
     ).perform
   end
 

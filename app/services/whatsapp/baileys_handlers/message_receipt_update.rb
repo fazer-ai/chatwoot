@@ -18,7 +18,8 @@ module Whatsapp::BaileysHandlers::MessageReceiptUpdate
   end
 
   def handle_receipt_update
-    return unless find_message_by_source_id(raw_message_id)
+    return unless find_message_by_source_id(raw_message_id) || find_sent_as_message(raw_message_id)
+    return if sent_as_another_inbox?
 
     new_status = receipt_status
     return if new_status.nil?

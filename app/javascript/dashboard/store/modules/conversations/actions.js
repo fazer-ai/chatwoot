@@ -578,7 +578,9 @@ const actions = {
         status: MESSAGE_STATUS.PROGRESS,
       });
       const response = hasMessageFailedWithExternalError(pendingMessage)
-        ? await MessageApi.retry(conversationId, id)
+        ? await MessageApi.retry(conversationId, id, {
+            sentViaInboxId: pendingMessage.sent_via_inbox_id,
+          })
         : await MessageApi.create(pendingMessage);
       commit(types.ADD_MESSAGE, {
         ...response.data,
@@ -665,10 +667,12 @@ const actions = {
 
   deleteMessage: async function deleteLabels(
     { commit },
-    { conversationId, messageId }
+    { conversationId, messageId, sentViaInboxId }
   ) {
     try {
-      const { data } = await MessageApi.delete(conversationId, messageId);
+      const { data } = await MessageApi.delete(conversationId, messageId, {
+        sentViaInboxId,
+      });
       commit(types.ADD_MESSAGE, data);
       commit(types.DELETE_CONVERSATION_ATTACHMENTS, data);
     } catch (error) {

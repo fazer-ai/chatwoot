@@ -126,7 +126,7 @@
     },
     "OWNERSHIP": {
       "TITLE": "Bandejas en este grupo",
-      "DESCRIPTION": "La conversación está en la bandeja propietaria y recibe los mensajes del grupo de todos los números que están en él.",
+      "DESCRIPTION": "La conversación está en la bandeja propietaria y recibe los mensajes del grupo de todos los números que están en él. Una bandeja en Responde también envía en el grupo, desde la conversación de la propietaria.",
       "OWNER": "propietaria",
       "NOT_SHOWN": "oculto",
       "MAKE_OWNER": "Hacer propietaria",
@@ -135,7 +135,11 @@
       "HIDE_CONFIRM": "¿Ocultar y resolver?",
       "HIDDEN": "El grupo quedó oculto.",
       "SAVE_ERROR": "No se pudo cambiar este grupo.",
-      "LEFT": "salió del grupo"
+      "LEFT": "salió del grupo",
+      "REPLY": "responde",
+      "ROLE_LABEL": "Rol de {inboxName}",
+      "REPLY_SET": "{inboxName} ahora puede enviar en este grupo desde su conversación.",
+      "REPLY_REMOVED": "{inboxName} ya no envía en este grupo."
     }
   }
 }

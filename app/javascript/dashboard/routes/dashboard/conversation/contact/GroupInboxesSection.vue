@@ -2,13 +2,16 @@
 import { onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAlert } from 'dashboard/composables';
+import { emitter } from 'shared/helpers/mitt';
+import { BUS_EVENTS } from 'shared/constants/busEvents';
 import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
-import NextButton from 'dashboard/components-next/button/Button.vue';
 import ConfirmButton from 'dashboard/components-next/button/ConfirmButton.vue';
+import Select from 'dashboard/components-next/select/Select.vue';
 
 // Which of the account's numbers are in this group, and which one holds its conversation.
 // Moving the ownership moves the conversation; hiding resolves it and files nothing until
-// an owner is picked again from an inbox's Groups tab.
+// an owner is picked again from an inbox's Groups tab. A number set to reply files nothing
+// either, but agents can send in the group through it from the owner's conversation.
 const props = defineProps({
   contactId: { type: Number, required: true },
   isAdmin: { type: Boolean, default: false },
@@ -35,6 +38,8 @@ const run = async (request, success) => {
   try {
     await request();
     useAlert(success);
+    // The composer's send-as picker lists the reply inboxes of the same group.
+    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, props.contactId);
     await fetchInboxes();
   } catch {
     useAlert(t('GROUP.OWNERSHIP.SAVE_ERROR'));
@@ -49,6 +54,44 @@ const makeOwner = inbox =>
     t('GROUP.OWNERSHIP.OWNER_CHANGED', { inboxName: inbox.inbox_name })
   );
 
+// Taking reply away is its own operation, never `hidden`: on a row that became the owner
+// meanwhile, `hidden` would hide the whole group.
+const roleRequest = (inbox, role) =>
+  role === 'hidden' && inbox.role === 'reply' ? 'reply_off' : role;
+
+const setRole = (inbox, role) => {
+  if (role === inbox.role) return;
+  if (role === 'owner') {
+    makeOwner(inbox);
+    return;
+  }
+  // Through the inbox's own groups endpoint, which a server without the reply role refuses for
+  // `reply` instead of reading it as making the inbox the owner.
+  run(
+    () =>
+      WhatsappGroupsAPI.setInboxGroupRole(
+        inbox.inbox_id,
+        props.contactId,
+        roleRequest(inbox, role)
+      ),
+    role === 'reply'
+      ? t('GROUP.OWNERSHIP.REPLY_SET', { inboxName: inbox.inbox_name })
+      : t('GROUP.OWNERSHIP.REPLY_REMOVED', { inboxName: inbox.inbox_name })
+  );
+};
+
+// The owner row has no picker: hiding the group is the button below. A provider that cannot
+// send under the reserved id never takes reply.
+const roleOptions = inbox => [
+  { value: 'hidden', label: t('GROUP.OWNERSHIP.NOT_SHOWN') },
+  { value: 'owner', label: t('GROUP.OWNERSHIP.OWNER') },
+  {
+    value: 'reply',
+    label: t('GROUP.OWNERSHIP.REPLY'),
+    disabled: !inbox.can_reply,
+  },
+];
+
 const hideGroup = () =>
   run(
     () => WhatsappGroupsAPI.hideGroup(props.contactId),
@@ -58,9 +101,9 @@ const hideGroup = () =>
 // A number that left the group can no longer reply there, so it cannot be made the owner.
 const roleOf = inbox => {
   if (inbox.left) return t('GROUP.OWNERSHIP.LEFT');
-  return inbox.role === 'owner'
-    ? t('GROUP.OWNERSHIP.OWNER')
-    : t('GROUP.OWNERSHIP.NOT_SHOWN');
+  if (inbox.role === 'owner') return t('GROUP.OWNERSHIP.OWNER');
+  if (inbox.role === 'reply') return t('GROUP.OWNERSHIP.REPLY');
+  return t('GROUP.OWNERSHIP.NOT_SHOWN');
 };
 
 onMounted(fetchInboxes);
@@ -92,13 +135,16 @@ watch(
             {{ roleOf(inbox) }}
           </span>
         </span>
-        <NextButton
+        <Select
           v-if="isAdmin && inbox.role !== 'owner' && !inbox.left"
-          xs
-          faded
-          :label="t('GROUP.OWNERSHIP.MAKE_OWNER')"
+          :model-value="inbox.role"
+          :options="roleOptions(inbox)"
           :disabled="busy"
-          @click="makeOwner(inbox)"
+          :aria-label="
+            t('GROUP.OWNERSHIP.ROLE_LABEL', { inboxName: inbox.inbox_name })
+          "
+          data-testid="group-inbox-role"
+          @update:model-value="role => setRole(inbox, role)"
         />
       </li>
     </ul>

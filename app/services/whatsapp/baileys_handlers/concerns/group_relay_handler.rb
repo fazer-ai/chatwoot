@@ -86,10 +86,15 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     sender if @relayed_incoming
   end
 
-  # The owner's number writing, under an id the owner reserved for an agent's send: the
-  # echo of a reply this side already holds.
+  # Under an id the owner's conversation reserved for an agent's send: the echo of a reply this
+  # side already holds, whichever member's number it went out through (the owner's, or one it
+  # was sent as, Whatsapp::Groups::SendAs). The id the send may not have stored yet is filled in.
   def relayed_echo?(admission)
-    !@relayed_incoming && admission.reserved_message(raw_message_id).present?
+    reserved = admission.reserved_message(raw_message_id)
+    return false if reserved.nil?
+
+    confirm_source_id(reserved) if reserved.source_id.blank?
+    true
   end
 
   # The participant who wrote it, or this inbox's own number when its phone did.

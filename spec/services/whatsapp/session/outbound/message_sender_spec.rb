@@ -222,6 +222,7 @@ RSpec.describe Whatsapp::Session::Outbound::MessageSender do
       create(:contact, account: channel.account, identifier: '120363041234567890@g.us',
                        group_type: :group, additional_attributes: { 'announce' => true })
     end
+    let(:contact_inbox) { create(:contact_inbox, contact: contact, inbox: inbox, source_id: '120363041234567890') }
 
     # Failed, and not raised: the refusal is the same on every retry, and a job dying over
     # it only leaves the bubble reading "sent" until Sidekiq gives up.

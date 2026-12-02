@@ -274,7 +274,7 @@
     },
     "WHATSAPP_GROUPS": {
       "TITLE": "Grupos do WhatsApp",
-      "DESCRIPTION": "Os grupos de que este número participa. Um grupo fica oculto até que uma caixa seja definida como dona dele: a partir daí, as mensagens do grupo, vindas de qualquer número que esteja nele, vão para uma única conversa nessa caixa. Mensagens enviadas enquanto o grupo está oculto não são guardadas.",
+      "DESCRIPTION": "Os grupos de que este número participa. Um grupo fica oculto até que uma caixa seja definida como dona dele: a partir daí, as mensagens do grupo, vindas de qualquer número que esteja nele, vão para uma única conversa nessa caixa. Mensagens enviadas enquanto o grupo está oculto não são guardadas. Um número em Responde não recebe conversa, mas os agentes podem enviar no grupo por ele a partir da conversa da dona.",
       "LOADING": "Carregando grupos…",
       "EMPTY": "Nenhum grupo teve atividade neste número ainda.",
       "LOAD_ERROR": "Não foi possível carregar os grupos desta caixa.",
@@ -290,9 +290,18 @@
         "OWNED_BY": "exibido em {inboxName}",
         "HIDDEN": "oculto",
         "OWNED_ELSEWHERE": "exibido em outra caixa",
-        "LEFT": "este número saiu do grupo"
+        "LEFT": "este número saiu do grupo",
+        "REPLY": "responde no grupo"
       },
-      "LOAD_MORE": "Carregar mais grupos"
+      "LOAD_MORE": "Carregar mais grupos",
+      "ROLE_LABEL": "Papel em {groupName}",
+      "ROLES": {
+        "HIDDEN": "Oculto",
+        "OWNER": "Dona",
+        "REPLY": "Responde"
+      },
+      "REPLY_SET": "Este número agora pode enviar no grupo a partir da conversa dele.",
+      "REPLY_REMOVED": "Este número não envia mais no grupo."
     }
   }
 }

@@ -126,7 +126,7 @@
     },
     "OWNERSHIP": {
       "TITLE": "Inboxes in this group",
-      "DESCRIPTION": "The conversation lives in the owner inbox and receives the group's messages from every number in it.",
+      "DESCRIPTION": "The conversation lives in the owner inbox and receives the group's messages from every number in it. An inbox set to reply can also send in the group, from the owner's conversation.",
       "OWNER": "owner",
       "NOT_SHOWN": "hidden",
       "MAKE_OWNER": "Make owner",
@@ -135,7 +135,11 @@
       "HIDE_CONFIRM": "Hide and resolve?",
       "HIDDEN": "The group is hidden.",
       "SAVE_ERROR": "Could not change this group.",
-      "LEFT": "left the group"
+      "LEFT": "left the group",
+      "REPLY": "reply",
+      "ROLE_LABEL": "Role of {inboxName}",
+      "REPLY_SET": "{inboxName} can now send in this group from its conversation.",
+      "REPLY_REMOVED": "{inboxName} no longer sends in this group."
     }
   }
 }

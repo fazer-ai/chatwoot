@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_01_135844) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_01_144832) do
   create_schema "whatsapp_connector"
 
   # These extensions should be enabled to support this database
@@ -1765,7 +1765,9 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_01_135844) do
     t.jsonb "additional_attributes", default: {}
     t.text "processed_message_content"
     t.jsonb "sentiment", default: {}
+    t.bigint "sent_via_inbox_id"
     t.index "((additional_attributes -> 'campaign_id'::text))", name: "index_messages_on_additional_attributes_campaign_id", using: :gin
+    t.index "((((content_attributes #>> '{}'::text[]))::jsonb ->> 'pending_source_id'::text))", name: "index_messages_on_sent_via_pending_source_id", where: "(sent_via_inbox_id IS NOT NULL)"
     t.index ["account_id", "content_type", "created_at"], name: "idx_messages_account_content_created"
     t.index ["account_id", "created_at", "message_type"], name: "index_messages_on_account_created_type"
     t.index ["account_id", "created_at"], name: "index_messages_on_handled_conversations", where: "((message_type = 1) AND (private = false) AND (((((content_attributes #>> '{}'::text[]))::jsonb ->> 'is_reaction'::text) = 'true'::text) IS NOT TRUE) AND (COALESCE((((content_attributes #>> '{}'::text[]))::jsonb ->> 'automation_rule_id'::text), ''::text) = ''::text) AND (COALESCE((additional_attributes ->> 'campaign_id'::text), ''::text) = ''::text) AND (((sender_type)::text = 'User'::text) OR (COALESCE((((content_attributes #>> '{}'::text[]))::jsonb ->> 'external_echo'::text), ''::text) <> ALL (ARRAY[''::text, 'false'::text]))))", include: ["sender_type", "sender_id", "conversation_id", "inbox_id"]

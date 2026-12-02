@@ -243,6 +243,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     # A relay asks about retired copies under the owner's lock (already_filed).
     return relay_group(resolver, admission) if admission.relayed?
     return :duplicate if admission.filed_in_retired_thread?(message.id)
+    return :handled if owner_echo?(admission)
 
     group = resolver.perform
     write(resolver.conversation_for(group.group_contact_inbox), group.sender_contact)
@@ -264,14 +265,40 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     filed = already_filed(admission)
     return filed if filed
 
+    return :handled if reserved_group_echo?(admission)
+
     sender = relayed_sender(resolver, admission)
     incoming = !admission.owner_authored?(sender)
-    return :handled if !incoming && admission.reserved_message(message.id, message.client_ref)
 
     resolver.track_member(admission.group_contact, sender) if incoming && sender
     inbound::MessageWriter.new(conversation: admission.owner_conversation, inbound: message, sender: (sender if incoming),
                                relay: Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: incoming)).perform
     :handled
+  end
+
+  # On the owner, a participant's message can only be the echo of a reply sent as that member:
+  # the lookup is held to those, in the reservation window, whatever the member's role is now.
+  def owner_echo?(admission)
+    reserved_group_echo?(admission, sent_as_only: message.incoming?)
+  end
+
+  # The echo of a reply sent from the owner's conversation under a reserved id, through the
+  # owner's number or a member inbox it was sent as (Whatsapp::Groups::SendAs): already stored,
+  # whoever the echo reads as having written it. The id the send may not have stored yet is
+  # filled in, by the same rule EchoMatcher applies to a direct echo.
+  def reserved_group_echo?(admission, sent_as_only: false)
+    reserved = admission.reserved_message(message.id, message.client_ref, sent_as_only: sent_as_only)
+    return false if reserved.nil?
+
+    claim_reserved_id(reserved)
+    true
+  end
+
+  def claim_reserved_id(reserved)
+    return if message.id.blank?
+    return unless Whatsapp::Session::Outbound::SourceIdReservation.assign(reserved, { source_id: message.id }) == :revoke
+
+    Whatsapp::Groups::SendAsDeleteJob.for(reserved).perform_later(reserved.id)
   end
 
   # What the owner's threads already hold, or what a closed thread keeps: asked again under

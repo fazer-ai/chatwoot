@@ -409,7 +409,8 @@ class Channel::Whatsapp < ApplicationRecord # rubocop:disable Metrics/ClassLengt
   def delete_message(message, conversation:)
     return unless provider_service.respond_to?(:delete_message)
 
-    recipient_id = if provider == 'zapi'
+    recipient_id = group_recipient_id(conversation) ||
+                   if provider == 'zapi'
                      conversation.contact.phone_number.presence || conversation.contact.identifier
                    else
                      conversation.contact.identifier || conversation.contact.phone_number
@@ -422,8 +423,16 @@ class Channel::Whatsapp < ApplicationRecord # rubocop:disable Metrics/ClassLengt
   def edit_message(message, new_content, conversation:)
     return unless provider_service.respond_to?(:edit_message)
 
-    recipient_id = conversation.contact.identifier || conversation.contact.phone_number
+    recipient_id = group_recipient_id(conversation) || conversation.contact.identifier || conversation.contact.phone_number
     provider_service.edit_message(recipient_id, message, new_content)
+  end
+
+  # A group is addressed by the JID its membership names (Whatsapp::Groups::SendAs.group_id),
+  # never by the contact's editable identifier or phone, which could point an edit or a revoke
+  # at a private chat.
+  def group_recipient_id(conversation)
+    group_id = Whatsapp::Groups::SendAs.group_id(conversation)
+    "#{group_id}@g.us" if group_id
   end
 
   def sync_group(conversation, soft: false)

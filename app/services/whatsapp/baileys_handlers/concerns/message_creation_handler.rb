@@ -58,13 +58,20 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   # meanwhile would otherwise reopen it or open a stray new one just to hold a message that is
   # already stored. The lookup spans every conversation the contact has in this inbox, since that
   # is where the sent message can be, and answers with the conversation actually holding it.
-  def confirm_reserved_outgoing_message(contact)
-    return false if incoming?
+  #
+  # `any_direction` is for a group: a reply sent as another member inbox (Whatsapp::Groups::SendAs)
+  # comes back to the owner as that member's incoming message, under the id the owner's thread
+  # reserved for it.
+  def confirm_reserved_outgoing_message(contact, any_direction: false)
+    return false if incoming? && !any_direction
 
     reserved = Message.where(conversation_id: contact.conversations.where(inbox_id: inbox.id).select(:id))
                       .where(message_type: :outgoing)
-                      .where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' = ?", raw_message_id)
-                      .first
+    # A participant's message can only be the echo of a reply sent as that member. Held to those,
+    # the lookup reads the partial index on them (index_messages_on_sent_via_conversation), not
+    # the group's history, and an old row a retry reserved a fresh id on is still found.
+    reserved = reserved.where(account_id: inbox.account_id).where.not(sent_via_inbox_id: nil) if incoming?
+    reserved = reserved.where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' = ?", raw_message_id).first
     return false if reserved.nil?
 
     confirm_source_id(reserved) if reserved.source_id.blank?
@@ -88,7 +95,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
       reserved, { source_id: raw_message_id }
     ) == :revoke
 
-    ::Messages::DeleteOnChannelJob.perform_later(reserved.id)
+    Whatsapp::Groups::SendAsDeleteJob.for(reserved).perform_later(reserved.id)
   end
 
   # Mirrors the Cloud provider (create_contact_messages): one message per shared

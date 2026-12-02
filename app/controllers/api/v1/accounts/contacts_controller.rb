@@ -196,7 +196,8 @@ class Api::V1::Accounts::ContactsController < Api::V1::Accounts::BaseController 
       contact: @contact,
       inbox: inbox,
       source_id: params[:source_id],
-      validate_whatsapp_phone: true
+      validate_whatsapp_phone: true,
+      from_api: true
     ).perform
   end
 

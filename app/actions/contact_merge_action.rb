@@ -1,5 +1,8 @@
 class ContactMergeAction
   include Events::Types
+
+  # A person and a group: a person's threads moved onto a group would be answered in the group.
+  class CrossTypeMerge < StandardError; end
   pattr_initialize [:account!, :base_contact!, :mergee_contact!]
 
   def perform
@@ -22,9 +25,8 @@ class ContactMergeAction
   private
 
   def validate_contacts
-    return if belongs_to_account?(@base_contact) && belongs_to_account?(@mergee_contact)
-
-    raise StandardError, 'contact does not belong to the account'
+    raise StandardError, 'contact does not belong to the account' unless belongs_to_account?(@base_contact) && belongs_to_account?(@mergee_contact)
+    raise CrossTypeMerge, 'a person and a group cannot be merged' if @base_contact.group_type != @mergee_contact.group_type
   end
 
   def belongs_to_account?(contact)

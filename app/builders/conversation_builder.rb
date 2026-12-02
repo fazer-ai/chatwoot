@@ -10,8 +10,15 @@ class ConversationBuilder
 
   private
 
+  def whatsapp_group?
+    @contact_inbox.contact.group_type_group? && @contact_inbox.inbox.channel_type == 'Channel::Whatsapp'
+  end
+
+  # A WhatsApp group's thread is its membership's: another row of the contact in the inbox may
+  # address something else (Whatsapp::Groups::SendAs.group_id).
   def look_up_exising_conversation
     return unless @contact_inbox.inbox.lock_to_single_conversation?
+    return @contact_inbox.conversations.last if whatsapp_group?
 
     @contact_inbox.inbox.conversations.where(contact_id: @contact_inbox.contact_id).last
   end

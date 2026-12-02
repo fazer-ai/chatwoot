@@ -20,6 +20,7 @@
 #  conversation_id           :integer          not null
 #  inbox_id                  :integer          not null
 #  sender_id                 :bigint
+#  sent_via_inbox_id         :bigint
 #  source_id                 :text
 #
 # Indexes
@@ -663,7 +664,10 @@ class Message < ApplicationRecord
   def send_reply
     # FIXME: Giving it few seconds for the attachment to be uploaded to the service
     # active storage attaches the file only after commit
-    attachments.blank? ? ::SendReplyJob.perform_later(id) : ::SendReplyJob.set(wait: 2.seconds).perform_later(id)
+    # A group reply sent as another member inbox goes through its own job class, which a worker
+    # that ignores the sender cannot take (Whatsapp::Groups::SendAsReplyJob).
+    job = Whatsapp::Groups::SendAsReplyJob.for(self)
+    attachments.blank? ? job.perform_later(id) : job.set(wait: 2.seconds).perform_later(id)
   end
 
   def reopen_conversation

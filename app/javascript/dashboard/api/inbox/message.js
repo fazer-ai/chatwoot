@@ -16,6 +16,7 @@ export const buildCreatePayload = ({
   isVoiceMessage = false,
   emailHtmlContent,
   forwardedAttachmentIds,
+  sendAsInboxId,
 }) => {
   let payload;
   if (files && files.length !== 0) {
@@ -49,6 +50,9 @@ export const buildCreatePayload = ({
     forwardedAttachmentIds?.forEach(id => {
       payload.append('forwarded_attachment_ids[]', id);
     });
+    if (sendAsInboxId) {
+      payload.append('send_as_inbox_id', sendAsInboxId);
+    }
   } else {
     payload = {
       content: message,
@@ -62,6 +66,7 @@ export const buildCreatePayload = ({
       template_params: templateParams,
       email_html_content: emailHtmlContent,
       forwarded_attachment_ids: forwardedAttachmentIds,
+      send_as_inbox_id: sendAsInboxId,
     };
   }
   return payload;
@@ -87,10 +92,14 @@ class MessageApi extends ApiClient {
     isVoiceMessage = false,
     emailHtmlContent,
     forwardedAttachmentIds,
+    sendAsInboxId,
   }) {
+    // A reply sent as a group's reply inbox goes to its own path, which a server without send-as
+    // refuses instead of sending it through the owner's number.
+    const path = sendAsInboxId ? 'messages/send_as' : 'messages';
     return axios({
       method: 'post',
-      url: `${this.url}/${conversationId}/messages`,
+      url: `${this.url}/${conversationId}/${path}`,
       data: buildCreatePayload({
         message,
         isPrivate,
@@ -105,12 +114,14 @@ class MessageApi extends ApiClient {
         isVoiceMessage,
         emailHtmlContent,
         forwardedAttachmentIds,
+        sendAsInboxId,
       }),
     });
   }
 
-  delete(conversationID, messageId) {
-    return axios.delete(`${this.url}/${conversationID}/messages/${messageId}`);
+  delete(conversationID, messageId, { sentViaInboxId } = {}) {
+    const path = sentViaInboxId ? `${messageId}/send_as` : messageId;
+    return axios.delete(`${this.url}/${conversationID}/messages/${path}`);
   }
 
   editContent(conversationID, messageId, content) {
@@ -120,9 +131,12 @@ class MessageApi extends ApiClient {
     );
   }
 
-  retry(conversationID, messageId) {
+  // A reply sent as a group's reply inbox retries and deletes through its own paths, which a
+  // server without send-as refuses instead of acting through the owner's number.
+  retry(conversationID, messageId, { sentViaInboxId } = {}) {
+    const action = sentViaInboxId ? 'retry_send_as' : 'retry';
     return axios.post(
-      `${this.url}/${conversationID}/messages/${messageId}/retry`
+      `${this.url}/${conversationID}/messages/${messageId}/${action}`
     );
   }
 

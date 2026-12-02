@@ -11,12 +11,18 @@ class Messages::DeleteOnChannelJob < ApplicationJob
   retry_on StandardError, wait: :polynomially_longer, attempts: 5 do |job, error|
     Rails.logger.error "Failed to delete message #{job.arguments.first} on channel: #{error.message}"
   end
+  # A group membership holding no group id names no chat to revoke in, on any retry.
+  discard_on Whatsapp::Groups::SendAs::UnknownGroup do |job, error|
+    Rails.logger.error "Not deleting message #{job.arguments.first} on channel: #{error.message}"
+  end
 
   def perform(message_id)
     message = Message.find_by(id: message_id)
     return if message.blank?
 
-    channel = message.inbox.channel
+    # The number that sent it, which for a group reply sent as another member inbox is not the
+    # conversation's (Whatsapp::Groups::SendAs).
+    channel = Whatsapp::Groups::SendAs.sending_channel(message)
     return unless channel.respond_to?(:delete_message)
     return if message.source_id.blank?
 

@@ -1299,4 +1299,36 @@ describe('ReplyBox', () => {
       wrapper.unmount();
     });
   });
+
+  // The reply inbox picked in a group (GroupSendAsPicker) rides on the public reply only.
+  describe('group send as', () => {
+    const WHATSAPP = { channel_type: 'Channel::Whatsapp', provider: 'baileys' };
+    const GROUP = { ...REPLIABLE, group_type: 'group' };
+
+    // A WhatsApp reply goes out split (sendMessageAsMultipleMessages), each part on its own.
+    it('carries the picked inbox on every part of a public group reply', () => {
+      const { wrapper } = mountWith({ inbox: WHATSAPP, chat: GROUP });
+      wrapper.vm.sendAsInboxId = 9;
+      wrapper.vm.message = 'oi';
+
+      expect(wrapper.vm.getMessagePayload('oi').sendAsInboxId).toBe(9);
+      const parts = wrapper.vm.getMultipleMessagesPayload('oi');
+      expect(parts.length).toBeGreaterThan(0);
+      expect(parts.every(part => part.sendAsInboxId === 9)).toBe(true);
+    });
+
+    it('leaves it out of a private note and of a conversation that is not a group', async () => {
+      const { wrapper } = mountWith({ inbox: WHATSAPP, chat: GROUP });
+      wrapper.vm.sendAsInboxId = 9;
+      wrapper
+        .findComponent({ name: 'ReplyTopPanel' })
+        .vm.$emit('setReplyMode', REPLY_EDITOR_MODES.NOTE);
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.getMessagePayload('oi').sendAsInboxId).toBeUndefined();
+
+      const direct = mountWith({ inbox: WHATSAPP, chat: REPLIABLE }).wrapper;
+      direct.vm.sendAsInboxId = 9;
+      expect(direct.vm.getMessagePayload('oi').sendAsInboxId).toBeUndefined();
+    });
+  });
 });

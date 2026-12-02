@@ -48,10 +48,41 @@ class Contacts::ContactableInboxesService
   end
 
   def whatsapp_contactable_inbox(inbox)
+    return whatsapp_group_inbox(inbox) if @contact.group_type_group?
     return if @contact.phone_number.blank?
 
     # Remove the plus since thats the format 360 dialog uses
     { source_id: @contact.phone_number.delete('+'), inbox: inbox }
+  end
+
+  # A group is reached only through a number the provider recorded in it, under the group's own
+  # id (ContactInboxBuilder makes no membership from a request), never through its phone. And
+  # only through the one its conversation lives in (Whatsapp::Groups::Admission.replies_through?):
+  # another member's thread could not send.
+  def whatsapp_group_inbox(inbox)
+    membership = group_memberships[inbox.id]
+    return if membership.nil? || !Whatsapp::Groups::Admission.handles_groups?(inbox)
+
+    { source_id: membership.source_id, inbox: inbox }
+  end
+
+  def group_memberships
+    @group_memberships ||= offered_group_rows.group_by(&:inbox_id).transform_values(&:first)
+  end
+
+  def offered_group_rows
+    rows = group_rows_in_group
+    return rows unless Whatsapp::Session::Registry.groups_enabled?
+
+    owner = Whatsapp::Groups::Admission.filing_owner(@contact) || Whatsapp::Groups::OwnerBackfill.candidate(@contact)
+    rows.select { |row| row.id == owner&.id }
+  end
+
+  # Only rows that name the group, the oldest first: an older row an API call wrote under a phone
+  # or another group's id is never offered (Whatsapp::Groups::SendAs.group_id would refuse it).
+  def group_rows_in_group
+    @contact.contact_inboxes.where(group_left_at: nil).order(:id).to_a
+            .select { |row| Whatsapp::Groups::SendAs.addresses_group?(@contact, row.source_id) }
   end
 
   def sms_contactable_inbox(inbox)

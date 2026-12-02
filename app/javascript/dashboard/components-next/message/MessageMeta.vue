@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { messageTimestamp } from 'shared/helpers/timeHelper';
 import { useI18n } from 'vue-i18n';
+import { useStore } from 'vuex';
 import { useFunctionGetter } from 'dashboard/composables/store';
 import { useExactTimestamp } from 'shared/composables/useExactTimestamp';
 
@@ -33,6 +34,7 @@ const {
 } = useInbox();
 
 const { t } = useI18n();
+const store = useStore();
 
 const {
   status,
@@ -44,6 +46,8 @@ const {
   additionalAttributes,
   sender,
   currentUserId,
+  inboxId,
+  sentViaInboxId,
 } = useMessageContext();
 
 const readableTime = computed(() =>
@@ -130,6 +134,15 @@ const scheduledTooltip = computed(() => {
     author: scheduledByLabel.value,
   });
 });
+// A group reply sent through another number than the conversation's own names it.
+const sentViaInboxName = computed(() => {
+  if (!sentViaInboxId?.value || sentViaInboxId.value === inboxId?.value) {
+    return '';
+  }
+  const viaInbox = store.getters['inboxes/getInbox'](sentViaInboxId.value);
+  return viaInbox?.name || '';
+});
+
 const exactTime = computed(() => exactTimestamp(createdAt.value));
 
 const showStatusIndicator = computed(() => {
@@ -281,6 +294,18 @@ const deletedByContact = computed(() => {
       class="inline-flex items-center gap-0.5"
     >
       <Icon icon="i-lucide-trash-2" class="size-3" />
+    </span>
+    <span
+      v-if="sentViaInboxName"
+      class="inline-flex items-center gap-0.5"
+      data-testid="message-sent-via"
+    >
+      <Icon icon="i-lucide-send" class="size-3" />
+      {{
+        t('CONVERSATION.GROUP_SEND_AS.SENT_VIA', {
+          inboxName: sentViaInboxName,
+        })
+      }}
     </span>
     <Icon v-if="isPrivate" icon="i-lucide-lock-keyhole" class="size-3" />
     <MessageStatus v-if="showStatusIndicator" :status="statusToShow" />

@@ -32,6 +32,23 @@ RSpec.describe '/api/v1/accounts/{account.id}/contacts/:id/contact_inboxes', typ
         expect(contact_inbox.hmac_verified).to be(false)
       end
 
+      # Replies to a group go to its membership's source_id, which only the provider records.
+      it 'never makes a WhatsApp group membership from the source_id it is given' do
+        whatsapp_inbox = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false,
+                                                   sync_templates: false).inbox
+        group = create(:contact, account: account, identifier: ['120363000000000098', 'g.us'].join('@'), group_type: :group)
+        create(:inbox_member, inbox: whatsapp_inbox, user: agent)
+
+        expect do
+          post "/api/v1/accounts/#{account.id}/contacts/#{group.id}/contact_inboxes",
+               params: { inbox_id: whatsapp_inbox.id, source_id: '5511999990000' },
+               headers: agent.create_new_auth_token,
+               as: :json
+        end.not_to change(ContactInbox, :count)
+
+        expect(response).to have_http_status(:not_found)
+      end
+
       it 'creates a valid email contact inbox' do
         create(:inbox_member, inbox: channel_email.inbox, user: agent)
         expect do

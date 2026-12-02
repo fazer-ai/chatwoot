@@ -11,6 +11,7 @@ import { useKeyboardEvents } from 'dashboard/composables/useKeyboardEvents';
 import ReplyToMessage from './ReplyToMessage.vue';
 import AttachmentPreview from 'dashboard/components/widgets/AttachmentsPreview.vue';
 import ReplyTopPanel from 'dashboard/components/widgets/WootWriter/ReplyTopPanel.vue';
+import GroupSendAsPicker from './GroupSendAsPicker.vue';
 import ReplyEmailHead from './ReplyEmailHead.vue';
 import ReplyBottomPanel from 'dashboard/components/widgets/WootWriter/ReplyBottomPanel.vue';
 import CopilotReplyBottomPanel from 'dashboard/components/widgets/WootWriter/CopilotReplyBottomPanel.vue';
@@ -91,6 +92,7 @@ export default {
     ReplyEmailHead,
     ReplyToMessage,
     ReplyTopPanel,
+    GroupSendAsPicker,
     ContentTemplates,
     WhatsappTemplates,
     WootMessageEditor,
@@ -194,6 +196,9 @@ export default {
     return {
       message: '',
       inReplyTo: {},
+      // The reply inbox a group reply goes out through, or null for the owner's own number.
+      // Picked per conversation: GroupSendAsPicker is keyed on it and resets on mount.
+      sendAsInboxId: null,
       isFocused: false,
       showEmojiPicker: false,
       attachedFiles: [],
@@ -717,6 +722,7 @@ export default {
   watch: {
     currentChat(conversation, oldConversation) {
       if (oldConversation && oldConversation.id !== conversation.id) {
+        this.sendAsInboxId = null;
         // Only update email fields when switching to a completely different conversation (by ID)
         // This prevents overwriting user input (e.g., CC/BCC fields) when performing actions
         // like self-assign or other updates that do not actually change the conversation context
@@ -1492,6 +1498,14 @@ export default {
 
       return payload;
     },
+    // The reply inbox picked in a group (GroupSendAsPicker) goes on every public part of the
+    // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
+    setSendAsInPayload(payload) {
+      if (!this.sendAsInboxId || !this.isGroupConversation || payload.private) {
+        return payload;
+      }
+      return { ...payload, sendAsInboxId: this.sendAsInboxId };
+    },
     getMultipleMessagesPayload(message) {
       const multipleMessagePayload = [];
 
@@ -1515,7 +1529,9 @@ export default {
             isVoiceMessage: attachment.isVoiceMessage || false,
           };
 
-          attachmentPayload = this.setReplyToInPayload(attachmentPayload);
+          attachmentPayload = this.setSendAsInPayload(
+            this.setReplyToInPayload(attachmentPayload)
+          );
           multipleMessagePayload.push(attachmentPayload);
           // For WhatsApp, only the first attachment gets a caption
           if (!this.isAnInstagramChannel) caption = '';
@@ -1538,7 +1554,9 @@ export default {
           sender: this.sender,
         };
 
-        messagePayload = this.setReplyToInPayload(messagePayload);
+        messagePayload = this.setSendAsInPayload(
+          this.setReplyToInPayload(messagePayload)
+        );
 
         multipleMessagePayload.push(messagePayload);
       }
@@ -1566,7 +1584,9 @@ export default {
           email_quote_appended: finalMessage !== signedMessage,
         };
       }
-      messagePayload = this.setReplyToInPayload(messagePayload);
+      messagePayload = this.setSendAsInPayload(
+        this.setReplyToInPayload(messagePayload)
+      );
 
       if (this.attachedFiles?.length) {
         messagePayload.files = [];
@@ -1735,6 +1755,13 @@ export default {
       @toggle-editor-size="toggleEditorSize"
       @toggle-copilot="copilot.toggleEditor"
       @execute-copilot-action="executeCopilotAction"
+    />
+    <GroupSendAsPicker
+      v-if="isGroupConversation && !isOnPrivateNote && groupContactId"
+      :key="currentChat.id"
+      v-model="sendAsInboxId"
+      :contact-id="groupContactId"
+      :owner-inbox-id="currentChat.inbox_id"
     />
     <ArticleSearchPopover
       v-if="showArticleSearchPopover && connectedPortalSlug"
@@ -1912,7 +1939,7 @@ export default {
         :message="message"
         :portal-slug="connectedPortalSlug"
         :new-conversation-modal-active="newConversationModalActive"
-        :show-schedule-options="!isPrivate"
+        :show-schedule-options="!isPrivate && !sendAsInboxId"
         @select-whatsapp-template="openWhatsappTemplateModal"
         @select-content-template="openContentTemplateModal"
         @toggle-insert-article="toggleInsertArticle"

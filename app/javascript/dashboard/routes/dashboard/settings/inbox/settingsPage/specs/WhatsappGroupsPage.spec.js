@@ -35,7 +35,7 @@ const GROUPS = [
   },
   { contact_id: 5, name: 'Left', role: 'hidden', left: true },
   { contact_id: 6, name: 'Blocked', role: 'owner', shown_here: false },
-];
+].map(group => ({ can_reply: true, ...group }));
 
 const mountPage = async () => {
   WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
@@ -81,7 +81,10 @@ describe('WhatsappGroupsPage', () => {
       'INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNED_ELSEWHERE'
     );
     expect(rows[4].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.LEFT');
-    expect(rows[4].find('button').exists()).toBe(false);
+    // A number that left can only stay hidden.
+    const leftOptions = rows[4].findAll('option');
+    expect(leftOptions[1].attributes('disabled')).toBeDefined();
+    expect(leftOptions[2].attributes('disabled')).toBeDefined();
     expect(rows[5].text()).toContain(
       'INBOX_MGMT.WHATSAPP_GROUPS.STATUS.HIDDEN'
     );
@@ -123,11 +126,14 @@ describe('WhatsappGroupsPage', () => {
     );
   });
 
+  const roleSelect = (wrapper, index) =>
+    wrapper.findAll('[data-testid="whatsapp-group-role"] select')[index];
+
   it('makes the inbox the owner of a hidden group', async () => {
     WhatsappGroupsAPI.setInboxGroupRole.mockResolvedValue({});
     const wrapper = await mountPage();
 
-    await wrapper.findAll('button')[0].trigger('click');
+    await roleSelect(wrapper, 0).setValue('owner');
 
     expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
       7,
@@ -140,7 +146,7 @@ describe('WhatsappGroupsPage', () => {
     WhatsappGroupsAPI.setInboxGroupRole.mockResolvedValue({});
     const wrapper = await mountPage();
 
-    await wrapper.findAll('button')[1].trigger('click');
+    await roleSelect(wrapper, 1).setValue('hidden');
 
     expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
       7,
@@ -149,10 +155,45 @@ describe('WhatsappGroupsPage', () => {
     );
   });
 
+  it('sets a member inbox to reply, which the owner cannot be', async () => {
+    WhatsappGroupsAPI.setInboxGroupRole.mockResolvedValue({});
+    const wrapper = await mountPage();
+
+    expect(
+      roleSelect(wrapper, 1).findAll('option')[2].attributes('disabled')
+    ).toBeDefined();
+    expect(
+      roleSelect(wrapper, 0).findAll('option')[2].attributes('disabled')
+    ).toBeUndefined();
+    await roleSelect(wrapper, 0).setValue('reply');
+
+    expect(WhatsappGroupsAPI.setInboxGroupRole).toHaveBeenCalledWith(
+      7,
+      1,
+      'reply'
+    );
+  });
+
+  it('offers no reply on a provider that cannot send under the reserved id', async () => {
+    WhatsappGroupsAPI.inboxGroups.mockResolvedValueOnce({
+      data: {
+        payload: [{ ...GROUPS[0], can_reply: false }],
+        meta: { page: 1, has_more: false },
+      },
+    });
+    const wrapper = await mountPage();
+
+    expect(
+      roleSelect(wrapper, 0).findAll('option')[2].attributes('disabled')
+    ).toBeDefined();
+  });
+
   it('offers no change to an agent', async () => {
     adminState.admin = false;
     const wrapper = await mountPage();
 
-    expect(wrapper.findAll('button')).toHaveLength(0);
+    expect(wrapper.find('[data-testid="whatsapp-group-role"]').exists()).toBe(
+      false
+    );
   });
 });

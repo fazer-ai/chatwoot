@@ -19,10 +19,31 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceipt < Whatsapp::Session::
 
   private
 
+  # This session's messages, never the owner's copy of a relayed group message: a read on
+  # another member's phone says nothing about whether anyone on the owner's side opened the
+  # group. And the group replies agents sent through this number from the
+  # owner's conversation (Whatsapp::Groups::SendAs): their receipts come to the number that
+  # sent them, not to the inbox that holds them.
+  def find_messages(source_ids)
+    return Message.none if source_ids.blank?
+
+    Message.where(inbox_id: inbox.id, source_id: source_ids)
+           .or(Message.where(account_id: inbox.account_id, sent_via_inbox_id: inbox.id, source_id: source_ids))
+           .order(:id)
+  end
+
   def apply(message)
     seen = mark_conversation_seen(message) if read_on_our_side?(message) && !own_receipt?(message)
+    # A reply sent as another member number is that number's to tick: here it is a member's
+    # message the owner's phone received, and its reads are not the recipients'.
+    return seen.present? if sent_as_another_inbox?(message)
+
     changed = inbound::StatusTransition.apply(message, payload.type, error: payload.error)
     changed || seen.present?
+  end
+
+  def sent_as_another_inbox?(message)
+    message.sent_via_inbox_id.present? && message.sent_via_inbox_id != inbox.id
   end
 
   # A read receipt for an *incoming* message is one of this account's own devices
@@ -78,8 +99,4 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceipt < Whatsapp::Session::
 
     message.created_at
   end
-
-  # A read on another member's phone says nothing about whether anyone on the owner's side
-  # opened the group, so it never reaches the owner's thread.
-  def relay_lookup? = false
 end

@@ -47,6 +47,17 @@ RSpec.describe Whatsapp::Session::Inbound::Coverage do
 
       expect(described_class.watermark(inbox)).to be_within(1.second).of(3.days.ago)
     end
+
+    # A reply sent through another member inbox while the owner was down (Whatsapp::Groups::SendAs)
+    # proves that number was connected, not the owner: counting it would move the owner's
+    # watermark past its outage and drop what the outage's history sync brings back.
+    it 'ignores replies sent through another member inbox' do
+      create(:message, conversation: conversation, inbox: inbox, source_id: 'A', created_at: 3.days.ago)
+      create(:message, conversation: conversation, inbox: inbox, message_type: :outgoing, source_id: 'C', created_at: 1.hour.ago,
+                       sent_via_inbox_id: inbox.id + 1)
+
+      expect(described_class.watermark(inbox)).to be_within(1.second).of(3.days.ago)
+    end
   end
 
   describe '.gap?' do

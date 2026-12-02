@@ -466,8 +466,10 @@ describe Whatsapp::SendOnWhatsappService do
         expect(message.reload.source_id).to eq('msg_lid')
       end
 
-      it 'uses identifier as recipient_id for group contacts' do
-        conversation.contact.update!(identifier: '123456789123456789@g.us', group_type: :group)
+      # The group's membership names the JID, never the contact's editable identifier or phone.
+      it "uses the group membership's JID as recipient_id for group contacts" do
+        conversation.contact.update!(identifier: '123456789123456789@g.us', group_type: :group, phone_number: '+5511977776666')
+        conversation.contact_inbox.update!(source_id: '123456789123456789')
         message = create(:message, message_type: :outgoing, content: 'test', conversation: conversation)
 
         allow(whatsapp_channel).to receive(:send_message).with('123456789123456789@g.us', message).and_return('msg_group')
@@ -706,14 +708,19 @@ describe Whatsapp::SendOnWhatsappService do
           described_class.new(message: message).perform
         end
 
-        it 'uses identifier as recipient_id for group contacts' do
-          conversation.contact.update!(identifier: '120363123456789@g.us', group_type: :group)
+        # Z-API takes no part in groups, so the composer never offers it one, and the API cannot send
+        # through it either.
+        it 'fails a group message, sending nothing' do
+          conversation.contact.update!(identifier: ['120363123456789012', 'g.us'].join('@'), group_type: :group, phone_number: '+5511977776666')
+          conversation.contact_inbox.update!(source_id: '120363123456789012')
           create(:message, message_type: :incoming, content: 'test', conversation: conversation)
           message = create(:message, message_type: :outgoing, content: 'test', conversation: conversation)
-
-          expect(whatsapp_channel).to receive(:send_message).with('120363123456789@g.us', message).and_return('msg_group')
+          allow(whatsapp_channel).to receive(:send_message)
 
           described_class.new(message: message).perform
+
+          expect(whatsapp_channel).not_to have_received(:send_message)
+          expect(message.reload).to have_attributes(status: 'failed', external_error: I18n.t('errors.whatsapp.group_provider_unsupported'))
         end
       end
     end

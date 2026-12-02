@@ -124,6 +124,49 @@ describe ContactInboxBuilder do
     describe 'whatsapp inbox' do
       let(:whatsapp_inbox) { create(:channel_whatsapp, account: account, sync_templates: false, validate_provider_config: false).inbox }
 
+      # The membership's source_id is the group's JID, which replies are addressed to.
+      describe 'for a group contact' do
+        let(:group) do
+          create(:contact, account: account, phone_number: '+5511999990000', identifier: ['120363000000000099', 'g.us'].join('@'), group_type: :group)
+        end
+
+        it 'never makes a membership from an API caller' do
+          expect { described_class.new(contact: group, inbox: whatsapp_inbox, source_id: '5511999990000', from_api: true).perform }
+            .to raise_error(ActiveRecord::RecordNotFound)
+          expect { described_class.new(contact: group, inbox: whatsapp_inbox, from_api: true).perform }.to raise_error(ActiveRecord::RecordNotFound)
+          expect(group.contact_inboxes).to be_empty
+        end
+
+        it 'returns the membership the provider recorded, whatever source_id is given' do
+          membership = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099')
+
+          expect(described_class.new(contact: group, inbox: whatsapp_inbox, source_id: '5511999990000', from_api: true).perform).to eq(membership)
+          expect(group.contact_inboxes.count).to eq(1)
+        end
+
+        it 'returns the membership the caller named when the contact has another one in the inbox' do
+          stale = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '5511999990000')
+          membership = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099')
+
+          expect(described_class.new(contact: group, inbox: whatsapp_inbox, source_id: membership.source_id,
+                                     from_api: true).perform).to eq(membership)
+          expect(described_class.new(contact: group, inbox: whatsapp_inbox, source_id: stale.source_id, from_api: true).perform).to eq(stale)
+        end
+
+        it 'opens on the group membership when the caller names none, not on an older row under a phone' do
+          create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '5511999990000')
+          membership = create(:contact_inbox, contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099')
+
+          expect(described_class.new(contact: group, inbox: whatsapp_inbox, from_api: true).perform).to eq(membership)
+        end
+
+        it 'records the membership a provider reports' do
+          membership = described_class.new(contact: group, inbox: whatsapp_inbox, source_id: '120363000000000099').perform
+
+          expect(membership.source_id).to eq('120363000000000099')
+        end
+      end
+
       it 'does not create contact inbox when contact inbox already exists with the source id provided' do
         existing_contact_inbox = create(:contact_inbox, contact: contact, inbox: whatsapp_inbox, source_id: contact.phone_number&.delete('+'))
         contact_inbox = described_class.new(
@@ -384,6 +427,19 @@ describe ContactInboxBuilder do
         expect(contact_inbox.contact_id).to eq(existing_contact.id)
         expect(existing_contact.reload.phone_number).to eq(canonical_phone)
         expect { contact.reload }.to(raise_error { |error| expect(error.class.name).to eq('ActiveRecord::RecordNotFound') })
+      end
+
+      it 'never merges a person into a group that carries the canonical phone' do
+        group = create(:contact, phone_number: canonical_phone, account: account, group_type: :group,
+                                 identifier: ['120363000000000096', 'g.us'].join('@'))
+        allow_any_instance_of(Channel::Whatsapp).to receive(:on_whatsapp) # rubocop:disable RSpec/AnyInstance
+          .and_return({ 'jid' => canonical_jid, 'exists' => true })
+
+        expect { described_class.new(contact: contact, inbox: baileys_inbox, validate_whatsapp_phone: true, from_api: true).perform }
+          .to raise_error(ActiveRecord::RecordInvalid)
+
+        expect(contact.reload.phone_number).to eq('+5511912345678')
+        expect(group.reload.contact_inboxes).to be_empty
       end
 
       it 'does nothing when on_whatsapp returns the same canonical phone' do
