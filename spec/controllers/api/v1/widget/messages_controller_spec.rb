@@ -371,7 +371,8 @@ RSpec.describe '/api/v1/widget/messages', type: :request do
 
         travel_to(sent_at + 14.days - 1.second) { submit_csat_rating }
 
-        expect(response).to have_http_status(:unprocessable_entity)
+        # The fork answers a statement timeout with 503 and Retry-After (RequestExceptionHandler)
+        expect(response).to have_http_status(:service_unavailable)
         expect(response.parsed_body).to eq('error' => I18n.t('errors.database.query_canceled'))
       end
 

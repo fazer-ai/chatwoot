@@ -15,6 +15,7 @@ vi.mock('dashboard/composables', () => ({ useAlert: alert }));
 vi.mock('dashboard/composables/useInbox', () => ({
   useInbox: () => ({
     isAWhatsAppChannel: ref(false),
+    isAWhatsAppCloudChannel: ref(false),
     isATwilioWhatsAppChannel: ref(false),
   }),
 }));
