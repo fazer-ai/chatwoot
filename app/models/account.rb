@@ -132,6 +132,8 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
 
   has_one_attached :contacts_export
   has_one_attached :brand_logo_email
+  include AccountScopedAttachment
+  validates_attachment_within_account :brand_logo_email
 
   enum :locale, LANGUAGES_CONFIG.map { |key, val| [val[:iso_639_1_code], key] }.to_h, prefix: true
   enum :status, { active: 0, suspended: 1 }

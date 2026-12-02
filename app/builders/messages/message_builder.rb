@@ -77,6 +77,8 @@ class Messages::MessageBuilder
       attachment.file_type = attachment_file_type(uploaded_attachment)
       tag_voice_message(attachment)
       tag_video_note(attachment)
+      next if signed_blob_outside_account?(uploaded_attachment)
+
       transcode_attachment(attachment, file_like_source(uploaded_attachment)) if should_transcode?(attachment)
     end
   end
@@ -96,6 +98,16 @@ class Messages::MessageBuilder
     return @blobs_by_signed_id[signed_id] if @blobs_by_signed_id.key?(signed_id)
 
     @blobs_by_signed_id[signed_id] = ActiveStorage::Blob.find_signed(signed_id)
+  end
+
+  # Transcoding reads the blob and attaches the converted copy as a new upload, which would carry a
+  # blob from another account past Attachment#file_blob_within_account. Left untouched, the signed
+  # ID stays the attachable and that validation refuses the message.
+  def signed_blob_outside_account?(uploaded_attachment)
+    return false unless uploaded_attachment.is_a?(String)
+
+    blob = blob_for(uploaded_attachment)
+    blob.present? && !AccountBlobFinder.new(@account).accessible?(blob)
   end
 
   # The name the caller used when they picked the file, whichever of the three shapes they sent.

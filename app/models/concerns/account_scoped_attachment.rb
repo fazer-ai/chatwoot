@@ -4,13 +4,17 @@
 module AccountScopedAttachment
   extend ActiveSupport::Concern
 
-  included do
-    validate :attachment_blob_within_account, if: -> { attachment_changes['attachment']&.attachable.is_a?(String) }
+  class_methods do
+    def validates_attachment_within_account(name)
+      validate(if: -> { attachment_changes[name.to_s]&.attachable.is_a?(String) }) do
+        errors.add(name, :invalid) unless AccountBlobFinder.new(attachment_owner_account).accessible?(public_send(name).blob)
+      end
+    end
   end
 
   private
 
-  def attachment_blob_within_account
-    errors.add(:attachment, :invalid) unless AccountBlobFinder.new(account).accessible?(attachment.blob)
+  def attachment_owner_account
+    is_a?(Account) ? self : account
   end
 end

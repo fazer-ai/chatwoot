@@ -28,6 +28,8 @@ class InternalChat::MessageAttachment < ApplicationRecord
   belongs_to :message, class_name: 'InternalChat::Message', foreign_key: :internal_chat_message_id, inverse_of: :attachments
 
   has_one_attached :file
+  include AccountScopedAttachment
+  validates_attachment_within_account :file
 
   validates :file, presence: true
 

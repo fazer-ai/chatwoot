@@ -18,6 +18,23 @@ RSpec.describe InternalChat::MessageAttachment do
     end
   end
 
+  describe 'file passed as a signed blob id' do
+    let(:attachment) { build(:internal_chat_message_attachment) }
+
+    it 'accepts a fresh upload' do
+      attachment.file = get_blob_for('spec/assets/avatar.png', 'image/png').signed_id
+
+      expect(attachment).to be_valid
+    end
+
+    it 'refuses a blob attached in another account' do
+      attachment.file = create(:message, :with_attachment).attachments.first.file.blob.signed_id
+
+      expect(attachment).not_to be_valid
+      expect(attachment.errors[:file]).to be_present
+    end
+  end
+
   describe 'factory' do
     it 'creates a valid attachment' do
       attachment = create(:internal_chat_message_attachment)

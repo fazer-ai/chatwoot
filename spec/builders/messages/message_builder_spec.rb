@@ -671,6 +671,18 @@ describe Messages::MessageBuilder do
           expect(message.attachments.first.meta).to include('is_recorded_audio' => true)
         end
 
+        it 'does not transcode a signed blob from another account, and refuses the message' do
+          foreign_message = create(:message)
+          foreign_attachment = foreign_message.attachments.new(account: foreign_message.account, file_type: :audio)
+          foreign_attachment.file.attach(io: Rails.root.join('spec/assets/sample.mp3').open, filename: 'sample.mp3', content_type: 'audio/mpeg')
+          foreign_attachment.save!
+          allow(Audio::TranscodeService).to receive(:new)
+          params[:attachments] = [foreign_attachment.file.blob.signed_id]
+
+          expect { message_builder }.to raise_error(ActiveRecord::RecordInvalid)
+          expect(Audio::TranscodeService).not_to have_received(:new)
+        end
+
         it 'does not transcode non-audio attachments' do
           allow(Audio::TranscodeService).to receive(:new)
           params[:attachments] = [Rack::Test::UploadedFile.new('spec/assets/avatar.png', 'image/png')]

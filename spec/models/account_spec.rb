@@ -626,6 +626,19 @@ RSpec.describe Account do
       expect(account).not_to be_valid
       expect(account.errors[:brand_logo_email]).to include('is larger than 2 MB')
     end
+
+    it 'accepts a fresh upload passed as a signed blob id' do
+      account.brand_logo_email = get_blob_for('spec/assets/avatar.png', 'image/png').signed_id
+
+      expect(account).to be_valid
+    end
+
+    it 'refuses a blob attached in another account' do
+      account.brand_logo_email = create(:message, :with_attachment).attachments.first.file.blob.signed_id
+
+      expect(account).not_to be_valid
+      expect(account.errors[:brand_logo_email]).to be_present
+    end
   end
 
   describe 'captain_preferences' do
