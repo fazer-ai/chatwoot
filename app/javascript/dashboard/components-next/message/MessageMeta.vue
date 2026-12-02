@@ -17,7 +17,7 @@ import {
   dateTimeFormat,
 } from 'shared/helpers/localizedDate';
 
-const exactTimestamp = useExactTimestamp();
+const exactTimestamp = useExactTimestamp({ showSeconds: true });
 
 const {
   isAFacebookInbox,

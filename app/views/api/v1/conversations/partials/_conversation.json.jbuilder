@@ -32,11 +32,13 @@ json.meta do
 end
 
 json.id conversation.display_id
-# Two distinct queries on purpose: the seed below is the pagination cursor and
+# Two distinct values on purpose: the seed below is the pagination cursor and
 # must be the newest renderable message, while `last_non_activity_message` is
 # the chat list preview and must skip activity messages. See the invariants
-# documented on both `Conversation` methods before touching either.
-seed_message = conversation.dashboard_seed_message
+# documented on both `Conversation` methods before touching either. A list
+# loads both for the whole page through Conversations::MessageSummaryLoader.
+message_summary = conversation.message_summary
+seed_message = message_summary.last_message
 json.messages seed_message ? [seed_message.push_event_data] : []
 
 json.account_id conversation.account_id
@@ -57,8 +59,8 @@ json.created_at conversation.created_at.to_i
 json.updated_at conversation.updated_at&.floor(6).to_f
 json.timestamp conversation.last_activity_at.to_i
 json.first_reply_created_at conversation.first_reply_created_at.to_i
-json.unread_count conversation.unread_incoming_messages.count
-last_non_activity_message = conversation.last_non_activity_message
+json.unread_count message_summary.unread_count
+last_non_activity_message = message_summary.last_non_activity_message
 if last_non_activity_message
   json.last_non_activity_message do
     json.merge! last_non_activity_message.push_event_data

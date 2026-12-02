@@ -236,6 +236,7 @@ const cannedSearchKey = ref('');
 const variableSearchKey = ref('');
 const emojiSearchKey = ref('');
 const macroSearchKey = ref('');
+const hasMentionMatches = ref(false);
 const range = ref(null);
 const isTextSelected = ref(false); // Tracks text selection and prevents unnecessary re-renders on mouse selection
 const showSelectionMenu = ref(false);
@@ -294,14 +295,31 @@ const shouldShowMacros = computed(() => {
   return props.enableMacros && showMacroMenu.value;
 });
 
-const shouldShowUserMentions = computed(() => {
-  return (
-    showUserMentions.value &&
-    (props.isPrivate ||
-      props.isGroupConversation ||
-      props.enableMentionDropdown)
-  );
+// Agents and teams: private notes and the internal chat. Group members: a group's public reply.
+const shouldShowAgentMentions = computed(
+  () =>
+    showUserMentions.value && (props.isPrivate || props.enableMentionDropdown)
+);
+
+const shouldShowGroupMembers = computed(
+  () => showUserMentions.value && props.isGroupConversation && !props.isPrivate
+);
+
+// The agents list shows its matches inline while the search stays in the editor, so the
+// editor hands it the navigation keys only while it has something to pick.
+const isMentionListOpen = computed(() => {
+  return shouldShowAgentMentions.value && hasMentionMatches.value;
 });
+
+// What the reply box needs to know to keep Enter from sending. The group members list keeps
+// its own keyboard handling, as before.
+const isMentionReplyBoxOpen = computed(
+  () => isMentionListOpen.value || shouldShowGroupMembers.value
+);
+
+// Tab, Enter, ArrowUp, ArrowDown. The editor also binds them (list indent, new paragraph
+// below a list), so the open mention list has to claim them first.
+const MENTION_LIST_KEY_CODES = [9, 13, 38, 40];
 
 // The picker owns the search field, so it takes focus while open. Dismissing it hands
 // focus back; selecting one does so through the insert itself. The suggestion stays
@@ -325,7 +343,6 @@ const releasePickerSearch = (showMenu, trigger) => released => {
   if (transaction) editorView.dispatch(transaction);
   editorView?.focus();
 };
-const releaseUserMentions = releasePickerSearch(showUserMentions, '@');
 const releaseCannedResponses = releasePickerSearch(showCannedMenu, '/');
 const releaseVariables = releasePickerSearch(showVariables, '{{');
 const releaseMacros = releasePickerSearch(showMacroMenu, '#');
@@ -348,16 +365,35 @@ const onSelectMacro = macro => {
   emit('executeMacro', macro);
 };
 
+// The package matcher also takes the text after the caret; the query ends at the caret.
+const triggerBeforeCaret = (trigger, minChars) => {
+  const matchWord = triggerCharacters(trigger, minChars);
+
+  return $position => {
+    const match = matchWord($position);
+    if (!match) return null;
+
+    const { from } = match.range;
+    const queryStart = from + trigger.length;
+    if ($position.pos - queryStart < minChars) return null;
+
+    return {
+      range: { from, to: $position.pos },
+      text: $position.doc.textBetween(queryStart, $position.pos),
+    };
+  };
+};
+
 function createSuggestionPlugin({
   trigger,
   minChars = 0,
   showMenu,
   searchTerm,
   isAllowed = () => true,
-  interceptEnter = false,
+  interceptKey = () => false,
 }) {
   return suggestionsPlugin({
-    matcher: triggerCharacters(trigger, minChars),
+    matcher: triggerBeforeCaret(trigger, minChars),
     suggestionClass: '',
     onEnter: args => {
       if (!isAllowed()) return false;
@@ -379,7 +415,7 @@ function createSuggestionPlugin({
       return false;
     },
     onKeyDown: ({ event }) => {
-      return event.keyCode === 13 && showMenu.value && interceptEnter;
+      return showMenu.value && interceptKey(event);
     },
   });
 }
@@ -395,7 +431,7 @@ const plugins = computed(() => {
       showMenu: showToolsMenu,
       searchTerm: toolSearchKey,
       isAllowed: () => props.enableCaptainTools,
-      interceptEnter: true,
+      interceptKey: event => event.keyCode === 13,
     }),
     createSuggestionPlugin({
       trigger: '@',
@@ -405,6 +441,9 @@ const plugins = computed(() => {
         props.isPrivate ||
         props.isGroupConversation ||
         !props.enableCaptainTools,
+      interceptKey: event =>
+        isMentionListOpen.value &&
+        MENTION_LIST_KEY_CODES.includes(event.keyCode),
     }),
     createSuggestionPlugin({
       trigger: '/',
@@ -478,7 +517,7 @@ const formattedSignature = computed(() => {
   return formatMessage(props.signature, false, false);
 });
 
-watch(shouldShowUserMentions, updatedValue => {
+watch(isMentionReplyBoxOpen, updatedValue => {
   emit('toggleUserMention', updatedValue);
 });
 watch(shouldShowCannedResponses, updatedValue => {
@@ -999,20 +1038,19 @@ defineExpose({ focusEditorInputField, insertMentionTrigger });
     }"
   >
     <TagGroupMembers
-      v-if="showUserMentions && isGroupConversation && !isPrivate"
+      v-if="shouldShowGroupMembers"
       :search-key="mentionSearchKey"
       :group-contact-id="groupContactId"
       :exclude-phone-number="inboxPhoneNumber"
       @select-agent="content => insertSpecialContent('mention', content)"
     />
     <TagAgents
-      v-if="showUserMentions && (isPrivate || enableMentionDropdown)"
+      v-if="shouldShowAgentMentions"
+      v-model:has-matches="hasMentionMatches"
       :caret-position="caretPosition"
       :search-key="mentionSearchKey"
       :exclude-user-id="enableMentionDropdown ? currentUser?.id : null"
       @close="dismissUserMentions"
-      @release="releaseUserMentions"
-      @remove-trigger="removeSuggestionTrigger"
       @select-agent="content => insertSpecialContent('mention', content)"
     />
     <CannedResponse
