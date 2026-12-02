@@ -439,6 +439,30 @@ RSpec.describe 'Api::V1::Accounts::AutomationRulesController', type: :request do
 
     before { automation_rule.files.attach(blob) }
 
+    def create_rule_scheduling(blob_id)
+      post "/api/v1/accounts/#{account.id}/automation_rules",
+           headers: administrator.create_new_auth_token,
+           params: { name: 'Schedule a follow up', event_name: 'conversation_created', description: 'Follow up later',
+                     conditions: [{ attribute_key: 'status', filter_operator: 'equal_to', values: ['open'], query_operator: nil }],
+                     actions: [{ action_name: 'create_scheduled_message',
+                                 action_params: [{ content: 'Following up', delay_minutes: 60, blob_id: blob_id }] }] },
+           as: :json
+    end
+
+    it 'schedules a message with a fresh upload' do
+      expect { create_rule_scheduling(new_blob.signed_id) }.to change(account.automation_rules, :count).by(1)
+
+      expect(response).to have_http_status(:success)
+      expect(account.automation_rules.last.files.blobs.pluck(:id)).to eq([new_blob.id])
+    end
+
+    it 'refuses to schedule a message with a blob attached in another account' do
+      expect { create_rule_scheduling(foreign_blob.signed_id) }.not_to change(AutomationRule, :count)
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.parsed_body['error']).to eq(I18n.t('errors.attachments.invalid'))
+    end
+
     it 'rejects a foreign raw blob id after an existing attachment without changing the rule' do
       patch "/api/v1/accounts/#{account.id}/automation_rules/#{automation_rule.id}",
             params: { actions: [{ action_name: 'send_attachment', action_params: [blob.id, foreign_blob.id] }] },

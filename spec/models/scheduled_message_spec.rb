@@ -52,6 +52,22 @@ RSpec.describe ScheduledMessage, type: :model do
       end
     end
 
+    describe 'attachment passed as a signed blob id' do
+      it 'accepts a fresh upload' do
+        blob = get_blob_for('spec/assets/avatar.png', 'image/png')
+
+        expect(build_scheduled_message(attachment: blob.signed_id)).to be_valid
+      end
+
+      it 'refuses a blob attached in another account' do
+        foreign_blob = create(:message, :with_attachment).attachments.first.file.blob
+        scheduled_message = build_scheduled_message(attachment: foreign_blob.signed_id)
+
+        expect(scheduled_message).not_to be_valid
+        expect(scheduled_message.errors[:attachment]).to be_present
+      end
+    end
+
     describe 'author' do
       it 'accepts automation rules as author' do
         scheduled_message = build_scheduled_message(author: automation_rule)

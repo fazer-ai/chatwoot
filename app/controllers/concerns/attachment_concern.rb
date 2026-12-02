@@ -47,7 +47,7 @@ module AttachmentConcern
     blob_id = scheduled_message_blob_id(action)
     return action if blob_id.blank?
 
-    blob = ActiveStorage::Blob.find_signed(blob_id.to_s)
+    blob = AccountBlobFinder.new(Current.account).find_signed(blob_id)
 
     return action.merge(action_params: scheduled_message_action_params(action, blob.id)).tap { blobs << blob } if blob.present?
     return action if blob_already_attached?(record, blob_id)

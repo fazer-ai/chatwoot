@@ -47,6 +47,7 @@ class RecurringScheduledMessage < ApplicationRecord
 
   has_many :scheduled_messages, dependent: :destroy
   has_one_attached :attachment
+  include AccountScopedAttachment
 
   enum :status, { draft: 0, active: 1, completed: 2, cancelled: 3 }
 
