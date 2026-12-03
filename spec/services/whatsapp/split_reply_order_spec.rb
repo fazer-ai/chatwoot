@@ -65,6 +65,32 @@ RSpec.describe Whatsapp::SplitReplyOrder do
     expect(described_class.wait?(text_part(conversation, content_attributes: split_tag(1, parts: 3)))).to be(false)
   end
 
+  it 'lets the text go when the audio was deleted' do
+    audio_part(conversation).update!(content_attributes: split_tag(0).merge('deleted' => true))
+    expect(described_class.wait?(text_part(conversation))).to be(false)
+  end
+
+  # The tag comes from the client: a malformed one reads as no tag, never as an error that
+  # would stop the send.
+  it 'reads a malformed tag as no tag' do
+    [
+      { 'split_reply' => { 'id' => 'reply-1', 'part' => true, 'parts' => 2 } },
+      { 'split_reply' => { 'id' => 'reply-1', 'part' => [1], 'parts' => 2 } },
+      { 'split_reply' => { 'id' => 'reply-1', 'part' => '1', 'parts' => 2 } },
+      { 'split_reply' => { 'id' => 'reply-1', 'part' => 2, 'parts' => 2 } },
+      { 'split_reply' => { 'id' => 1, 'part' => 1, 'parts' => 2 } },
+      { 'split_reply' => 'reply-1' }
+    ].each do |content_attributes|
+      expect(described_class.wait?(text_part(conversation, content_attributes: content_attributes))).to be(false)
+    end
+  end
+
+  it 'is not thrown off by a malformed tag on another part' do
+    audio_part(conversation)
+    audio_part(conversation, content_attributes: { 'split_reply' => { 'id' => 'reply-1', 'part' => { 'x' => 1 }, 'parts' => 2 } })
+    expect(described_class.wait?(text_part(conversation))).to be(true)
+  end
+
   it 'stops holding the text after the ceiling' do
     expect(described_class.wait?(text_part(conversation, created_at: 3.minutes.ago))).to be(false)
   end

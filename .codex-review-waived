@@ -275,3 +275,4 @@ app/services/whatsapp/groups/send_as.rb: Require positive evidence for a legacy 
 app/services/whatsapp/groups/send_as.rb: Quarantine conflicting legacy keys from inbound group lookup  # PR#1033 r6: accepted by the maintainer on 01/12/2026; the inbound lookup by source_id predates this PR, tracked in #1025
 app/services/whatsapp/groups/send_as.rb: Preserve confirmed destinations when a group contact is recreated  # deferred to #1025 (PR#1033 r6)
 app/services/contacts/contactable_inboxes_service.rb: Let the global composer find groups without a phone or email  # deferred to #1025 (PR#1033 r7)
+app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Keep split replies in delivery order in conversation history  # deferred to #1040 (PR#1039 r2)
