@@ -279,7 +279,7 @@ describe('#actions', () => {
   });
 
   describe('#refreshProviderConnections', () => {
-    it('applies the current connection of each session inbox', async () => {
+    it('applies only the connections that differ from the loaded inboxes', async () => {
       const dispatch = vi.fn();
       axios.get.mockResolvedValue({
         data: {
@@ -290,7 +290,14 @@ describe('#actions', () => {
         },
       });
 
-      await actions.refreshProviderConnections({ dispatch });
+      const loaded = {
+        records: [
+          { id: 7, provider_connection: { connection: 'open' } },
+          { id: 9, provider_connection: { connection: 'open' } },
+        ],
+      };
+
+      await actions.refreshProviderConnections({ dispatch, state: loaded });
 
       expect(axios.get).toHaveBeenCalledWith(
         '/api/v1/inboxes/provider_connections'
@@ -300,10 +307,6 @@ describe('#actions', () => {
           'updateProviderConnection',
           { id: 7, providerConnection: { connection: 'close' } },
         ],
-        [
-          'updateProviderConnection',
-          { id: 9, providerConnection: { connection: 'open' } },
-        ],
       ]);
     });
 
@@ -311,7 +314,10 @@ describe('#actions', () => {
       const dispatch = vi.fn();
       axios.get.mockRejectedValue(new Error('offline'));
 
-      await actions.refreshProviderConnections({ dispatch });
+      await actions.refreshProviderConnections({
+        dispatch,
+        state: { records: [] },
+      });
 
       expect(dispatch).not.toHaveBeenCalled();
     });

@@ -6,13 +6,26 @@
 # `inbox.provider_connection_updated` event (#856).
 class Api::V1::Accounts::Inboxes::ProviderConnectionsController < Api::V1::Accounts::BaseController
   def index
-    inboxes = policy_scope(Current.account.inboxes).where(channel_type: 'Channel::Whatsapp').includes(:channel)
-    session_inboxes = inboxes.select { |inbox| inbox.channel.session_family? }
+    inboxes = policy_scope(Current.account.inboxes).where(channel_type: 'Channel::Whatsapp').select(:id, :channel_id)
+    channels = Channel::Whatsapp.where(id: inboxes.map(&:channel_id), provider: session_providers)
+                                .select(:id, :provider, :provider_connection)
+                                .index_by(&:id)
 
-    render json: {
-      payload: session_inboxes.map do |inbox|
-        { id: inbox.id, provider_connection: inbox.channel.provider_connection_data }
-      end
-    }
+    render json: { payload: connections(inboxes, channels) }
+  end
+
+  private
+
+  def connections(inboxes, channels)
+    inboxes.filter_map do |inbox|
+      channel = channels[inbox.channel_id]
+      next if channel.nil?
+
+      { id: inbox.id, provider_connection: channel.provider_connection_data }
+    end
+  end
+
+  def session_providers
+    Channel::Whatsapp::PROVIDERS.select { |provider| Whatsapp::Session::Registry.session_family?(provider) }
   end
 end

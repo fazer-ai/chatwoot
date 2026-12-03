@@ -21,6 +21,9 @@ class BaseActionCableConnector {
         pubsub_token: pubsubToken,
         account_id: app.$store.getters.getCurrentAccountId,
         user_id: app.$store.getters.getCurrentUserID,
+        // Says this dashboard reads `GET /inboxes/provider_connections` on load and on
+        // reconnect, so RoomChannel does not force an inbox-list refetch on it.
+        provider_connections: true,
       },
       {
         updatePresence() {
