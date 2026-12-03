@@ -188,6 +188,7 @@ class Channel::Whatsapp < ApplicationRecord # rubocop:disable Metrics/ClassLengt
     # loads and when its cable reconnects (#856).
     Inbox.no_touching { save!(validate: false) }
     broadcast_provider_connection_updated(previous_connection)
+    dispatch_connection_change_to_webhooks(previous_connection)
   end
 
   # Proactive (REST poll) / push update of just the reach-out lock. Unlike the connection.update
@@ -560,6 +561,23 @@ class Channel::Whatsapp < ApplicationRecord # rubocop:disable Metrics/ClassLengt
   # (wasteful for such a high-frequency event). Sync-only keeps it cheap. The previous
   # `connection` travels with it so AgentBotListener can tell the rare change of state from
   # the QR/error/epoch churn without reading anything.
+  # Before `update_provider_connection!` stopped touching the inbox, a change of `connection`
+  # reached account webhooks as `inbox_updated` through Inbox#dispatch_update_event. Only the
+  # webhook listener handles that event, so dispatching it here keeps those subscribers informed
+  # without moving the inbox cache key. A new QR, an error or an epoch is not a transition and
+  # never reached them either.
+  def dispatch_connection_change_to_webhooks(previous_connection)
+    return if ENV['ENABLE_INBOX_EVENTS'].blank? || inbox.blank?
+
+    current_connection = provider_connection['connection']
+    return if current_connection == previous_connection
+
+    Rails.configuration.dispatcher.dispatch(
+      Events::Types::INBOX_UPDATED, Time.zone.now,
+      inbox: inbox, changed_attributes: { connection: [previous_connection, current_connection] }
+    )
+  end
+
   def broadcast_provider_connection_updated(previous_connection)
     return if inbox.blank?
 

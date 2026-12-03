@@ -1,6 +1,7 @@
 import * as MutationHelpers from 'shared/helpers/vuex/mutationHelpers';
 import * as types from '../mutation-types';
 import { INBOX_TYPES } from 'dashboard/helper/inbox';
+import { isSessionProvider } from 'dashboard/helper/whatsappSession';
 import InboxesAPI from '../../api/inboxes';
 import WebChannel from '../../api/channel/webChannel';
 import FBChannel from '../../api/channel/fbChannel';
@@ -188,6 +189,13 @@ export const actions = {
   // cached inbox in IndexedDB, and on most loads nothing changed. Both sides come from
   // Channel::Whatsapp#provider_connection_data, so the keys arrive in the same order.
   refreshProviderConnections: async ({ dispatch, state: $state }) => {
+    const hasSessionInbox = $state.records.some(
+      inbox =>
+        inbox.channel_type === INBOX_TYPES.WHATSAPP &&
+        isSessionProvider(inbox.provider)
+    );
+    if (!hasSessionInbox) return;
+
     try {
       const response = await InboxesAPI.getProviderConnections();
       const changed = response.data.payload.filter(

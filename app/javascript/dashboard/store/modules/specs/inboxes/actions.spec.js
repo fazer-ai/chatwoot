@@ -292,8 +292,18 @@ describe('#actions', () => {
 
       const loaded = {
         records: [
-          { id: 7, provider_connection: { connection: 'open' } },
-          { id: 9, provider_connection: { connection: 'open' } },
+          {
+            id: 7,
+            channel_type: 'Channel::Whatsapp',
+            provider: 'baileys',
+            provider_connection: { connection: 'open' },
+          },
+          {
+            id: 9,
+            channel_type: 'Channel::Whatsapp',
+            provider: 'baileys',
+            provider_connection: { connection: 'open' },
+          },
         ],
       };
 
@@ -316,9 +326,36 @@ describe('#actions', () => {
 
       await actions.refreshProviderConnections({
         dispatch,
-        state: { records: [] },
+        state: {
+          records: [
+            { id: 7, channel_type: 'Channel::Whatsapp', provider: 'baileys' },
+          ],
+        },
       });
 
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+
+    // An account with no paired phone has nothing this request could update.
+    it('asks nothing when no loaded inbox is a session inbox', async () => {
+      const dispatch = vi.fn();
+      axios.get.mockClear();
+
+      await actions.refreshProviderConnections({
+        dispatch,
+        state: {
+          records: [
+            { id: 3, channel_type: 'Channel::Email' },
+            {
+              id: 4,
+              channel_type: 'Channel::Whatsapp',
+              provider: 'whatsapp_cloud',
+            },
+          ],
+        },
+      });
+
+      expect(axios.get).not.toHaveBeenCalled();
       expect(dispatch).not.toHaveBeenCalled();
     });
   });

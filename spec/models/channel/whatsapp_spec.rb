@@ -1176,6 +1176,63 @@ RSpec.describe Channel::Whatsapp do
         .with(Events::Types::ACCOUNT_CACHE_INVALIDATED, anything, anything)
     end
 
+    # Account webhooks heard about a connection transition through the inbox touch, as
+    # `inbox_updated`, and still do. A QR rotation never was a transition.
+    describe 'account webhooks' do
+      let(:webhook_events) { [] }
+
+      before do
+        create(:webhook, account: channel.inbox.account, subscriptions: ['inbox_updated'])
+        allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
+        allow(Rails.configuration.dispatcher).to receive(:dispatch)
+          .with(Events::Types::INBOX_UPDATED, anything, anything) do |name, time, data|
+            webhook_events << Events::Base.new(name, time, data)
+          end
+        allow(WebhookJob).to receive(:perform_later)
+      end
+
+      def deliver_to_webhooks
+        webhook_events.each { |event| WebhookListener.instance.inbox_updated(event) }
+      end
+
+      it 'tells them about a connection transition' do
+        channel.update_provider_connection!(connection: 'open')
+        webhook_events.clear
+
+        with_modified_env ENABLE_INBOX_EVENTS: 'true' do
+          channel.update_provider_connection!(connection: 'close')
+        end
+        deliver_to_webhooks
+
+        expect(webhook_events.map { |event| event.data[:changed_attributes] }).to eq([{ connection: %w[open close] }])
+        expect(WebhookJob).to have_received(:perform_later)
+          .with(anything, hash_including(event: 'inbox_updated',
+                                         changed_attributes: [{ connection: { previous_value: 'open', current_value: 'close' } }]),
+                anything, anything).once
+      end
+
+      it 'says nothing about a QR rotation' do
+        channel.update_provider_connection!(connection: 'connecting', qr_data_url: 'qr-1')
+        webhook_events.clear
+
+        with_modified_env ENABLE_INBOX_EVENTS: 'true' do
+          channel.update_provider_connection!(connection: 'connecting', qr_data_url: 'qr-2')
+        end
+        deliver_to_webhooks
+
+        expect(webhook_events).to be_empty
+        expect(WebhookJob).not_to have_received(:perform_later)
+      end
+
+      it 'says nothing while inbox events are off' do
+        channel.update_provider_connection!(connection: 'open')
+
+        channel.update_provider_connection!(connection: 'close')
+
+        expect(webhook_events).to be_empty
+      end
+    end
+
     # A new QR arrives every few seconds while a phone is pairing.
     it 'leaves the inbox alone when only the rest of the connection changes' do
       channel.update_provider_connection!(connection: 'connecting', qr_data_url: 'qr-1')
