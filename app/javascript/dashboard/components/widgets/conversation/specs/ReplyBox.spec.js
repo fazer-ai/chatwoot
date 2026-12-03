@@ -1300,6 +1300,172 @@ describe('ReplyBox', () => {
     });
   });
 
+  // WhatsApp has no caption on audio: the native connector refuses one, Cloud drops it and
+  // Baileys sends it where WhatsApp ignores it. So the typed text (and the signature) cannot
+  // ride on an audio, and a signature with nothing typed has nowhere to go.
+  describe('audio on WhatsApp', () => {
+    const NATIVE = { channel_type: 'Channel::Whatsapp', provider: 'native' };
+    const GROUP = { ...REPLIABLE, group_type: 'group' };
+    const sign = text => `${text}\n\n--\nAna`;
+    const voiceNote = {
+      resource: { file: { type: 'audio/ogg' } },
+      isVoiceMessage: true,
+    };
+    const audioFile = {
+      resource: { file: { type: 'audio/mpeg' } },
+      isVoiceMessage: false,
+    };
+    const image = {
+      resource: { file: { type: 'image/png' } },
+      isVoiceMessage: false,
+    };
+    const mountSigned = (chat = REPLIABLE) => {
+      const { wrapper } = mountWith({ inbox: NATIVE, chat });
+      wrapper.vm.applySignatureToMessage = sign;
+      return wrapper;
+    };
+
+    it.each([
+      ['a recorded voice note', voiceNote],
+      ['an uploaded audio file', audioFile],
+    ])('sends %s bare and the signed text after it', (_, file) => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [file];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
+
+      expect(parts).toHaveLength(2);
+      expect(parts[0].files).toHaveLength(1);
+      expect(parts[0].message).toBe('');
+      expect(parts[1].files).toBeUndefined();
+      expect(parts[1].message).toBe(sign('Segue o áudio'));
+    });
+
+    it('sends an audio alone when nothing was typed, with no signature-only message', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('');
+
+      expect(parts).toHaveLength(1);
+      expect(parts[0].message).toBe('');
+    });
+
+    it('keeps the signed text as the caption of an image', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [image];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Material');
+
+      expect(parts).toHaveLength(1);
+      expect(parts[0].message).toBe(sign('Material'));
+    });
+
+    // Instagram already sends text apart from every attachment; the audio rule must not
+    // add a second copy of it.
+    it('leaves Instagram with a single text part next to an audio', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::Instagram' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.message = 'Segue o áudio';
+      wrapper.vm.attachedFiles = [audioFile];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
+
+      expect(parts.map(part => part.message)).toEqual(['', 'Segue o áudio']);
+    });
+
+    it('treats blank lines as nothing typed', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('  \n ');
+
+      expect(parts).toHaveLength(1);
+    });
+
+    // The missing caption is a WhatsApp limit: Twilio's WhatsApp keeps today's reply.
+    it('keeps the caption on an audio sent through Twilio WhatsApp', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::TwilioSms', medium: 'whatsapp' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.applySignatureToMessage = sign;
+      wrapper.vm.attachedFiles = [audioFile];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
+
+      expect(parts.map(part => part.message)).toEqual([sign('Segue o áudio')]);
+    });
+
+    // Every other channel sends the reply whole (getMessagePayload): audio, text and
+    // signature in one message, as before.
+    it('leaves a Telegram audio reply whole', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::Telegram' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.applySignatureToMessage = sign;
+      wrapper.vm.attachedFiles = [audioFile];
+      wrapper.vm.message = 'Segue o áudio';
+      const send = vi.spyOn(wrapper.vm, 'sendMessage').mockResolvedValue();
+
+      wrapper.vm.onSendReply();
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0].message).toBe(sign('Segue o áudio'));
+      expect(send.mock.calls[0][0].files).toHaveLength(1);
+    });
+
+    // The server sends parts in the order it created them, so the text must not be created
+    // before the audio it follows.
+    it('creates each part only after the previous one reached the server', async () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [voiceNote];
+      const created = [];
+      let answerFirst;
+      const dispatch = vi
+        .spyOn(wrapper.vm.$store, 'dispatch')
+        .mockImplementation((name, payload) => {
+          if (name !== 'createPendingMessageAndSend') return Promise.resolve();
+          created.push(payload);
+          expect(payload.waitForServer).toBe(true);
+          return created.length === 1
+            ? new Promise(resolve => {
+                answerFirst = resolve;
+              })
+            : Promise.resolve();
+        });
+
+      const sending = wrapper.vm.sendMessageAsMultipleMessages('Segue o áudio');
+      await flushPromises();
+      expect(created).toHaveLength(1);
+      expect(created[0].message).toBe('');
+
+      answerFirst();
+      await sending;
+      expect(created).toHaveLength(2);
+      expect(created[1].message).toBe(sign('Segue o áudio'));
+      dispatch.mockRestore();
+    });
+
+    it('carries the quoted message and the picked group inbox on every part', () => {
+      const wrapper = mountSigned(GROUP);
+      wrapper.vm.sendAsInboxId = 9;
+      wrapper.vm.inReplyTo = { id: 42 };
+      wrapper.vm.attachedFiles = [audioFile, voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Áudios');
+
+      expect(parts.map(part => part.message)).toEqual(['', '', sign('Áudios')]);
+      parts.forEach(part => {
+        expect(part.sendAsInboxId).toBe(9);
+        expect(part.contentAttributes.in_reply_to).toBe(42);
+      });
+    });
+  });
+
   // The reply inbox picked in a group (GroupSendAsPicker) rides on the public reply only.
   describe('group send as', () => {
     const WHATSAPP = { channel_type: 'Channel::Whatsapp', provider: 'baileys' };
