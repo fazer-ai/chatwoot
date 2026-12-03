@@ -65,7 +65,10 @@ import { useCopilotReply } from 'dashboard/composables/useCopilotReply';
 import { useMacroExecution } from 'dashboard/composables/useMacroExecution';
 import ConversationResolveAttributesModal from 'dashboard/components-next/ConversationWorkflow/ConversationResolveAttributesModal.vue';
 import { useKbd } from 'dashboard/composables/utils/useKbd';
-import { isFileTypeAllowedForChannel } from 'shared/helpers/FileHelper';
+import {
+  isAudioAttachment,
+  isFileTypeAllowedForChannel,
+} from 'shared/helpers/FileHelper';
 import { isInboxAdminInGroup } from 'dashboard/helper/phoneHelper';
 import { isAIAssigneeType } from 'dashboard/helper/agentHelper';
 import { getLastMessage } from 'dashboard/helper/conversationHelper';
@@ -1510,12 +1513,14 @@ export default {
       const multipleMessagePayload = [];
 
       const messageWithSignature = this.applySignatureToMessage(message);
+      const textGoesApart = this.isAnInstagramChannel || this.isATiktokChannel;
+      // WhatsApp has no caption on audio, so text typed next to one (and the signature)
+      // goes as its own message after the attachments instead of riding on the audio.
+      const audioTakesNoCaption = isAudioAttachment(this.attachedFiles?.[0]);
 
       if (this.attachedFiles?.length) {
         let caption =
-          this.isAnInstagramChannel || this.isATiktokChannel
-            ? ''
-            : messageWithSignature;
+          textGoesApart || audioTakesNoCaption ? '' : messageWithSignature;
         this.attachedFiles.forEach(attachment => {
           const attachedFile = this.globalConfig.directUploadsEnabled
             ? attachment.blobSignedId
@@ -1540,12 +1545,13 @@ export default {
 
       const hasNoAttachments = !this.attachedFiles?.length;
       // For Instagram and TikTok, text must always be sent as a separate message (no captions on attachments).
-      // For WhatsApp, we only need a text message if there are no attachments.
+      // For WhatsApp, we only need a text message if there are no attachments, or when the
+      // text could not ride on the first one because it is an audio. Only typed text earns
+      // that message: a signature with nothing typed would arrive as a message of its own.
       if (
-        ((this.isAnInstagramChannel || this.isATiktokChannel) &&
-          this.message) ||
-        (!(this.isAnInstagramChannel || this.isATiktokChannel) &&
-          hasNoAttachments)
+        (textGoesApart && this.message) ||
+        (!textGoesApart && hasNoAttachments) ||
+        (audioTakesNoCaption && trimContent(message || ''))
       ) {
         let messagePayload = {
           conversationId: this.currentChat.id,
