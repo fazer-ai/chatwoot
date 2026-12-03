@@ -6,6 +6,7 @@ import {
   resolveMaximumFileUploadSize,
   isFileTypeAllowedForChannel,
   isFileEmpty,
+  isAudioAttachment,
 } from '../FileHelper';
 
 describe('#File Helpers', () => {
@@ -261,6 +262,25 @@ describe('#File Helpers', () => {
           })
         ).toBe(true);
       });
+    });
+  });
+
+  // The reply box splits text off an audio on WhatsApp, and with direct uploads the only
+  // place the audio type is written is the uploaded blob.
+  describe('isAudioAttachment', () => {
+    it('takes a recording made in the reply box as audio whatever its type says', () => {
+      expect(isAudioAttachment({ resource: {}, isVoiceMessage: true })).toBe(
+        true
+      );
+    });
+
+    it('reads the type of a direct upload from its blob', () => {
+      expect(
+        isAudioAttachment({ resource: { content_type: 'audio/mpeg' } })
+      ).toBe(true);
+      expect(
+        isAudioAttachment({ resource: { content_type: 'image/png' } })
+      ).toBe(false);
     });
   });
 });

@@ -146,6 +146,10 @@ class SendReplyJob < ApplicationJob
 
   def perform(message_id)
     message = Message.find(message_id)
+    # The text of a split WhatsApp reply goes after the audio it follows. self.class keeps
+    # a send-as job on its own class (Whatsapp::Groups::SendAsReplyJob).
+    return self.class.set(wait: Whatsapp::SplitReplyOrder::WAIT).perform_later(message_id) if Whatsapp::SplitReplyOrder.wait?(message)
+
     channel_name = message.conversation.inbox.channel.class.to_s
 
     Captain::Conversation::AgentMessageTranslationService.new(message: message).perform if message.content_attributes['translation_pending']

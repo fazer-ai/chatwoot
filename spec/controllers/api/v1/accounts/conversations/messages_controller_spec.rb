@@ -684,6 +684,17 @@ RSpec.describe 'Conversation Messages API', type: :request do
         expect(message.content_attributes['bcc_emails']).to be_nil
       end
 
+      # The text of the same reply waits for this part, and has to see it deleted to go.
+      it 'keeps the split reply tag on a deleted part' do
+        message.update!(content_attributes: { split_reply: { id: 'r1', part: 0, parts: 2 }, bcc_emails: ['x@example.com'] })
+
+        delete "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}/messages/#{message.id}",
+               headers: agent.create_new_auth_token,
+               as: :json
+
+        expect(message.reload.content_attributes).to include('split_reply' => { 'id' => 'r1', 'part' => 0, 'parts' => 2 }, 'deleted' => true)
+      end
+
       it 'keeps the forward marker on a deleted forwarded email' do
         message.update!(content_attributes: { forwarded_message_id: 1, to_emails: ['vendor@example.com'] })
 
@@ -946,6 +957,17 @@ RSpec.describe 'Conversation Messages API', type: :request do
         expect(message.content_attributes['external_error']).to be_nil
         expect(message.content_attributes['to_emails']).to eq(['vendor@example.com'])
         expect(message.content_attributes['email_quote_appended']).to be(false)
+      end
+
+      # A retried audio is still a part of its reply: the text after it waits for it.
+      it 'keeps the split reply tag' do
+        message.update!(content_attributes: message.content_attributes.merge('split_reply' => { 'id' => 'r1', 'part' => 0, 'parts' => 2 }))
+
+        post "/api/v1/accounts/#{account.id}/conversations/#{message.conversation.display_id}/messages/#{message.id}/retry",
+             headers: agent.create_new_auth_token,
+             as: :json
+
+        expect(message.reload.content_attributes['split_reply']).to eq('id' => 'r1', 'part' => 0, 'parts' => 2)
       end
 
       # The endpoint answering 200 was never the point: what the agent asked for is the message
