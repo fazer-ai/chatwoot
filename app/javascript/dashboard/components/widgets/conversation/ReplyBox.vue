@@ -1517,11 +1517,10 @@ export default {
       const textGoesApart = this.isAnInstagramChannel || this.isATiktokChannel;
       // WhatsApp has no caption on audio, so text typed next to one (and the signature)
       // goes as its own message after the attachments instead of riding on the audio.
-      // A WhatsApp limit, so only WhatsApp inboxes (Channel::Whatsapp, any provider).
+      // A WhatsApp limit, so only WhatsApp inboxes: Channel::Whatsapp on any provider and
+      // Twilio's WhatsApp, which goes through Meta's official API too.
       const audioTakesNoCaption =
-        this.isAWhatsAppChannel &&
-        !this.isATwilioWhatsAppChannel &&
-        isAudioAttachment(this.attachedFiles?.[0]);
+        this.isAWhatsAppChannel && isAudioAttachment(this.attachedFiles?.[0]);
 
       if (this.attachedFiles?.length) {
         let caption =

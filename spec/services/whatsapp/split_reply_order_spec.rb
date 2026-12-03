@@ -101,6 +101,19 @@ RSpec.describe Whatsapp::SplitReplyOrder do
     expect(described_class.wait?(text_part(conversation, private: true))).to be(false)
   end
 
+  # Twilio's WhatsApp goes through Meta's official API, like Cloud.
+  it 'holds the text on a Twilio WhatsApp inbox' do
+    twilio = create(:conversation, inbox: create(:channel_twilio_sms, medium: :whatsapp).inbox)
+    audio_part(twilio)
+    expect(described_class.wait?(text_part(twilio))).to be(true)
+  end
+
+  it 'leaves Twilio SMS alone' do
+    twilio = create(:conversation, inbox: create(:channel_twilio_sms, medium: :sms).inbox)
+    audio_part(twilio)
+    expect(described_class.wait?(text_part(twilio))).to be(false)
+  end
+
   it 'leaves other channels alone' do
     telegram = create(:conversation, inbox: create(:channel_telegram).inbox)
     expect(described_class.wait?(text_part(telegram))).to be(false)
