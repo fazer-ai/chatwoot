@@ -169,46 +169,6 @@ describe('#actions', () => {
     );
   });
 
-  // A reply split in parts waits for each create before the next, so the server numbers
-  // them in order; the plain call keeps returning before the server answers.
-  describe('#createPendingMessageAndSend', () => {
-    it('resolves only after the server answered when asked to wait', async () => {
-      let answer;
-      const sending = new Promise(resolve => {
-        answer = resolve;
-      });
-      const send = vi.fn(() => sending);
-      let done = false;
-
-      const call = actions
-        .createPendingMessageAndSend(
-          { dispatch: send },
-          { conversationId: 1, message: 'oi', waitForServer: true }
-        )
-        .then(() => {
-          done = true;
-        });
-      await Promise.resolve();
-      expect(done).toBe(false);
-      expect(send.mock.calls[0][1]).not.toHaveProperty('waitForServer');
-
-      answer();
-      await call;
-      expect(done).toBe(true);
-    });
-
-    it('does not throw a failed create again, which the message already shows', async () => {
-      const send = vi.fn(() => Promise.reject(new Error('422')));
-
-      await expect(
-        actions.createPendingMessageAndSend(
-          { dispatch: send },
-          { conversationId: 1, message: 'oi', waitForServer: true }
-        )
-      ).resolves.toBeUndefined();
-    });
-  });
-
   describe('#getConversation', () => {
     it('sends correct actions if API is success', async () => {
       axios.get.mockResolvedValue({

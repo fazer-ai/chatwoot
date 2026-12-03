@@ -1,72 +1,89 @@
 require 'rails_helper'
 
-# The reply box sends an audio bare and the text typed with it right after, as two messages.
-# The text has to reach the contact after the audio, and only on WhatsApp is it split.
+# The reply box sends an audio bare and the text typed with it right after, as parts of one
+# reply tagged `split_reply`. The text has to reach the contact after the audio.
 RSpec.describe Whatsapp::SplitReplyOrder do
   let(:channel) { create(:channel_whatsapp, sync_templates: false, validate_provider_config: false) }
   let(:conversation) { create(:conversation, inbox: channel.inbox, account: channel.account) }
 
-  def audio_reply(conversation, **attrs)
+  def split_tag(part, parts: 2, id: 'reply-1')
+    { 'split_reply' => { 'id' => id, 'part' => part, 'parts' => parts } }
+  end
+
+  def audio_part(conversation, content_attributes: split_tag(0), **attrs)
     message = build(:message, message_type: :outgoing, conversation: conversation, account: conversation.account,
-                              inbox: conversation.inbox, content: nil, source_id: nil, **attrs)
+                              inbox: conversation.inbox, content: nil, source_id: nil,
+                              content_attributes: content_attributes, **attrs)
     attachment = message.attachments.new(account_id: conversation.account_id, file_type: :audio)
     attachment.file.attach(io: Rails.root.join('spec/assets/sample.mp3').open, filename: 'sample.mp3', content_type: 'audio/mpeg')
     message.save!
     message
   end
 
-  def text_reply(conversation, **attrs)
+  def text_part(conversation, content_attributes: split_tag(1), **attrs)
     create(:message, message_type: :outgoing, conversation: conversation, account: conversation.account,
-                     inbox: conversation.inbox, content: 'Segue o áudio', **attrs)
+                     inbox: conversation.inbox, content: 'Segue o áudio', content_attributes: content_attributes, **attrs)
   end
 
-  it 'holds the text while the audio before it is still unsent' do
-    audio_reply(conversation)
-    expect(described_class.wait?(text_reply(conversation))).to be(true)
+  it 'holds the text while the audio of its reply is unsent' do
+    audio_part(conversation)
+    expect(described_class.wait?(text_part(conversation))).to be(true)
+  end
+
+  # The parts are posted at once, so the text can be created before the audio.
+  it 'holds the text while the audio of its reply was not even created' do
+    expect(described_class.wait?(text_part(conversation))).to be(true)
+  end
+
+  it 'holds the text until every earlier part went out' do
+    audio_part(conversation, content_attributes: split_tag(0, parts: 3)).update!(source_id: 'wamid.a')
+    audio_part(conversation, content_attributes: split_tag(1, parts: 3))
+    expect(described_class.wait?(text_part(conversation, content_attributes: split_tag(2, parts: 3)))).to be(true)
   end
 
   it 'lets the text go once the audio was sent' do
-    audio_reply(conversation).update!(source_id: 'wamid.audio')
-    expect(described_class.wait?(text_reply(conversation))).to be(false)
+    audio_part(conversation).update!(source_id: 'wamid.audio')
+    expect(described_class.wait?(text_part(conversation))).to be(false)
   end
 
   it 'lets the text go when the audio failed, which will not be sent' do
-    audio_reply(conversation).update!(status: :failed)
-    expect(described_class.wait?(text_reply(conversation))).to be(false)
+    audio_part(conversation).update!(status: :failed)
+    expect(described_class.wait?(text_part(conversation))).to be(false)
   end
 
-  it 'does not hold a text written well after an older unsent attachment' do
-    audio_reply(conversation, created_at: 1.minute.ago)
-    expect(described_class.wait?(text_reply(conversation))).to be(false)
+  it 'does not hold a text behind an attachment of another reply' do
+    audio_part(conversation).update!(source_id: 'wamid.audio')
+    audio_part(conversation, content_attributes: split_tag(0, id: 'reply-2'))
+    audio_part(conversation, content_attributes: {})
+    expect(described_class.wait?(text_part(conversation))).to be(false)
+    expect(described_class.wait?(text_part(conversation, content_attributes: {}))).to be(false)
+  end
+
+  it 'does not hold a part behind a later part of its own reply' do
+    audio_part(conversation, content_attributes: split_tag(0, parts: 3)).update!(source_id: 'wamid.a')
+    audio_part(conversation, content_attributes: split_tag(2, parts: 3))
+    expect(described_class.wait?(text_part(conversation, content_attributes: split_tag(1, parts: 3)))).to be(false)
   end
 
   it 'stops holding the text after the ceiling' do
-    audio_reply(conversation, created_at: 3.minutes.ago)
-    expect(described_class.wait?(text_reply(conversation, created_at: 3.minutes.ago + 1.second))).to be(false)
+    expect(described_class.wait?(text_part(conversation, created_at: 3.minutes.ago))).to be(false)
   end
 
-  it 'does not hold the audio itself nor a private note' do
-    audio_reply(conversation)
-    expect(described_class.wait?(audio_reply(conversation))).to be(false)
-    expect(described_class.wait?(text_reply(conversation, private: true))).to be(false)
-  end
-
-  it 'does not hold a text sent before the audio' do
-    text = text_reply(conversation)
-    audio_reply(conversation)
-    expect(described_class.wait?(text)).to be(false)
+  it 'does not hold the first part, an attachment or a private note' do
+    expect(described_class.wait?(text_part(conversation, content_attributes: split_tag(0)))).to be(false)
+    expect(described_class.wait?(audio_part(conversation, content_attributes: split_tag(1)))).to be(false)
+    expect(described_class.wait?(text_part(conversation, private: true))).to be(false)
   end
 
   it 'leaves other channels alone' do
     telegram = create(:conversation, inbox: create(:channel_telegram).inbox)
-    audio_reply(telegram)
-    expect(described_class.wait?(text_reply(telegram))).to be(false)
+    expect(described_class.wait?(text_part(telegram))).to be(false)
   end
 
   describe 'in SendReplyJob' do
-    it 'puts the text back on the queue instead of sending it, on the same job class' do
-      audio_reply(conversation)
-      text = text_reply(conversation)
+    it 'puts the text back on the queue instead of sending it' do
+      audio_part(conversation)
+      text = text_part(conversation)
       expect(Whatsapp::SendOnWhatsappService).not_to receive(:new)
 
       expect { SendReplyJob.perform_now(text.id) }
@@ -76,8 +93,8 @@ RSpec.describe Whatsapp::SplitReplyOrder do
     # A send-as job must stay on its own class, which a worker that ignores the sender
     # cannot take.
     it 'keeps a send-as job on its own class' do
-      audio_reply(conversation)
-      text = text_reply(conversation)
+      audio_part(conversation)
+      text = text_part(conversation)
 
       expect { Whatsapp::Groups::SendAsReplyJob.perform_now(text.id) }
         .to have_enqueued_job(Whatsapp::Groups::SendAsReplyJob).with(text.id)

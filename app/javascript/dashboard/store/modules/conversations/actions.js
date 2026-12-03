@@ -565,16 +565,9 @@ const actions = {
     }
   },
 
-  // `waitForServer` resolves once the server answered, so a reply split in parts can create
-  // them in order. A failure is already on the pending message (FAILED), so it is not
-  // thrown again here, the same as the call that does not wait.
-  createPendingMessageAndSend: async (
-    { dispatch },
-    { waitForServer = false, ...data }
-  ) => {
+  createPendingMessageAndSend: async ({ dispatch }, data) => {
     const pendingMessage = createPendingMessage(data);
-    const sending = dispatch('sendMessageWithData', pendingMessage);
-    if (waitForServer) await sending.catch(() => {});
+    dispatch('sendMessageWithData', pendingMessage);
   },
 
   sendMessageWithData: async ({ commit }, pendingMessage) => {

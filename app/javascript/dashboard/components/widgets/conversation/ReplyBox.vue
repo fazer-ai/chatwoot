@@ -69,6 +69,7 @@ import {
   isAudioAttachment,
   isFileTypeAllowedForChannel,
 } from 'shared/helpers/FileHelper';
+import getUuid from 'widget/helpers/uuid';
 import { isInboxAdminInGroup } from 'dashboard/helper/phoneHelper';
 import { isAIAssigneeType } from 'dashboard/helper/agentHelper';
 import { getLastMessage } from 'dashboard/helper/conversationHelper';
@@ -1152,22 +1153,15 @@ export default {
         this.hideEmojiPicker();
       }
     },
-    // One part at a time, so the server creates them in the order they were split: the
-    // text that follows an audio has to come after it (Whatsapp::SplitReplyOrder).
-    async sendMessageAsMultipleMessages(
-      message,
-      copilotAcceptedMessage = null
-    ) {
+    sendMessageAsMultipleMessages(message, copilotAcceptedMessage = null) {
       const messages = this.getMultipleMessagesPayload(message);
-      // eslint-disable-next-line no-restricted-syntax
-      for (const messagePayload of messages) {
-        // eslint-disable-next-line no-await-in-loop
-        await this.sendMessage(
-          { ...messagePayload, waitForServer: true },
+      messages.forEach(messagePayload => {
+        this.sendMessage(
+          messagePayload,
           messagePayload.message || '',
           copilotAcceptedMessage
         );
-      }
+      });
     },
     sendMessageAnalyticsData(
       isPrivate,
@@ -1578,7 +1572,23 @@ export default {
         multipleMessagePayload.push(messagePayload);
       }
 
+      // The parts are posted at once, and the server sends an attachment a little after
+      // text. Tagging the parts of the reply lets it hold the text until the audio before
+      // it went out (Whatsapp::SplitReplyOrder).
+      if (audioTakesNoCaption && multipleMessagePayload.length > 1) {
+        return this.tagSplitReply(multipleMessagePayload);
+      }
       return multipleMessagePayload;
+    },
+    tagSplitReply(parts) {
+      const id = getUuid();
+      return parts.map((part, index) => ({
+        ...part,
+        contentAttributes: {
+          ...part.contentAttributes,
+          split_reply: { id, part: index, parts: parts.length },
+        },
+      }));
     },
     getMessagePayload(message) {
       // The signature belongs to the reply, so it goes before the appended thread: after it, the

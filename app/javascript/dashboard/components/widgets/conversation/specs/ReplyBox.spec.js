@@ -1418,36 +1418,35 @@ describe('ReplyBox', () => {
       expect(send.mock.calls[0][0].files).toHaveLength(1);
     });
 
-    // The server sends parts in the order it created them, so the text must not be created
-    // before the audio it follows.
-    it('creates each part only after the previous one reached the server', async () => {
+    // The parts are posted at once; the server holds the text until the audio before it
+    // went out, and it can only tell the parts of this reply apart by the tag.
+    it('tags every part of the reply with its place in it', () => {
+      const wrapper = mountSigned();
+      wrapper.vm.attachedFiles = [audioFile, voiceNote];
+
+      const parts = wrapper.vm.getMultipleMessagesPayload('Áudios');
+
+      const tags = parts.map(part => part.contentAttributes.split_reply);
+      expect(tags.map(({ part, parts: total }) => [part, total])).toEqual([
+        [0, 3],
+        [1, 3],
+        [2, 3],
+      ]);
+      expect(new Set(tags.map(tag => tag.id)).size).toBe(1);
+      expect(tags[0].id).toBeTruthy();
+    });
+
+    it('does not tag a reply that went whole', () => {
       const wrapper = mountSigned();
       wrapper.vm.attachedFiles = [voiceNote];
-      const created = [];
-      let answerFirst;
-      const dispatch = vi
-        .spyOn(wrapper.vm.$store, 'dispatch')
-        .mockImplementation((name, payload) => {
-          if (name !== 'createPendingMessageAndSend') return Promise.resolve();
-          created.push(payload);
-          expect(payload.waitForServer).toBe(true);
-          return created.length === 1
-            ? new Promise(resolve => {
-                answerFirst = resolve;
-              })
-            : Promise.resolve();
-        });
+      expect(
+        wrapper.vm.getMultipleMessagesPayload('')[0].contentAttributes
+      ).toBeUndefined();
 
-      const sending = wrapper.vm.sendMessageAsMultipleMessages('Segue o áudio');
-      await flushPromises();
-      expect(created).toHaveLength(1);
-      expect(created[0].message).toBe('');
-
-      answerFirst();
-      await sending;
-      expect(created).toHaveLength(2);
-      expect(created[1].message).toBe(sign('Segue o áudio'));
-      dispatch.mockRestore();
+      wrapper.vm.attachedFiles = [image];
+      expect(
+        wrapper.vm.getMultipleMessagesPayload('Material')[0].contentAttributes
+      ).toBeUndefined();
     });
 
     it('carries the quoted message and the picked group inbox on every part', () => {
