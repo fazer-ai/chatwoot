@@ -40,6 +40,13 @@ class Inboxes extends CacheEnabledApiClient {
     }
   }
 
+  // The connection state of every session inbox, without the rest of the inbox payload.
+  // A connection change does not move the inbox cache key, so this is how a dashboard that
+  // may have missed the cable event reads the current state.
+  getProviderConnections() {
+    return axios.get(`${this.url}/provider_connections`);
+  }
+
   // Whether WhatsApp knows this phone, asked through the inbox's paired session.
   // Answers `{ jid, exists }`. Advisory: the server gives up early rather than hold the
   // request, since the caller only shows a hint.

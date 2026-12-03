@@ -1139,32 +1139,101 @@ RSpec.describe Channel::Whatsapp do
       create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false, sync_templates: false)
     end
 
-    # The dashboard keeps the inbox list in IndexedDB and fetches it again only when the
-    # account's inbox key moves. A browser that missed the live event (a closed tab, a
-    # sleeping laptop, a cable that reconnected) went on showing a dropped session as
-    # connected, because a connection change never moved the key (#856).
     def inbox_key = channel.inbox.account.reload.cache_keys[:inbox]
 
-    it 'moves the account inbox key when the connection changes' do
+    # A moved inbox key sends every open dashboard after the whole inbox list and the pins.
+    # Sessions flapping on a large account turned that into most of the web server's load,
+    # so the state travels only in the targeted event, and a dashboard that missed it asks
+    # `GET /inboxes/provider_connections` when it loads or reconnects (#856).
+    it 'leaves the inbox and the account inbox key alone when the connection changes' do
       channel.update_provider_connection!(connection: 'open')
+      inbox = channel.inbox
       before = travel(1.second) { inbox_key }
 
-      travel(2.seconds) { channel.update_provider_connection!(connection: 'close') }
-
-      expect(inbox_key).not_to eq(before)
+      expect do
+        travel(2.seconds) { channel.update_provider_connection!(connection: 'close') }
+      end.not_to(change { inbox.reload.updated_at })
+      expect(inbox_key).to eq(before)
+      expect(channel.reload.provider_connection).to eq('connection' => 'close')
     end
 
-    it 'moves the account inbox key when the connection is cleared' do
+    it 'leaves the account inbox key alone when the connection is cleared' do
       channel.update_provider_connection!(connection: 'open')
       before = travel(1.second) { inbox_key }
 
       travel(2.seconds) { channel.update_provider_connection!({}) }
 
-      expect(inbox_key).not_to eq(before)
+      expect(inbox_key).to eq(before)
     end
 
-    # A new QR arrives every few seconds while a phone is pairing; touching the inbox for
-    # each one would invalidate every agent's cached inbox list for nothing.
+    it 'does not announce an account cache invalidation for a connection change' do
+      channel.update_provider_connection!(connection: 'open')
+      allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
+
+      channel.update_provider_connection!(connection: 'close')
+
+      expect(Rails.configuration.dispatcher).not_to have_received(:dispatch)
+        .with(Events::Types::ACCOUNT_CACHE_INVALIDATED, anything, anything)
+    end
+
+    # Account webhooks heard about a connection transition through the inbox touch, as
+    # `inbox_updated`, and still do. A QR rotation never was a transition.
+    describe 'account webhooks' do
+      let(:webhook_events) { [] }
+
+      before do
+        create(:webhook, account: channel.inbox.account, subscriptions: ['inbox_updated'])
+        allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
+        allow(Rails.configuration.dispatcher).to receive(:dispatch)
+          .with(Events::Types::INBOX_UPDATED, anything, anything) do |name, time, data|
+            webhook_events << Events::Base.new(name, time, data)
+          end
+        allow(WebhookJob).to receive(:perform_later)
+      end
+
+      def deliver_to_webhooks
+        webhook_events.each { |event| WebhookListener.instance.inbox_updated(event) }
+      end
+
+      it 'tells them about a connection transition' do
+        channel.update_provider_connection!(connection: 'open')
+        webhook_events.clear
+
+        with_modified_env ENABLE_INBOX_EVENTS: 'true' do
+          channel.update_provider_connection!(connection: 'close')
+        end
+        deliver_to_webhooks
+
+        expect(webhook_events.map { |event| event.data[:changed_attributes] }).to eq([{ connection: %w[open close] }])
+        expect(WebhookJob).to have_received(:perform_later)
+          .with(anything, hash_including(event: 'inbox_updated',
+                                         changed_attributes: [{ connection: { previous_value: 'open', current_value: 'close' } }]),
+                anything, anything).once
+      end
+
+      it 'says nothing about a QR rotation' do
+        channel.update_provider_connection!(connection: 'connecting', qr_data_url: 'qr-1')
+        webhook_events.clear
+
+        with_modified_env ENABLE_INBOX_EVENTS: 'true' do
+          channel.update_provider_connection!(connection: 'connecting', qr_data_url: 'qr-2')
+        end
+        deliver_to_webhooks
+
+        expect(webhook_events).to be_empty
+        expect(WebhookJob).not_to have_received(:perform_later)
+      end
+
+      it 'says nothing while inbox events are off' do
+        channel.update_provider_connection!(connection: 'open')
+
+        channel.update_provider_connection!(connection: 'close')
+
+        expect(webhook_events).to be_empty
+      end
+    end
+
+    # A new QR arrives every few seconds while a phone is pairing.
     it 'leaves the inbox alone when only the rest of the connection changes' do
       channel.update_provider_connection!(connection: 'connecting', qr_data_url: 'qr-1')
       inbox = channel.inbox
@@ -1184,8 +1253,6 @@ RSpec.describe Channel::Whatsapp do
 
     it 'pushes a targeted event through the sync dispatcher only' do
       sync_dispatcher = Rails.configuration.dispatcher.sync_dispatcher
-      # A change of `connection` also moves the account's inbox key, which announces itself
-      # with its own event; this one is about the targeted push.
       allow(sync_dispatcher).to receive(:dispatch)
 
       channel.update_provider_connection!(connection: 'open')

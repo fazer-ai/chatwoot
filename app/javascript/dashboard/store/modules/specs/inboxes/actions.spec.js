@@ -277,4 +277,86 @@ describe('#actions', () => {
       expect(cacheSpy).toHaveBeenCalledWith(7, providerConnection);
     });
   });
+
+  describe('#refreshProviderConnections', () => {
+    it('applies only the connections that differ from the loaded inboxes', async () => {
+      const dispatch = vi.fn();
+      axios.get.mockResolvedValue({
+        data: {
+          payload: [
+            { id: 7, provider_connection: { connection: 'close' } },
+            { id: 9, provider_connection: { connection: 'open' } },
+          ],
+        },
+      });
+
+      const loaded = {
+        records: [
+          {
+            id: 7,
+            channel_type: 'Channel::Whatsapp',
+            provider: 'baileys',
+            provider_connection: { connection: 'open' },
+          },
+          {
+            id: 9,
+            channel_type: 'Channel::Whatsapp',
+            provider: 'baileys',
+            provider_connection: { connection: 'open' },
+          },
+        ],
+      };
+
+      await actions.refreshProviderConnections({ dispatch, state: loaded });
+
+      expect(axios.get).toHaveBeenCalledWith(
+        '/api/v1/inboxes/provider_connections'
+      );
+      expect(dispatch.mock.calls).toEqual([
+        [
+          'updateProviderConnection',
+          { id: 7, providerConnection: { connection: 'close' } },
+        ],
+      ]);
+    });
+
+    it('leaves the inboxes as they are when the request fails', async () => {
+      const dispatch = vi.fn();
+      axios.get.mockRejectedValue(new Error('offline'));
+
+      await actions.refreshProviderConnections({
+        dispatch,
+        state: {
+          records: [
+            { id: 7, channel_type: 'Channel::Whatsapp', provider: 'baileys' },
+          ],
+        },
+      });
+
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+
+    // An account with no paired phone has nothing this request could update.
+    it('asks nothing when no loaded inbox is a session inbox', async () => {
+      const dispatch = vi.fn();
+      axios.get.mockClear();
+
+      await actions.refreshProviderConnections({
+        dispatch,
+        state: {
+          records: [
+            { id: 3, channel_type: 'Channel::Email' },
+            {
+              id: 4,
+              channel_type: 'Channel::Whatsapp',
+              provider: 'whatsapp_cloud',
+            },
+          ],
+        },
+      });
+
+      expect(axios.get).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+  });
 });
