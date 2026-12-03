@@ -1967,6 +1967,27 @@ describe Whatsapp::Providers::WhatsappBaileysService do
         end
       end
 
+      # The incident of 2026-12-03: the storage bucket refused reads, and every send with an
+      # attachment marked a healthy inbox 'close' before the provider was ever asked anything.
+      context 'when reading the attachment from storage fails' do
+        it 'leaves the connection open and re-raises the storage error' do
+          attachment_message = create(:message, inbox: whatsapp_channel.inbox, message_type: :outgoing, content: nil)
+          attachment_message.attachments.create!(account_id: attachment_message.account_id, file_type: :image,
+                                                 file: { io: StringIO.new('image'), filename: 'photo.jpg', content_type: 'image/jpeg' })
+          storage_error = Aws::S3::Errors::Forbidden.new(nil, 'Forbidden')
+          allow(attachment_message.attachments.first.file.blob).to receive(:open).and_raise(storage_error)
+          whatsapp_channel.update!(provider_connection: { 'connection' => 'open' })
+          send_url = "#{whatsapp_channel.provider_config['provider_url']}/connections/#{whatsapp_channel.phone_number}/send-message"
+
+          expect do
+            service.send_message(test_send_phone_number, attachment_message)
+          end.to raise_error(Aws::S3::Errors::Forbidden)
+
+          expect(whatsapp_channel.reload.provider_connection['connection']).to eq('open')
+          expect(a_request(:post, send_url)).not_to have_been_made
+        end
+      end
+
       context 'when setup_channel_provider fails' do
         it 'calls handle_channel_error and re-raises the error' do
           stub_request(:post, "#{whatsapp_channel.provider_config['provider_url']}/connections/#{whatsapp_channel.phone_number}")

@@ -181,6 +181,24 @@ export const actions = {
     // Keep the local cache fresh without bumping the cache key (no full refetch).
     await InboxesAPI.updateCachedProviderConnection(id, providerConnection);
   },
+  // Run when the dashboard loads and when its cable reconnects: a connection change never
+  // moves the inbox cache key, so the cached list may still hold a state the cable event
+  // replaced while this dashboard was not listening.
+  refreshProviderConnections: async ({ dispatch }) => {
+    try {
+      const response = await InboxesAPI.getProviderConnections();
+      await Promise.all(
+        response.data.payload.map(({ id, provider_connection }) =>
+          dispatch('updateProviderConnection', {
+            id,
+            providerConnection: provider_connection,
+          })
+        )
+      );
+    } catch (error) {
+      // Ignore: the next load or reconnect asks again.
+    }
+  },
   get: async ({ commit }) => {
     commit(types.default.SET_INBOXES_UI_FLAG, { isFetching: true });
     try {

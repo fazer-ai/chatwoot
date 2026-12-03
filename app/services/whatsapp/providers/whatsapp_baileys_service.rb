@@ -1380,8 +1380,15 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
   # "unknown" (the contact builder, the compose form's warning, the no-WhatsApp recheck), so a
   # 500 on one number lookup must not mark a working session 'close' and show the agent a
   # disconnected inbox. A connection that is really down is caught by the connection check.
+  #
+  # A send is covered at `send_message_request`, the call to the provider, and not at
+  # `send_message`, which first reads the attachment from storage and builds the payload. A
+  # failure there says nothing about the socket. With the storage bucket refusing reads, every
+  # send with an attachment marked a healthy inbox 'close', the next connection.update put it
+  # back to 'open', each SendReplyJob retry repeated the pair, and every flip reached every open
+  # dashboard (2026-12-03).
   with_error_handling :setup_channel_provider,
-                      :send_message,
+                      :send_message_request,
                       :toggle_typing_status,
                       :presence_subscribe,
                       :update_presence,
@@ -1396,4 +1403,6 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
                       :group_setting_update,
                       :group_join_approval_mode,
                       :group_member_add_mode
+
+  private :send_message_request
 end

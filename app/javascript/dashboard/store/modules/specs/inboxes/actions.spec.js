@@ -277,4 +277,43 @@ describe('#actions', () => {
       expect(cacheSpy).toHaveBeenCalledWith(7, providerConnection);
     });
   });
+
+  describe('#refreshProviderConnections', () => {
+    it('applies the current connection of each session inbox', async () => {
+      const dispatch = vi.fn();
+      axios.get.mockResolvedValue({
+        data: {
+          payload: [
+            { id: 7, provider_connection: { connection: 'close' } },
+            { id: 9, provider_connection: { connection: 'open' } },
+          ],
+        },
+      });
+
+      await actions.refreshProviderConnections({ dispatch });
+
+      expect(axios.get).toHaveBeenCalledWith(
+        '/api/v1/inboxes/provider_connections'
+      );
+      expect(dispatch.mock.calls).toEqual([
+        [
+          'updateProviderConnection',
+          { id: 7, providerConnection: { connection: 'close' } },
+        ],
+        [
+          'updateProviderConnection',
+          { id: 9, providerConnection: { connection: 'open' } },
+        ],
+      ]);
+    });
+
+    it('leaves the inboxes as they are when the request fails', async () => {
+      const dispatch = vi.fn();
+      axios.get.mockRejectedValue(new Error('offline'));
+
+      await actions.refreshProviderConnections({ dispatch });
+
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+  });
 });
