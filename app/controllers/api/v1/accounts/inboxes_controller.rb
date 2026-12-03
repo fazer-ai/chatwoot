@@ -331,14 +331,10 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
         'values' => config.dig('survey_rules', 'values') || []
       },
       'button_text' => config['button_text'] || 'Please rate us',
-      'language' => config['language'] || 'en'
+      'language' => config['language'] || 'en',
+      'response_window_days' => config.fetch('response_window_days', @inbox.csat_response_window_days)
     }
-    format_template_config(config, formatted)
-    formatted
-  end
-
-  def format_template_config(config, formatted)
-    formatted['template'] = config['template'] if config['template'].present?
+    formatted.merge({ 'template' => config['template'].presence }.compact)
   end
 
   def update_branded_email_layout
@@ -375,7 +371,7 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
      :lock_to_single_conversation, :prevent_assignment_takeover, :restrict_assignment_to_working_hours, :drop_assignee_outside_team_on_reopen,
      :portal_id, :sender_name_type, :business_name,
      :reopen_owner, :reopen_owner_window_hours,
-     { csat_config: [:display_type, :message, :button_text, :language,
+     { csat_config: [:display_type, :message, :button_text, :language, :response_window_days,
                      { survey_rules: [:operator, { values: [] }],
                        template: [:name, :template_id, :friendly_name, :content_sid, :approval_sid,
                                   :created_at, :linked_at, :language, :source, :status, { body_variables: {} }] }] }]

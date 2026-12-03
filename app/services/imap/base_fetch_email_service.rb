@@ -83,12 +83,18 @@ class Imap::BaseFetchEmailService
   # UIDVALIDITY is the server's promise that UIDs still mean what they meant last time.
   # When it changes (or cannot be read at all) every stored UID is meaningless, so the
   # only safe reading is "no cursor".
+  #
+  # Only reading the value is allowed to fail here. Connecting (which also selects INBOX) stays
+  # outside the rescue: a refused connection swallowed here would be tried a second time by the
+  # next caller of imap_client.
   def mailbox_uid_validity
-    imap_client # selects INBOX
-    @mailbox_uid_validity ||= imap_client.responses('UIDVALIDITY') { |values| values&.last }
-  rescue StandardError => e
-    Rails.logger.info "[IMAP::FETCH_EMAIL_SERVICE] Could not read UIDVALIDITY for #{channel.email}: #{e.message}"
-    nil
+    client = imap_client
+    @mailbox_uid_validity ||= begin
+      client.responses('UIDVALIDITY') { |values| values&.last }
+    rescue StandardError => e
+      Rails.logger.info "[IMAP::FETCH_EMAIL_SERVICE] Could not read UIDVALIDITY for #{channel.email}: #{e.message}"
+      nil
+    end
   end
 
   def uid_cursor
@@ -262,7 +268,7 @@ class Imap::BaseFetchEmailService
   end
 
   def build_imap_client
-    imap = Net::IMAP.new(channel.imap_address, port: channel.imap_port, ssl: channel.imap_enable_ssl)
+    imap = SafeMailServer::ImapClient.new(channel.imap_address, port: channel.imap_port, ssl: channel.imap_enable_ssl)
     Imap::Authentication.authenticate!(imap, authentication_type, channel.imap_login, imap_password)
 
     imap.select('INBOX')

@@ -175,6 +175,22 @@ describe Messages::MessageBuilder do
     end
   end
 
+  describe '#perform when message_type is not a message type name' do
+    let(:channel_api) { create(:channel_api, account: account) }
+    let(:conversation) { create(:conversation, inbox: channel_api.inbox, account: account) }
+
+    [0, 1, 2, 3, '0', 'unknown'].each do |message_type|
+      context "when message_type is #{message_type.inspect}" do
+        let(:params) { ActionController::Parameters.new({ content: 'test', message_type: message_type }) }
+
+        it 'raises without creating a message' do
+          expect { message_builder }.to raise_error('Message type is not supported')
+          expect(conversation.messages.count).to eq(0)
+        end
+      end
+    end
+  end
+
   describe '#perform when message_type is incoming' do
     context 'when channel is not api' do
       let(:params) do
@@ -653,6 +669,18 @@ describe Messages::MessageBuilder do
           expect(Audio::TranscodeService).to have_received(:new)
           expect(service_instance).to have_received(:perform)
           expect(message.attachments.first.meta).to include('is_recorded_audio' => true)
+        end
+
+        it 'does not transcode a signed blob from another account, and refuses the message' do
+          foreign_message = create(:message)
+          foreign_attachment = foreign_message.attachments.new(account: foreign_message.account, file_type: :audio)
+          foreign_attachment.file.attach(io: Rails.root.join('spec/assets/sample.mp3').open, filename: 'sample.mp3', content_type: 'audio/mpeg')
+          foreign_attachment.save!
+          allow(Audio::TranscodeService).to receive(:new)
+          params[:attachments] = [foreign_attachment.file.blob.signed_id]
+
+          expect { message_builder }.to raise_error(ActiveRecord::RecordInvalid)
+          expect(Audio::TranscodeService).not_to have_received(:new)
         end
 
         it 'does not transcode non-audio attachments' do
