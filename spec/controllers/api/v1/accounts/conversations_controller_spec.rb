@@ -25,7 +25,7 @@ RSpec.describe 'Conversations API', type: :request do
         inbox = conversation.inbox
         read = create(:conversation, account: account, inbox: inbox, assignee: agent, agent_last_seen_at: 1.hour.ago)
         unread = create(:conversation, account: account, inbox: inbox, assignee: agent, agent_last_seen_at: 1.hour.ago)
-        resolved = create(:conversation, account: account, inbox: inbox, status: :resolved)
+        resolved = create(:conversation, account: account, inbox: inbox)
         other_inbox = create(:conversation, account: account)
         create(:inbox_member, user: agent, inbox: other_inbox.inbox)
 
@@ -34,6 +34,7 @@ RSpec.describe 'Conversations API', type: :request do
         [conversation, unread, resolved, other_inbox].each do |chat|
           create(:message, conversation: chat, account: account)
         end
+        resolved.resolved!
 
         headers = agent.create_new_auth_token
         params = { inbox_id: inbox.id, status: 'open', unread_only: 'true', sort_by: 'created_at_asc' }
