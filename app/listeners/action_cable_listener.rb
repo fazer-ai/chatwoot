@@ -140,6 +140,12 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
     broadcast_to_inbox_members(event, CONVERSATION_READ)
   end
 
+  def conversation_read_state_changed(event)
+    conversation, account = extract_conversation_and_account(event)
+    tokens = user_tokens(account, conversation.inbox.members)
+    broadcast(account, tokens, CONVERSATION_READ_STATE_CHANGED, { id: conversation.display_id })
+  end
+
   def conversation_status_changed(event)
     broadcast_conversation_event(event.data[:conversation], CONVERSATION_STATUS_CHANGED)
   end

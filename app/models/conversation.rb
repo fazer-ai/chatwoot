@@ -319,6 +319,11 @@ class Conversation < ApplicationRecord
     inbox.inbox_type == 'Twitter' && additional_attributes['type'] == 'tweet'
   end
 
+  scope :with_unread_messages, lambda {
+    messages = Message.arel_table
+    where(messages.project(messages[:id]).where(unread_messages_condition(messages, arel_table)).exists)
+  }
+
   def self.unread_messages_count_arel
     messages = Message.arel_table
     conversations = arel_table

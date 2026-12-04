@@ -1,6 +1,8 @@
 import AuthAPI from '../api/auth';
 import BaseActionCableConnector from '../../shared/helpers/BaseActionCableConnector';
 import DashboardAudioNotificationHelper from './AudioAlerts/DashboardAudioNotificationHelper';
+import { MESSAGE_TYPE } from 'shared/constants/messages';
+import types from 'dashboard/store/mutation-types';
 import { BUS_EVENTS } from 'shared/constants/busEvents';
 import { emitter } from 'shared/helpers/mitt';
 import { useImpersonation } from 'dashboard/composables/useImpersonation';
@@ -52,6 +54,7 @@ class ActionCableConnector extends BaseActionCableConnector {
     super(app, pubsubToken, websocketURL);
     this.CancelTyping = [];
     this.pendingHandoffAlerts = new Map();
+    this.pendingUnreadConversationIds = new Set();
     this.lastUnreadCountsFetchAt = null;
     this.unreadCountsFetchTimer = null;
     this.mentionUnreadCountsFetchTimer = null;
@@ -84,6 +87,7 @@ class ActionCableConnector extends BaseActionCableConnector {
       'notification.deleted': this.onNotificationDeleted,
       'notification.updated': this.onNotificationUpdated,
       'conversation.read': this.onConversationRead,
+      'conversation.read_state_changed': this.onConversationReadStateChanged,
       'conversation.updated': this.onConversationUpdated,
       'conversation.unread_count_changed':
         this.onConversationUnreadCountChanged,
@@ -284,13 +288,56 @@ class ActionCableConnector extends BaseActionCableConnector {
     this.app.$store.dispatch('updateConversation', data);
   };
 
+  isUnreadListForInbox = inboxId => {
+    const { getChatListFilters, getAppliedConversationFiltersV2 } =
+      this.app.$store.getters;
+    return (
+      getChatListFilters?.unreadOnly &&
+      !getAppliedConversationFiltersV2?.length &&
+      (!getChatListFilters.inboxId ||
+        Number(getChatListFilters.inboxId) === inboxId)
+    );
+  };
+
+  fetchUnreadConversation = async id => {
+    if (this.pendingUnreadConversationIds.has(id)) return;
+
+    this.pendingUnreadConversationIds.add(id);
+    try {
+      await this.app.$store.dispatch('getConversation', id);
+    } finally {
+      this.pendingUnreadConversationIds.delete(id);
+    }
+  };
+
+  onConversationReadStateChanged = ({
+    id,
+    inbox_id: inboxId,
+    agent_last_seen_at: lastSeen,
+    unread_count: unreadCount,
+  }) => {
+    if (!this.isUnreadListForInbox(inboxId)) return;
+
+    const { getters, commit } = this.app.$store;
+    if (getters.getConversationById(id)) {
+      commit(types.UPDATE_MESSAGE_UNREAD_COUNT, { id, lastSeen, unreadCount });
+    } else if (unreadCount > 0) {
+      this.fetchUnreadConversation(id);
+    }
+    this.fetchConversationStats();
+  };
+
   // eslint-disable-next-line class-methods-use-this
   onLogout = () => AuthAPI.logout();
 
   onMessageCreated = data => {
     const {
-      conversation: { last_activity_at: lastActivityAt },
+      conversation: {
+        last_activity_at: lastActivityAt,
+        unread_count: unreadCount,
+      },
       conversation_id: conversationId,
+      inbox_id: inboxId,
     } = data;
     // History somebody asked for is shown as it lands, but it is not new mail and
     // must not sound or flash for the rest of the inbox.
@@ -302,6 +349,16 @@ class ActionCableConnector extends BaseActionCableConnector {
       lastActivityAt,
       conversationId,
     });
+    if (
+      data.message_type === MESSAGE_TYPE.INCOMING &&
+      this.isUnreadListForInbox(inboxId)
+    ) {
+      const { getters } = this.app.$store;
+      if (unreadCount > 0 && !getters.getConversationById(conversationId)) {
+        this.fetchUnreadConversation(conversationId);
+      }
+      this.fetchConversationStats();
+    }
   };
 
   // eslint-disable-next-line class-methods-use-this

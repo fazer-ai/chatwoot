@@ -13,12 +13,15 @@ import { useMapGetter, useStore } from 'dashboard/composables/store.js';
 import wootConstants from 'dashboard/constants/globals';
 import SelectMenu from 'dashboard/components-next/selectmenu/SelectMenu.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
+import ToggleSwitch from 'dashboard/components-next/switch/Switch.vue';
 
 const props = defineProps({
   isOnExpandedLayout: {
     type: Boolean,
     required: true,
   },
+  showUnreadFilter: { type: Boolean, default: false },
+  unreadOnly: { type: Boolean, default: false },
   // Inside a folder or an applied filter, status and group type are already decided by
   // the query itself, so offering them here would let the agent contradict the folder
   // they are standing in. Order is the one choice that stays theirs.
@@ -199,6 +202,8 @@ useEmitter(CMD_SWITCH_SORT, handleSortChange);
   <div class="relative flex">
     <NextButton
       v-tooltip.right="$t('CHAT_LIST.SORT_TOOLTIP_LABEL')"
+      :aria-label="$t('CHAT_LIST.SORT_TOOLTIP_LABEL')"
+      :class="{ 'bg-n-brand/10': showUnreadFilter && unreadOnly }"
       icon="i-lucide-arrow-up-down"
       slate
       faded
@@ -258,6 +263,20 @@ useEmitter(CMD_SWITCH_SORT, handleSortChange);
           :label="activeGroupTypeLabel"
           :sub-menu-position="isOnExpandedLayout ? 'left' : 'right'"
           @update:model-value="handleGroupTypeChange"
+        />
+      </div>
+      <div
+        v-if="showUnreadFilter"
+        class="flex items-center justify-between gap-2"
+      >
+        <label for="conversation-unread-only" class="text-sm text-n-slate-12">
+          {{ $t('CHAT_LIST.UNREAD_ONLY') }}
+        </label>
+        <ToggleSwitch
+          id="conversation-unread-only"
+          :model-value="unreadOnly"
+          :aria-label="$t('CHAT_LIST.UNREAD_ONLY')"
+          @update:model-value="emit('changeFilter', $event, 'unread_only')"
         />
       </div>
     </div>

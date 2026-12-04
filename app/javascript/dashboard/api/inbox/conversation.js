@@ -21,6 +21,7 @@ class ConversationApi extends ApiClient {
       sortBy,
       updatedWithin,
       groupType,
+      unreadOnly,
     },
     options = {}
   ) {
@@ -37,6 +38,7 @@ class ConversationApi extends ApiClient {
         sort_by: sortBy,
         updated_within: updatedWithin,
         group_type: groupType,
+        unread_only: unreadOnly,
       },
     });
   }
@@ -156,6 +158,7 @@ class ConversationApi extends ApiClient {
     teamId,
     conversationType,
     groupType,
+    unreadOnly,
   }) {
     return axios.get(`${this.url}/meta`, {
       params: {
@@ -166,6 +169,7 @@ class ConversationApi extends ApiClient {
         team_id: teamId,
         conversation_type: conversationType,
         group_type: groupType,
+        unread_only: unreadOnly,
       },
     });
   }

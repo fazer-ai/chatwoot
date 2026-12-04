@@ -101,6 +101,8 @@ const sortOptions = useMapGetter('getConversationSortOptions');
 const accountUIFlags = useMapGetter('accounts/getUIFlags');
 const activeSortBy = ref(wootConstants.SORT_BY_TYPE.LAST_ACTIVITY_AT_DESC);
 const activeGroupType = ref('');
+const unreadOnly = ref(false);
+const unreadPageInvalidated = ref(false);
 const showAdvancedFilters = ref(false);
 // chatsOnView is to store the chats that are currently visible on the screen,
 // which mirrors the conversationList.
@@ -208,6 +210,14 @@ const hasAppliedFiltersOrActiveFolders = computed(() => {
   return hasAppliedFilters.value || hasActiveFolders.value;
 });
 
+const showUnreadFilter = computed(
+  () =>
+    !hasAppliedFiltersOrActiveFolders.value &&
+    !props.conversationType &&
+    !props.teamId &&
+    !props.label
+);
+
 const currentUserDetails = computed(() => {
   const { id, name } = currentUser.value;
   return { id, name };
@@ -307,6 +317,7 @@ const conversationFilters = computed(() => {
     teamId: props.teamId || undefined,
     conversationType: props.conversationType || undefined,
     groupType: activeGroupType.value || undefined,
+    unreadOnly: (showUnreadFilter.value && unreadOnly.value) || undefined,
   };
 });
 
@@ -409,6 +420,7 @@ const showEndOfListMessage = computed(() => {
   return !!(
     conversationList.value.length &&
     hasCurrentPageEndReached.value &&
+    !unreadPageInvalidated.value &&
     !chatListLoading.value
   );
 });
@@ -647,12 +659,13 @@ function onToggleAdvanceFiltersModal() {
   showAdvancedFilters.value = true;
 }
 
-function fetchConversations() {
+function fetchConversations(options) {
   store.dispatch('updateChatListFilters', conversationFilters.value);
-  store.dispatch('fetchAllConversations').then(emitConversationLoaded);
+  store.dispatch('fetchAllConversations', options).then(emitConversationLoaded);
 }
 
 function resetAndFetchData() {
+  unreadPageInvalidated.value = false;
   appliedFilter.value = [];
   resetBulkActions();
   store.dispatch('conversationPage/reset');
@@ -681,11 +694,18 @@ function resetFilters() {
 }
 
 function loadMoreConversations() {
-  if (hasCurrentPageEndReached.value || chatListLoading.value) {
+  if (
+    chatListLoading.value ||
+    (hasCurrentPageEndReached.value && !unreadPageInvalidated.value)
+  ) {
     return;
   }
 
   if (!hasAppliedFiltersOrActiveFolders.value) {
+    if (unreadPageInvalidated.value) {
+      unreadPageInvalidated.value = false;
+      store.dispatch('conversationPage/reset');
+    }
     fetchConversations();
   } else if (hasActiveFolders.value) {
     const payload = activeFolder.value.query;
@@ -712,6 +732,13 @@ function updateAssigneeTab(selectedTab) {
 function onBasicFilterChange(value, type) {
   if (type === 'status') {
     activeStatus.value = value;
+  } else if (type === 'unread_only') {
+    unreadOnly.value = value;
+    unreadPageInvalidated.value = false;
+    resetBulkActions();
+    store.dispatch('conversationPage/reset');
+    fetchConversations({ replaceExisting: true });
+    return;
   } else if (type === 'group_type') {
     activeGroupType.value = value;
   } else {
@@ -917,6 +944,25 @@ watch(conversationList, list => {
     .forEach(deSelectConversation);
 });
 
+// Removing a loaded unread conversation shifts the server's next offset.
+watch(
+  [() => conversationList.value.length, activeAssigneeTab],
+  ([length, tab], [previousLength, previousTab]) => {
+    if (
+      !conversationFilters.value.unreadOnly ||
+      !currentPage.value ||
+      hasCurrentPageEndReached.value ||
+      tab !== previousTab ||
+      length >= previousLength
+    ) {
+      return;
+    }
+
+    unreadPageInvalidated.value = true;
+    if (length === 0) loadMoreConversations();
+  }
+);
+
 // Reconciliation removed the conversation the panel is showing: the server no longer serves it to
 // this agent, deleted or no longer permitted, so leaving it open would keep a panel the next action
 // on it would fail against.
@@ -1094,6 +1140,8 @@ watch(appliedFilters, () => resetBulkActions());
       :has-active-folders="hasActiveFolders"
       :can-manage-active-folder="canManageActiveFolder"
       :active-status="activeStatus"
+      :show-unread-filter="showUnreadFilter"
+      :unread-only="unreadOnly"
       :is-on-expanded-layout="isOnExpandedLayout"
       :conversation-stats="conversationStats"
       :is-list-loading="chatListLoading && !conversationList.length"
