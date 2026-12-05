@@ -58,15 +58,17 @@ class AutomationRules::InteractiveListService
     Messages::MessageBuilder.new(nil, @conversation, params).perform
   end
 
+  # The title is sent stripped, the form the rule's validation measured and compared for duplicates.
   def list_item(item)
-    list_item = { title: item[:title], value: item[:title] }
+    title = item[:title].strip
+    list_item = { title: title, value: title }
     list_item[:description] = item[:description] if item[:description].present?
     list_item
   end
 
   def numbered_text
     lines = items.each_with_index.map do |item, index|
-      line = "#{index + 1}. #{item[:title]}"
+      line = "#{index + 1}. #{item[:title].strip}"
       item[:description].present? ? "#{line} - #{item[:description]}" : line
     end
     "#{@params[:body]}\n\n#{lines.join("\n")}"

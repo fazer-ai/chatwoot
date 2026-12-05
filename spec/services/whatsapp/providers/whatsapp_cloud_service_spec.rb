@@ -442,12 +442,12 @@ describe Whatsapp::Providers::WhatsappCloudService do
       end
 
       it 'sends a list with the message button text even with few options and no descriptions' do
-        items = [{ title: 'Agendar consulta', value: 'Agendar consulta' }, { title: 'Exames', value: 'Exames' }]
+        items = [{ title: 'Falar com vendas', value: 'Falar com vendas' }, { title: 'Suporte', value: 'Suporte' }]
         message = create(:message, message_type: :outgoing, content: 'Escolha:', inbox: whatsapp_channel.inbox,
-                                   content_type: 'input_select', content_attributes: { items: items, button_text: 'Tipos de Atendimento' })
+                                   content_type: 'input_select', content_attributes: { items: items, button_text: 'Ver opções' })
 
         expected_action = {
-          button: 'Tipos de Atendimento',
+          button: 'Ver opções',
           sections: [{ rows: items.map { |item| { id: item[:value], title: item[:title] } } }]
         }.to_json
 

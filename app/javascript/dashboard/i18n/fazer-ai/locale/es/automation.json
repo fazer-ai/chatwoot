@@ -15,7 +15,8 @@
         "ITEM_TITLE_PLACEHOLDER": "Título",
         "ITEM_DESCRIPTION_PLACEHOLDER": "Descripción (opcional)",
         "ADD_ITEM": "Agregar opción",
-        "HELP": "En las bandejas de WhatsApp Cloud, el contacto ve una lista que se abre desde el botón. En los demás canales, las opciones llegan como texto numerado. Cuando el contacto elige una opción, la respuesta llega con su título, así que usa \"Contenido del mensaje igual a <título>\" para reaccionar a ella."
+        "HELP": "En las bandejas de WhatsApp Cloud, el contacto ve una lista que se abre desde el botón. En los demás canales, las opciones llegan como texto numerado. Cuando el contacto elige una opción, la respuesta llega con su título, así que usa \"Contenido del mensaje igual a <título>\" para reaccionar a ella.",
+        "REMOVE_ITEM": "Quitar opción {position}"
       }
     },
     "ACTIONS": {

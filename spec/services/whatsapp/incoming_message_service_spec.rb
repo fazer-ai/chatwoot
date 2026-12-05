@@ -698,17 +698,17 @@ describe Whatsapp::IncomingMessageService do
     context 'when a contact picks an option from an interactive list' do
       it 'stores the option title as the message content, which content conditions compare against' do
         params = {
-          'contacts' => [{ 'profile' => { 'name' => 'Paciente Teste' }, 'wa_id' => '2423423243' }],
+          'contacts' => [{ 'profile' => { 'name' => 'Contato Teste' }, 'wa_id' => '2423423243' }],
           'messages' => [{ 'from' => '2423423243', 'id' => 'wamid.list-reply',
                            :interactive => {
                              'type' => 'list_reply',
-                             'list_reply' => { 'id' => 'row-agendar', 'title' => 'Agendar consulta', 'description' => 'Marcar um horário' }
+                             'list_reply' => { 'id' => 'row-vendas', 'title' => 'Falar com vendas', 'description' => 'Planos e preços' }
                            },
                            'timestamp' => '1633034394', 'type' => 'interactive' }]
         }.with_indifferent_access
         described_class.new(inbox: whatsapp_channel.inbox, params: params).perform
 
-        expect(whatsapp_channel.inbox.messages.last.content).to eq('Agendar consulta')
+        expect(whatsapp_channel.inbox.messages.last.content).to eq('Falar com vendas')
       end
     end
 

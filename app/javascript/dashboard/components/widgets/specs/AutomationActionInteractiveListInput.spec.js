@@ -3,10 +3,10 @@ import AutomationActionInteractiveListInput from '../AutomationActionInteractive
 
 const savedList = {
   body: 'Escolha o atendimento:',
-  button_text: 'Tipos de Atendimento',
+  button_text: 'Ver opções',
   items: [
-    { title: 'Agendar consulta', description: 'Marcar um horário' },
-    { title: 'Exames', description: '' },
+    { title: 'Falar com vendas', description: 'Planos e preços' },
+    { title: 'Suporte', description: '' },
   ],
 };
 
@@ -34,11 +34,11 @@ describe('AutomationActionInteractiveListInput', () => {
     ).toBe('Escolha o atendimento:');
     expect(
       find(wrapper, 'interactive-list-button').find('input').element.value
-    ).toBe('Tipos de Atendimento');
+    ).toBe('Ver opções');
     const titles = findInputs(wrapper, 'interactive-list-item-title').map(
       input => input.element.value
     );
-    expect(titles).toEqual(['Agendar consulta', 'Exames']);
+    expect(titles).toEqual(['Falar com vendas', 'Suporte']);
   });
 
   it('starts a new action with one empty option', () => {
@@ -51,7 +51,7 @@ describe('AutomationActionInteractiveListInput', () => {
     const wrapper = mountInput();
 
     await findInputs(wrapper, 'interactive-list-item-description')[1].setValue(
-      'Ver resultados'
+      'Problemas de acesso'
     );
 
     expect(lastEmitted(wrapper)).toEqual([
@@ -59,7 +59,7 @@ describe('AutomationActionInteractiveListInput', () => {
         ...savedList,
         items: [
           savedList.items[0],
-          { title: 'Exames', description: 'Ver resultados' },
+          { title: 'Suporte', description: 'Problemas de acesso' },
         ],
       },
     ]);
@@ -84,7 +84,7 @@ describe('AutomationActionInteractiveListInput', () => {
     await wrapper.setProps({ modelValue: lastEmitted(wrapper) });
     await findAll(wrapper, 'interactive-list-item-remove')[0].trigger('click');
     expect(lastEmitted(wrapper)[0].items.map(item => item.title)).toEqual([
-      'Exames',
+      'Suporte',
       '',
     ]);
   });

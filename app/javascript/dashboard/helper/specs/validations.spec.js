@@ -152,10 +152,10 @@ describe('validateAutomation', () => {
 describe('validateAutomation with an interactive list', () => {
   const list = {
     body: 'Escolha o atendimento:',
-    button_text: 'Tipos de Atendimento',
+    button_text: 'Ver opções',
     items: [
-      { title: 'Agendar consulta', description: 'Marcar um horário' },
-      { title: 'Exames', description: '' },
+      { title: 'Falar com vendas', description: 'Planos e preços' },
+      { title: 'Suporte', description: '' },
     ],
   };
   const errorFor = params =>
@@ -198,7 +198,7 @@ describe('validateAutomation with an interactive list', () => {
     ['a title over 24 characters', { items: [{ title: 't'.repeat(25) }] }],
     [
       'a description over 72 characters',
-      { items: [{ title: 'Exames', description: 'd'.repeat(73) }] },
+      { items: [{ title: 'Suporte', description: 'd'.repeat(73) }] },
     ],
     [
       'more than 10 options',
@@ -214,7 +214,10 @@ describe('validateAutomation with an interactive list', () => {
 
   it('flags titles that differ only in case', () => {
     expect(
-      errorFor({ ...list, items: [{ title: 'Exames' }, { title: 'exames ' }] })
+      errorFor({
+        ...list,
+        items: [{ title: 'Suporte' }, { title: 'suporte ' }],
+      })
     ).toBe('INTERACTIVE_LIST_DUPLICATE_TITLES');
   });
 });

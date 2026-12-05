@@ -193,8 +193,8 @@ RSpec.describe AutomationRule do
     let(:valid_params) do
       {
         'body' => 'Escolha o atendimento:',
-        'button_text' => 'Tipos de Atendimento',
-        'items' => [{ 'title' => 'Agendar consulta', 'description' => 'Marcar um horário' }, { 'title' => 'Exames' }]
+        'button_text' => 'Ver opções',
+        'items' => [{ 'title' => 'Falar com vendas', 'description' => 'Planos e preços' }, { 'title' => 'Suporte' }]
       }
     end
 
@@ -223,9 +223,9 @@ RSpec.describe AutomationRule do
       'an option that is not an object' => [{ 'items' => ['Agendar'] }, 'items_invalid'],
       'an option without a title' => [{ 'items' => [{ 'title' => ' ', 'description' => 'x' }] }, 'item_title_required'],
       'an option title over 24 characters' => [{ 'items' => [{ 'title' => 't' * 25 }] }, 'item_title_too_long'],
-      'an option description over 72 characters' => [{ 'items' => [{ 'title' => 'Exames', 'description' => 'd' * 73 }] },
+      'an option description over 72 characters' => [{ 'items' => [{ 'title' => 'Suporte', 'description' => 'd' * 73 }] },
                                                      'item_description_too_long'],
-      'two titles that differ only in case' => [{ 'items' => [{ 'title' => 'Exames' }, { 'title' => 'EXAMES ' }] }, 'item_titles_not_unique']
+      'two titles that differ only in case' => [{ 'items' => [{ 'title' => 'Suporte' }, { 'title' => 'SUPORTE ' }] }, 'item_titles_not_unique']
     }.each do |label, (overrides, error)|
       it "refuses #{label}" do
         rule = rule_with_list(valid_params.merge(overrides))

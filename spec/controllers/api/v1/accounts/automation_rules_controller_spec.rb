@@ -672,14 +672,14 @@ RSpec.describe 'Api::V1::Accounts::AutomationRulesController', type: :request do
 
   describe 'interactive list action' do
     let(:list_params) do
-      { body: 'Escolha o atendimento:', button_text: 'Tipos de Atendimento',
-        items: [{ title: 'Agendar consulta', description: 'Marcar um horário' }, { title: 'Exames' }] }
+      { body: 'Escolha o atendimento:', button_text: 'Ver opções',
+        items: [{ title: 'Falar com vendas', description: 'Planos e preços' }, { title: 'Suporte' }] }
     end
 
     def create_rule_with_list(action_params)
       post "/api/v1/accounts/#{account.id}/automation_rules",
            headers: administrator.create_new_auth_token,
-           params: { name: 'Menu de triagem', event_name: 'message_created',
+           params: { name: 'Menu de entrada', event_name: 'message_created',
                      conditions: [{ attribute_key: 'message_type', filter_operator: 'equal_to', values: ['incoming'], query_operator: nil }],
                      actions: [{ action_name: 'send_interactive_list', action_params: [action_params] }] },
            as: :json

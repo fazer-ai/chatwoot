@@ -124,6 +124,11 @@ const removeItem = index => {
           icon="i-lucide-x"
           class="flex-shrink-0"
           :disabled="items.length === 1"
+          :aria-label="
+            $t('AUTOMATION.ACTION.INTERACTIVE_LIST.REMOVE_ITEM', {
+              position: index + 1,
+            })
+          "
           data-testid="interactive-list-item-remove"
           @click="removeItem(index)"
         />

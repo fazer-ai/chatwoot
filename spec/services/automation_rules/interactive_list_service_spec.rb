@@ -3,14 +3,14 @@ require 'rails_helper'
 RSpec.describe AutomationRules::InteractiveListService do
   let(:account) { create(:account) }
   let(:rule) { create(:automation_rule, account: account) }
-  let(:contact) { create(:contact, account: account, name: 'Maria Teste') }
+  let(:contact) { create(:contact, account: account, name: 'Contato Teste') }
   let(:params) do
     {
       'body' => 'Olá {{contact.name}}, escolha o atendimento:',
-      'button_text' => 'Tipos de Atendimento',
+      'button_text' => 'Ver opções',
       'items' => [
-        { 'title' => 'Agendar consulta', 'description' => 'Marcar um horário com a equipe' },
-        { 'title' => 'Resultados de exames' }
+        { 'title' => 'Falar com vendas', 'description' => 'Planos e preços' },
+        { 'title' => ' Segunda via de boleto ' }
       ]
     }
   end
@@ -24,17 +24,17 @@ RSpec.describe AutomationRules::InteractiveListService do
     let(:channel) { create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false) }
     let(:conversation) { create(:conversation, account: account, inbox: channel.inbox, contact: contact) }
 
-    it 'creates an outgoing interactive list whose rows are keyed by their titles' do
+    it 'creates an outgoing interactive list whose rows are keyed by their stripped titles' do
       message = perform(conversation)
 
       expect(message).to have_attributes(message_type: 'outgoing', content_type: 'input_select', private: false,
-                                         content: 'Olá Maria Teste, escolha o atendimento:')
+                                         content: 'Olá Contato Teste, escolha o atendimento:')
       expect(message.content_attributes).to include(
-        'button_text' => 'Tipos de Atendimento',
+        'button_text' => 'Ver opções',
         'automation_rule_id' => rule.id,
         'items' => [
-          { 'title' => 'Agendar consulta', 'value' => 'Agendar consulta', 'description' => 'Marcar um horário com a equipe' },
-          { 'title' => 'Resultados de exames', 'value' => 'Resultados de exames' }
+          { 'title' => 'Falar com vendas', 'value' => 'Falar com vendas', 'description' => 'Planos e preços' },
+          { 'title' => 'Segunda via de boleto', 'value' => 'Segunda via de boleto' }
         ]
       )
     end
@@ -55,9 +55,9 @@ RSpec.describe AutomationRules::InteractiveListService do
 
       expect(message).to have_attributes(message_type: 'outgoing', content_type: 'text', private: false)
       expect(message.content).to eq(
-        "Olá Maria Teste, escolha o atendimento:\n\n" \
-        "1. Agendar consulta - Marcar um horário com a equipe\n" \
-        '2. Resultados de exames'
+        "Olá Contato Teste, escolha o atendimento:\n\n" \
+        "1. Falar com vendas - Planos e preços\n" \
+        '2. Segunda via de boleto'
       )
       expect(message.content_attributes['automation_rule_id']).to eq(rule.id)
       expect(message.content_attributes).not_to have_key('items')

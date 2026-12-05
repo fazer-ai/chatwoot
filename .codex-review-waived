@@ -276,3 +276,5 @@ app/services/whatsapp/groups/send_as.rb: Quarantine conflicting legacy keys from
 app/services/whatsapp/groups/send_as.rb: Preserve confirmed destinations when a group contact is recreated  # deferred to #1025 (PR#1033 r6)
 app/services/contacts/contactable_inboxes_service.rb: Let the global composer find groups without a phone or email  # deferred to #1025 (PR#1033 r7)
 app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Keep split replies in delivery order in conversation history  # deferred to #1040 (PR#1039 r2)
+app/services/whatsapp/providers/base_service.rb: Send the WhatsApp list action as a JSON object  # PR#1054 r1: pre-existing upstream encoding, unchanged by this PR and already delivering lists from bots
+app/services/automation_rules/interactive_list_service.rb: Fit the numbered fallback to the destination channel  # PR#1054 r1: same as a long send_message on those channels, not a new limit

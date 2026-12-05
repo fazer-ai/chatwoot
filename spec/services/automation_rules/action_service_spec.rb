@@ -109,14 +109,14 @@ RSpec.describe AutomationRules::ActionService do
     end
 
     describe '#perform with send_interactive_list action' do
-      let(:list_params) { { 'body' => 'Escolha:', 'button_text' => 'Opções', 'items' => [{ 'title' => 'Agendar consulta' }] } }
+      let(:list_params) { { 'body' => 'Escolha:', 'button_text' => 'Opções', 'items' => [{ 'title' => 'Falar com vendas' }] } }
 
       before { rule.update!(actions: [{ action_name: 'send_interactive_list', action_params: [list_params] }]) }
 
       it 'sends the menu configured on the rule' do
         expect { described_class.new(rule, account, conversation).perform }.to change(conversation.messages, :count).by(1)
 
-        expect(conversation.messages.last.content).to eq("Escolha:\n\n1. Agendar consulta")
+        expect(conversation.messages.last.content).to eq("Escolha:\n\n1. Falar com vendas")
       end
 
       it 'does not send the menu on a tweet' do
