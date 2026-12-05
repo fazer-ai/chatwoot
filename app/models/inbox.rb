@@ -26,6 +26,7 @@
 #  restrict_assignment_to_working_hours :boolean          default(FALSE), not null
 #  sender_name_type                     :integer          default("friendly"), not null
 #  timezone                             :string           default("UTC")
+#  whatsapp_groups_auto_show_since      :datetime
 #  working_hours_enabled                :boolean          default(FALSE)
 #  created_at                           :datetime         not null
 #  updated_at                           :datetime         not null
@@ -237,6 +238,23 @@ class Inbox < ApplicationRecord
 
   # Callers (Reauthorizable) only invoke this on a real transition, so the previous
   # value is always the inverse of the new boolean value.
+  # Whether a WhatsApp group this inbox lists for the first time is shown here on its own, at the
+  # group's first message (Whatsapp::Groups::Admission). Stored as the moment it was turned on:
+  # only a group listed from then on is new, so turning it on never shows the groups already
+  # listed, and turning it off and on again starts counting again. Saving it on while it is on
+  # keeps the moment.
+  def whatsapp_groups_auto_show
+    whatsapp_groups_auto_show_since.present?
+  end
+
+  def whatsapp_groups_auto_show=(value)
+    if value
+      self.whatsapp_groups_auto_show_since ||= Time.current
+    else
+      self.whatsapp_groups_auto_show_since = nil
+    end
+  end
+
   def dispatch_reauthorization_event(reauthorization_required)
     return if ENV['ENABLE_INBOX_EVENTS'].blank?
 

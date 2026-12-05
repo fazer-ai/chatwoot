@@ -14,7 +14,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   # another inbox. True when this inbox is not the one to file the message here.
   def group_message_diverted?
     admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
-    admission.record_activity!
+    admission.record_message!(sent_at: group_message_sent_at)
     return true unless admission.filed?
     # Sent while the group was hidden, and delivered or replayed only after it was shown.
     return true unless admission.admits_history_at?(group_message_sent_at)

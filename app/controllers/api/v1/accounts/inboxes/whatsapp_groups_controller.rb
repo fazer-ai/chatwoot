@@ -1,12 +1,8 @@
-# The WhatsApp groups an inbox's number is in, and what the inbox does with each: hidden, the
-# group's owner, where its conversation lives (Whatsapp::Groups::Admission), or reply, a number
-# agents can also send in it as (Whatsapp::Groups::SendAs). Listing is open to whoever can see
-# the inbox, a page at a time; changing a role is for administrators.
+# The WhatsApp groups an inbox's number is in, and whether each is shown here: a shown group's
+# conversation lives in this inbox (Whatsapp::Groups::Admission). Listing is open to whoever can
+# see the inbox, a page at a time; showing or hiding a group is for administrators.
 class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::BaseController
   PER_PAGE = 100
-  # `reply_off` takes the reply role away and nothing else; a server without reply inboxes does
-  # not know it and refuses it, where `hidden` on a row that became the owner hides the group.
-  ROLES = %w[owner reply hidden reply_off].freeze
 
   before_action :fetch_inbox
   before_action -> { authorize @inbox, :show? }, only: :index
@@ -16,10 +12,6 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     render json: { error: 'not_a_member' }, status: :unprocessable_entity
   end
 
-  rescue_from Whatsapp::Groups::ReplyRole::NotAllowed do
-    render json: { error: 'reply_not_allowed' }, status: :unprocessable_entity
-  end
-
   def index
     @page = [params[:page].to_i, 1].max
     rows = group_rows.offset((@page - 1) * PER_PAGE).limit(PER_PAGE + 1).to_a
@@ -27,15 +19,18 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     @memberships = rows.first(PER_PAGE)
     @owners = filing_owners(@memberships.map(&:contact_id))
     @visible_inboxes = visible_inboxes(@owners.values.map(&:inbox_id))
-    @can_reply = Whatsapp::Groups::SendAs.sends_as?(@inbox)
   end
 
+  # `shown: true` makes this inbox the group's owner, moving it here from another inbox that
+  # shows it. `shown: false` hides the group, but only while this inbox is the one showing it:
+  # a stale tab never hides a group another administrator moved elsewhere meanwhile. Only a
+  # JSON boolean: strong params would cast "1" or "yes" into one.
   def update
-    role = params.require(:role)
-    return render json: { error: 'invalid_role' }, status: :unprocessable_entity unless role.in?(ROLES)
+    shown = params[:shown]
+    return render json: { error: 'invalid_shown' }, status: :unprocessable_entity unless [true, false].include?(shown)
 
     membership = @inbox.contact_inboxes.joins(:contact).merge(Contact.group_type_group).find_by!(contact_id: params[:id])
-    apply(role, membership)
+    shown ? Whatsapp::Groups::OwnerChange.new(contact_inbox: membership).perform : hide_here(membership)
     head :ok
   end
 
@@ -65,20 +60,8 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     scope.where(id: inbox_ids).index_by(&:id)
   end
 
-  def apply(role, membership)
-    case role
-    when 'owner' then Whatsapp::Groups::OwnerChange.new(contact_inbox: membership).perform
-    when 'reply' then Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).enable!
-    when 'reply_off' then Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).disable!
-    else hide_here(membership)
-    end
-  end
-
-  # Hiding the owner hides the group; hiding a reply inbox only stops it from sending there.
   def hide_here(membership)
-    return Whatsapp::Groups::Hide.new(group_contact: membership.contact, expected_owner: membership).perform if membership.group_owner?
-
-    Whatsapp::Groups::ReplyRole.new(contact_inbox: membership).disable!
+    Whatsapp::Groups::Hide.new(group_contact: membership.contact, expected_owner: membership).perform
   end
 
   def fetch_inbox

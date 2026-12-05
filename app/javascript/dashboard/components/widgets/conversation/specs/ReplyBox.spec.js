@@ -1487,7 +1487,7 @@ describe('ReplyBox', () => {
     });
   });
 
-  // The reply inbox picked in a group (GroupSendAsPicker) rides on the public reply only.
+  // The member inbox picked in a group (GroupSendAsPicker) rides on the public reply only.
   describe('group send as', () => {
     const WHATSAPP = { channel_type: 'Channel::Whatsapp', provider: 'baileys' };
     const GROUP = { ...REPLIABLE, group_type: 'group' };

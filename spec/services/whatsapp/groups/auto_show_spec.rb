@@ -1,0 +1,108 @@
+require 'rails_helper'
+
+# An inbox set to show new groups on its own owns a group it lists for the first time, at the
+# group's first message, so the message lands in a conversation there (Whatsapp::Groups::Admission).
+# Groups the inbox already listed when the option was turned on stay as they were.
+describe Whatsapp::Groups::AutoShow do
+  let(:account) { create(:account) }
+  let(:token) { 'valid_token' }
+  let(:first_channel) { baileys_channel('+5511900000001', 'https://first.baileys.test') }
+  let(:second_channel) { baileys_channel('+5511900000002', 'https://second.baileys.test') }
+  let(:first_inbox) { first_channel.inbox }
+  let(:second_inbox) { second_channel.inbox }
+  let(:group_jid) { ['120363000000000001', 'g.us'].join('@') }
+  let(:group_source_id) { '120363000000000001' }
+
+  around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
+  before do
+    stub_request(:get, /group-invite-code/).to_return(status: 200, body: { code: 'ABC' }.to_json)
+    stub_request(:get, /group-request-participants-list/).to_return(status: 200, body: [].to_json)
+    stub_request(:get, /profile-picture-url/).to_return(status: 200, body: { data: { profilePictureUrl: nil } }.to_json)
+    stub_request(:get, /group-metadata/).to_return(status: 200, body: { data: { subject: 'Equipe', participants: [] } }.to_json)
+    allow(Whatsapp::Groups::DescribeJob).to receive(:perform_later)
+  end
+
+  def baileys_channel(phone, url)
+    channel = create(:channel_whatsapp, account: account, phone_number: phone, provider: 'baileys', validate_provider_config: false,
+                                        received_messages: false, provider_config: { 'webhook_verify_token' => token })
+    channel.update_column(:provider_config, channel.provider_config.merge('provider_url' => url)) # rubocop:disable Rails/SkipsModelValidations
+    channel.reload
+  end
+
+  def deliver(inbox, id, sent_at: Time.current)
+    message = { key: { id: id, remoteJid: group_jid, fromMe: false, participant: '98765432@lid', participantAlt: '5511912345678@s.whatsapp.net' },
+                pushName: 'Autora', messageTimestamp: sent_at.to_i, message: { conversation: "texto #{id}" } }
+    Whatsapp::IncomingMessageBaileysService.new(
+      inbox: inbox, params: { webhookVerifyToken: token, event: 'messages.upsert', data: { type: 'notify', messages: [message] } }
+    ).perform
+  end
+
+  def group_contact = Contact.find_by(account: account, identifier: group_jid)
+  def row(inbox) = inbox.contact_inboxes.find_by!(source_id: group_source_id)
+
+  it 'is off for a new inbox, and a new group is listed hidden' do
+    expect(first_inbox.whatsapp_groups_auto_show).to be(false)
+
+    deliver(first_inbox, 'NEW1')
+
+    expect(row(first_inbox)).to be_group_hidden
+    expect(Message.where(source_id: 'NEW1')).to be_empty
+  end
+
+  it "files a new group's first message, sent a moment before it arrived, in a conversation of the inbox that owns it now" do
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+
+    deliver(first_inbox, 'NEW1', sent_at: 30.seconds.ago)
+
+    expect(row(first_inbox)).to be_group_owner
+    message = Message.find_by!(source_id: 'NEW1')
+    expect(message.conversation).to have_attributes(inbox_id: first_inbox.id, contact_id: group_contact.id)
+  end
+
+  it 'leaves hidden a group the inbox already listed when the option was turned on' do
+    deliver(first_inbox, 'OLD1')
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+
+    deliver(first_inbox, 'OLD2')
+
+    expect(row(first_inbox)).to be_group_hidden
+    expect(Message.where(source_id: %w[OLD1 OLD2])).to be_empty
+  end
+
+  # Turned off and on again: what was listed while it was off is not new.
+  it 'counts from the last time the option was turned on' do
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+    first_inbox.update!(whatsapp_groups_auto_show: false)
+    deliver(first_inbox, 'OFF1')
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+
+    deliver(first_inbox, 'OFF2')
+
+    expect(row(first_inbox)).to be_group_hidden
+  end
+
+  it 'keeps a new group in the first inbox that delivers it when two inboxes show new groups' do
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+    second_inbox.update!(whatsapp_groups_auto_show: true)
+
+    deliver(first_inbox, 'BOTH1')
+    deliver(second_inbox, 'BOTH2')
+
+    expect(row(first_inbox)).to be_group_owner
+    expect(row(second_inbox)).to be_group_hidden
+    expect(Conversation.where(contact_id: group_contact.id).pluck(:inbox_id).uniq).to eq([first_inbox.id])
+    expect(Message.find_by!(source_id: 'BOTH2').conversation.inbox_id).to eq(first_inbox.id)
+  end
+
+  it 'leaves hidden a new group an administrator hid after it was shown' do
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+    deliver(first_inbox, 'HID1')
+    Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
+
+    deliver(first_inbox, 'HID2')
+
+    expect(row(first_inbox)).to be_group_hidden
+    expect(Message.where(source_id: 'HID2')).to be_empty
+  end
+end

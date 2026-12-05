@@ -39,6 +39,14 @@ class Whatsapp::Groups::Admission
     describe_unless_named
   end
 
+  # What every live message of the group does first: records the activity and, for a group
+  # this inbox lists for the first time, shows it here when the inbox is set to show new groups
+  # (Whatsapp::Groups::AutoShow). Asked before whether the group is filed.
+  def record_message!(sent_at:)
+    record_activity!
+    refresh! if Whatsapp::Groups::AutoShow.new(self).perform(sent_at: sent_at)
+  end
+
   # A group known only by its number gets its name read once a day at most, so the tab can
   # say which group it is without the roster sync a hidden group must not run.
   def describe_unless_named
@@ -249,7 +257,7 @@ class Whatsapp::Groups::Admission
   # lookup off the group's history.
   #
   # `sent_as_only` is for a participant's message on the owner: it can only be the echo of a reply
-  # sent as that member (Whatsapp::Groups::SendAs), whatever its role is now. Those are few and
+  # sent as that member (Whatsapp::Groups::SendAs), even one that left the group since. Those are few and
   # indexed (index_messages_on_sent_via_conversation), so their lookup needs no window, and an
   # old row a retry reserved a fresh id on is still found.
   def reserved_message(*ids, sent_as_only: false)

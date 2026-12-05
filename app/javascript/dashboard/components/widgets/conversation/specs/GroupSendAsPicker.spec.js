@@ -24,11 +24,16 @@ const INBOXES = {
   3: { id: 3, name: 'Support', provider_connection: { connection: 'close' } },
 };
 
+const config = { baileysWhatsappGroupsEnabled: true };
 const store = createStore({
   modules: {
     inboxes: {
       namespaced: true,
       getters: { getInbox: () => id => INBOXES[id] },
+    },
+    globalConfig: {
+      namespaced: true,
+      getters: { get: () => config },
     },
   },
 });
@@ -46,46 +51,34 @@ const mountPicker = (props = {}) => {
 };
 
 describe('GroupSendAsPicker', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    config.baileysWhatsappGroupsEnabled = true;
+  });
   // Every picker listens on the shared emitter until it unmounts.
   afterEach(() => {
     mounted.forEach(wrapper => wrapper.unmount());
     mounted = [];
   });
 
-  it('lists the reply inboxes after the owner, and an offline one cannot be picked', async () => {
+  it("lists every other member inbox after the conversation's own, with nothing set up, and an offline one cannot be picked", async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
       memberships([
-        { inbox_id: 1, inbox_name: 'Owner', role: 'owner', left: false },
-        {
-          inbox_id: 2,
-          inbox_name: 'Sales',
-          role: 'reply',
-          left: false,
-          can_reply: true,
-        },
+        { inbox_id: 1, inbox_name: 'Owner', left: false, can_send_as: true },
+        { inbox_id: 2, inbox_name: 'Sales', left: false, can_send_as: true },
         {
           inbox_id: 3,
           inbox_name: 'Support',
-          role: 'reply',
           left: false,
-          can_reply: true,
+          can_send_as: true,
         },
-        { inbox_id: 4, inbox_name: 'Hidden', role: 'hidden', left: false },
-        {
-          inbox_id: 5,
-          inbox_name: 'Gone',
-          role: 'reply',
-          left: true,
-          can_reply: true,
-        },
-        // A reply inbox whose provider no longer sends under the reserved id.
+        { inbox_id: 5, inbox_name: 'Gone', left: true, can_send_as: true },
+        // A provider that does not send under the reserved id.
         {
           inbox_id: 6,
           inbox_name: 'Converted',
-          role: 'reply',
           left: false,
-          can_reply: false,
+          can_send_as: false,
         },
       ])
     );
@@ -99,6 +92,7 @@ describe('GroupSendAsPicker', () => {
       'Sales',
       'CONVERSATION.GROUP_SEND_AS.DISCONNECTED:Support',
     ]);
+    expect(wrapper.find('select').element.value).toBe('');
     expect(options[2].attributes('disabled')).toBeDefined();
     expect(options[1].attributes('disabled')).toBeUndefined();
   });
@@ -109,9 +103,8 @@ describe('GroupSendAsPicker', () => {
         {
           inbox_id: 2,
           inbox_name: 'Sales',
-          role: 'reply',
           left: false,
-          can_reply: true,
+          can_send_as: true,
         },
       ])
     );
@@ -125,12 +118,25 @@ describe('GroupSendAsPicker', () => {
     expect(updates.slice(-2)).toEqual([2, null]);
   });
 
-  it('does not show with no reply inbox', async () => {
+  // An agent with access to the conversation's inbox alone still sees which number replies.
+  it("offers only the conversation's own inbox when no other one is available", async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
       memberships([
-        { inbox_id: 1, inbox_name: 'Owner', role: 'owner', left: false },
+        { inbox_id: 1, inbox_name: 'Owner', left: false, can_send_as: true },
       ])
     );
+
+    const wrapper = mountPicker();
+    await flushPromises();
+
+    expect(wrapper.findAll('option').map(option => option.text())).toEqual([
+      'Owner',
+    ]);
+  });
+
+  it('does not show while groups are off', async () => {
+    config.baileysWhatsappGroupsEnabled = false;
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(memberships([]));
 
     const wrapper = mountPicker();
     await flushPromises();
@@ -141,17 +147,16 @@ describe('GroupSendAsPicker', () => {
   });
 
   // Set in the group panel of the open conversation, the composer is told.
-  it('refreshes after a role change in the same group, dropping a pick that stopped being a reply inbox', async () => {
+  it('refreshes after a change in the same group, dropping a pick whose number left it', async () => {
     const sales = {
       inbox_id: 2,
       inbox_name: 'Sales',
-      role: 'reply',
       left: false,
-      can_reply: true,
+      can_send_as: true,
     };
     WhatsappGroupsAPI.groupInboxes
       .mockResolvedValueOnce(memberships([sales]))
-      .mockResolvedValueOnce(memberships([{ ...sales, role: 'hidden' }]));
+      .mockResolvedValueOnce(memberships([{ ...sales, left: true }]));
 
     const wrapper = mountPicker();
     await flushPromises();
@@ -163,9 +168,7 @@ describe('GroupSendAsPicker', () => {
     emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, 7);
     await flushPromises();
 
-    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
-      false
-    );
+    expect(wrapper.findAll('option')).toHaveLength(1);
     expect(WhatsappGroupsAPI.groupInboxes).toHaveBeenCalledTimes(2);
     expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([null]);
   });
@@ -177,9 +180,8 @@ describe('GroupSendAsPicker', () => {
           {
             inbox_id: 2,
             inbox_name: 'Sales',
-            role: 'reply',
             left: false,
-            can_reply: true,
+            can_send_as: true,
           },
         ])
       )
@@ -209,9 +211,8 @@ describe('GroupSendAsPicker', () => {
           {
             inbox_id: 2,
             inbox_name: 'Sales',
-            role: 'reply',
             left: false,
-            can_reply: true,
+            can_send_as: true,
           },
         ])
       );

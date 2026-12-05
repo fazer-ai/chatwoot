@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useStore } from 'vuex';
 import { useAlert } from 'dashboard/composables';
 import { useAdmin } from 'dashboard/composables/useAdmin';
 import { dynamicTime } from 'shared/helpers/timeHelper';
@@ -8,25 +9,49 @@ import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
 import SettingsSection from 'dashboard/components/SettingsSection.vue';
 import Avatar from 'next/avatar/Avatar.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
-import Select from 'dashboard/components-next/select/Select.vue';
+import Switch from 'dashboard/components-next/switch/Switch.vue';
 
-// The WhatsApp groups this inbox's number is in. A group is hidden until an inbox is made
-// its owner; then the group is one conversation there, fed by every number that is in it.
-// An inbox set to reply files nothing, but agents can send in the group through its number
-// from the owner's conversation.
+// The WhatsApp groups this inbox's number is in, and whether each one is shown here. A group
+// is hidden until it is shown in an inbox; then it is one conversation there, fed by every
+// number that is in it (Whatsapp::Groups::Admission on the server). A group shown in another
+// inbox can be brought here, which closes the conversation there and opens one here.
 const props = defineProps({
   inbox: { type: Object, required: true },
 });
 
 const { t } = useI18n();
+const store = useStore();
 const { isAdmin } = useAdmin();
 
 const groups = ref([]);
 const isLoading = ref(false);
 const isLoadingMore = ref(false);
 const savingId = ref(null);
+const savingAutoShow = ref(false);
 const page = ref(1);
 const hasMore = ref(false);
+
+const autoShow = computed(() => !!props.inbox.whatsapp_groups_auto_show);
+
+const setAutoShow = async value => {
+  savingAutoShow.value = true;
+  try {
+    await store.dispatch('inboxes/updateInbox', {
+      id: props.inbox.id,
+      formData: false,
+      whatsapp_groups_auto_show: value,
+    });
+    useAlert(
+      value
+        ? t('INBOX_MGMT.WHATSAPP_GROUPS.AUTO_SHOW.ENABLED')
+        : t('INBOX_MGMT.WHATSAPP_GROUPS.AUTO_SHOW.DISABLED')
+    );
+  } catch {
+    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
+  } finally {
+    savingAutoShow.value = false;
+  }
+};
 
 // Pages of the most recently active groups first. A reload after a change asks again for
 // every page already shown, so the list does not shrink under the administrator.
@@ -76,26 +101,15 @@ const loadMore = async () => {
   }
 };
 
-// Hiding the owner hides the group; hiding a reply inbox only stops it from sending there.
-const savedMessage = (group, role) => {
-  if (role === 'owner') return t('INBOX_MGMT.WHATSAPP_GROUPS.OWNED');
-  if (role === 'reply') return t('INBOX_MGMT.WHATSAPP_GROUPS.REPLY_SET');
-  return group.role === 'owner'
-    ? t('INBOX_MGMT.WHATSAPP_GROUPS.HIDDEN')
-    : t('INBOX_MGMT.WHATSAPP_GROUPS.REPLY_REMOVED');
-};
-
-const setRole = async (group, role) => {
+const setShown = async (group, shown, message) => {
   savingId.value = group.contact_id;
   try {
-    // Taking reply away is its own operation, never `hidden`, which on a row that became the
-    // owner meanwhile would hide the whole group.
-    await WhatsappGroupsAPI.setInboxGroupRole(
+    await WhatsappGroupsAPI.setGroupShown(
       props.inbox.id,
       group.contact_id,
-      role === 'hidden' && group.role === 'reply' ? 'reply_off' : role
+      shown
     );
-    useAlert(savedMessage(group, role));
+    useAlert(message);
     await fetchGroups();
   } catch {
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
@@ -104,41 +118,33 @@ const setRole = async (group, role) => {
   }
 };
 
-// A number that left the group can be neither owner nor reply, the owner already sends, and a
-// provider that cannot send under the reserved id never takes reply.
-const roleOptions = group => [
-  { value: 'hidden', label: t('INBOX_MGMT.WHATSAPP_GROUPS.ROLES.HIDDEN') },
-  {
-    value: 'owner',
-    label: t('INBOX_MGMT.WHATSAPP_GROUPS.ROLES.OWNER'),
-    disabled: group.left,
-  },
-  {
-    value: 'reply',
-    label: t('INBOX_MGMT.WHATSAPP_GROUPS.ROLES.REPLY'),
-    disabled: group.left || group.role === 'owner' || !group.can_reply,
-  },
-];
+const toggleShown = (group, shown) =>
+  setShown(
+    group,
+    shown,
+    shown
+      ? t('INBOX_MGMT.WHATSAPP_GROUPS.SHOWN')
+      : t('INBOX_MGMT.WHATSAPP_GROUPS.HIDDEN')
+  );
 
-const onRoleChange = (group, role) => {
-  if (role !== group.role) setRole(group, role);
+const bringHere = group =>
+  setShown(group, true, t('INBOX_MGMT.WHATSAPP_GROUPS.BROUGHT_HERE'));
+
+// What a row offers: nothing for a group the number left, the move for a group shown in
+// another inbox, and the switch otherwise.
+const stateOf = group => {
+  if (group.left) return 'left';
+  if (group.shown_elsewhere) return 'elsewhere';
+  return 'here';
 };
 
-const statusOf = group => {
-  if (group.left) return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.LEFT');
-  if (group.role === 'reply')
-    return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.REPLY');
-  if (group.role === 'owner' && group.shown_here !== false)
-    return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNER');
-  if (group.owner_inbox) {
-    return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNED_BY', {
-      inboxName: group.owner_inbox.name,
-    });
-  }
-  if (group.shown_elsewhere)
-    return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.OWNED_ELSEWHERE');
-  return t('INBOX_MGMT.WHATSAPP_GROUPS.STATUS.HIDDEN');
-};
+// An inbox the viewer cannot see is only said to exist, not named.
+const elsewhereLabel = group =>
+  group.owner_inbox
+    ? t('INBOX_MGMT.WHATSAPP_GROUPS.SHOWN_IN', {
+        inboxName: group.owner_inbox.name,
+      })
+    : t('INBOX_MGMT.WHATSAPP_GROUPS.SHOWN_ELSEWHERE');
 
 const SEPARATOR = ' · ';
 
@@ -156,7 +162,6 @@ const detailsOf = group => {
       })
     );
   }
-  details.push(statusOf(group));
   return details.join(SEPARATOR);
 };
 
@@ -172,6 +177,26 @@ onMounted(fetchGroups);
       :sub-title="t('INBOX_MGMT.WHATSAPP_GROUPS.DESCRIPTION')"
       :show-border="false"
     >
+      <div
+        class="flex items-start gap-3 pb-4 mb-2 border-b border-n-weak"
+        data-testid="whatsapp-groups-auto-show"
+      >
+        <Switch
+          id="whatsappGroupsAutoShow"
+          :model-value="autoShow"
+          :disabled="!isAdmin || savingAutoShow"
+          class="mt-0.5"
+          @update:model-value="setAutoShow"
+        />
+        <label for="whatsappGroupsAutoShow" class="flex flex-col gap-0.5">
+          <span class="text-sm font-medium text-n-slate-12">
+            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.AUTO_SHOW.LABEL') }}
+          </span>
+          <span class="text-xs text-n-slate-11">
+            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.AUTO_SHOW.HELP') }}
+          </span>
+        </label>
+      </div>
       <p v-if="isLoading" class="text-sm text-n-slate-11">
         {{ t('INBOX_MGMT.WHATSAPP_GROUPS.LOADING') }}
       </p>
@@ -195,23 +220,56 @@ onMounted(fetchGroups);
             <span class="text-sm font-medium truncate text-n-slate-12">
               {{ group.name }}
             </span>
-            <span class="text-xs text-n-slate-11">
+            <span v-if="detailsOf(group)" class="text-xs text-n-slate-11">
               {{ detailsOf(group) }}
             </span>
           </div>
-          <Select
-            v-if="isAdmin"
-            :model-value="group.role"
-            :options="roleOptions(group)"
-            :disabled="savingId === group.contact_id"
-            :aria-label="
-              t('INBOX_MGMT.WHATSAPP_GROUPS.ROLE_LABEL', {
-                groupName: group.name,
-              })
-            "
-            data-testid="whatsapp-group-role"
-            @update:model-value="role => onRoleChange(group, role)"
-          />
+          <span
+            v-if="stateOf(group) === 'left'"
+            class="text-xs text-n-slate-11"
+            data-testid="whatsapp-group-left"
+          >
+            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.LEFT') }}
+          </span>
+          <div
+            v-else-if="stateOf(group) === 'elsewhere'"
+            class="flex items-center gap-3"
+          >
+            <span
+              class="text-xs text-n-slate-11"
+              data-testid="whatsapp-group-elsewhere"
+            >
+              {{ elsewhereLabel(group) }}
+            </span>
+            <NextButton
+              v-if="isAdmin"
+              xs
+              faded
+              slate
+              :label="t('INBOX_MGMT.WHATSAPP_GROUPS.BRING_HERE')"
+              :is-loading="savingId === group.contact_id"
+              :disabled="savingId === group.contact_id"
+              data-testid="whatsapp-group-bring-here"
+              @click="bringHere(group)"
+            />
+          </div>
+          <label
+            v-else
+            class="flex items-center gap-2 text-xs text-n-slate-11"
+            data-testid="whatsapp-group-shown"
+          >
+            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_LABEL') }}
+            <Switch
+              :model-value="!!group.shown_here"
+              :disabled="!isAdmin || savingId === group.contact_id"
+              :aria-label="
+                t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_ARIA', {
+                  groupName: group.name,
+                })
+              "
+              @update:model-value="shown => toggleShown(group, shown)"
+            />
+          </label>
         </li>
       </ul>
       <NextButton

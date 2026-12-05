@@ -200,7 +200,7 @@ export default {
     return {
       message: '',
       inReplyTo: {},
-      // The reply inbox a group reply goes out through, or null for the owner's own number.
+      // The member inbox a group reply goes out through, or null for the conversation's own number.
       // Picked per conversation: GroupSendAsPicker is keyed on it and resets on mount.
       sendAsInboxId: null,
       isFocused: false,
@@ -1502,7 +1502,7 @@ export default {
 
       return payload;
     },
-    // The reply inbox picked in a group (GroupSendAsPicker) goes on every public part of the
+    // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
     // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
     setSendAsInPayload(payload) {
       if (!this.sendAsInboxId || !this.isGroupConversation || payload.private) {

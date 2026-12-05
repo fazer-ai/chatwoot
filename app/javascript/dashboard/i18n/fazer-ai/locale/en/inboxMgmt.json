@@ -274,34 +274,29 @@
     },
     "WHATSAPP_GROUPS": {
       "TITLE": "WhatsApp groups",
-      "DESCRIPTION": "The groups this number is in. A group stays hidden until an inbox is made its owner: from then on its messages, from every number in the group, go to a single conversation in that inbox. Messages sent while a group is hidden are not kept. A number set to reply gets no conversation of its own, but agents can send in the group through it from the owner's conversation.",
+      "DESCRIPTION": "Groups stay hidden until you show them, and messages from a hidden group are not kept.",
+      "AUTO_SHOW": {
+        "LABEL": "Show new groups automatically",
+        "HELP": "Applies to groups that arrive from now on. Groups already on the list stay as they are.",
+        "ENABLED": "New groups will show up automatically.",
+        "DISABLED": "New groups will arrive hidden."
+      },
       "LOADING": "Loading groups…",
       "EMPTY": "No group has had activity on this number yet.",
       "LOAD_ERROR": "Could not load the groups of this inbox.",
-      "SAVE_ERROR": "Could not change this group.",
+      "SAVE_ERROR": "Could not save the change.",
       "MEMBERS": "{count} members",
       "LAST_ACTIVITY": "active {time}",
-      "MAKE_OWNER": "Show in this inbox",
-      "HIDE": "Hide",
-      "OWNED": "The group's conversation now lives in this inbox.",
+      "SHOW_LABEL": "Show in Chatwoot",
+      "SHOW_ARIA": "Show {groupName} in Chatwoot",
+      "SHOWN": "The group now shows up in this inbox.",
       "HIDDEN": "The group is hidden.",
-      "STATUS": {
-        "OWNER": "shown in this inbox",
-        "OWNED_BY": "shown in {inboxName}",
-        "HIDDEN": "hidden",
-        "OWNED_ELSEWHERE": "shown in another inbox",
-        "LEFT": "this number left the group",
-        "REPLY": "replies in the group"
-      },
-      "LOAD_MORE": "Load more groups",
-      "ROLE_LABEL": "Role in {groupName}",
-      "ROLES": {
-        "HIDDEN": "Hidden",
-        "OWNER": "Owner",
-        "REPLY": "Reply"
-      },
-      "REPLY_SET": "This number can now send in the group from its conversation.",
-      "REPLY_REMOVED": "This number no longer sends in the group."
+      "SHOWN_IN": "Shows up in {inboxName}",
+      "SHOWN_ELSEWHERE": "Shows up in another inbox",
+      "BRING_HERE": "Bring to this inbox",
+      "BROUGHT_HERE": "The group now shows up in this inbox. The old conversation was closed and its history stayed in the other inbox.",
+      "LEFT": "This number left the group",
+      "LOAD_MORE": "Load more groups"
     }
   }
 }

@@ -59,8 +59,8 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     end
   end
 
-  # The same question for the inbox the message was sent as: its role may have changed, or its
-  # number left the group, while the send waited.
+  # The same question for the inbox the message was sent as: its number may have left the group
+  # while the send waited.
   def send_as_allowed_after_wait?
     ActiveRecord::Base.uncached { Whatsapp::Groups::SendAs.still_allowed?(message) }
   end

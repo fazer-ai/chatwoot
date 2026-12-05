@@ -7,13 +7,10 @@ json.payload @memberships do |membership|
   json.identifier contact.identifier
   json.thumbnail contact.avatar_url
   json.size contact.additional_attributes.to_h['group_size']
-  json.role membership.group_role
   # Whether this inbox is where the group is actually filed: the configured owner of a
   # blocked group, or one whose number left it, files nothing.
   json.shown_here owner&.id == membership.id
   json.left membership.group_left?
-  # Only a provider that sends under the reserved id can take the reply role (Whatsapp::Groups::SendAs).
-  json.can_reply @can_reply
   json.last_activity_at membership.group_last_activity_at&.to_i
   json.shown_elsewhere elsewhere.present?
   json.owner_inbox do

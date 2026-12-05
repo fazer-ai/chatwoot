@@ -93,6 +93,27 @@ RSpec.describe Whatsapp::Groups::Admission do
     end
   end
 
+  context 'when the inbox shows new groups automatically' do
+    before { member_inbox.update!(whatsapp_groups_auto_show: true) }
+
+    it "files a group's first message in a conversation of the inbox, which owns it now" do
+      expect(deliver_message(member_channel, inbound('3EBAUTO1', timestamp: (20.seconds.ago.to_f * 1000).to_i))).to eq(:handled)
+
+      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_owner
+      expect(Message.find_by!(source_id: '3EBAUTO1').conversation.inbox_id).to eq(member_inbox.id)
+    end
+
+    it 'leaves the group to the inbox that owns it already' do
+      deliver_message(owner_channel, inbound('3EBAUTO2'))
+      make_owner(owner_inbox)
+
+      deliver_message(member_channel, inbound('3EBAUTO3'))
+
+      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_hidden
+      expect(Message.find_by!(source_id: '3EBAUTO3').conversation.inbox_id).to eq(owner_inbox.id)
+    end
+  end
+
   context 'when another inbox owns the group' do
     before do
       deliver_message(member_channel, inbound('3EB0SEEN'))

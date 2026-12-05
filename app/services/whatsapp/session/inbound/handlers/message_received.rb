@@ -236,10 +236,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   def handle_group
     resolver = inbound::GroupResolver.new(inbox: inbox, group: message.chat, sender: message.sender)
     admission = resolver.admission
-    admission.record_activity!
-    return :ignored unless admission.filed?
-    # Sent while the group was hidden, and queued or replayed until after it was shown.
-    return :ignored unless admission.admits_history_at?(message.sent_at)
+    return :ignored unless group_admits?(admission)
     # A relay asks about retired copies under the owner's lock (already_filed).
     return relay_group(resolver, admission) if admission.relayed?
     return :duplicate if admission.filed_in_retired_thread?(message.id)
@@ -248,6 +245,13 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     group = resolver.perform
     write(resolver.conversation_for(group.group_contact_inbox), group.sender_contact)
     :handled
+  end
+
+  # Filed at all, and not sent while the group was hidden and queued or replayed until after
+  # it was shown.
+  def group_admits?(admission)
+    admission.record_message!(sent_at: message.sent_at)
+    admission.filed? && admission.admits_history_at?(message.sent_at)
   end
 
   # Read as the owner sees it: this phone's own message is a participant's, and what the
@@ -277,7 +281,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   end
 
   # On the owner, a participant's message can only be the echo of a reply sent as that member:
-  # the lookup is held to those, in the reservation window, whatever the member's role is now.
+  # the lookup is held to those, in the reservation window, even for a member that left since.
   def owner_echo?(admission)
     reserved_group_echo?(admission, sent_as_only: message.incoming?)
   end

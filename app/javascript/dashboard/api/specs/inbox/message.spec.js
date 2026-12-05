@@ -196,8 +196,8 @@ describe('#ConversationAPI', () => {
       expect(formPayload.getAll('forwarded_attachment_ids[]')).toEqual([]);
     });
 
-    // The group reply inbox the agent picked; the server checks it (Whatsapp::Groups::SendAs).
-    it('carries the picked group reply inbox in both payload shapes', () => {
+    // The group member inbox the agent picked; the server checks it (Whatsapp::Groups::SendAs).
+    it('carries the picked group member inbox in both payload shapes', () => {
       expect(
         buildCreatePayload({ message: 'oi', echoId: 47, sendAsInboxId: 9 })
       ).toMatchObject({ send_as_inbox_id: 9 });
@@ -211,7 +211,7 @@ describe('#ConversationAPI', () => {
       expect(formPayload.get('send_as_inbox_id')).toEqual('9');
     });
 
-    it('leaves the group reply inbox out of a form payload with no pick', () => {
+    it('leaves the group member inbox out of a form payload with no pick', () => {
       const formPayload = buildCreatePayload({
         message: 'oi',
         echoId: 49,

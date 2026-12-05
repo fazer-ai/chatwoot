@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_01_144832) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_04_220000) do
   create_schema "whatsapp_connector"
 
   # These extensions should be enabled to support this database
@@ -1511,6 +1511,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_01_144832) do
     t.integer "reopen_owner", default: 0, null: false
     t.integer "reopen_owner_window_hours"
     t.boolean "restrict_assignment_to_working_hours", default: false, null: false
+    t.datetime "whatsapp_groups_auto_show_since"
     t.index ["account_id"], name: "index_inboxes_on_account_id"
     t.index ["channel_id", "channel_type"], name: "index_inboxes_on_channel_id_and_channel_type"
     t.index ["portal_id"], name: "index_inboxes_on_portal_id"

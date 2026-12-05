@@ -1,8 +1,8 @@
 require 'rails_helper'
 
-# A group's conversation lives in its owner; a member inbox with the reply role can also send
-# there, through its own number, and the message stays in the owner's conversation
-# (Whatsapp::Groups::SendAs).
+# A group's conversation lives in its owner; any other inbox whose number is in the group can
+# also send there, through its own number, for an agent with access to it, and the message stays
+# in the owner's conversation (Whatsapp::Groups::SendAs).
 describe Whatsapp::Groups::SendAs do
   let(:account) { create(:account) }
   let(:token) { 'valid_token' }
@@ -59,20 +59,26 @@ describe Whatsapp::Groups::SendAs do
   end
 
   describe '.attributes_for' do
-    it "records a reply inbox the sender is a member of, and nothing for the owner's own number" do
-      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable!
-
+    it "records a member inbox the sender has access to, with nothing to set up, and nothing for the owner's own number" do
       expect(attributes(member_inbox.id)).to eq(sent_via_inbox_id: member_inbox.id)
       expect(attributes(owner_inbox.id)).to eq({})
       expect(attributes(member_inbox.id, outgoing: false)).to eq({})
     end
 
-    it 'refuses a member inbox that is not set to reply' do
+    it 'refuses an inbox whose number is not in the group' do
+      outsider_inbox = baileys_channel('+5511900000009', 'https://outsider.baileys.test').inbox
+      create(:inbox_member, user: agent, inbox: outsider_inbox)
+
+      expect { attributes(outsider_inbox.id) }.to raise_error(described_class::NotAllowed)
+    end
+
+    it 'refuses a member inbox whose number left the group' do
+      member_row.mark_group_left!
+
       expect { attributes(member_inbox.id) }.to raise_error(described_class::NotAllowed)
     end
 
-    it 'refuses a reply inbox the sender has no access to' do
-      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable!
+    it 'refuses a member inbox the sender has no access to' do
       outsider = create(:user, account: account, role: :agent)
       create(:inbox_member, user: outsider, inbox: owner_inbox)
 
@@ -80,8 +86,6 @@ describe Whatsapp::Groups::SendAs do
     end
 
     it 'refuses an id that is not one rather than reading a number out of it' do
-      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable!
-
       expect { attributes("#{owner_inbox.id}x") }.to raise_error(described_class::NotAllowed)
       [false, [], ' '].each { |value| expect { attributes(value) }.to raise_error(described_class::NotAllowed) }
       expect(attributes('')).to eq({})
@@ -89,7 +93,6 @@ describe Whatsapp::Groups::SendAs do
 
     # Admission.replies_through? says yes to any conversation that is not a WhatsApp group thread.
     it "refuses a thread of the group outside the owner inbox's WhatsApp channel" do
-      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable!
       api_inbox = create(:inbox, account: account)
       create(:inbox_member, user: agent, inbox: api_inbox)
       api_thread = create(:conversation, account: account, inbox: api_inbox, contact: group_contact, group_type: :group)
@@ -102,7 +105,6 @@ describe Whatsapp::Groups::SendAs do
       third_channel = baileys_channel('+5511900000003', 'https://third.baileys.test')
       deliver(third_channel.inbox, group_message('SEED3'))
       create(:inbox_member, user: agent, inbox: third_channel.inbox)
-      Whatsapp::Groups::ReplyRole.new(contact_inbox: third_channel.inbox.contact_inboxes.find_by!(source_id: group_source_id)).enable!
       stray = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: member_row, group_type: :group)
 
       expect { attributes(third_channel.inbox.id, thread: stray) }.to raise_error(described_class::NotAllowed)
@@ -116,9 +118,7 @@ describe Whatsapp::Groups::SendAs do
                        sent_via_inbox_id: member_inbox.id)
     end
 
-    before { Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable! }
-
-    it "goes out through the reply inbox's number and stays in the owner's conversation" do
+    it "goes out through the member inbox's number and stays in the owner's conversation" do
       sent = stub_request(:post, %r{member\.baileys\.test/connections/\+?5511900000002/send-message})
              .to_return(status: 200, body: { data: { key: { id: 'SENTAS1' } } }.to_json, headers: { 'Content-Type' => 'application/json' })
       owner_send = stub_request(:post, %r{owner\.baileys\.test/.*/send-message})
@@ -202,9 +202,9 @@ describe Whatsapp::Groups::SendAs do
       expect(revoke).to have_been_made.at_least_once
     end
 
-    it 'fails, sending nothing, when the inbox stopped being a reply inbox while the send was queued' do
+    it 'fails, sending nothing, when the number left the group while the send was queued' do
       message
-      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
+      member_row.mark_group_left!
 
       Whatsapp::SendOnWhatsappService.new(message: message).perform
 
@@ -231,7 +231,7 @@ describe Whatsapp::Groups::SendAs do
       expect(a_request(:post, /member\.baileys\.test/)).not_to have_been_made
     end
 
-    it "revokes through the reply inbox's number" do
+    it "revokes through the member inbox's number" do
       message.update!(source_id: 'SENTAS2')
       revoke = stub_request(:any, /member\.baileys\.test/).to_return(status: 200, body: {}.to_json, headers: { 'Content-Type' => 'application/json' })
       owner_revoke = stub_request(:any, /owner\.baileys\.test/)
@@ -242,11 +242,11 @@ describe Whatsapp::Groups::SendAs do
       expect(owner_revoke).not_to have_been_made
     end
 
-    # Taken away while the send waited on the channel's lock, after the check before it passed.
-    it 'reads the role again once the send lock is held' do
+    # Left while the send waited on the channel's lock, after the check before it passed.
+    it 'reads the membership again once the send lock is held' do
       service = Whatsapp::SendOnWhatsappService.new(message: message)
       allow(service).to receive(:with_baileys_channel_lock_on_outgoing_message).and_wrap_original do |original, *args, &block|
-        Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
+        member_row.mark_group_left!
         original.call(*args, &block)
       end
 
@@ -260,7 +260,7 @@ describe Whatsapp::Groups::SendAs do
     it 'leaves a message an echo confirmed meanwhile as it is' do
       service = Whatsapp::SendOnWhatsappService.new(message: message)
       allow(service).to receive(:with_baileys_channel_lock_on_outgoing_message).and_wrap_original do |original, *args, &block|
-        Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
+        member_row.mark_group_left!
         message.update_columns(source_id: 'SENTAS0', status: Message.statuses[:delivered]) # rubocop:disable Rails/SkipsModelValidations
         original.call(*args, &block)
       end
@@ -279,8 +279,6 @@ describe Whatsapp::Groups::SendAs do
                        sent_via_inbox_id: member_inbox.id, content_attributes: { pending_source_id: 'SENDAS1' })
     end
 
-    before { Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable! }
-
     it "is matched on the member inbox's own delivery, filling the id the send had not stored" do
       expect { deliver(member_inbox, group_message('SENDAS1', from_me: true)) }.not_to change(Message, :count)
       expect(sent.reload.source_id).to eq('SENDAS1')
@@ -296,8 +294,8 @@ describe Whatsapp::Groups::SendAs do
       expect(sent.reload.source_id).to eq('SENDAS1')
     end
 
-    it "is matched on the owner's delivery, where it reads as the member's message, even after the role was taken away" do
-      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
+    it "is matched on the owner's delivery, where it reads as the member's message, even after the number left the group" do
+      member_row.mark_group_left!
       member_digits = member_channel.phone_number.delete('+')
 
       expect { deliver(owner_inbox, group_message('SENDAS1', author: ["#{member_digits}@s.whatsapp.net", nil])) }
@@ -312,8 +310,6 @@ describe Whatsapp::Groups::SendAs do
       create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
                        sent_via_inbox_id: member_inbox.id, source_id: 'SENDAS7', status: :sent)
     end
-
-    before { Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable! }
 
     def status_update(inbox, status, from_me:)
       Whatsapp::IncomingMessageBaileysService.new(

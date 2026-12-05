@@ -94,7 +94,7 @@ class MessageApi extends ApiClient {
     forwardedAttachmentIds,
     sendAsInboxId,
   }) {
-    // A reply sent as a group's reply inbox goes to its own path, which a server without send-as
+    // A reply sent as another member inbox of a group goes to its own path, which a server without send-as
     // refuses instead of sending it through the owner's number.
     const path = sendAsInboxId ? 'messages/send_as' : 'messages';
     return axios({
@@ -131,7 +131,7 @@ class MessageApi extends ApiClient {
     );
   }
 
-  // A reply sent as a group's reply inbox retries and deletes through its own paths, which a
+  // A reply sent as another member inbox of a group retries and deletes through its own paths, which a
   // server without send-as refuses instead of acting through the owner's number.
   retry(conversationID, messageId, { sentViaInboxId } = {}) {
     const action = sentViaInboxId ? 'retry_send_as' : 'retry';

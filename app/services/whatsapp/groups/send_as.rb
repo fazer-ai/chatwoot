@@ -1,7 +1,8 @@
 # Sending in a group's conversation through another of the account's numbers that is in the
-# group (#1027). The conversation lives in the group's owner (Whatsapp::Groups::Admission); a
-# member inbox with the `reply` role can also send there, and the message stays in the
-# owner's conversation, recording the inbox it went out through in `sent_via_inbox_id`.
+# group. The conversation lives in the group's owner (Whatsapp::Groups::Admission); any other
+# inbox whose number is in the group, and that the sender has access to, can send there with
+# nothing to set up, and the message stays in the owner's conversation, recording the inbox it
+# went out through in `sent_via_inbox_id`.
 #
 # That column is written only here, from a request the server checked, never from the client:
 # it decides which number the message leaves through, so a client able to set it could send
@@ -60,7 +61,7 @@ class Whatsapp::Groups::SendAs
     group_id(conversation)
   end
 
-  # Whether an inbox can send in a group as a reply inbox: it takes part in groups, and its
+  # Whether an inbox can send in a group as another member: it takes part in groups, and its
   # provider sends under the id this app reserves (`echo_by_reserved_id`). That id is what the
   # owner and every other member recognise the reply's echo by. A provider that picks its own id
   # (uazapi) would hand the owner an echo nothing can match until the send returns, filed in the
@@ -83,19 +84,20 @@ class Whatsapp::Groups::SendAs
   end
 
   # Whether the inbox a message was sent as can still send it: read again at send time, since
-  # the role may have changed, or the number left the group, while the send was queued.
-  # With groups switched off nothing more goes out through another number, queued or retried.
+  # the number may have left the group while the send was queued. With groups switched off
+  # nothing more goes out through another number, queued or retried.
   def self.still_allowed?(message)
     return true if message.sent_via_inbox_id.blank?
     return false unless Whatsapp::Session::Registry.groups_enabled?
 
     inbox = sending_inbox(message)
-    inbox.present? && reply_membership(message.conversation.contact_id, inbox).present?
+    inbox.present? && member_membership(message.conversation.contact_id, inbox).present?
   end
 
-  def self.reply_membership(group_contact_id, inbox)
+  # The inbox's row in the group, while its number is still in it.
+  def self.member_membership(group_contact_id, inbox)
     membership = ContactInbox.find_by(contact_id: group_contact_id, inbox_id: inbox.id)
-    return unless membership&.group_reply? && membership.group_left_at.nil?
+    return if membership.nil? || membership.group_left?
     return unless sends_as?(inbox)
 
     membership
@@ -110,8 +112,8 @@ class Whatsapp::Groups::SendAs
     new(user: user, conversation: message.conversation, inbox_id: message.sent_via_inbox_id).checked_inbox
   end
 
-  # Access to the inbox the message was sent as, without asking its role. Nothing to check when
-  # that inbox is gone: no revoke can go out through it.
+  # Access to the inbox the message was sent as, whether or not it is still in the group.
+  # Nothing to check when that inbox is gone: no revoke can go out through it.
   def self.check_access!(user:, message:)
     return if message.sent_via_inbox_id.blank?
 
@@ -139,7 +141,7 @@ class Whatsapp::Groups::SendAs
 
     inbox = accessible_inboxes.find_by(id: @inbox_id)
     raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') if inbox.nil?
-    raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') if self.class.reply_membership(@conversation.contact_id, inbox).nil?
+    raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') if self.class.member_membership(@conversation.contact_id, inbox).nil?
 
     inbox
   end

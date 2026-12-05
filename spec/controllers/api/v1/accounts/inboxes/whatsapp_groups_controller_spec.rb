@@ -26,23 +26,12 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(response).to have_http_status(:success)
       payload = response.parsed_body['payload']
       expect(payload.size).to eq(1)
-      expect(payload.first).to include('contact_id' => group_contact.id, 'name' => 'Equipe', 'size' => 12, 'role' => 'hidden',
+      expect(payload.first).to include('contact_id' => group_contact.id, 'name' => 'Equipe', 'size' => 12, 'shown_here' => false,
                                        'shown_elsewhere' => true, 'owner_inbox' => nil)
 
       get base_url, headers: admin.create_new_auth_token, as: :json
 
       expect(response.parsed_body['payload'].first['owner_inbox']).to eq('id' => other_inbox.id, 'name' => other_inbox.name)
-    end
-
-    it 'says whether the inbox can take the reply role in its groups' do
-      get base_url, headers: admin.create_new_auth_token, as: :json
-
-      expect(response.parsed_body['payload'].first).to include('can_reply' => true)
-
-      inbox.channel.update_columns(provider: 'uazapi') # rubocop:disable Rails/SkipsModelValidations
-      get base_url, headers: admin.create_new_auth_token, as: :json
-
-      expect(response.parsed_body['payload'].first).to include('can_reply' => false)
     end
 
     it 'lists a blocked group as not shown, even in the inbox configured as its owner' do
@@ -51,7 +40,7 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
       get base_url, headers: admin.create_new_auth_token, as: :json
 
-      expect(response.parsed_body['payload'].first).to include('role' => 'owner', 'shown_here' => false)
+      expect(response.parsed_body['payload'].first).to include('shown_here' => false)
     end
 
     it 'lists a group whose owner was converted to Cloud as not shown there' do
@@ -94,67 +83,71 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
   end
 
   describe 'PATCH update' do
-    it 'makes the inbox the owner' do
-      patch "#{base_url}/#{group_contact.id}", params: { role: 'owner' }, headers: admin.create_new_auth_token, as: :json
+    def show(value, user: admin)
+      patch "#{base_url}/#{group_contact.id}", params: { shown: value }, headers: user.create_new_auth_token, as: :json
+    end
+
+    it 'shows the group in the inbox, and hides it again' do
+      show(true)
 
       expect(response).to have_http_status(:ok)
       expect(row.reload).to be_group_owner
+
+      show(false)
+
+      expect(response).to have_http_status(:ok)
+      expect(row.reload).to be_group_hidden
     end
 
-    it 'hides a group the inbox owns' do
-      row.update!(group_role: :owner)
+    it 'brings a group shown in another inbox into this one' do
+      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
 
-      patch "#{base_url}/#{group_contact.id}", params: { role: 'hidden' }, headers: admin.create_new_auth_token, as: :json
+      show(true)
 
+      expect(row.reload).to be_group_owner
+      expect(owner.reload).to be_group_hidden
+    end
+
+    # A stale tab turning off a group another administrator moved meanwhile.
+    it 'leaves a group shown in another inbox where it is when turned off here' do
+      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
+
+      show(false)
+
+      expect(response).to have_http_status(:ok)
+      expect(owner.reload).to be_group_owner
+    end
+
+    it 'refuses to show a group whose number left it' do
+      row.mark_group_left!
+
+      show(true)
+
+      expect(response).to have_http_status(:unprocessable_entity)
       expect(row.reload).to be_group_hidden
     end
 
     it 'refuses an agent' do
       create(:inbox_member, user: agent, inbox: inbox)
 
-      patch "#{base_url}/#{group_contact.id}", params: { role: 'owner' }, headers: agent.create_new_auth_token, as: :json
+      show(true, user: agent)
 
       expect(response).to have_http_status(:unauthorized)
       expect(row.reload).to be_group_hidden
     end
 
-    it 'refuses a role it does not know' do
-      patch "#{base_url}/#{group_contact.id}", params: { role: 'admin' }, headers: admin.create_new_auth_token, as: :json
+    it 'refuses anything but a JSON boolean, and the roles it used to take' do
+      ['true', 1, nil, 'owner', 'reply'].each do |value|
+        show(value)
 
-      expect(response).to have_http_status(:unprocessable_entity)
-    end
+        expect(response).to have_http_status(:unprocessable_entity), "accepted #{value.inspect}"
+      end
+      %w[owner reply hidden reply_off].each do |role|
+        patch "#{base_url}/#{group_contact.id}", params: { role: role }, headers: admin.create_new_auth_token, as: :json
 
-    it 'sets the inbox to reply, and back to hidden without touching the owner' do
-      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
-
-      patch "#{base_url}/#{group_contact.id}", params: { role: 'reply' }, headers: admin.create_new_auth_token, as: :json
-
-      expect(response).to have_http_status(:ok)
-      expect(row.reload).to be_group_reply
-
-      patch "#{base_url}/#{group_contact.id}", params: { role: 'hidden' }, headers: admin.create_new_auth_token, as: :json
-
+        expect(response).to have_http_status(:unprocessable_entity), "accepted role #{role}"
+      end
       expect(row.reload).to be_group_hidden
-      expect(owner.reload).to be_group_owner
-    end
-
-    # A stale panel taking reply away from a row that became the owner meanwhile.
-    it 'takes reply away with reply_off, which never hides the group' do
-      row.update!(group_role: :owner)
-
-      patch "#{base_url}/#{group_contact.id}", params: { role: 'reply_off' }, headers: admin.create_new_auth_token, as: :json
-
-      expect(row.reload).to be_group_owner
-    end
-
-    # The owner already sends; making it reply would leave the group with no conversation.
-    it 'refuses to set the owner to reply' do
-      row.update!(group_role: :owner)
-
-      patch "#{base_url}/#{group_contact.id}", params: { role: 'reply' }, headers: admin.create_new_auth_token, as: :json
-
-      expect(response).to have_http_status(:unprocessable_entity)
-      expect(row.reload).to be_group_owner
     end
   end
 end
