@@ -188,6 +188,65 @@ RSpec.describe AutomationRule do
     end
   end
 
+  describe 'send_interactive_list action validation' do
+    let(:account) { create(:account) }
+    let(:valid_params) do
+      {
+        'body' => 'Escolha o atendimento:',
+        'button_text' => 'Ver opções',
+        'items' => [{ 'title' => 'Falar com vendas', 'description' => 'Planos e preços' }, { 'title' => 'Suporte' }]
+      }
+    end
+
+    def rule_with_list(action_params)
+      build(:automation_rule, account: account, actions: [{ action_name: 'send_interactive_list', action_params: [action_params] }])
+    end
+
+    def list_error(key)
+      I18n.t("errors.automation.interactive_list.#{key}")
+    end
+
+    it 'accepts a list within the WhatsApp limits' do
+      params = valid_params.merge('button_text' => 'B' * 20,
+                                  'items' => Array.new(10) { |index| { 'title' => format('%024d', index), 'description' => 'D' * 72 } })
+
+      expect(rule_with_list(params)).to be_valid
+    end
+
+    {
+      'a missing body' => [{ 'body' => ' ' }, 'body_required'],
+      'a body over 1024 characters' => [{ 'body' => 'a' * 1025 }, 'body_too_long'],
+      'a missing button text' => [{ 'button_text' => '' }, 'button_text_required'],
+      'a button text over 20 characters' => [{ 'button_text' => 'b' * 21 }, 'button_text_too_long'],
+      'no options' => [{ 'items' => [] }, 'items_count'],
+      'more than 10 options' => [{ 'items' => Array.new(11) { |index| { 'title' => "Opção #{index}" } } }, 'items_count'],
+      'an option that is not an object' => [{ 'items' => ['Agendar'] }, 'items_invalid'],
+      'an option without a title' => [{ 'items' => [{ 'title' => ' ', 'description' => 'x' }] }, 'item_title_required'],
+      'an option title over 24 characters' => [{ 'items' => [{ 'title' => 't' * 25 }] }, 'item_title_too_long'],
+      'an option description over 72 characters' => [{ 'items' => [{ 'title' => 'Suporte', 'description' => 'd' * 73 }] },
+                                                     'item_description_too_long'],
+      'a body that is not text' => [{ 'body' => 123 }, 'body_required'],
+      'a button text that is not text' => [{ 'button_text' => 12 }, 'button_text_required'],
+      'an option title that is not text' => [{ 'items' => [{ 'title' => 1 }] }, 'items_invalid'],
+      'an option description that is not text' => [{ 'items' => [{ 'title' => 'Suporte', 'description' => { 'x' => 1 } }] }, 'items_invalid'],
+      'two titles that differ only in case' => [{ 'items' => [{ 'title' => 'Suporte' }, { 'title' => 'SUPORTE ' }] }, 'item_titles_not_unique']
+    }.each do |label, (overrides, error)|
+      it "refuses #{label}" do
+        rule = rule_with_list(valid_params.merge(overrides))
+
+        expect(rule).not_to be_valid
+        expect(rule.errors[:actions]).to eq([list_error(error)])
+      end
+    end
+
+    it 'refuses an action without params' do
+      rule = build(:automation_rule, account: account, actions: [{ action_name: 'send_interactive_list', action_params: [] }])
+
+      expect(rule).not_to be_valid
+      expect(rule.errors[:actions]).to eq([list_error('body_required')])
+    end
+  end
+
   describe 'Captain conditions' do
     let(:account) { create(:account) }
     let(:rule) do
