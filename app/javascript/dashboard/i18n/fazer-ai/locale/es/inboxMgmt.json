@@ -274,12 +274,12 @@
     },
     "WHATSAPP_GROUPS": {
       "TITLE": "Grupos de WhatsApp",
-      "DESCRIPTION": "Los grupos quedan ocultos hasta que los muestres, y los mensajes de un grupo oculto no se guardan.",
+      "DESCRIPTION": "Cada bandeja elige los grupos que muestra. Los mensajes de un grupo desactivado en todas las bandejas no se guardan.",
       "AUTO_SHOW": {
         "LABEL": "Mostrar grupos nuevos automáticamente",
-        "HELP": "Vale para los grupos que lleguen a partir de ahora. Los que ya están en la lista no cambian.",
-        "ENABLED": "Los grupos nuevos aparecerán automáticamente.",
-        "DISABLED": "Los grupos nuevos llegarán ocultos."
+        "HELP": "Se aplica a los grupos que esta bandeja todavía no lista. Los que ya están en la lista no cambian.",
+        "ENABLED": "Los grupos nuevos aparecerán automáticamente en esta bandeja.",
+        "DISABLED": "Los grupos nuevos llegarán desactivados."
       },
       "LOADING": "Cargando grupos…",
       "EMPTY": "Ningún grupo ha tenido actividad en este número todavía.",
@@ -290,14 +290,22 @@
       "SHOW_LABEL": "Mostrar en Chatwoot",
       "SHOW_ARIA": "Mostrar {groupName} en Chatwoot",
       "SHOWN": "El grupo ahora aparece en esta bandeja.",
-      "HIDDEN": "El grupo quedó oculto.",
-      "SHOWN_IN": "Aparece en {inboxName}",
-      "SHOWN_ELSEWHERE": "Aparece en otra bandeja",
-      "BRING_HERE": "Traer a esta bandeja",
-      "BROUGHT_HERE": "El grupo ahora aparece en esta bandeja. La conversación anterior se cerró y su historial quedó en la otra bandeja.",
+      "HIDDEN": "El grupo ya no aparece en esta bandeja.",
       "LEFT": "Este número salió del grupo",
       "BLOCKED": "Grupo bloqueado, los mensajes no se guardan",
-      "LOAD_MORE": "Cargar más grupos"
+      "LOAD_MORE": "Cargar más grupos",
+      "ALSO_IN": "también en {count} bandeja | también en {count} bandejas",
+      "ELSEWHERE": {
+        "TITLE": "{groupName} en otras bandejas",
+        "DESCRIPTION": "Activa o desactiva el grupo en cada bandeja. Es la misma conversación en todas.",
+        "NOT_VISIBLE": "{count} bandeja más a la que no tienes acceso | {count} bandejas más a las que no tienes acceso",
+        "DISABLE_ALL": "Desactivar en todas",
+        "DISABLED_ALL": "El grupo se desactivó en todas las bandejas.",
+        "CLOSE": "Cerrar",
+        "TOGGLE_ARIA": "Mostrar {groupName} en {inboxName}",
+        "SHOWN_IN": "El grupo ahora aparece en {inboxName}.",
+        "HIDDEN_IN": "El grupo ya no aparece en {inboxName}."
+      }
     }
   }
 }

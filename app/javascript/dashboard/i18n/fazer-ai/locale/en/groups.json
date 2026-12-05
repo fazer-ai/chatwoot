@@ -123,19 +123,6 @@
       "LEAVE_ERROR": "Failed to leave the group. Please try again.",
       "UPDATE_SUCCESS": "Group setting updated successfully.",
       "UPDATE_ERROR": "Failed to update group setting. Please try again."
-    },
-    "OWNERSHIP": {
-      "TITLE": "Inboxes in this group",
-      "DESCRIPTION": "The group's conversation lives in a single inbox and gets the messages from every number in the group.",
-      "OWNER": "conversation here",
-      "NOT_SHOWN": "hidden",
-      "MAKE_OWNER": "Move to this inbox",
-      "OWNER_CHANGED": "The group is now answered in {inboxName}. Its next message opens a conversation there.",
-      "HIDE": "Hide this group",
-      "HIDE_CONFIRM": "Hide and resolve?",
-      "HIDDEN": "The group is hidden.",
-      "SAVE_ERROR": "Could not change this group.",
-      "LEFT": "left the group"
     }
   }
 }

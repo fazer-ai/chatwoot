@@ -25,6 +25,9 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
     end
   ensure
     @group_media = nil
+    @group_admission = nil
+    @relayed_incoming = nil
+    @sent_via_number = nil
     clear_message_source_id_from_redis if @lock_acquired
   end
 
@@ -40,6 +43,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
     return if confirm_reserved_outgoing_message(@group_contact, any_direction: true)
 
     resolve_group_sender_contact
+    read_owner_delivery_author
 
     # Reaction removals don't produce a new Message row; handle them before
     # find_or_create_group_conversation so a blank webhook can't create a
@@ -58,6 +62,20 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
       attach_media: should_attach_media?
     )
   end
+
+  # On the owner's own delivery, a participant that is another of the account's numbers wrote
+  # as the account too: stored as sent, through that number.
+  def read_owner_delivery_author
+    return if raw_from_me? || @group_admission.nil?
+
+    author = @group_admission.account_author(@sender_contact, from_me: false)
+    return if author.nil?
+
+    @relayed_incoming = false
+    @sent_via_number = @group_admission.sent_via_for(author)
+  end
+
+  def raw_from_me? = @raw_message.dig(:key, :fromMe).present?
 
   # The sender-blank guard only matters for incoming removals: with `sender: nil` the
   # lookup would accidentally match a senderless outgoing row. The outgoing (fromMe) branch

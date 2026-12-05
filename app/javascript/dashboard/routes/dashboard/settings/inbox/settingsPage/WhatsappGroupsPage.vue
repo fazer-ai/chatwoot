@@ -10,11 +10,12 @@ import SettingsSection from 'dashboard/components/SettingsSection.vue';
 import Avatar from 'next/avatar/Avatar.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
 import Switch from 'dashboard/components-next/switch/Switch.vue';
+import Dialog from 'dashboard/components-next/dialog/Dialog.vue';
 
-// The WhatsApp groups this inbox's number is in, and whether each one is shown here. A group
-// is hidden until it is shown in an inbox; then it is one conversation there, fed by every
-// number that is in it (Whatsapp::Groups::Admission on the server). A group shown in another
-// inbox can be brought here, which closes the conversation there and opens one here.
+// The WhatsApp groups this inbox's number is in, and whether each one is on here. Each inbox
+// turns a group on or off on its own, and the group's one conversation is seen through every
+// inbox it is on in (GroupAudience on the server). The other inboxes a group is on in are
+// opened in a modal, where each can be turned off, or all of them at once.
 const props = defineProps({
   inbox: { type: Object, required: true },
 });
@@ -30,6 +31,13 @@ const savingId = ref(null);
 const savingAutoShow = ref(false);
 const page = ref(1);
 const hasMore = ref(false);
+
+const elsewhereDialog = ref(null);
+// The group the modal is about, and its other inboxes with their state as changed in the modal.
+const elsewhereGroup = ref(null);
+const elsewhereRows = ref([]);
+const savingElsewhereId = ref(null);
+const disablingAll = ref(false);
 
 const autoShow = computed(() => !!props.inbox.whatsapp_groups_auto_show);
 
@@ -127,26 +135,69 @@ const toggleShown = (group, shown) =>
       : t('INBOX_MGMT.WHATSAPP_GROUPS.HIDDEN')
   );
 
-const bringHere = group =>
-  setShown(group, true, t('INBOX_MGMT.WHATSAPP_GROUPS.BROUGHT_HERE'));
-
-// What a row offers: nothing for a group the number left, only turning it off for a blocked
-// group this inbox is set to show (unblocking would bring it back here), the move for a group
-// shown in another inbox, and the switch otherwise.
-const stateOf = group => {
-  if (group.left) return 'left';
-  if (group.blocked) return 'blocked';
-  if (group.shown_elsewhere) return 'elsewhere';
-  return 'here';
+const openElsewhere = group => {
+  elsewhereGroup.value = group;
+  elsewhereRows.value = group.shown_elsewhere.map(inbox => ({
+    ...inbox,
+    shown: true,
+  }));
+  elsewhereDialog.value?.open();
 };
 
-// An inbox the viewer cannot see is only said to exist, not named.
-const elsewhereLabel = group =>
-  group.owner_inbox
-    ? t('INBOX_MGMT.WHATSAPP_GROUPS.SHOWN_IN', {
-        inboxName: group.owner_inbox.name,
-      })
-    : t('INBOX_MGMT.WHATSAPP_GROUPS.SHOWN_ELSEWHERE');
+// The other inboxes the group is on in that the viewer cannot see are only counted.
+const notVisibleCount = computed(() => {
+  const group = elsewhereGroup.value;
+  if (!group) return 0;
+  return Math.max(
+    group.shown_elsewhere_count - group.shown_elsewhere.length,
+    0
+  );
+});
+
+const toggleElsewhere = async (row, shown) => {
+  const group = elsewhereGroup.value;
+  savingElsewhereId.value = row.id;
+  try {
+    await WhatsappGroupsAPI.setGroupShown(row.id, group.contact_id, shown);
+    row.shown = shown;
+    const params = { inboxName: row.name };
+    useAlert(
+      shown
+        ? t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.SHOWN_IN', params)
+        : t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.HIDDEN_IN', params)
+    );
+  } catch {
+    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
+  } finally {
+    savingElsewhereId.value = null;
+  }
+};
+
+// Turns the group off everywhere, this inbox included.
+const disableEverywhere = async () => {
+  const group = elsewhereGroup.value;
+  disablingAll.value = true;
+  try {
+    await WhatsappGroupsAPI.disableEverywhere(props.inbox.id, group.contact_id);
+    elsewhereRows.value = elsewhereRows.value.map(row => ({
+      ...row,
+      shown: false,
+    }));
+    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.DISABLED_ALL'));
+    elsewhereDialog.value?.close();
+  } catch {
+    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
+  } finally {
+    disablingAll.value = false;
+  }
+};
+
+// The list is read again when the modal closes, so the counts follow what changed in it.
+const onElsewhereClosed = () => {
+  elsewhereGroup.value = null;
+  elsewhereRows.value = [];
+  fetchGroups();
+};
 
 const SEPARATOR = ' · ';
 
@@ -226,80 +277,53 @@ onMounted(fetchGroups);
               {{ detailsOf(group) }}
             </span>
           </div>
+          <button
+            v-if="!group.left && group.shown_elsewhere_count > 0"
+            type="button"
+            class="text-xs underline text-n-slate-11 hover:text-n-slate-12"
+            data-testid="whatsapp-group-also-in"
+            @click="openElsewhere(group)"
+          >
+            {{
+              t(
+                'INBOX_MGMT.WHATSAPP_GROUPS.ALSO_IN',
+                { count: group.shown_elsewhere_count },
+                group.shown_elsewhere_count
+              )
+            }}
+          </button>
           <span
-            v-if="stateOf(group) === 'left'"
+            v-if="group.left"
             class="text-xs text-n-slate-11"
             data-testid="whatsapp-group-left"
           >
             {{ t('INBOX_MGMT.WHATSAPP_GROUPS.LEFT') }}
           </span>
-          <div
-            v-else-if="stateOf(group) === 'blocked'"
-            class="flex items-center gap-3"
-          >
+          <template v-else>
             <span
+              v-if="group.blocked"
               class="text-xs text-n-slate-11"
               data-testid="whatsapp-group-blocked"
             >
               {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED') }}
             </span>
             <label
-              v-if="group.owner_here"
               class="flex items-center gap-2 text-xs text-n-slate-11"
               data-testid="whatsapp-group-shown"
             >
               {{ t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_LABEL') }}
               <Switch
-                model-value
+                :model-value="!!group.shown"
                 :disabled="!isAdmin || savingId === group.contact_id"
                 :aria-label="
                   t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_ARIA', {
                     groupName: group.name,
                   })
                 "
-                @update:model-value="toggleShown(group, false)"
+                @update:model-value="shown => toggleShown(group, shown)"
               />
             </label>
-          </div>
-          <div
-            v-else-if="stateOf(group) === 'elsewhere'"
-            class="flex items-center gap-3"
-          >
-            <span
-              class="text-xs text-n-slate-11"
-              data-testid="whatsapp-group-elsewhere"
-            >
-              {{ elsewhereLabel(group) }}
-            </span>
-            <NextButton
-              v-if="isAdmin"
-              xs
-              faded
-              slate
-              :label="t('INBOX_MGMT.WHATSAPP_GROUPS.BRING_HERE')"
-              :is-loading="savingId === group.contact_id"
-              :disabled="savingId === group.contact_id"
-              data-testid="whatsapp-group-bring-here"
-              @click="bringHere(group)"
-            />
-          </div>
-          <label
-            v-else
-            class="flex items-center gap-2 text-xs text-n-slate-11"
-            data-testid="whatsapp-group-shown"
-          >
-            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_LABEL') }}
-            <Switch
-              :model-value="!!group.shown_here"
-              :disabled="!isAdmin || savingId === group.contact_id"
-              :aria-label="
-                t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_ARIA', {
-                  groupName: group.name,
-                })
-              "
-              @update:model-value="shown => toggleShown(group, shown)"
-            />
-          </label>
+          </template>
         </li>
       </ul>
       <NextButton
@@ -313,5 +337,60 @@ onMounted(fetchGroups);
         @click="loadMore"
       />
     </SettingsSection>
+    <Dialog
+      ref="elsewhereDialog"
+      :title="
+        t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.TITLE', {
+          groupName: elsewhereGroup?.name || '',
+        })
+      "
+      :description="t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.DESCRIPTION')"
+      :cancel-button-label="t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.CLOSE')"
+      :confirm-button-label="
+        t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.DISABLE_ALL')
+      "
+      :show-confirm-button="isAdmin"
+      :is-loading="disablingAll"
+      @confirm="disableEverywhere"
+      @close="onElsewhereClosed"
+    >
+      <ul
+        class="flex flex-col divide-y divide-n-weak"
+        data-testid="whatsapp-group-elsewhere-list"
+      >
+        <li
+          v-for="row in elsewhereRows"
+          :key="row.id"
+          class="flex items-center justify-between gap-3 py-2"
+          data-testid="whatsapp-group-elsewhere-row"
+        >
+          <span class="text-sm truncate text-n-slate-12">{{ row.name }}</span>
+          <Switch
+            :model-value="row.shown"
+            :disabled="!isAdmin || savingElsewhereId === row.id"
+            :aria-label="
+              t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.TOGGLE_ARIA', {
+                groupName: elsewhereGroup?.name || '',
+                inboxName: row.name,
+              })
+            "
+            @update:model-value="shown => toggleElsewhere(row, shown)"
+          />
+        </li>
+      </ul>
+      <p
+        v-if="notVisibleCount > 0"
+        class="mt-2 text-xs text-n-slate-11"
+        data-testid="whatsapp-group-elsewhere-hidden-count"
+      >
+        {{
+          t(
+            'INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.NOT_VISIBLE',
+            { count: notVisibleCount },
+            notVisibleCount
+          )
+        }}
+      </p>
+    </Dialog>
   </div>
 </template>

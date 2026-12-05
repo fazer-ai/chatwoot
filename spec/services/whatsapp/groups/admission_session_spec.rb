@@ -46,7 +46,7 @@ RSpec.describe Whatsapp::Groups::Admission do
   def group_contact = Contact.find_by(account: account, identifier: group.to_jid)
 
   def make_owner(inbox)
-    Whatsapp::Groups::OwnerChange.new(contact_inbox: inbox.contact_inboxes.find_by!(source_id: group.id)).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: inbox.contact_inboxes.find_by!(source_id: group.id)).perform
   end
 
   context 'when no inbox owns the group' do
@@ -103,13 +103,13 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(Message.find_by!(source_id: '3EBAUTO1').conversation.inbox_id).to eq(member_inbox.id)
     end
 
-    it 'leaves the group to the inbox that owns it already' do
+    it 'turns the group on here too, keeping its conversation in the inbox that already keeps it' do
       deliver_message(owner_channel, inbound('3EBAUTO2'))
       make_owner(owner_inbox)
 
       deliver_message(member_channel, inbound('3EBAUTO3'))
 
-      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_hidden
+      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_shown
       expect(Message.find_by!(source_id: '3EBAUTO3').conversation.inbox_id).to eq(owner_inbox.id)
     end
 
@@ -156,12 +156,23 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(Message.where(source_id: '3EB0TWICE').count).to eq(1)
     end
 
-    it "files the member phone's own message as that participant's" do
+    it "files what the member's phone typed as sent through the member's number" do
       deliver_message(member_channel, inbound('3EB0MINE', from_me: true, sender: nil))
 
       message = Message.find_by(source_id: '3EB0MINE')
-      expect(message).to be_incoming
-      expect(message.sender.phone_number).to eq(member_channel.phone_number)
+      expect(message).to be_outgoing
+      expect(message.sender).to be_nil
+      expect(message.sent_via_inbox_id).to eq(member_inbox.id)
+    end
+
+    it "files what the member's number wrote, delivered by the owner, as sent through the member's number" do
+      member_number = model::Party.new(phone: member_channel.phone_number.delete('+'), lid: nil, push_name: nil)
+      deliver_message(owner_channel, inbound('3EB0BYMEMBER', sender: member_number))
+
+      message = Message.find_by(source_id: '3EB0BYMEMBER')
+      expect(message).to be_outgoing
+      expect(message.sender).to be_nil
+      expect(message.sent_via_inbox_id).to eq(member_inbox.id)
     end
 
     it "files what the owner's number wrote as the owner's own message" do
@@ -284,11 +295,12 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(Message.find_by(source_id: '3EB0NOTIME').inbox).to eq(owner_inbox)
     end
 
-    # The change keeps the group's boundary: what the old owner already filed stays in its
-    # closed thread, and what it never got is filed once, in the new owner.
-    it 'files a message delivered across a change of owner once' do
+    # The move keeps the group's boundary and its conversation: what was already filed moves
+    # with it, and what never arrived is filed once, in the inbox it moved to.
+    it 'files a message delivered across a move of the conversation once' do
       deliver_message(owner_channel, inbound('3EB0BEFORE'))
       make_owner(member_inbox)
+      Whatsapp::Groups::Disable.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group.id)).perform
 
       expect(deliver_message(member_channel, inbound('3EB0BEFORE'))).to eq(:duplicate)
       expect(Message.where(source_id: '3EB0BEFORE').count).to eq(1)

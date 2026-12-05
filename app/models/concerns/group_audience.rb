@@ -41,9 +41,29 @@ module GroupAudience
 
   # The inboxes this conversation is seen through.
   def audience_inbox_ids
-    return [inbox_id] unless GroupAudience.groups_enabled? && contact_id.present?
+    return [inbox_id] unless group_audience?
 
     [inbox_id] | ContactInbox.group_enabled.where(contact_id: contact_id).pluck(:inbox_id)
+  end
+
+  # Every inbox whose number is in the group, the group on there or not: where a change of who
+  # sees it has to be undone too (Conversations::UnreadCounts::Refresher).
+  def group_member_inbox_ids
+    return [inbox_id] unless group_audience?
+
+    [inbox_id] | ContactInbox.where(contact_id: contact_id).pluck(:inbox_id)
+  end
+
+  def group_audience?
+    group_type_group? && contact_id.present? && GroupAudience.groups_enabled?
+  end
+
+  # A WhatsApp group's conversation once the group is off in every inbox: it stays where it was
+  # kept, with a notice in place of the composer, and the group's messages are not kept until it
+  # is turned on again (Whatsapp::Groups::Disable). A conversation always lives in the inbox the
+  # group is on in when it is on anywhere, so its own membership answers.
+  def group_disabled?
+    group_type_group? && GroupAudience.groups_enabled? && contact_inbox.present? && !contact_inbox.group_enabled?
   end
 
   # The agents of those inboxes. An administrator who is a member of none of them is not here,

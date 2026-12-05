@@ -207,7 +207,16 @@ class Whatsapp::Session::Inbound::HistoryImporter
     group = resolver.perform
     conversation = track(resolver.conversation_for(group.group_contact_inbox, archived: archived, occurred_at: message.sent_at))
 
-    write(conversation, group.sender_contact, message)
+    write(conversation, group.sender_contact, message, relay: other_number(admission, group.sender_contact, message))
+  end
+
+  # A participant that is another of the account's numbers wrote as the account: stored as sent,
+  # through that number (Whatsapp::Groups::Admission#account_author).
+  def other_number(admission, sender, message)
+    return unless message.incoming?
+
+    author = admission.account_author(sender, from_me: false)
+    Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: false, sent_via: admission.sent_via_for(author)) if author
   end
 
   # The gap is what the inbox missed while offline, so it can show a new group as a live
@@ -240,8 +249,8 @@ class Whatsapp::Session::Inbound::HistoryImporter
 
   # A file the dump carried no reference for goes to the inbox's history queue, which asks
   # for it by message id (Whatsapp::Session::HistoryMedia).
-  def write(conversation, sender, message)
-    inbound::MessageWriter.new(conversation: conversation, inbound: message, sender: sender, imported: true).perform
+  def write(conversation, sender, message, relay: nil)
+    inbound::MessageWriter.new(conversation: conversation, inbound: message, sender: sender, imported: true, relay: relay).perform
                           .tap { |stored| Whatsapp::Session::HistoryMedia.track(stored) if stored.is_a?(Message) }
   end
 

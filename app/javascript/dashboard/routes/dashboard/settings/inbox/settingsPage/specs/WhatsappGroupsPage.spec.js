@@ -19,40 +19,47 @@ vi.mock('dashboard/composables/useAdmin', async () => {
   return { useAdmin: () => ({ isAdmin: computed(() => adminState.admin) }) };
 });
 vi.mock('dashboard/api/whatsappGroups', () => ({
-  default: { inboxGroups: vi.fn(), setGroupShown: vi.fn() },
+  default: {
+    inboxGroups: vi.fn(),
+    setGroupShown: vi.fn(),
+    disableEverywhere: vi.fn(),
+  },
 }));
 
+const none = { shown_elsewhere_count: 0, shown_elsewhere: [] };
 const GROUPS = [
-  { contact_id: 1, name: 'Hidden group', shown_here: false },
-  { contact_id: 2, name: 'Shown here', shown_here: true },
+  { contact_id: 1, name: 'Off here', shown: false, ...none },
+  { contact_id: 2, name: 'On here', shown: true, ...none },
   {
     contact_id: 3,
-    name: 'Shown elsewhere',
-    shown_here: false,
-    shown_elsewhere: true,
-    owner_inbox: { id: 9, name: 'Other inbox' },
+    name: 'On here and elsewhere',
+    shown: true,
+    shown_elsewhere_count: 3,
+    shown_elsewhere: [
+      { id: 9, name: 'Sales' },
+      { id: 10, name: 'Support' },
+    ],
   },
-  {
-    contact_id: 4,
-    name: 'Shown where I cannot see',
-    shown_here: false,
-    shown_elsewhere: true,
-    owner_inbox: null,
-  },
-  { contact_id: 5, name: 'Left', shown_here: false, left: true },
-  { contact_id: 6, name: 'Blocked', shown_here: false, blocked: true },
-  {
-    contact_id: 7,
-    name: 'Blocked here',
-    shown_here: false,
-    blocked: true,
-    owner_here: true,
-  },
+  { contact_id: 5, name: 'Left', shown: false, left: true, ...none },
+  { contact_id: 6, name: 'Blocked', shown: true, blocked: true, ...none },
 ];
 
 const stubs = {
   SettingsSection: { template: '<section><slot /></section>' },
   Avatar: true,
+  // The native dialog is not rendered by jsdom: its content and buttons are.
+  Dialog: {
+    props: ['title', 'confirmButtonLabel', 'showConfirmButton'],
+    emits: ['confirm', 'close'],
+    methods: {
+      open() {},
+      close() {
+        this.$emit('close');
+      },
+    },
+    template:
+      '<div data-testid="dialog"><slot /><button v-if="showConfirmButton" data-testid="dialog-confirm" @click="$emit(\'confirm\')">{{ confirmButtonLabel }}</button></div>',
+  },
   NextButton: {
     props: ['label'],
     emits: ['click'],
@@ -81,47 +88,23 @@ describe('WhatsappGroupsPage', () => {
     vi.clearAllMocks();
   });
 
-  it('offers one switch per group, the move for a group shown in another inbox, and nothing for a group the number left', async () => {
+  it('offers one switch per group, and nothing for a group the number left', async () => {
     const wrapper = await mountPage();
     const rows = rowsOf(wrapper);
 
-    expect(rows).toHaveLength(7);
+    expect(rows).toHaveLength(5);
     expect(switchOf(rows[0]).attributes('aria-checked')).toBe('false');
     expect(switchOf(rows[1]).attributes('aria-checked')).toBe('true');
+    expect(switchOf(rows[2]).attributes('aria-checked')).toBe('true');
 
-    expect(switchOf(rows[2]).exists()).toBe(false);
-    expect(rows[2].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.SHOWN_IN');
-    expect(rows[2].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BRING_HERE');
-    expect(rows[3].text()).toContain(
-      'INBOX_MGMT.WHATSAPP_GROUPS.SHOWN_ELSEWHERE'
-    );
+    expect(switchOf(rows[3]).exists()).toBe(false);
+    expect(rows[3].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.LEFT');
 
-    expect(switchOf(rows[4]).exists()).toBe(false);
-    expect(rows[4].findAll('button')).toHaveLength(0);
-    expect(rows[4].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.LEFT');
+    expect(rows[4].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED');
+    expect(switchOf(rows[4]).exists()).toBe(true);
   });
 
-  it('offers nothing to show a blocked group, and lets the inbox set to show it turn it off', async () => {
-    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({});
-    const wrapper = await mountPage();
-    const blocked = rowsOf(wrapper)[5];
-    const blockedHere = rowsOf(wrapper)[6];
-
-    expect(blocked.findAll('button')).toHaveLength(0);
-    expect(blocked.text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED');
-
-    expect(blockedHere.text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED');
-    expect(switchOf(blockedHere).attributes('aria-checked')).toBe('true');
-    await switchOf(blockedHere).trigger('click');
-    await flushPromises();
-    expect(WhatsappGroupsAPI.setGroupShown).toHaveBeenLastCalledWith(
-      7,
-      7,
-      false
-    );
-  });
-
-  it('shows a hidden group, and hides a shown one', async () => {
+  it('turns a group on and off in this inbox', async () => {
     WhatsappGroupsAPI.setGroupShown.mockResolvedValue({});
     const wrapper = await mountPage();
 
@@ -142,15 +125,63 @@ describe('WhatsappGroupsPage', () => {
     );
   });
 
-  it('brings a group shown in another inbox here', async () => {
+  it('links to the other inboxes only for a group on elsewhere', async () => {
+    const wrapper = await mountPage();
+    const links = rowsOf(wrapper).map(row =>
+      row.find('[data-testid="whatsapp-group-also-in"]').exists()
+    );
+
+    expect(links).toEqual([false, false, true, false, false]);
+  });
+
+  it('lists the other inboxes in the modal, counts the ones the viewer cannot see, and turns one off there', async () => {
     WhatsappGroupsAPI.setGroupShown.mockResolvedValue({});
     const wrapper = await mountPage();
 
-    await wrapper
-      .find('[data-testid="whatsapp-group-bring-here"]')
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
       .trigger('click');
+    const modalRows = wrapper.findAll(
+      '[data-testid="whatsapp-group-elsewhere-row"]'
+    );
 
-    expect(WhatsappGroupsAPI.setGroupShown).toHaveBeenCalledWith(7, 3, true);
+    expect(modalRows.map(r => r.find('span').text())).toEqual([
+      'Sales',
+      'Support',
+    ]);
+    expect(
+      wrapper
+        .find('[data-testid="whatsapp-group-elsewhere-hidden-count"]')
+        .text()
+    ).toContain('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.NOT_VISIBLE');
+
+    await modalRows[1].find('button').trigger('click');
+    await flushPromises();
+
+    expect(WhatsappGroupsAPI.setGroupShown).toHaveBeenLastCalledWith(
+      10,
+      3,
+      false
+    );
+    expect(
+      wrapper
+        .findAll('[data-testid="whatsapp-group-elsewhere-row"] button')[1]
+        .attributes('aria-checked')
+    ).toBe('false');
+  });
+
+  it('turns the group off everywhere from the modal, and reloads the list', async () => {
+    WhatsappGroupsAPI.disableEverywhere.mockResolvedValue({});
+    const wrapper = await mountPage();
+
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    await wrapper.find('[data-testid="dialog-confirm"]').trigger('click');
+    await flushPromises();
+
+    expect(WhatsappGroupsAPI.disableEverywhere).toHaveBeenCalledWith(7, 3);
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(2);
   });
 
   it('turns showing new groups on and off through the inbox', async () => {
@@ -217,8 +248,14 @@ describe('WhatsappGroupsPage', () => {
         .find('[data-testid="whatsapp-groups-auto-show"] button')
         .attributes('disabled')
     ).toBeDefined();
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    expect(wrapper.find('[data-testid="dialog-confirm"]').exists()).toBe(false);
     expect(
-      wrapper.find('[data-testid="whatsapp-group-bring-here"]').exists()
-    ).toBe(false);
+      wrapper
+        .find('[data-testid="whatsapp-group-elsewhere-row"] button')
+        .attributes('disabled')
+    ).toBeDefined();
   });
 });

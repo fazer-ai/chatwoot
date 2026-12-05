@@ -413,7 +413,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
     end
   end
 
-  # Any other inbox whose number is in a group can send from the owner's conversation, through its own number
+  # Any other inbox the group is on in can send from the group's conversation, through its own number
   # (Whatsapp::Groups::SendAs). Which number a message leaves through is decided here, by the
   # server, from what the sender may use.
   describe 'sending in a WhatsApp group as another member inbox' do
@@ -434,7 +434,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
     around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
     before do
-      create(:contact_inbox, contact: group_contact, inbox: member_inbox, source_id: '120363000000000012')
+      create(:contact_inbox, contact: group_contact, inbox: member_inbox, source_id: '120363000000000012', group_role: :shown)
       create(:inbox_member, user: agent, inbox: owner_inbox)
     end
 

@@ -90,7 +90,7 @@ describe Whatsapp::Groups::AutoShow do
     expect(row(first_inbox)).to be_group_hidden
   end
 
-  it 'keeps a new group in the first inbox that delivers it when two inboxes show new groups' do
+  it 'turns a new group on in both inboxes that show new groups, with one conversation' do
     first_inbox.update!(whatsapp_groups_auto_show: true)
     second_inbox.update!(whatsapp_groups_auto_show: true)
 
@@ -98,7 +98,7 @@ describe Whatsapp::Groups::AutoShow do
     deliver(second_inbox, 'BOTH2')
 
     expect(row(first_inbox)).to be_group_owner
-    expect(row(second_inbox)).to be_group_hidden
+    expect(row(second_inbox)).to be_group_shown
     expect(Conversation.where(contact_id: group_contact.id).pluck(:inbox_id).uniq).to eq([first_inbox.id])
     expect(Message.find_by!(source_id: 'BOTH2').conversation.inbox_id).to eq(first_inbox.id)
   end
@@ -128,16 +128,31 @@ describe Whatsapp::Groups::AutoShow do
     expect(Message.find_by!(source_id: 'PIC2').attachments.count).to eq(1)
   end
 
-  it 'leaves hidden a group an administrator hid in another inbox, when this inbox joins it later' do
+  # Each inbox decides for itself: turning the group off in another inbox says nothing about this one.
+  it 'turns on a group it lists for the first time even when another inbox turned it off' do
     deliver(second_inbox, 'OTHER1')
-    Whatsapp::Groups::OwnerChange.new(contact_inbox: row(second_inbox)).perform
-    Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: row(second_inbox)).perform
+    Whatsapp::Groups::Disable.everywhere(group_contact)
     first_inbox.update!(whatsapp_groups_auto_show: true)
 
     deliver(first_inbox, 'JOIN1')
 
-    expect(row(first_inbox)).to be_group_hidden
-    expect(Message.where(source_id: 'JOIN1')).to be_empty
+    expect(row(first_inbox)).to be_group_owner
+    expect(row(second_inbox)).to be_group_hidden
+    expect(Message.find_by!(source_id: 'JOIN1').conversation.inbox_id).to eq(first_inbox.id)
+  end
+
+  it 'leaves off a group turned off by hand in this inbox' do
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+    second_inbox.update!(whatsapp_groups_auto_show: true)
+    deliver(first_inbox, 'MAN1')
+    deliver(second_inbox, 'MAN1')
+    Whatsapp::Groups::Disable.new(contact_inbox: row(second_inbox)).perform
+
+    deliver(second_inbox, 'MAN2')
+
+    expect(row(second_inbox)).to be_group_hidden
+    expect(row(first_inbox)).to be_group_owner
   end
 
   # Offline when the group was created, the inbox learns of it from the gap the import fills.
@@ -162,7 +177,7 @@ describe Whatsapp::Groups::AutoShow do
   it 'leaves hidden a new group an administrator hid after it was shown' do
     first_inbox.update!(whatsapp_groups_auto_show: true)
     deliver(first_inbox, 'HID1')
-    Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
+    Whatsapp::Groups::Disable.everywhere(group_contact)
 
     deliver(first_inbox, 'HID2')
 

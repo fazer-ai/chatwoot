@@ -274,12 +274,12 @@
     },
     "WHATSAPP_GROUPS": {
       "TITLE": "Grupos do WhatsApp",
-      "DESCRIPTION": "Grupos ficam ocultos até você mostrar, e mensagens de grupo oculto não são guardadas.",
+      "DESCRIPTION": "Cada caixa escolhe os grupos que mostra. Mensagens de um grupo desligado em todas as caixas não são guardadas.",
       "AUTO_SHOW": {
         "LABEL": "Mostrar grupos novos automaticamente",
-        "HELP": "Vale para os grupos que chegarem a partir de agora. Os que já estão na lista não mudam.",
-        "ENABLED": "Grupos novos vão aparecer automaticamente.",
-        "DISABLED": "Grupos novos vão chegar ocultos."
+        "HELP": "Vale para os grupos que esta caixa ainda não lista. Os que já estão na lista não mudam.",
+        "ENABLED": "Grupos novos vão aparecer automaticamente nesta caixa.",
+        "DISABLED": "Grupos novos vão chegar desligados."
       },
       "LOADING": "Carregando grupos…",
       "EMPTY": "Nenhum grupo teve atividade neste número ainda.",
@@ -290,14 +290,22 @@
       "SHOW_LABEL": "Mostrar no Chatwoot",
       "SHOW_ARIA": "Mostrar {groupName} no Chatwoot",
       "SHOWN": "O grupo agora aparece nesta caixa.",
-      "HIDDEN": "O grupo foi ocultado.",
-      "SHOWN_IN": "Aparece em {inboxName}",
-      "SHOWN_ELSEWHERE": "Aparece em outra caixa",
-      "BRING_HERE": "Trazer para esta caixa",
-      "BROUGHT_HERE": "O grupo agora aparece nesta caixa. A conversa antiga foi encerrada e o histórico ficou na outra caixa.",
+      "HIDDEN": "O grupo não aparece mais nesta caixa.",
       "LEFT": "Este número saiu do grupo",
       "BLOCKED": "Grupo bloqueado, mensagens não são guardadas",
-      "LOAD_MORE": "Carregar mais grupos"
+      "LOAD_MORE": "Carregar mais grupos",
+      "ALSO_IN": "também em {count} caixa | também em {count} caixas",
+      "ELSEWHERE": {
+        "TITLE": "{groupName} em outras caixas",
+        "DESCRIPTION": "Ligue ou desligue o grupo em cada caixa. A conversa é a mesma em todas.",
+        "NOT_VISIBLE": "Mais {count} caixa que você não acessa | Mais {count} caixas que você não acessa",
+        "DISABLE_ALL": "Desabilitar em todas",
+        "DISABLED_ALL": "O grupo foi desligado em todas as caixas.",
+        "CLOSE": "Fechar",
+        "TOGGLE_ARIA": "Mostrar {groupName} em {inboxName}",
+        "SHOWN_IN": "O grupo agora aparece em {inboxName}.",
+        "HIDDEN_IN": "O grupo não aparece mais em {inboxName}."
+      }
     }
   }
 }

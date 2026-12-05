@@ -123,19 +123,6 @@
       "LEAVE_ERROR": "No se pudo salir del grupo. Inténtelo de nuevo.",
       "UPDATE_SUCCESS": "Configuración del grupo actualizada correctamente.",
       "UPDATE_ERROR": "No se pudo actualizar la configuración del grupo. Inténtelo de nuevo."
-    },
-    "OWNERSHIP": {
-      "TITLE": "Bandejas en este grupo",
-      "DESCRIPTION": "La conversación del grupo queda en una sola bandeja y recibe los mensajes de todos los números que están en él.",
-      "OWNER": "conversación aquí",
-      "NOT_SHOWN": "oculto",
-      "MAKE_OWNER": "Mover a esta bandeja",
-      "OWNER_CHANGED": "El grupo ahora se atiende en {inboxName}. Su próximo mensaje abre una conversación allí.",
-      "HIDE": "Ocultar este grupo",
-      "HIDE_CONFIRM": "¿Ocultar y resolver?",
-      "HIDDEN": "El grupo quedó oculto.",
-      "SAVE_ERROR": "No se pudo cambiar este grupo.",
-      "LEFT": "salió del grupo"
     }
   }
 }

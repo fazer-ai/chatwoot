@@ -243,8 +243,17 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     return :handled if owner_echo?(admission)
 
     group = resolver.perform
-    write(resolver.conversation_for(group.group_contact_inbox), group.sender_contact)
+    write(resolver.conversation_for(group.group_contact_inbox), group.sender_contact, relay: other_number(admission, group.sender_contact))
     :handled
+  end
+
+  # A participant that is another of the account's numbers wrote as the account: stored as sent,
+  # through that number (Admission#account_author). Nil for anyone else, and for the owner's own.
+  def other_number(admission, sender)
+    return unless message.incoming?
+
+    author = admission.account_author(sender, from_me: false)
+    Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: false, sent_via: admission.sent_via_for(author)) if author
   end
 
   # Filed at all, and not sent while the group was hidden and queued or replayed until after
@@ -254,8 +263,8 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     admission.filed? && admission.admits_history_at?(message.sent_at)
   end
 
-  # Read as the owner sees it: this phone's own message is a participant's, and what the
-  # owner's number wrote is the owner's own message. The file is fetched through this inbox,
+  # Read as the account sees it: what any of the account's numbers wrote, this phone's own
+  # included, is stored as sent (Admission#account_author). The file is fetched through this inbox,
   # which delivered it and is connected, while the owner may not be.
   #
   # A copy already stored goes through the same duplicate handling as the owner's own, so a
@@ -271,12 +280,14 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
 
     return :handled if reserved_group_echo?(admission)
 
-    sender = relayed_sender(resolver, admission)
-    incoming = !admission.owner_authored?(sender)
+    group = resolver.perform
+    sender = group.sender_contact if message.incoming?
+    author = admission.account_author(sender, from_me: !message.incoming?)
+    incoming = author.nil?
 
     resolver.track_member(admission.group_contact, sender) if incoming && sender
-    inbound::MessageWriter.new(conversation: admission.owner_conversation, inbound: message, sender: (sender if incoming),
-                               relay: Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: incoming)).perform
+    relay = Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: incoming, sent_via: admission.sent_via_for(author))
+    inbound::MessageWriter.new(conversation: admission.owner_conversation, inbound: message, sender: (sender if incoming), relay: relay).perform
     :handled
   end
 
@@ -314,16 +325,8 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     :duplicate if admission.filed_in_retired_thread?(message.id)
   end
 
-  # The participant who wrote it, or this inbox's own number when its phone did.
-  def relayed_sender(resolver, admission)
-    sender = resolver.perform.sender_contact
-    return sender if sender || message.incoming?
-
-    admission.delivering_number_contact
-  end
-
-  def write(conversation, sender)
-    inbound::MessageWriter.new(conversation: conversation, inbound: message, sender: sender).perform
+  def write(conversation, sender, relay: nil)
+    inbound::MessageWriter.new(conversation: conversation, inbound: message, sender: sender, relay: relay).perform
   end
 
   # Only what the connected phone sent can be the echo of one of our own sends, and

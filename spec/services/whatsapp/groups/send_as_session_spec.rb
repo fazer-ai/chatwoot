@@ -29,8 +29,10 @@ RSpec.describe Whatsapp::Groups::SendAs do
     allow(Contacts::SyncGroupJob).to receive(:perform_later)
     allow(Whatsapp::Groups::DescribeJob).to receive(:perform_later)
     deliver(owner_channel, inbound('3EB0SEED1'))
-    Whatsapp::Groups::OwnerChange.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group.id)).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group.id)).perform
     deliver(member_channel, inbound('3EB0SEED2'))
+    # The group is on in the member inbox too: only those send.
+    Whatsapp::Groups::Enable.new(contact_inbox: member_row).perform
   end
 
   def inbound(id, from_me: false, sender: author)

@@ -46,6 +46,11 @@ class Whatsapp::Session::Inbound::MessageAttributes
     @relay.nil? ? inbound.incoming? : @relay.incoming
   end
 
+  # The inbox of another of the account's numbers that wrote a group message (Whatsapp::Groups::Relay).
+  def sent_via_inbox_id
+    @relay&.sent_via&.id unless incoming?
+  end
+
   # A rich card with no text and no media header renders as an empty bubble, which is
   # what the unsupported flag exists for.
   #

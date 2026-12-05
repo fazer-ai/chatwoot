@@ -16,7 +16,7 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
   before { allow(Contacts::SyncGroupJob).to receive(:perform_later) }
 
   describe 'GET index' do
-    it "lists the inbox's groups with the inbox that owns each one" do
+    it "lists the inbox's groups, whether each is on here, and the other inboxes it is on in" do
       create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
       create(:contact_inbox, contact: create(:contact, account: account), inbox: inbox)
       create(:inbox_member, user: agent, inbox: inbox)
@@ -26,24 +26,34 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(response).to have_http_status(:success)
       payload = response.parsed_body['payload']
       expect(payload.size).to eq(1)
-      expect(payload.first).to include('contact_id' => group_contact.id, 'name' => 'Equipe', 'size' => 12, 'shown_here' => false,
-                                       'shown_elsewhere' => true, 'owner_inbox' => nil)
+      expect(payload.first).to include('contact_id' => group_contact.id, 'name' => 'Equipe', 'size' => 12, 'shown' => false,
+                                       'shown_elsewhere_count' => 1, 'shown_elsewhere' => [])
+      expect(payload.first.keys).not_to include('owner_inbox', 'owner_here', 'shown_here')
 
       get base_url, headers: admin.create_new_auth_token, as: :json
 
-      expect(response.parsed_body['payload'].first['owner_inbox']).to eq('id' => other_inbox.id, 'name' => other_inbox.name)
+      expect(response.parsed_body['payload'].first['shown_elsewhere']).to eq([{ 'id' => other_inbox.id, 'name' => other_inbox.name }])
     end
 
-    it 'lists a blocked group as blocked and not shown, even in the inbox configured as its owner' do
+    it 'counts only the inboxes the group is on in' do
+      create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :hidden)
+      row.update!(group_role: :owner)
+
+      get base_url, headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['payload'].first).to include('shown' => true, 'shown_elsewhere_count' => 0)
+    end
+
+    it 'lists a blocked group as blocked, with its switch as it was left' do
       row.update!(group_role: :owner)
       group_contact.update!(blocked: true)
 
       get base_url, headers: admin.create_new_auth_token, as: :json
 
-      expect(response.parsed_body['payload'].first).to include('shown_here' => false, 'blocked' => true, 'owner_here' => true)
+      expect(response.parsed_body['payload'].first).to include('shown' => true, 'blocked' => true)
     end
 
-    it 'turns off a blocked group in the inbox set to show it, so unblocking it does not bring it back there' do
+    it 'turns off a blocked group in the inbox it is on in' do
       row.update!(group_role: :owner)
       group_contact.update!(blocked: true)
 
@@ -53,22 +63,12 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(row.reload).to be_group_hidden
     end
 
-    it 'lists a group whose owner was converted to Cloud as not shown there' do
-      row.update!(group_role: :owner)
-      inbox.channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+    it 'lists a group this number left as left' do
+      row.mark_group_left!
 
       get base_url, headers: admin.create_new_auth_token, as: :json
 
-      expect(response.parsed_body['payload'].first).to include('shown_here' => false)
-    end
-
-    it 'lists a group whose owner left it as hidden, since nothing is filed there' do
-      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
-      owner.mark_group_left!
-
-      get base_url, headers: admin.create_new_auth_token, as: :json
-
-      expect(response.parsed_body['payload'].first).to include('shown_elsewhere' => false, 'owner_inbox' => nil)
+      expect(response.parsed_body['payload'].first).to include('left' => true)
     end
 
     it 'lists the groups a page at a time, most recently active first' do
@@ -92,6 +92,28 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
     end
   end
 
+  describe 'POST disable_everywhere' do
+    it 'turns the group off in every inbox it is on in, this one included' do
+      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
+      row.update!(group_role: :shown)
+
+      post "#{base_url}/#{group_contact.id}/disable_everywhere", headers: admin.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect([row.reload, owner.reload]).to all(be_group_hidden)
+    end
+
+    it 'refuses an agent' do
+      create(:inbox_member, user: agent, inbox: inbox)
+      row.update!(group_role: :owner)
+
+      post "#{base_url}/#{group_contact.id}/disable_everywhere", headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unauthorized)
+      expect(row.reload).to be_group_owner
+    end
+  end
+
   describe 'PATCH update' do
     def show(value, user: admin)
       patch "#{base_url}/#{group_contact.id}", params: { shown: value }, headers: user.create_new_auth_token, as: :json
@@ -109,22 +131,23 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(row.reload).to be_group_hidden
     end
 
-    it 'brings a group shown in another inbox into this one' do
+    it 'turns the group on here without touching the inbox that keeps its conversation' do
       owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
 
       show(true)
 
-      expect(row.reload).to be_group_owner
-      expect(owner.reload).to be_group_hidden
+      expect(row.reload).to be_group_shown
+      expect(owner.reload).to be_group_owner
     end
 
-    # A stale tab turning off a group another administrator moved meanwhile.
-    it 'leaves a group shown in another inbox where it is when turned off here' do
+    it 'turns the group off here and leaves it on in the other inbox' do
       owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
+      row.update!(group_role: :shown)
 
       show(false)
 
       expect(response).to have_http_status(:ok)
+      expect(row.reload).to be_group_hidden
       expect(owner.reload).to be_group_owner
     end
 

@@ -12,7 +12,8 @@
       "SIGNATURE_LABEL_BOTTOM_TOOLTIP": "A assinatura será enviada no final da mensagem",
       "ANNOUNCEMENT_MODE_RESTRICTED": "Apenas administradores têm permissão para enviar mensagens neste grupo",
       "GROUP_LEFT_RESTRICTED": "Você não faz mais parte deste grupo e não pode enviar mensagens nele",
-      "GROUPS_DISABLED_RESTRICTED": "As mensagens de grupo estão desativadas — ative gratuitamente"
+      "GROUPS_DISABLED_RESTRICTED": "As mensagens de grupo estão desativadas — ative gratuitamente",
+      "GROUP_DISABLED_RESTRICTED": "Grupo desabilitado. Ligue o grupo numa caixa para responder."
     },
     "REPLYBOX": {
       "SCHEDULE_SEND": "Agendar envio",
@@ -141,7 +142,8 @@
       "LABEL": "Enviar como",
       "DISCONNECTED": "{inboxName} (desconectada)",
       "SENT_VIA": "Enviada por {inboxName}"
-    }
+    },
+    "GROUP_DISABLED_BANNER": "Grupo desabilitado em todas as caixas. Mensagens novas dele não são guardadas."
   },
   "CONVERSATION_SIDEBAR": {
     "ACCORDION": {

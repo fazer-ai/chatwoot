@@ -1,8 +1,8 @@
 require 'rails_helper'
 
-# A group's conversation lives in its owner; any other inbox whose number is in the group can
-# also send there, through its own number, for an agent with access to it, and the message stays
-# in the owner's conversation (Whatsapp::Groups::SendAs).
+# A group's conversation lives in its owner; any other inbox the group is on in can also send
+# there, through its own number, for an agent with access to it, and the message stays in the
+# owner's conversation (Whatsapp::Groups::SendAs).
 describe Whatsapp::Groups::SendAs do
   let(:account) { create(:account) }
   let(:token) { 'valid_token' }
@@ -24,8 +24,10 @@ describe Whatsapp::Groups::SendAs do
     stub_request(:get, /profile-picture-url/).to_return(status: 200, body: { data: { profilePictureUrl: nil } }.to_json)
     stub_request(:get, /group-metadata/).to_return(status: 200, body: { data: { subject: 'Equipe', participants: [] } }.to_json)
     deliver(owner_inbox, group_message('SEED1'))
-    Whatsapp::Groups::OwnerChange.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group_source_id)).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group_source_id)).perform
     deliver(member_inbox, group_message('SEED2'))
+    # The group is on in the member inbox too: only those send.
+    Whatsapp::Groups::Enable.new(contact_inbox: member_row).perform
     create(:inbox_member, user: agent, inbox: owner_inbox)
     create(:inbox_member, user: agent, inbox: member_inbox)
   end
@@ -72,6 +74,28 @@ describe Whatsapp::Groups::SendAs do
       expect { attributes(outsider_inbox.id) }.to raise_error(described_class::NotAllowed)
     end
 
+    it 'refuses a member inbox the group is off in' do
+      Whatsapp::Groups::Disable.new(contact_inbox: member_row).perform
+
+      expect { attributes(member_inbox.id) }.to raise_error(described_class::NotAllowed)
+    end
+
+    it 'sends as the one inbox the group is on in that an agent of only that inbox accesses, with no pick' do
+      member_agent = create(:user, account: account, role: :agent)
+      create(:inbox_member, user: member_agent, inbox: member_inbox)
+
+      expect(attributes(nil, user: member_agent)).to eq(sent_via_inbox_id: member_inbox.id)
+      expect(attributes(nil)).to eq({})
+    end
+
+    it 'refuses a reply with no pick from an agent with no inbox the group is on in that can send' do
+      member_agent = create(:user, account: account, role: :agent)
+      create(:inbox_member, user: member_agent, inbox: member_inbox)
+      Whatsapp::Groups::Disable.new(contact_inbox: member_row).perform
+
+      expect { attributes(nil, user: member_agent) }.to raise_error(described_class::NotAllowed)
+    end
+
     it 'refuses a member inbox whose number left the group' do
       member_row.mark_group_left!
 
@@ -100,10 +124,12 @@ describe Whatsapp::Groups::SendAs do
       expect { attributes(member_inbox.id, thread: api_thread) }.to raise_error(described_class::NotAllowed)
     end
 
-    # A thread of the group left in a previous owner is closed for sending, through any number.
+    # A thread of the group outside the inbox that keeps its conversation is closed for sending,
+    # through any number.
     it "refuses outside the owner's conversation" do
       third_channel = baileys_channel('+5511900000003', 'https://third.baileys.test')
       deliver(third_channel.inbox, group_message('SEED3'))
+      Whatsapp::Groups::Enable.new(contact_inbox: third_channel.inbox.contact_inboxes.find_by!(source_id: group_source_id)).perform
       create(:inbox_member, user: agent, inbox: third_channel.inbox)
       stray = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: member_row, group_type: :group)
 

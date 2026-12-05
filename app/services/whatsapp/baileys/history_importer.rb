@@ -265,12 +265,18 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
     run = admitted(admission, run)
     return [] if run.empty?
 
+    @group_admission = admission
     file_slices(@group_contact_inbox, run, archived) do |conversation, raw|
       @raw_message = raw
+      @relayed_incoming = @sent_via_number = nil
       resolve_group_sender_contact
+      # Another of the account's numbers wrote as the account (GroupRelayHandler).
+      read_owner_delivery_author
       add_group_member(@group_contact, @sender_contact) if @sender_contact
       write(conversation, @sender_contact, raw)
     end
+  ensure
+    @group_admission = @relayed_incoming = @sent_via_number = nil
   end
 
   # What the group sent while it was hidden is not kept, whenever an import brings it, and

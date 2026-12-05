@@ -342,6 +342,13 @@ export default {
         this.currentChat?.group_left === true
       );
     },
+    // The group is off in every inbox: its conversation stays, and nothing goes out of it
+    // until the group is turned on again (GroupAudience#group_disabled? on the server).
+    isGroupDisabled() {
+      return (
+        this.isGroupConversation && this.currentChat?.group_disabled === true
+      );
+    },
     isGroupsDisabled() {
       // The server already strips the group capabilities when the kill switch is off, so
       // the absence of `groups` is what "disabled" means here — for every provider.
@@ -436,6 +443,9 @@ export default {
     messagePlaceHolder() {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.GROUPS_DISABLED_RESTRICTED');
+      }
+      if (this.isGroupDisabled && !this.isOnPrivateNote) {
+        return this.$t('CONVERSATION.FOOTER.GROUP_DISABLED_RESTRICTED');
       }
       if (this.isGroupLeft && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.GROUP_LEFT_RESTRICTED');
@@ -689,6 +699,9 @@ export default {
     },
     isEditorDisabled() {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
+        return true;
+      }
+      if (this.isGroupDisabled && !this.isOnPrivateNote) {
         return true;
       }
       if (this.isGroupLeft && !this.isOnPrivateNote) {
@@ -1783,10 +1796,12 @@ export default {
       @execute-copilot-action="executeCopilotAction"
     />
     <GroupSendAsPicker
-      v-if="isGroupConversation && !isOnPrivateNote && groupContactId"
+      v-if="isGroupConversation && groupContactId"
+      v-show="!isOnPrivateNote"
       :key="currentChat.id"
       v-model="sendAsInboxId"
       :contact-id="groupContactId"
+      :conversation-id="currentChat.id"
       :owner-inbox-id="currentChat.inbox_id"
     />
     <ArticleSearchPopover

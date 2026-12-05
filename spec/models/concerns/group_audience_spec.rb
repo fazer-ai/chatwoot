@@ -140,6 +140,51 @@ describe GroupAudience, type: :request do
     end
   end
 
+  # Against a real index: runs with OPENSEARCH_URL set (Enterprise's advanced search).
+  describe 'advanced search', :opensearch, if: Message.respond_to?(:search) do
+    let(:message) { conversation.messages.find_by!(content: 'palavra-chave sigilosa') }
+
+    before do
+      account.enable_features!('advanced_search')
+      Message.reindex
+    end
+
+    def found_by(user, params = {})
+      Message.search_index.refresh
+      SearchService.new(current_user: user, current_account: account, params: { q: 'sigilosa' }.merge(params), search_type: 'Message')
+                   .perform[:messages].map(&:id)
+    end
+
+    it 'indexes a group message with every inbox the group is on in, and an individual one with its own' do
+      other = create(:message, account: account, inbox: inbox_x, conversation: create(:conversation, account: account, inbox: inbox_x))
+
+      expect(message.search_data[:inbox_id]).to contain_exactly(inbox_x.id, inbox_y.id)
+      expect(other.search_data[:inbox_id]).to eq([inbox_x.id])
+    end
+
+    it 'finds the group messages for an agent of an inbox the group is on in, and for no other agent' do
+      expect(found_by(agent_y)).to include(message.id)
+      expect(found_by(agent_z)).not_to include(message.id)
+    end
+
+    it 'finds them under the filter of an inbox the group is on in, and not under another' do
+      create(:inbox_member, inbox: inbox_z, user: agent_y)
+
+      expect(found_by(agent_y, inbox_id: inbox_y.id)).to include(message.id)
+      expect(found_by(agent_y, inbox_id: inbox_z.id)).not_to include(message.id)
+    end
+
+    it 'indexes the messages again when the group is turned off or on in an inbox' do
+      perform_enqueued_jobs { Whatsapp::Groups::Disable.new(contact_inbox: row_y).perform }
+      expect(found_by(agent_y)).not_to include(message.id)
+
+      row_z = ContactInbox.find_by!(inbox: inbox_z, contact: group)
+      allow(Whatsapp::Groups::Admission).to receive(:handles_groups?).and_return(true)
+      perform_enqueued_jobs { Whatsapp::Groups::Enable.new(contact_inbox: row_z).perform }
+      expect(found_by(agent_z)).to include(message.id)
+    end
+  end
+
   describe 'opening it by id' do
     def open_as(user)
       get "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}", headers: user.create_new_auth_token, as: :json

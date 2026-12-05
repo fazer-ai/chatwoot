@@ -90,7 +90,7 @@ class Conversations::EventDataPresenter < SimpleDelegator
   def group_left_data
     return {} unless group_type_group?
 
-    { group_left: contact_inbox&.group_left? }
+    { group_left: contact_inbox&.group_left?, group_disabled: group_disabled? }
   end
 
   # Same field, on the same terms, as the conversation partial: see the comment there.

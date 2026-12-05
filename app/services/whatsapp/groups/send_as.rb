@@ -1,8 +1,8 @@
 # Sending in a group's conversation through another of the account's numbers that is in the
-# group. The conversation lives in the group's owner (Whatsapp::Groups::Admission); any other
-# inbox whose number is in the group, and that the sender has access to, can send there with
-# nothing to set up, and the message stays in the owner's conversation, recording the inbox it
-# went out through in `sent_via_inbox_id`.
+# group. The conversation is kept in one of the inboxes the group is on in, its owner
+# (Whatsapp::Groups::Admission); a reply goes out through the number of any inbox the group is on
+# in and the sender has access to, and stays in the one conversation, recording the inbox it went
+# out through in `sent_via_inbox_id`. An inbox the group is off in does not send.
 #
 # That column is written only here, from a request the server checked, never from the client:
 # it decides which number the message leaves through, so a client able to set it could send
@@ -17,17 +17,35 @@ class Whatsapp::Groups::SendAs
   # Never a phone number, which is at most 15 digits.
   GROUP_ID = /\A(?:\d{16,}|\d+-\d+)\z/
 
-  # The attributes a new message takes for the inbox the sender picked. Nothing for no pick,
-  # for the conversation's own inbox, and for anything that is not an outgoing public reply.
-  # Only an omitted pick (nil or the empty string a form sends) means the conversation's own
-  # number. Any other value that is not an id is refused, never read as one: `"12x".to_i` is
-  # 12, and `false`, `[]` or blanks are not an omission either.
+  # The attributes a new message takes for the inbox the sender picked. Nothing for the
+  # conversation's own inbox, and for anything that is not an outgoing public reply. An omitted
+  # pick (nil or the empty string a form sends) is the sender's own number in the group
+  # (default_attributes). Any other value that is not an id is refused, never read as one:
+  # `"12x".to_i` is 12, and `false`, `[]` or blanks are not an omission either.
   def self.attributes_for(user:, conversation:, inbox_id:, outgoing:)
-    return {} if inbox_id.nil? || inbox_id == '' || !outgoing
+    return {} unless outgoing
+    return default_attributes(user: user, conversation: conversation) if inbox_id.nil? || inbox_id == ''
     raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless id_like?(inbox_id)
     return {} if inbox_id.to_i == conversation.inbox_id
 
     { sent_via_inbox_id: new(user: user, conversation: conversation, inbox_id: inbox_id).checked_inbox.id }
+  end
+
+  # With no pick, a reply in a group goes out through the conversation's own number when the
+  # sender has access to it, and otherwise through the one inbox the group is on in that they
+  # do: an agent who sees the group only through another inbox (GroupAudience) replies as that
+  # inbox, with no picker. Nothing for a bot or an API client acting with no user, which reply
+  # as the conversation's own number, and for any conversation that is not a group's.
+  def self.default_attributes(user:, conversation:)
+    return {} unless user.is_a?(User)
+
+    checker = new(user: user, conversation: conversation, inbox_id: nil)
+    return {} if !checker.group_thread? || checker.accessible?(conversation.inbox)
+
+    inbox = checker.sendable_inboxes.first
+    raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') if inbox.nil?
+
+    { sent_via_inbox_id: inbox.id }
   end
 
   # The group a group conversation is addressed to: the id its membership (contact inbox) was
@@ -94,10 +112,10 @@ class Whatsapp::Groups::SendAs
     inbox.present? && member_membership(message.conversation.contact_id, inbox).present?
   end
 
-  # The inbox's row in the group, while its number is still in it.
+  # The inbox's row in the group, while its number is still in it and the group is on there.
   def self.member_membership(group_contact_id, inbox)
     membership = ContactInbox.find_by(contact_id: group_contact_id, inbox_id: inbox.id)
-    return if membership.nil? || membership.group_left?
+    return if membership.nil? || membership.group_left? || !membership.group_enabled?
     return unless sends_as?(inbox)
 
     membership
@@ -150,11 +168,19 @@ class Whatsapp::Groups::SendAs
     accessible_inboxes.exists?(id: inbox.id)
   end
 
-  private
+  # The inboxes the sender can reply through besides the conversation's own: the group is on
+  # there, their number is still in it, and the sender has access to them. The oldest membership
+  # first.
+  def sendable_inboxes
+    rows = ContactInbox.group_enabled.where(contact_id: @conversation.contact_id, group_left_at: nil)
+                       .where.not(inbox_id: @conversation.inbox_id).order(:id).includes(inbox: :channel)
+    accessible = accessible_inboxes.where(id: rows.map(&:inbox_id)).pluck(:id).to_set
+    rows.map(&:inbox).select { |inbox| accessible.include?(inbox.id) && self.class.sends_as?(inbox) }
+  end
 
-  # Only the conversation of a shown group in its owner inbox sends as another number. Asked
-  # of the owner directly: Admission.replies_through? says yes to every conversation that is
-  # not a WhatsApp group thread, an API inbox's included.
+  # Only the conversation of a group that is on, in its owner inbox, sends as another number.
+  # Asked of the owner directly: Admission.replies_through? says yes to every conversation that
+  # is not a WhatsApp group thread, an API inbox's included.
   def group_thread?
     contact = @conversation.contact
     return false unless contact&.group_type_group? && Whatsapp::Session::Registry.groups_enabled?
@@ -162,6 +188,8 @@ class Whatsapp::Groups::SendAs
 
     Whatsapp::Groups::Admission.replies_through?(@conversation)
   end
+
+  private
 
   # Sending as an inbox takes being one of its members: an administrator is one of every
   # inbox's. A bot or an API client acting with no user picks nothing. Read from the

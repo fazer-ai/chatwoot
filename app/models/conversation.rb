@@ -503,6 +503,8 @@ class Conversation < ApplicationRecord
       id: id,
       account_id: account_id,
       inbox_id: inbox_id,
+      # A WhatsApp group's conversation is counted under every inbox the group is on in.
+      inbox_ids: group_member_inbox_ids,
       assignee_id: assignee_id,
       team_id: team_id,
       cached_label_list: cached_label_list

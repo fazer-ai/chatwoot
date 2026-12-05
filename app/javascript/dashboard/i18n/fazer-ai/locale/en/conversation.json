@@ -12,7 +12,8 @@
       "SIGNATURE_LABEL_BOTTOM_TOOLTIP": "The signature will be sent at the bottom of the message",
       "ANNOUNCEMENT_MODE_RESTRICTED": "Only administrators are allowed to send messages in this group",
       "GROUP_LEFT_RESTRICTED": "You are no longer part of this group and cannot send messages in it",
-      "GROUPS_DISABLED_RESTRICTED": "Group messages are disabled — enable for free"
+      "GROUPS_DISABLED_RESTRICTED": "Group messages are disabled — enable for free",
+      "GROUP_DISABLED_RESTRICTED": "Group disabled. Turn it on in an inbox to reply."
     },
     "REPLYBOX": {
       "SCHEDULE_SEND": "Schedule send",
@@ -141,7 +142,8 @@
       "LABEL": "Send as",
       "DISCONNECTED": "{inboxName} (disconnected)",
       "SENT_VIA": "Sent via {inboxName}"
-    }
+    },
+    "GROUP_DISABLED_BANNER": "Group disabled in every inbox. Its new messages are not kept."
   },
   "CONVERSATION_SIDEBAR": {
     "ACCORDION": {

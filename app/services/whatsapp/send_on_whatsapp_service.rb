@@ -47,13 +47,14 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     true
   end
 
-  # Whether the group's owner changed, or the group was blocked, while the send waited
-  # (Whatsapp::Groups::OwnerChange). Uncached, and with the group contact read again: the same
-  # queries ran before the wait, and a change another worker committed meanwhile clears
-  # neither this job's query cache nor the contact it already loaded.
+  # Whether the group was turned off everywhere, moved to another inbox, or blocked while the
+  # send waited (Whatsapp::Groups::Move). Uncached, and with the conversation and the group
+  # contact read again: the same queries ran before the wait, and a change another worker
+  # committed meanwhile clears neither this job's query cache nor the rows it already loaded.
   def replies_through_after_wait?
     conversation = message.conversation
     ActiveRecord::Base.uncached do
+      conversation.reload
       conversation.contact&.reload
       Whatsapp::Groups::Admission.replies_through?(conversation)
     end

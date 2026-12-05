@@ -74,7 +74,7 @@ class Contacts::ContactableInboxesService
     rows = group_rows_in_group
     return rows unless Whatsapp::Session::Registry.groups_enabled?
 
-    owner = Whatsapp::Groups::Admission.filing_owner(@contact) || Whatsapp::Groups::OwnerBackfill.candidate(@contact)
+    owner = Whatsapp::Groups::Admission.filing_owner(@contact)
     rows.select { |row| row.id == owner&.id }
   end
 

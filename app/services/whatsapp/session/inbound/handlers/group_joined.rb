@@ -22,7 +22,7 @@ class Whatsapp::Session::Inbound::Handlers::GroupJoined < Whatsapp::Session::Inb
     result.group_contact_inbox.mark_group_rejoined!
     conversation = resolver.event_conversation
     # The roster files every member as a contact, which a hidden group must not do: it is
-    # synced once an inbox owns it (Whatsapp::Groups::OwnerChange). And only the owner
+    # synced once an inbox owns it (Whatsapp::Groups::Enable). And only the owner
     # applies it, under its own chat lock, which hiding the group and moving its owner take:
     # a member's snapshot of the same group would be written outside it.
     return :handled unless owned_here?(resolver.admission)

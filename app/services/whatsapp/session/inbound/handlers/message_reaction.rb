@@ -97,11 +97,12 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   end
 
   # A reaction in a group another inbox owns, filed against the target in the owner's
-  # conversation and read as the owner sees it: what the owner's number did is the owner's.
+  # conversation and read as the account sees it: what any of the account's numbers did is the
+  # account's own (Admission#account_author).
   def relay(admission)
     outcome = admission.with_lock(sent_at: reacted_at) do
-      sender = payload.from_me ? admission.delivering_number_contact : group_result&.sender_contact
-      owner_side = admission.owner_authored?(sender)
+      sender = group_result&.sender_contact unless payload.from_me
+      owner_side = admission.account_author(sender, from_me: payload.from_me).present?
       reactor = sender unless owner_side
       store = inbound::ReactionStore.new(inbox: admission.owner_inbox, reaction: payload.with(from_me: owner_side), sender: reactor,
                                          delivered_by: inbox)

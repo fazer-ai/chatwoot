@@ -2,10 +2,9 @@
 import ApiClient from './ApiClient';
 
 /**
- * Which inbox shows each WhatsApp group (Whatsapp::Groups::Admission on the server).
- *
- * A group is hidden in every inbox until it is shown in one of them; then its single
- * conversation lives there, whichever member number delivered each message.
+ * Which inboxes each WhatsApp group is on in (Whatsapp::Groups::Enable and Disable on the
+ * server). Each inbox turns a group on or off on its own, and the group's one conversation is
+ * seen through every inbox it is on in.
  */
 class WhatsappGroupsAPI extends ApiClient {
   constructor() {
@@ -18,8 +17,7 @@ class WhatsappGroupsAPI extends ApiClient {
     });
   }
 
-  // `true` shows the group in this inbox, bringing it from another inbox that shows it.
-  // `false` hides it, only while this inbox is the one showing it.
+  // Turns the group on (`true`) or off (`false`) in this inbox only.
   setGroupShown(inboxId, contactId, shown) {
     return axios.patch(
       `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/${contactId}`,
@@ -27,20 +25,15 @@ class WhatsappGroupsAPI extends ApiClient {
     );
   }
 
+  // Turns the group off in every inbox it is on in.
+  disableEverywhere(inboxId, contactId) {
+    return axios.post(
+      `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/${contactId}/disable_everywhere`
+    );
+  }
+
   groupInboxes(contactId) {
     return axios.get(`${this.baseUrl()}/contacts/${contactId}/group_inboxes`);
-  }
-
-  makeOwner(contactId, inboxId) {
-    return axios.patch(
-      `${this.baseUrl()}/contacts/${contactId}/group_inboxes/${inboxId}`
-    );
-  }
-
-  hideGroup(contactId) {
-    return axios.post(
-      `${this.baseUrl()}/contacts/${contactId}/group_inboxes/hide`
-    );
   }
 }
 
