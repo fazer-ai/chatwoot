@@ -221,6 +221,21 @@ describe('useAutomation', () => {
     ]);
   });
 
+  it('starts an interactive list action with one empty option', () => {
+    const { resetAction, automation } = useAutomation();
+    automation.value = {
+      event_name: 'message_created',
+      conditions: [],
+      actions: [{ action_name: 'send_interactive_list', action_params: [] }],
+    };
+
+    resetAction(0);
+
+    expect(automation.value.actions[0].action_params).toEqual([
+      { body: '', button_text: '', items: [{ title: '', description: '' }] },
+    ]);
+  });
+
   // Every trigger is seeded and every trigger is asserted over, both driven by the object itself
   // rather than by a list typed here, so a trigger added tomorrow is covered instead of being the
   // thing that breaks this. Which triggers receive the attributes is read from the same constant the

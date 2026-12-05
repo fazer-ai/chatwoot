@@ -1,3 +1,5 @@
+import { INTERACTIVE_LIST_LIMITS } from 'dashboard/routes/dashboard/settings/automation/constants';
+
 export const ATTRIBUTE_KEY_REQUIRED = 'ATTRIBUTE_KEY_REQUIRED';
 export const FILTER_OPERATOR_REQUIRED = 'FILTER_OPERATOR_REQUIRED';
 export const VALUE_REQUIRED = 'VALUE_REQUIRED';
@@ -6,6 +8,10 @@ export const VALUE_MUST_BE_BETWEEN_1_AND_998 =
 export const ACTION_PARAMETERS_REQUIRED = 'ACTION_PARAMETERS_REQUIRED';
 export const ATLEAST_ONE_CONDITION_REQUIRED = 'ATLEAST_ONE_CONDITION_REQUIRED';
 export const ATLEAST_ONE_ACTION_REQUIRED = 'ATLEAST_ONE_ACTION_REQUIRED';
+export const INTERACTIVE_LIST_INCOMPLETE = 'INTERACTIVE_LIST_INCOMPLETE';
+export const INTERACTIVE_LIST_TOO_LONG = 'INTERACTIVE_LIST_TOO_LONG';
+export const INTERACTIVE_LIST_DUPLICATE_TITLES =
+  'INTERACTIVE_LIST_DUPLICATE_TITLES';
 
 export const isEmptyValue = value => {
   if (value === null || value === undefined || value === '') {
@@ -140,6 +146,49 @@ export const validateConditions = conditions => {
 };
 
 /**
+ * Validates the params of a send_interactive_list action against WhatsApp's limits, the same ones
+ * the backend enforces.
+ *
+ * @param {Object} params - The action's params: body, button_text and items.
+ * @returns {string|null} An error key, or null when the list is valid.
+ */
+const validateInteractiveList = params => {
+  if (!params || typeof params !== 'object') return INTERACTIVE_LIST_INCOMPLETE;
+
+  const body = params.body?.trim() || '';
+  const buttonText = params.button_text?.trim() || '';
+  const items = Array.isArray(params.items) ? params.items : [];
+  const titles = items.map(item => (item?.title || '').trim());
+
+  if (!body || !buttonText || !items.length || titles.some(title => !title)) {
+    return INTERACTIVE_LIST_INCOMPLETE;
+  }
+
+  const tooLong =
+    params.body.length > INTERACTIVE_LIST_LIMITS.MAX_BODY_LENGTH ||
+    params.button_text.length >
+      INTERACTIVE_LIST_LIMITS.MAX_BUTTON_TEXT_LENGTH ||
+    items.length > INTERACTIVE_LIST_LIMITS.MAX_ITEMS ||
+    titles.some(
+      title => title.length > INTERACTIVE_LIST_LIMITS.MAX_TITLE_LENGTH
+    ) ||
+    items.some(
+      item =>
+        (item.description || '').length >
+        INTERACTIVE_LIST_LIMITS.MAX_DESCRIPTION_LENGTH
+    );
+  if (tooLong) return INTERACTIVE_LIST_TOO_LONG;
+
+  // The reply comes back as the option title, compared without case.
+  const lowered = titles.map(title => title.toLowerCase());
+  if (new Set(lowered).size !== lowered.length) {
+    return INTERACTIVE_LIST_DUPLICATE_TITLES;
+  }
+
+  return null;
+};
+
+/**
  * Validates a single action of an automation object.
  *
  * @param {Object} action - The action to validate.
@@ -161,6 +210,10 @@ const validateSingleAction = action => {
     (!action.action_params || action.action_params.length === 0)
   ) {
     return ACTION_PARAMETERS_REQUIRED;
+  }
+
+  if (action.action_name === 'send_interactive_list') {
+    return validateInteractiveList(action.action_params?.[0]);
   }
 
   if (action.action_name === 'create_scheduled_message') {

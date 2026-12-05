@@ -669,4 +669,37 @@ RSpec.describe 'Api::V1::Accounts::AutomationRulesController', type: :request do
       end
     end
   end
+
+  describe 'interactive list action' do
+    let(:list_params) do
+      { body: 'Escolha o atendimento:', button_text: 'Tipos de Atendimento',
+        items: [{ title: 'Agendar consulta', description: 'Marcar um horário' }, { title: 'Exames' }] }
+    end
+
+    def create_rule_with_list(action_params)
+      post "/api/v1/accounts/#{account.id}/automation_rules",
+           headers: administrator.create_new_auth_token,
+           params: { name: 'Menu de triagem', event_name: 'message_created',
+                     conditions: [{ attribute_key: 'message_type', filter_operator: 'equal_to', values: ['incoming'], query_operator: nil }],
+                     actions: [{ action_name: 'send_interactive_list', action_params: [action_params] }] },
+           as: :json
+    end
+
+    it 'stores the list as the editor sends it' do
+      expect { create_rule_with_list(list_params) }.to change(account.automation_rules, :count).by(1)
+
+      expect(response).to have_http_status(:success)
+      expect(account.automation_rules.last.actions).to eq(
+        [{ 'action_name' => 'send_interactive_list', 'action_params' => [list_params.deep_stringify_keys] }]
+      )
+    end
+
+    it 'refuses a list over the WhatsApp limits' do
+      expect { create_rule_with_list(list_params.merge(button_text: 'Um texto de botão longo demais')) }
+        .not_to change(AutomationRule, :count)
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.body).to include(I18n.t('errors.automation.interactive_list.button_text_too_long'))
+    end
+  end
 end

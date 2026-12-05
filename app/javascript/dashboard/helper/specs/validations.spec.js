@@ -149,6 +149,76 @@ describe('validateAutomation', () => {
   });
 });
 
+describe('validateAutomation with an interactive list', () => {
+  const list = {
+    body: 'Escolha o atendimento:',
+    button_text: 'Tipos de Atendimento',
+    items: [
+      { title: 'Agendar consulta', description: 'Marcar um horário' },
+      { title: 'Exames', description: '' },
+    ],
+  };
+  const errorFor = params =>
+    validateAutomation({
+      name: 'Menu',
+      description: 'Triagem',
+      event_name: 'message_created',
+      conditions: [
+        {
+          attribute_key: 'message_type',
+          filter_operator: 'equal_to',
+          values: 'incoming',
+        },
+      ],
+      actions: [
+        { action_name: 'send_interactive_list', action_params: [params] },
+      ],
+    }).action_0;
+
+  it('accepts a complete list', () => {
+    expect(errorFor(list)).toBeUndefined();
+  });
+
+  it.each([
+    ['a blank body', { body: '  ' }],
+    ['a blank button text', { button_text: '' }],
+    ['no options', { items: [] }],
+    [
+      'an option without a title',
+      { items: [{ title: ' ', description: 'x' }] },
+    ],
+  ])('flags %s as incomplete', (_label, overrides) => {
+    expect(errorFor({ ...list, ...overrides })).toBe(
+      'INTERACTIVE_LIST_INCOMPLETE'
+    );
+  });
+
+  it.each([
+    ['a button text over 20 characters', { button_text: 'b'.repeat(21) }],
+    ['a title over 24 characters', { items: [{ title: 't'.repeat(25) }] }],
+    [
+      'a description over 72 characters',
+      { items: [{ title: 'Exames', description: 'd'.repeat(73) }] },
+    ],
+    [
+      'more than 10 options',
+      {
+        items: Array.from({ length: 11 }, (_, i) => ({ title: `Opção ${i}` })),
+      },
+    ],
+  ])('flags %s as over the limits', (_label, overrides) => {
+    expect(errorFor({ ...list, ...overrides })).toBe(
+      'INTERACTIVE_LIST_TOO_LONG'
+    );
+  });
+
+  it('flags titles that differ only in case', () => {
+    expect(
+      errorFor({ ...list, items: [{ title: 'Exames' }, { title: 'exames ' }] })
+    ).toBe('INTERACTIVE_LIST_DUPLICATE_TITLES');
+  });
+});
+
 describe('parseRouteFilters', () => {
   const condition = {
     attribute_key: 'created_at',

@@ -2,6 +2,7 @@
 import AutomationActionTeamMessageInput from './AutomationActionTeamMessageInput.vue';
 import AutomationActionFileInput from './AutomationFileInput.vue';
 import AutomationActionScheduledMessageInput from './AutomationActionScheduledMessageInput.vue';
+import AutomationActionInteractiveListInput from './AutomationActionInteractiveListInput.vue';
 import WootMessageEditor from 'dashboard/components/widgets/WootWriter/Editor.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
 import SingleSelect from 'dashboard/components-next/filter/inputs/SingleSelect.vue';
@@ -15,6 +16,7 @@ export default {
     AutomationActionTeamMessageInput,
     AutomationActionFileInput,
     AutomationActionScheduledMessageInput,
+    AutomationActionInteractiveListInput,
     WootMessageEditor,
     NextButton,
     SingleSelect,
@@ -237,6 +239,10 @@ export default {
         v-model="action_params"
         :initial-file-name="initialFileName"
         :conditions="conditions"
+      />
+      <AutomationActionInteractiveListInput
+        v-if="inputType === 'interactive_list'"
+        v-model="action_params"
       />
     </div>
     <span v-if="errorMessage" class="text-sm text-n-ruby-11">
