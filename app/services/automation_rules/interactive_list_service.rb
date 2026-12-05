@@ -6,6 +6,10 @@
 # no list at all (Baileys, Z-API, the session providers, e-mail, SMS) or caps its options in its own
 # way, so it gets the same menu as numbered text, which reads fine anywhere.
 #
+# The body is checked after its Liquid is rendered, since that is what WhatsApp receives: a body that
+# renders empty or over WhatsApp's limit (a long contact name, an unset attribute) would make it refuse
+# the list, so that contact gets the numbered text instead, which a text message can always carry.
+#
 # A tap on an option comes back as an incoming message whose content is the option's title
 # (`interactive.list_reply.title`, see Whatsapp::IncomingMessageServiceHelpers::CONTENT_PATHS), so a
 # "message content equal to <title>" condition picks it up. That is why the rule requires the titles to
@@ -26,7 +30,14 @@ class AutomationRules::InteractiveListService
   end
 
   def perform
-    list_supported? ? create_list_message : create_text_message
+    message = build_list_message
+    # The same render Liquidable runs at create, done now so the final body can be checked first. It
+    # marks the message rendered, so the create callback does not render it a second time.
+    message.send(:process_liquid_in_content)
+    return create_text_message(message.content) unless list_supported? && list_body_fits?(message)
+
+    message.save!
+    message
   end
 
   private
@@ -36,10 +47,17 @@ class AutomationRules::InteractiveListService
     channel.is_a?(Channel::Whatsapp) && LIST_PROVIDERS.include?(channel.provider)
   end
 
+  def list_body_fits?(message)
+    body = message.outgoing_content.to_s
+    body.strip.present? && body.length <= MAX_BODY_LENGTH
+  end
+
   # Built here and not through Messages::MessageBuilder: the builder replaces `content_attributes`
   # with the automation rule id alone, which would drop the items and the button text.
-  def create_list_message
-    @conversation.messages.create!(
+  # Built apart from `@conversation.messages` so that a body sent as text leaves no unsaved list behind.
+  def build_list_message
+    Message.new(
+      conversation: @conversation,
       account_id: @conversation.account_id,
       inbox_id: @conversation.inbox_id,
       message_type: :outgoing,
@@ -53,8 +71,8 @@ class AutomationRules::InteractiveListService
     )
   end
 
-  def create_text_message
-    params = { content: numbered_text, private: false, content_attributes: { automation_rule_id: @rule.id } }
+  def create_text_message(rendered_body)
+    params = { content: numbered_text(rendered_body), private: false, content_attributes: { automation_rule_id: @rule.id } }
     Messages::MessageBuilder.new(nil, @conversation, params).perform
   end
 
@@ -66,12 +84,13 @@ class AutomationRules::InteractiveListService
     list_item
   end
 
-  def numbered_text
+  # Takes the body already rendered, so a body that renders empty leaves the options on their own.
+  def numbered_text(rendered_body)
     lines = items.each_with_index.map do |item, index|
       line = "#{index + 1}. #{item[:title].strip}"
       item[:description].present? ? "#{line} - #{item[:description]}" : line
     end
-    "#{@params[:body]}\n\n#{lines.join("\n")}"
+    [rendered_body.to_s.strip.presence, lines.join("\n")].compact.join("\n\n")
   end
 
   def items

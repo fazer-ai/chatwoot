@@ -15,7 +15,7 @@
         "ITEM_TITLE_PLACEHOLDER": "Título",
         "ITEM_DESCRIPTION_PLACEHOLDER": "Descrição (opcional)",
         "ADD_ITEM": "Adicionar opção",
-        "HELP": "Nas caixas de entrada do WhatsApp Cloud, o contato vê uma lista que abre pelo botão. Nos outros canais, as opções chegam como texto numerado. Quando o contato escolhe uma opção, a resposta chega com o título dela, então use \"Conteúdo da mensagem igual a <título>\" para reagir a ela.",
+        "HELP": "Nas caixas de entrada do WhatsApp Cloud e do 360dialog, o contato vê uma lista que abre pelo botão, e a escolha chega com o título da opção, então use \"Conteúdo da mensagem igual a <título>\" para reagir a ela. Nos outros canais, as opções chegam como texto numerado e o contato digita a resposta, em geral o número: inclua esses valores na mesma condição.",
         "REMOVE_ITEM": "Remover opção {position}"
       }
     },

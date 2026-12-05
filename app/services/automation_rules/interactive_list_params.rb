@@ -17,16 +17,18 @@ class AutomationRules::InteractiveListParams
 
   private
 
+  # Each field is checked as stored, so a number or an object never passes as its string form and
+  # then breaks the sender, which calls String methods on it.
   def body_error
-    body = @params['body'].to_s
-    return 'body_required' if body.blank?
+    body = @params['body']
+    return 'body_required' unless body.is_a?(String) && body.present?
 
     'body_too_long' if body.length > LIMITS::MAX_BODY_LENGTH
   end
 
   def button_text_error
-    button_text = @params['button_text'].to_s
-    return 'button_text_required' if button_text.blank?
+    button_text = @params['button_text']
+    return 'button_text_required' unless button_text.is_a?(String) && button_text.present?
 
     'button_text_too_long' if button_text.length > LIMITS::MAX_BUTTON_TEXT_LENGTH
   end
@@ -34,9 +36,13 @@ class AutomationRules::InteractiveListParams
   def items_error
     items = @params['items']
     return 'items_count' unless items.is_a?(Array) && items.size.between?(1, LIMITS::MAX_ITEMS)
-    return 'items_invalid' unless items.all?(Hash)
+    return 'items_invalid' unless items.all? { |item| valid_item_shape?(item) }
 
-    titles_error(items.map { |item| item['title'].to_s.strip }) || descriptions_error(items)
+    titles_error(items.map { |item| item['title'].strip }) || descriptions_error(items)
+  end
+
+  def valid_item_shape?(item)
+    item.is_a?(Hash) && item['title'].is_a?(String) && (item['description'].nil? || item['description'].is_a?(String))
   end
 
   def titles_error(titles)

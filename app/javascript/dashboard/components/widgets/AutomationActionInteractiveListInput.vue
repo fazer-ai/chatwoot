@@ -4,6 +4,7 @@ import NextButton from 'dashboard/components-next/button/Button.vue';
 import NextInput from 'dashboard/components-next/input/Input.vue';
 import TextArea from 'dashboard/components-next/textarea/TextArea.vue';
 import { INTERACTIVE_LIST_LIMITS } from 'dashboard/routes/dashboard/settings/automation/constants.js';
+import { countCharacters } from 'dashboard/helper/validations';
 
 const props = defineProps({
   modelValue: {
@@ -59,6 +60,13 @@ const addItem = () => {
   updateParams({ items: [...items.value, { title: '', description: '' }] });
 };
 
+// The limits are shown as counters instead of a native `maxlength`, which counts an emoji as two
+// characters and would stop a title the backend accepts.
+const counter = (value, limit) => ({
+  message: `${countCharacters(value)} / ${limit}`,
+  messageType: countCharacters(value) > limit ? 'error' : 'info',
+});
+
 const removeItem = index => {
   updateParams({ items: items.value.filter((_, i) => i !== index) });
 };
@@ -70,8 +78,7 @@ const removeItem = index => {
       v-model="body"
       :label="$t('AUTOMATION.ACTION.INTERACTIVE_LIST.BODY_LABEL')"
       :placeholder="$t('AUTOMATION.ACTION.INTERACTIVE_LIST.BODY_PLACEHOLDER')"
-      :max-length="INTERACTIVE_LIST_LIMITS.MAX_BODY_LENGTH"
-      show-character-count
+      v-bind="counter(body, INTERACTIVE_LIST_LIMITS.MAX_BODY_LENGTH)"
       auto-height
       data-testid="interactive-list-body"
     />
@@ -80,7 +87,9 @@ const removeItem = index => {
       size="sm"
       :label="$t('AUTOMATION.ACTION.INTERACTIVE_LIST.BUTTON_LABEL')"
       :placeholder="$t('AUTOMATION.ACTION.INTERACTIVE_LIST.BUTTON_PLACEHOLDER')"
-      :maxlength="INTERACTIVE_LIST_LIMITS.MAX_BUTTON_TEXT_LENGTH"
+      v-bind="
+        counter(buttonText, INTERACTIVE_LIST_LIMITS.MAX_BUTTON_TEXT_LENGTH)
+      "
       data-testid="interactive-list-button"
     />
     <div class="flex flex-col gap-2">
@@ -100,7 +109,7 @@ const removeItem = index => {
           :placeholder="
             $t('AUTOMATION.ACTION.INTERACTIVE_LIST.ITEM_TITLE_PLACEHOLDER')
           "
-          :maxlength="INTERACTIVE_LIST_LIMITS.MAX_TITLE_LENGTH"
+          v-bind="counter(item.title, INTERACTIVE_LIST_LIMITS.MAX_TITLE_LENGTH)"
           data-testid="interactive-list-item-title"
           @update:model-value="value => updateItem(index, 'title', value)"
         />
@@ -113,7 +122,12 @@ const removeItem = index => {
               'AUTOMATION.ACTION.INTERACTIVE_LIST.ITEM_DESCRIPTION_PLACEHOLDER'
             )
           "
-          :maxlength="INTERACTIVE_LIST_LIMITS.MAX_DESCRIPTION_LENGTH"
+          v-bind="
+            counter(
+              item.description,
+              INTERACTIVE_LIST_LIMITS.MAX_DESCRIPTION_LENGTH
+            )
+          "
           data-testid="interactive-list-item-description"
           @update:model-value="value => updateItem(index, 'description', value)"
         />

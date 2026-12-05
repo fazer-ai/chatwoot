@@ -40,6 +40,32 @@ RSpec.describe AutomationRules::InteractiveListService do
     end
   end
 
+  context 'when the WhatsApp Cloud body renders past what a list can carry' do
+    let(:channel) { create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false) }
+    let(:conversation) { create(:conversation, account: account, inbox: channel.inbox, contact: contact) }
+
+    it 'sends the numbered text when the rendered body is over 1024 characters' do
+      contact.update!(name: Array.new(10, 'Ana').join(' '))
+      params['body'] = "#{'a' * 1000}{{contact.name}}"
+
+      message = perform(conversation)
+
+      expect(message.content_type).to eq('text')
+      expect(message.content).to start_with("#{'a' * 1000}#{Array.new(10, 'Ana').join(' ')}\n\n1. Falar com vendas")
+      expect(conversation.messages.count).to eq(1)
+    end
+
+    it 'sends the options alone when the body renders empty' do
+      params['body'] = '{{contact.email}}'
+      contact.update!(email: nil)
+
+      message = perform(conversation)
+
+      expect(message.content_type).to eq('text')
+      expect(message.content).to eq("1. Falar com vendas - Planos e preços\n2. Segunda via de boleto")
+    end
+  end
+
   context 'when the inbox is WhatsApp on 360dialog' do
     let(:channel) { create(:channel_whatsapp, account: account, provider: 'default', sync_templates: false, validate_provider_config: false) }
     let(:conversation) { create(:conversation, account: account, inbox: channel.inbox, contact: contact) }

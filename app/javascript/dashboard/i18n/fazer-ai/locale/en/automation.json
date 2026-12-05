@@ -15,7 +15,7 @@
         "ITEM_TITLE_PLACEHOLDER": "Title",
         "ITEM_DESCRIPTION_PLACEHOLDER": "Description (optional)",
         "ADD_ITEM": "Add option",
-        "HELP": "WhatsApp Cloud inboxes show a list that opens from the button. Other channels receive the options as numbered text. When a contact picks an option, the reply arrives with the option title, so use \"Message content equal to <title>\" to react to it.",
+        "HELP": "WhatsApp Cloud and 360dialog inboxes show a list that opens from the button, and a contact who picks an option replies with its title, so use \"Message content equal to <title>\" to react to it. Other channels receive the options as numbered text, where the contact types the reply, usually the number: add those values to the same condition.",
         "REMOVE_ITEM": "Remove option {position}"
       }
     },

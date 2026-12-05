@@ -89,24 +89,20 @@ describe('AutomationActionInteractiveListInput', () => {
     ]);
   });
 
-  it('caps the inputs at the WhatsApp limits', () => {
-    const wrapper = mountInput();
+  it('counts an emoji as one character, like the API', () => {
+    const wrapper = mountInput([
+      { ...savedList, items: [{ title: `📦${'a'.repeat(23)}` }] },
+    ]);
 
-    expect(
-      find(wrapper, 'interactive-list-button')
-        .find('input')
-        .attributes('maxlength')
-    ).toBe('20');
-    expect(
-      find(wrapper, 'interactive-list-item-title')
-        .find('input')
-        .attributes('maxlength')
-    ).toBe('24');
-    expect(
-      find(wrapper, 'interactive-list-item-description')
-        .find('input')
-        .attributes('maxlength')
-    ).toBe('72');
+    const title = findInputs(wrapper, 'interactive-list-item-title')[0];
+    expect(title.attributes('maxlength')).toBeUndefined();
+    expect(wrapper.text()).toContain('24 / 24');
+  });
+
+  it('flags a field over its limit', () => {
+    const wrapper = mountInput([{ ...savedList, button_text: 'b'.repeat(21) }]);
+
+    expect(wrapper.text()).toContain('21 / 20');
   });
 
   it('stops offering new options at ten', () => {

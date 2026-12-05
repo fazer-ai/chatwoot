@@ -225,6 +225,10 @@ RSpec.describe AutomationRule do
       'an option title over 24 characters' => [{ 'items' => [{ 'title' => 't' * 25 }] }, 'item_title_too_long'],
       'an option description over 72 characters' => [{ 'items' => [{ 'title' => 'Suporte', 'description' => 'd' * 73 }] },
                                                      'item_description_too_long'],
+      'a body that is not text' => [{ 'body' => 123 }, 'body_required'],
+      'a button text that is not text' => [{ 'button_text' => 12 }, 'button_text_required'],
+      'an option title that is not text' => [{ 'items' => [{ 'title' => 1 }] }, 'items_invalid'],
+      'an option description that is not text' => [{ 'items' => [{ 'title' => 'Suporte', 'description' => { 'x' => 1 } }] }, 'items_invalid'],
       'two titles that differ only in case' => [{ 'items' => [{ 'title' => 'Suporte' }, { 'title' => 'SUPORTE ' }] }, 'item_titles_not_unique']
     }.each do |label, (overrides, error)|
       it "refuses #{label}" do

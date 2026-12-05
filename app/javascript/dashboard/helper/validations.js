@@ -152,29 +152,46 @@ export const validateConditions = conditions => {
  * @param {Object} params - The action's params: body, button_text and items.
  * @returns {string|null} An error key, or null when the list is valid.
  */
+/**
+ * Counts characters the way the backend does (Unicode code points), so an emoji counts as one, not as
+ * the two UTF-16 units `String#length` and a native `maxlength` see.
+ *
+ * @param {string} value - The text to measure.
+ * @returns {number} The number of characters.
+ */
+export const countCharacters = value => Array.from(value || '').length;
+
+const textOrEmpty = value => (typeof value === 'string' ? value : '');
+
 const validateInteractiveList = params => {
   if (!params || typeof params !== 'object') return INTERACTIVE_LIST_INCOMPLETE;
 
-  const body = params.body?.trim() || '';
-  const buttonText = params.button_text?.trim() || '';
+  const body = textOrEmpty(params.body);
+  const buttonText = textOrEmpty(params.button_text);
   const items = Array.isArray(params.items) ? params.items : [];
-  const titles = items.map(item => (item?.title || '').trim());
+  const titles = items.map(item => textOrEmpty(item?.title).trim());
 
-  if (!body || !buttonText || !items.length || titles.some(title => !title)) {
+  if (
+    !body.trim() ||
+    !buttonText.trim() ||
+    !items.length ||
+    titles.some(title => !title)
+  ) {
     return INTERACTIVE_LIST_INCOMPLETE;
   }
 
+  const { MAX_BODY_LENGTH, MAX_BUTTON_TEXT_LENGTH, MAX_ITEMS } =
+    INTERACTIVE_LIST_LIMITS;
   const tooLong =
-    params.body.length > INTERACTIVE_LIST_LIMITS.MAX_BODY_LENGTH ||
-    params.button_text.length >
-      INTERACTIVE_LIST_LIMITS.MAX_BUTTON_TEXT_LENGTH ||
-    items.length > INTERACTIVE_LIST_LIMITS.MAX_ITEMS ||
+    countCharacters(body) > MAX_BODY_LENGTH ||
+    countCharacters(buttonText) > MAX_BUTTON_TEXT_LENGTH ||
+    items.length > MAX_ITEMS ||
     titles.some(
-      title => title.length > INTERACTIVE_LIST_LIMITS.MAX_TITLE_LENGTH
+      title => countCharacters(title) > INTERACTIVE_LIST_LIMITS.MAX_TITLE_LENGTH
     ) ||
     items.some(
       item =>
-        (item.description || '').length >
+        countCharacters(textOrEmpty(item.description)) >
         INTERACTIVE_LIST_LIMITS.MAX_DESCRIPTION_LENGTH
     );
   if (tooLong) return INTERACTIVE_LIST_TOO_LONG;

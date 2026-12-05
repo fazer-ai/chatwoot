@@ -212,6 +212,18 @@ describe('validateAutomation with an interactive list', () => {
     );
   });
 
+  it('counts an emoji as one character, like the API', () => {
+    expect(
+      errorFor({ ...list, items: [{ title: `📦${'a'.repeat(23)}` }] })
+    ).toBeUndefined();
+  });
+
+  it('treats a field that is not text as missing', () => {
+    expect(errorFor({ ...list, button_text: 12 })).toBe(
+      'INTERACTIVE_LIST_INCOMPLETE'
+    );
+  });
+
   it('flags titles that differ only in case', () => {
     expect(
       errorFor({
