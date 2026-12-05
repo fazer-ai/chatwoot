@@ -236,11 +236,14 @@ class ContactInbox < ApplicationRecord
     ContactInbox.where(contact_id: contact_id).group_owner.where.not(id: id).first
   end
 
+  # The owner leaving hands the group's conversation to another inbox it is on in, after the
+  # handler that saw the leave is done with the group (Whatsapp::Groups::Disable.hand_over).
   def mark_group_left!
     convert_legacy_group_left!
     return if group_left_at.present?
 
     update!(group_left_at: Time.current)
+    Whatsapp::Groups::HandOverJob.perform_later(contact) if group_owner?
   end
 
   # An owner that comes back files again from now on: nothing was filed while it was out, and

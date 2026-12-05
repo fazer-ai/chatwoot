@@ -151,6 +151,34 @@ RSpec.describe 'Whatsapp::Groups::Enable and Disable' do # rubocop:disable RSpec
       expect(thread.reload).to have_attributes(inbox_id: first_inbox.id, status: 'open')
     end
 
+    # What the old inbox received was its delivery: the inbox the conversation moved to was not
+    # necessarily connected then, and its next sync must still find what it missed.
+    it 'does not count what the old inbox received as coverage of the inbox the conversation moves to' do
+      said.update!(source_id: 'WAMID-RECEIVED-1', content_attributes: { 'external_created_at' => 1 })
+
+      disable(first_row)
+
+      expect(said.reload.content_attributes).to include(Whatsapp::Groups::Admission::DELIVERED_BY => first_inbox.id, 'external_created_at' => 1)
+      expect(Whatsapp::Session::Inbound::Coverage.watermark(second_inbox)).to be_nil
+    end
+
+    it 'hands the conversation to another inbox the group is on in when the number keeping it leaves the group' do
+      perform_enqueued_jobs(only: Whatsapp::Groups::HandOverJob) { first_row.reload.mark_group_left! }
+
+      expect(second_row.reload).to be_group_owner
+      expect(thread.reload).to have_attributes(inbox_id: second_inbox.id, contact_inbox_id: second_row.id)
+      expect(Whatsapp::Groups::Admission.new(inbox: second_inbox, group_contact_inbox: second_row)).to be_filed
+    end
+
+    it 'takes the conversation over when an inbox it is already on in is turned on again after the keeper left' do
+      first_row.reload.update_columns(group_left_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+
+      enable(second_row)
+
+      expect(second_row.reload).to be_group_owner
+      expect(thread.reload.inbox).to eq(second_inbox)
+    end
+
     it 'moves the conversation past an inbox whose number left the group' do
       third_inbox = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
       third_row = create(:contact_inbox, contact: group_contact, inbox: third_inbox, source_id: '120363000000000009')

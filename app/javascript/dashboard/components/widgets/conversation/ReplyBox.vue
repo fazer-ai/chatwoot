@@ -437,8 +437,14 @@ export default {
     inboxId() {
       return this.currentChat.inbox_id;
     },
+    // The inbox the reply leaves through decides how it is composed: in a WhatsApp group sent
+    // as another number, that number's inbox, which may be the only one the agent has.
     inbox() {
-      return this.$store.getters['inboxes/getInbox'](this.inboxId);
+      const sendingInboxId =
+        this.isGroupConversation && this.sendAsInboxId
+          ? this.sendAsInboxId
+          : this.inboxId;
+      return this.$store.getters['inboxes/getInbox'](sendingInboxId);
     },
     messagePlaceHolder() {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {

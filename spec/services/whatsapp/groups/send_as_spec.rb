@@ -88,6 +88,14 @@ describe Whatsapp::Groups::SendAs do
       expect(attributes(nil)).to eq({})
     end
 
+    it "refuses the conversation's own number, picked by name, to an agent without access to it" do
+      member_agent = create(:user, account: account, role: :agent)
+      create(:inbox_member, user: member_agent, inbox: member_inbox)
+
+      expect { attributes(owner_inbox.id, user: member_agent) }.to raise_error(described_class::NotAllowed)
+      expect(attributes(owner_inbox.id)).to eq({})
+    end
+
     it 'refuses a reply with no pick from an agent with no inbox the group is on in that can send' do
       member_agent = create(:user, account: account, role: :agent)
       create(:inbox_member, user: member_agent, inbox: member_inbox)

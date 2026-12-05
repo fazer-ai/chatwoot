@@ -26,9 +26,11 @@ class Whatsapp::Groups::Move
 
   private
 
+  # The group's own thread only: an ordinary conversation the group contact has in another inbox
+  # (an API inbox's) stays where it is.
   def conversations
     rows = ContactInbox.where(contact_id: group_contact.id).where.not(id: destination.id).select(:id)
-    group_contact.conversations.where(contact_inbox_id: rows).order(:id).to_a
+    group_contact.conversations.group_type_group.where(contact_inbox_id: rows).order(:id).to_a
   end
 
   def move(conversation)
@@ -37,9 +39,25 @@ class Whatsapp::Groups::Move
       changes['assignee_id'] = [conversation.assignee_id, nil]
       conversation.assignee_id = nil
     end
+    stamp_receiving_inbox(conversation)
     conversation.update!(inbox_id: destination.inbox_id, contact_inbox_id: destination.id)
     conversation.messages.update_all(inbox_id: destination.inbox_id) # rubocop:disable Rails/SkipsModelValidations
     [conversation, changes]
+  end
+
+  # What the old inbox received stays its delivery, so the inbox the conversation moves to does
+  # not read it as proof it was connected (Whatsapp::Session::Inbound::Coverage). Stamped as a
+  # relay from the old inbox, which is what it is from the new one's side. What was sent already
+  # names its number (Message#name_group_sending_number).
+  def stamp_receiving_inbox(conversation)
+    key = Whatsapp::Groups::Admission::DELIVERED_BY
+    document = "((content_attributes #>> '{}')::jsonb)"
+    stamped = ActiveRecord::Base.sanitize_sql_array(
+      ["to_json((COALESCE(#{document}, '{}'::jsonb) || jsonb_build_object(?, ?))::text)", key, conversation.inbox_id]
+    )
+    conversation.messages.where(sent_via_inbox_id: nil).where.not(source_id: nil)
+                .where("#{document} ->> ? IS NULL", key)
+                .update_all("content_attributes = #{stamped}") # rubocop:disable Rails/SkipsModelValidations
   end
 
   def keeps_assignee?(conversation)

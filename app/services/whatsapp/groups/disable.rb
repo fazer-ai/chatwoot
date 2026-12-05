@@ -38,6 +38,22 @@ class Whatsapp::Groups::Disable
     Import::SilentWrite.wrap(announce: announce, &)
   end
 
+  # Hands the conversation to another inbox the group is on in when its owner can no longer keep
+  # it: the owner's number left the group, or its inbox stopped handling groups. Nothing when the
+  # owner still keeps it, when the group is blocked, or when no other inbox can take it.
+  def self.hand_over(group_contact)
+    new(contact_inbox: nil).send(:run, group_contact, turned_off: -> { [] }) do |owner|
+      next [] if owner.nil? || group_contact.reload.blocked? || Whatsapp::Groups::Admission.filing_owner(group_contact).present?
+
+      successor = successor(group_contact)
+      next [] if successor.nil?
+
+      owner.update!(group_role: :shown)
+      successor.update!(group_role: :owner, group_filed_since: Time.current)
+      Whatsapp::Groups::Move.new(group_contact: group_contact, destination: successor).perform
+    end
+  end
+
   # The inbox the conversation moves to: one the group is on in whose number is still in the group
   # and whose provider handles groups, the oldest membership first.
   def self.successor(group_contact)

@@ -58,8 +58,9 @@ class Whatsapp::Groups::Enable
       raise NotAMember, "inbox ##{inbox.id} has left the group" if contact_inbox.group_left?
 
       Whatsapp::Groups::Admission.ensure_owner!(group_contact, owner)
-      next :unchanged if contact_inbox.group_enabled?
+      # Already on here still takes the conversation over when the owner can no longer keep it.
       next take_over(owner) unless filing?(owner)
+      next :unchanged if contact_inbox.group_enabled?
 
       contact_inbox.update!(group_role: :shown)
       :shown
@@ -69,7 +70,7 @@ class Whatsapp::Groups::Enable
   # An owner whose number left the group, or whose inbox no longer handles groups, keeps the group
   # on there but no longer keeps the conversation.
   def take_over(owner)
-    owner&.update!(group_role: :shown)
+    owner&.update!(group_role: :shown) unless owner&.id == contact_inbox.id
     contact_inbox.update!(group_role: :owner, group_filed_since: @filed_since || Time.current)
     Whatsapp::Groups::Move.new(group_contact: group_contact, destination: contact_inbox).perform
   end

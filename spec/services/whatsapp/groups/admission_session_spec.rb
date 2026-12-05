@@ -204,6 +204,24 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(reaction.inbox).to eq(owner_inbox)
     end
 
+    # Reactions are kept one per reactor: the owner's number and the member's number reacting to
+    # the same message are two reactions, and one taken back leaves the other.
+    it "keeps the reactions of two of the account's numbers to the same message apart" do
+      deliver_message(member_channel, inbound('3EB0TGTBOTH'))
+      react = lambda do |channel, id, emoji|
+        deliver(channel, model::Events::MessageReaction.new(id: id, chat: group, sender: nil, from_me: true, target_id: '3EB0TGTBOTH',
+                                                            emoji: emoji, timestamp: reaction_time))
+      end
+
+      react.call(owner_channel, '3EB0OWNREACT', '👍')
+      react.call(member_channel, '3EB0MEMREACT', '❤️')
+      react.call(member_channel, '3EB0MEMUNREACT', '')
+
+      owner_reaction = Message.find_by!(source_id: '3EB0OWNREACT')
+      expect(owner_reaction.content).to eq('👍')
+      expect(owner_reaction.content_attributes['deleted']).to be_blank
+    end
+
     # It proves the member was listening, not the owner: counted, the owner's history import
     # would file what it missed during its own outage as archive.
     it "keeps a relayed reaction out of the owner's coverage" do

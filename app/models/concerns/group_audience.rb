@@ -12,12 +12,16 @@ module GroupAudience
   extend ActiveSupport::Concern
 
   included do
-    # The conversations seen through any of these inboxes.
+    # The conversations seen through any of these inboxes. Only a group's own thread: a group
+    # contact can also have an ordinary conversation (an API inbox's), seen through its inbox only.
     scope :through_inboxes, lambda { |inbox_ids|
       next where(inbox_id: inbox_ids) unless GroupAudience.groups_enabled?
 
-      where(inbox_id: inbox_ids).or(where(contact_id: GroupAudience.group_contacts_on(inbox_ids)))
+      where(inbox_id: inbox_ids).or(group_threads_on(inbox_ids))
     }
+
+    # The group threads of the groups that are on in any of these inboxes.
+    scope :group_threads_on, ->(inbox_ids) { group_type_group.where(contact_id: GroupAudience.group_contacts_on(inbox_ids)) }
   end
 
   # The same rule as a SQL fragment, for a query that builds its own conditions
@@ -27,7 +31,8 @@ module GroupAudience
     return own unless groups_enabled?
 
     group_rows = ContactInbox.group_enabled.where("contact_inboxes.inbox_id IN (#{inbox_ids_sql})").select(:contact_id).to_sql
-    "(#{own} OR conversations.contact_id IN (#{group_rows}))"
+    group_thread = "conversations.group_type = #{Conversation.group_types[:group]}"
+    "(#{own} OR (#{group_thread} AND conversations.contact_id IN (#{group_rows})))"
   end
 
   # The group contacts that are on in any of these inboxes.

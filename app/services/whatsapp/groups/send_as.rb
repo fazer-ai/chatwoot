@@ -26,7 +26,7 @@ class Whatsapp::Groups::SendAs
     return {} unless outgoing
     return default_attributes(user: user, conversation: conversation) if inbox_id.nil? || inbox_id == ''
     raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless id_like?(inbox_id)
-    return {} if inbox_id.to_i == conversation.inbox_id
+    return own_number_pick(user: user, conversation: conversation) if inbox_id.to_i == conversation.inbox_id
 
     { sent_via_inbox_id: new(user: user, conversation: conversation, inbox_id: inbox_id).checked_inbox.id }
   end
@@ -46,6 +46,17 @@ class Whatsapp::Groups::SendAs
     raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') if inbox.nil?
 
     { sent_via_inbox_id: inbox.id }
+  end
+
+  # Picking the conversation's own number by name takes access to it, as any other number does:
+  # an agent who sees the group only through another inbox cannot send through it.
+  def self.own_number_pick(user:, conversation:)
+    return {} unless user.is_a?(User)
+
+    checker = new(user: user, conversation: conversation, inbox_id: nil)
+    return {} if !checker.group_thread? || checker.accessible?(conversation.inbox)
+
+    raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed')
   end
 
   # The group a group conversation is addressed to: the id its membership (contact inbox) was
@@ -94,6 +105,13 @@ class Whatsapp::Groups::SendAs
     (value.is_a?(String) || value.is_a?(Integer)) && value.to_s.match?(/\A[1-9]\d*\z/)
   end
 
+  # Whether a message went out through another number than its conversation's. Every public
+  # message of a group names the number it was sent from (Message#name_group_sending_number), its
+  # own included, and only another number takes the send-as checks and capabilities.
+  def self.another_number?(message)
+    message.sent_via_inbox_id.present? && message.sent_via_inbox_id != message.inbox_id
+  end
+
   # The inbox a message leaves through: the one it was sent as, or its own.
   def self.sending_inbox(message)
     return message.inbox if message.sent_via_inbox_id.blank?
@@ -105,7 +123,7 @@ class Whatsapp::Groups::SendAs
   # the number may have left the group while the send was queued. With groups switched off
   # nothing more goes out through another number, queued or retried.
   def self.still_allowed?(message)
-    return true if message.sent_via_inbox_id.blank?
+    return true unless another_number?(message)
     return false unless Whatsapp::Session::Registry.groups_enabled?
 
     inbox = sending_inbox(message)
@@ -125,7 +143,7 @@ class Whatsapp::Groups::SendAs
   # the first send took, checked for whoever asks. An inbox that is gone refuses too: no other
   # number can retry or edit what it sent.
   def self.check_sender!(user:, message:)
-    return if message.sent_via_inbox_id.blank?
+    return unless another_number?(message)
 
     new(user: user, conversation: message.conversation, inbox_id: message.sent_via_inbox_id).checked_inbox
   end
@@ -133,7 +151,7 @@ class Whatsapp::Groups::SendAs
   # Access to the inbox the message was sent as, whether or not it is still in the group.
   # Nothing to check when that inbox is gone: no revoke can go out through it.
   def self.check_access!(user:, message:)
-    return if message.sent_via_inbox_id.blank?
+    return unless another_number?(message)
 
     inbox = sending_inbox(message)
     return if inbox.nil?

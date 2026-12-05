@@ -138,6 +138,17 @@ RSpec.describe Whatsapp::Groups::SendAs do
       .to raise_error(described_class::NotAllowed)
   end
 
+  # Naming the number a group message was sent from is not sending as another number: a provider
+  # that cannot send as one still replies through its own.
+  it "keeps a reply through the conversation's own number allowed on a provider that does not send under the reserved id" do
+    allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
+    reply = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi')
+
+    expect(reply.sent_via_inbox_id).to eq(owner_inbox.id)
+    expect(described_class.still_allowed?(reply)).to be(true)
+    expect { described_class.check_sender!(user: nil, message: reply) }.not_to raise_error
+  end
+
   describe 'receipts' do
     let!(:sent) do
       create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',

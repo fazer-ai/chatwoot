@@ -334,7 +334,20 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   def inbox_user_tokens(conversation)
-    user_tokens(conversation.account, conversation.audience_members)
+    user_tokens(conversation.account, conversation.inbox.members) | audience_tokens(conversation)
+  end
+
+  # The agents who see a WhatsApp group's conversation only through another inbox the group is on
+  # in (GroupAudience). Each is asked the conversation policy, which is where a custom role narrows
+  # what an agent sees: the Enterprise listener applies it to the conversation's own inbox only.
+  def audience_tokens(conversation)
+    return [] unless conversation.group_audience?
+
+    others = conversation.audience_members.where.not(id: conversation.inbox.members.select(:id))
+    conversation.account.account_users.where(user_id: others.select(:id)).includes(:user).filter_map do |account_user|
+      context = { user: account_user.user, account: conversation.account, account_user: account_user }
+      account_user.user.pubsub_token if ConversationPolicy.new(context, conversation).show?
+    end
   end
 
   # Whoever is typing does not get their own typing event

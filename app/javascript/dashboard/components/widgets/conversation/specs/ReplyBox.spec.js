@@ -334,6 +334,24 @@ describe('ReplyBox', () => {
     expect(bottomPanel(wrapper).isOnPrivateNote).toBe(true);
   });
 
+  // An agent who sees a WhatsApp group only through another inbox does not have the
+  // conversation's own inbox in the store: the reply is composed for the number it leaves
+  // through, which splits attachments into one message each as WhatsApp needs.
+  it('composes a group reply for the inbox it is sent as', async () => {
+    const { wrapper } = mountWith({
+      inbox: {},
+      inboxes: { 1: {}, 2: { channel_type: 'Channel::Whatsapp' } },
+      chat: { group_type: 'group', inbox_id: 1 },
+    });
+    expect(wrapper.vm.isAWhatsAppChannel).toBe(false);
+
+    wrapper.vm.sendAsInboxId = 2;
+    await nextTick();
+
+    expect(wrapper.vm.inbox.id).toBe(2);
+    expect(wrapper.vm.isAWhatsAppChannel).toBe(true);
+  });
+
   it('hides the template action when the inbox has no templates synced', () => {
     const { wrapper } = mountWith({
       inbox: { channel_type: 'Channel::Whatsapp' },

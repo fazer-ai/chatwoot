@@ -82,6 +82,40 @@ describe GroupAudience, type: :request do
     end
   end
 
+  # A group contact can have an ordinary conversation too, in an inbox that is not WhatsApp's: it
+  # is seen through that inbox only, and a move of the group's thread leaves it where it is.
+  describe 'an ordinary conversation of the group contact' do
+    let(:api_inbox) { create(:inbox, account: account, name: 'API') }
+    let(:api_row) { create(:contact_inbox, inbox: api_inbox, contact: group, source_id: 'api-thread-1') }
+    let!(:ordinary) { create(:conversation, account: account, inbox: api_inbox, contact: group, contact_inbox: api_row) }
+
+    before do
+      create(:message, account: account, inbox: api_inbox, conversation: ordinary, message_type: :incoming, content: 'nota sigilosa da api')
+    end
+
+    def visible(user, **)
+      Conversations::PermissionFilterService.new(account.conversations, user, account, **).perform
+    end
+
+    it 'is not seen through the inboxes the group is on in' do
+      expect(visible(agent_y)).not_to include(ordinary)
+      expect(visible(agent_y, plan_hint_selective_filter: true)).not_to include(ordinary)
+      messages = SearchService.new(current_user: agent_y, current_account: account, params: { q: 'sigilosa' }, search_type: 'Message')
+                              .perform[:messages]
+      expect(messages.map(&:conversation_id)).not_to include(ordinary.id)
+    end
+
+    it 'stays in its inbox when the group thread moves' do
+      allow(Whatsapp::Groups::Admission).to receive(:handles_groups?).and_return(true)
+
+      Whatsapp::Groups::Disable.new(contact_inbox: row_x).perform
+
+      expect(conversation.reload.inbox).to eq(inbox_y)
+      expect(ordinary.reload.inbox).to eq(api_inbox)
+      expect(ordinary.messages.pluck(:inbox_id).uniq).to eq([api_inbox.id])
+    end
+  end
+
   describe 'ConversationFinder' do
     it 'lists and counts the group for an agent of an inbox it is on in' do
       result = finder(agent_y)
@@ -137,6 +171,35 @@ describe GroupAudience, type: :request do
     it 'finds neither for an agent with no inbox it is on in' do
       expect(search(agent_z, 'Conversation')[:conversations]).not_to include(conversation)
       expect(search(agent_z, 'Message')[:messages].map(&:conversation_id)).not_to include(conversation.id)
+    end
+
+    it 'finds the messages under the filter of an inbox the group is on in, and not under another' do
+      account.enable_features!('advanced_search')
+      create(:inbox_member, inbox: inbox_z, user: agent_y)
+
+      found = lambda do |inbox|
+        SearchService.new(current_user: agent_y, current_account: account, params: { q: 'sigilosa', inbox_id: inbox.id },
+                          search_type: 'Message').perform[:messages].map(&:conversation_id)
+      end
+
+      expect(found.call(inbox_y)).to include(conversation.id)
+      expect(found.call(inbox_z)).not_to include(conversation.id)
+    end
+
+    # The index can still list an inbox the group was turned off in: a hit is checked against who
+    # sees its conversation now.
+    it 'drops an indexed hit whose conversation the agent no longer sees' do
+      message = conversation.messages.find_by!(content: 'palavra-chave sigilosa')
+      hits = lambda do |user|
+        service = SearchService.new(current_user: user, current_account: account, params: { q: 'sigilosa' }, search_type: 'Message')
+        allow(service).to receive_messages(should_run_advanced_search?: true, advanced_search: instance_double(Searchkick::Relation, load: [message]))
+        service.perform[:messages]
+      end
+
+      expect(hits.call(agent_y)).to eq([message])
+      row_y.update!(group_role: :hidden)
+      expect(hits.call(agent_y)).to be_empty
+      expect(hits.call(agent_x)).to eq([message])
     end
   end
 
@@ -229,6 +292,21 @@ describe GroupAudience, type: :request do
 
       expect(tokens).to include(agent_x.pubsub_token, agent_y.pubsub_token)
       expect(tokens).not_to include(agent_z.pubsub_token)
+    end
+
+    # A custom role narrows what an agent sees, also through another inbox the group is on in.
+    it 'leaves out an agent whose custom role does not let them see it', if: defined?(CustomRole) do
+      conversation.update!(assignee: agent_x)
+      role = create(:custom_role, account: account, permissions: ['conversation_participating_manage'])
+      AccountUser.find_by!(account: account, user: agent_y).update!(custom_role: role)
+      message = conversation.messages.find_by!(content: 'palavra-chave sigilosa')
+
+      tokens = broadcast_tokens do
+        ActionCableListener.instance.message_created(Events::Base.new('message.created', Time.zone.now, message: message))
+      end
+
+      expect(tokens).to include(agent_x.pubsub_token)
+      expect(tokens).not_to include(agent_y.pubsub_token)
     end
 
     it 'refreshes unread counts for the agents who see it and for no other' do

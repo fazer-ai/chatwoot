@@ -67,11 +67,26 @@ class SearchService # rubocop:disable Metrics/ClassLength
   end
 
   def advanced_search_with_fallback
-    advanced_search.load
+    visible_hits(advanced_search.load)
   rescue Faraday::Error, Searchkick::Error, OpenSearch::Transport::Transport::Error => e
     Rails.logger.warn("Elasticsearch unavailable, falling back to SQL search: #{e.message}")
     ChatwootExceptionTracker.new(e, user: current_user, account: current_account).capture_exception
     use_gin_search ? filter_messages_with_gin : filter_messages_with_like
+  end
+
+  # The index lists the inboxes a group's messages are seen through as of their last indexing,
+  # and a change of who sees the group reaches it later (Whatsapp::Groups::AudienceChange), or
+  # never when groups are switched off. So a hit outside the searcher's own inboxes is kept only
+  # while its conversation is seen through one of them now (GroupAudience).
+  def visible_hits(results)
+    return results if should_skip_inbox_filtering?
+
+    elsewhere = results.reject { |message| accessable_inbox_ids.include?(message.inbox_id) }
+    return results if elsewhere.empty?
+
+    visible = current_account.conversations.through_inboxes(accessable_inbox_ids)
+                             .where(id: elsewhere.map(&:conversation_id)).pluck(:id).to_set
+    results.select { |message| accessable_inbox_ids.include?(message.inbox_id) || visible.include?(message.conversation_id) }
   end
 
   def should_run_advanced_search?
@@ -124,10 +139,10 @@ class SearchService # rubocop:disable Metrics/ClassLength
 
   # A WhatsApp group's messages are kept in its conversation's inbox and seen through every inbox
   # the group is on in (GroupAudience). None with groups switched off.
-  def group_messages(query)
+  def group_messages(query, inbox_ids = accessable_inbox_ids)
     return query.none unless GroupAudience.groups_enabled?
 
-    query.where(conversation_id: current_account.conversations.where(contact_id: GroupAudience.group_contacts_on(accessable_inbox_ids)).select(:id))
+    query.where(conversation_id: current_account.conversations.group_threads_on(inbox_ids).select(:id))
   end
 
   def accessible_conversations
@@ -180,7 +195,7 @@ class SearchService # rubocop:disable Metrics/ClassLength
     return query if inbox_id.zero?
     return query unless validate_inbox_access(inbox_id)
 
-    query.where(inbox_id: inbox_id)
+    query.where(inbox_id: inbox_id).or(group_messages(query, [inbox_id]))
   end
 
   def validate_inbox_access(inbox_id)
