@@ -334,7 +334,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   def inbox_user_tokens(conversation)
-    user_tokens(conversation.account, conversation.inbox.members)
+    user_tokens(conversation.account, conversation.audience_members)
   end
 
   # Whoever is typing does not get their own typing event

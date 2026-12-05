@@ -41,11 +41,14 @@ class ContactInbox < ApplicationRecord
   has_many :conversations, dependent: :destroy_async
 
   # Whether this inbox shows a WhatsApp group it is in (only meaningful on a group contact's
-  # row). A group starts hidden in every inbox: nothing it sends is filed until an inbox is
-  # made its owner, and then everything is filed once, in the owner's conversation, whichever
-  # member inbox delivered it (Whatsapp::Groups::Admission). Agents there can also send through
-  # any other member inbox they have access to (Whatsapp::Groups::SendAs).
-  enum :group_role, { hidden: 0, owner: 1 }, prefix: :group
+  # row). A group starts hidden in every inbox. Each inbox turns it on or off on its own, and
+  # the group's one conversation is visible to whoever accesses any inbox it is on in
+  # (Conversation.through_inboxes). The conversation lives in one of those inboxes, the
+  # `owner`: an internal detail never shown, which only says where the conversation is kept and
+  # where everything the group sends is filed, whichever member inbox delivered it
+  # (Whatsapp::Groups::Admission). The other inboxes it is on are `shown`.
+  enum :group_role, { hidden: 0, owner: 1, shown: 2 }, prefix: :group
+  scope :group_enabled, -> { where(group_role: %i[owner shown]) }
   validate :single_group_owner, if: -> { group_owner? && will_save_change_to_group_role? }
 
   # A merge moves this row under a contact with its own phone, and a session inbox sends to
@@ -225,6 +228,8 @@ class ContactInbox < ApplicationRecord
   # clears it and they never left.
   def group_left? = group_left_at.present? || legacy_group_left?
 
+  def group_enabled? = group_owner? || group_shown?
+
   def group_owner_elsewhere
     return if contact_id.blank?
 
@@ -249,9 +254,9 @@ class ContactInbox < ApplicationRecord
 
   private
 
-  # One conversation per group needs one owner per group. Changing the owner goes through
-  # Whatsapp::Groups::OwnerChange, which demotes the previous one first under a lock on the
-  # group contact, so this only catches a write that skipped it.
+  # One conversation per group needs one owner per group. Turning a group on or off
+  # (Whatsapp::Groups::Enable, Whatsapp::Groups::Disable) moves the owner under a lock on the
+  # group contact, demoting the previous one first, so this only catches a write that skipped it.
   def single_group_owner
     errors.add(:group_role, :taken) if group_owner_elsewhere.present?
   end

@@ -117,9 +117,17 @@ class SearchService # rubocop:disable Metrics/ClassLength
 
   def message_base_query
     query = current_account.messages.where('messages.created_at >= ?', search_window_start)
-    query = query.where(inbox_id: accessable_inbox_ids) unless should_skip_inbox_filtering?
+    query = query.where(inbox_id: accessable_inbox_ids).or(group_messages(query)) unless should_skip_inbox_filtering?
     query = query.where(conversation_id: accessible_conversations.select(:id)) if restricted_conversation_access?
     query
+  end
+
+  # A WhatsApp group's messages are kept in its conversation's inbox and seen through every inbox
+  # the group is on in (GroupAudience). None with groups switched off.
+  def group_messages(query)
+    return query.none unless GroupAudience.groups_enabled?
+
+    query.where(conversation_id: current_account.conversations.where(contact_id: GroupAudience.group_contacts_on(accessable_inbox_ids)).select(:id))
   end
 
   def accessible_conversations
