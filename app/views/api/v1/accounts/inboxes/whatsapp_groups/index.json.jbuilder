@@ -11,6 +11,9 @@ json.payload @memberships do |membership|
   # blocked group, or one whose number left it, files nothing.
   json.shown_here owner&.id == membership.id
   json.left membership.group_left?
+  # A blocked group files nothing anywhere, whatever inbox it is set to show in: unblocking
+  # the contact is what brings it back.
+  json.blocked contact.blocked?
   json.last_activity_at membership.group_last_activity_at&.to_i
   json.shown_elsewhere elsewhere.present?
   json.owner_inbox do

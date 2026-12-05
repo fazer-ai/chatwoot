@@ -296,6 +296,7 @@
       "BRING_HERE": "Bring to this inbox",
       "BROUGHT_HERE": "The group now shows up in this inbox. The old conversation was closed and its history stayed in the other inbox.",
       "LEFT": "This number left the group",
+      "BLOCKED": "Group blocked, messages are not kept",
       "LOAD_MORE": "Load more groups"
     }
   }

@@ -196,7 +196,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
     # is not filed anywhere, and another member's history of a group someone else owns is
     # the owner's to import: two phones' archives of one thread would interleave.
     admission = resolver.admission
-    admission.record_activity!(at: message.sent_at)
+    record_group_message(admission, message.sent_at, archived)
     return unless admission.filed?
     return if admission.relayed?
     # What the group sent while it was hidden is not kept, whenever an import brings it.
@@ -207,6 +207,15 @@ class Whatsapp::Session::Inbound::HistoryImporter
     conversation = track(resolver.conversation_for(group.group_contact_inbox, archived: archived, occurred_at: message.sent_at))
 
     write(conversation, group.sender_contact, message)
+  end
+
+  # The gap is what the inbox missed while offline, so it can show a new group as a live
+  # message would (Whatsapp::Groups::Admission#record_message!). The archive only records
+  # that the inbox is in the group.
+  def record_group_message(admission, sent_at, archived)
+    return admission.record_activity!(at: sent_at) if archived
+
+    admission.record_message!(sent_at: sent_at, at: sent_at)
   end
 
   # `overwrite: false` because the push name on a message from last June is what the

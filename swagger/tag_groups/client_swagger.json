@@ -2127,6 +2127,10 @@
             "type": "boolean",
             "description": "Whether to lock a contact to a single conversation"
           },
+          "whatsapp_groups_auto_show": {
+            "type": "boolean",
+            "description": "Whether new WhatsApp groups this inbox starts listing are shown here automatically"
+          },
           "sender_name_type": {
             "type": "string",
             "description": "Type of sender name to display (e.g., friendly)"
@@ -5654,6 +5658,11 @@
             "description": "Lock contact messages to a single active conversation.\n\nAvailable for: `API` `LINE` `Telegram` `WhatsApp` `SMS`\n",
             "example": true
           },
+          "whatsapp_groups_auto_show": {
+            "type": "boolean",
+            "description": "Show new WhatsApp groups automatically: a group this inbox starts listing after the option is turned on is shown here at its first message. Groups already listed stay as they are. Off by default.\n\nAvailable for: `WhatsApp`\n",
+            "example": false
+          },
           "portal_id": {
             "type": "integer",
             "description": "Id of the help center portal to attach to the inbox.",
@@ -5830,6 +5839,11 @@
             "type": "boolean",
             "description": "Lock contact messages to a single active conversation.\n\nAvailable for: `API` `LINE` `Telegram` `WhatsApp` `SMS`\n",
             "example": true
+          },
+          "whatsapp_groups_auto_show": {
+            "type": "boolean",
+            "description": "Show new WhatsApp groups automatically: a group this inbox starts listing after the option is turned on is shown here at its first message. Groups already listed stay as they are. Off by default.\n\nAvailable for: `WhatsApp`\n",
+            "example": false
           },
           "portal_id": {
             "type": "integer",

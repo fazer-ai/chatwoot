@@ -30,12 +30,20 @@ describe Whatsapp::Groups::AutoShow do
     channel.reload
   end
 
-  def deliver(inbox, id, sent_at: Time.current)
-    message = { key: { id: id, remoteJid: group_jid, fromMe: false, participant: '98765432@lid', participantAlt: '5511912345678@s.whatsapp.net' },
-                pushName: 'Autora', messageTimestamp: sent_at.to_i, message: { conversation: "texto #{id}" } }
+  def raw(id, sent_at: Time.current, content: nil)
+    { key: { id: id, remoteJid: group_jid, fromMe: false, participant: '98765432@lid', participantAlt: '5511912345678@s.whatsapp.net' },
+      pushName: 'Autora', messageTimestamp: sent_at.to_i, message: content || { conversation: "texto #{id}" } }
+  end
+
+  def deliver(inbox, id, sent_at: Time.current, content: nil)
     Whatsapp::IncomingMessageBaileysService.new(
-      inbox: inbox, params: { webhookVerifyToken: token, event: 'messages.upsert', data: { type: 'notify', messages: [message] } }
+      inbox: inbox, params: { webhookVerifyToken: token, event: 'messages.upsert',
+                              data: { type: 'notify', messages: [raw(id, sent_at: sent_at, content: content)] } }
     ).perform
+  end
+
+  def import(inbox, messages, watermark:)
+    Whatsapp::Baileys::HistoryImporter.new(inbox: inbox, params: { messages: messages, watermark: watermark, requested: true }).perform
   end
 
   def group_contact = Contact.find_by(account: account, identifier: group_jid)
@@ -93,6 +101,44 @@ describe Whatsapp::Groups::AutoShow do
     expect(row(second_inbox)).to be_group_hidden
     expect(Conversation.where(contact_id: group_contact.id).pluck(:inbox_id).uniq).to eq([first_inbox.id])
     expect(Message.find_by!(source_id: 'BOTH2').conversation.inbox_id).to eq(first_inbox.id)
+  end
+
+  # The file is fetched before the lock the group is shown under, so the fetch has to know the
+  # message is about to show it.
+  it "keeps the file of a new group's first message when it is a photo" do
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+    media = stub_request(:get, first_channel.media_url('PIC1')).to_return(status: 200, body: 'jpeg')
+
+    deliver(first_inbox, 'PIC1', content: { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } })
+
+    expect(media).to have_been_requested.once
+    expect(Message.find_by!(source_id: 'PIC1').attachments.count).to eq(1)
+  end
+
+  it 'leaves hidden a group an administrator hid in another inbox, when this inbox joins it later' do
+    deliver(second_inbox, 'OTHER1')
+    Whatsapp::Groups::OwnerChange.new(contact_inbox: row(second_inbox)).perform
+    Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+
+    deliver(first_inbox, 'JOIN1')
+
+    expect(row(first_inbox)).to be_group_hidden
+    expect(Message.where(source_id: 'JOIN1')).to be_empty
+  end
+
+  # Offline when the group was created, the inbox learns of it from the gap the import fills.
+  it 'shows a new group from the messages the inbox missed while offline, and not from its archive' do
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+
+    import(first_inbox, [raw('OLD1', sent_at: 5.days.ago)], watermark: 3.days.ago)
+    expect(row(first_inbox)).to be_group_hidden
+
+    second_inbox.update!(whatsapp_groups_auto_show: true)
+    import(second_inbox, [raw('GAP1', sent_at: 2.hours.ago), raw('GAP2', sent_at: 1.hour.ago)], watermark: 3.days.ago)
+
+    expect(row(second_inbox)).to be_group_owner
+    expect(Message.where(source_id: %w[GAP1 GAP2]).pluck(:conversation_id).uniq.size).to eq(1)
   end
 
   it 'leaves hidden a new group an administrator hid after it was shown' do

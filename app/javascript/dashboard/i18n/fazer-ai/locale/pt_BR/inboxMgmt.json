@@ -296,6 +296,7 @@
       "BRING_HERE": "Trazer para esta caixa",
       "BROUGHT_HERE": "O grupo agora aparece nesta caixa. A conversa antiga foi encerrada e o histórico ficou na outra caixa.",
       "LEFT": "Este número saiu do grupo",
+      "BLOCKED": "Grupo bloqueado, mensagens não são guardadas",
       "LOAD_MORE": "Carregar mais grupos"
     }
   }

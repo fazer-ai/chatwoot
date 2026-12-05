@@ -39,11 +39,13 @@ class Whatsapp::Groups::Admission
     describe_unless_named
   end
 
-  # What every live message of the group does first: records the activity and, for a group
-  # this inbox lists for the first time, shows it here when the inbox is set to show new groups
-  # (Whatsapp::Groups::AutoShow). Asked before whether the group is filed.
-  def record_message!(sent_at:)
-    record_activity!
+  # What every message of the group that is news to the inbox does first: records the activity
+  # and, for a group this inbox lists for the first time, shows it here when the inbox is set to
+  # show new groups (Whatsapp::Groups::AutoShow). A live delivery, and the gap an import fills
+  # after the inbox was offline. Never an archive: old history shows no group. Asked before
+  # whether the group is filed.
+  def record_message!(sent_at:, at: Time.current)
+    record_activity!(at: at)
     refresh! if Whatsapp::Groups::AutoShow.new(self).perform(sent_at: sent_at)
   end
 

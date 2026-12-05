@@ -130,10 +130,11 @@ const toggleShown = (group, shown) =>
 const bringHere = group =>
   setShown(group, true, t('INBOX_MGMT.WHATSAPP_GROUPS.BROUGHT_HERE'));
 
-// What a row offers: nothing for a group the number left, the move for a group shown in
-// another inbox, and the switch otherwise.
+// What a row offers: nothing for a group the number left or a blocked group, the move for a
+// group shown in another inbox, and the switch otherwise.
 const stateOf = group => {
   if (group.left) return 'left';
+  if (group.blocked) return 'blocked';
   if (group.shown_elsewhere) return 'elsewhere';
   return 'here';
 };
@@ -230,6 +231,13 @@ onMounted(fetchGroups);
             data-testid="whatsapp-group-left"
           >
             {{ t('INBOX_MGMT.WHATSAPP_GROUPS.LEFT') }}
+          </span>
+          <span
+            v-else-if="stateOf(group) === 'blocked'"
+            class="text-xs text-n-slate-11"
+            data-testid="whatsapp-group-blocked"
+          >
+            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED') }}
           </span>
           <div
             v-else-if="stateOf(group) === 'elsewhere'"

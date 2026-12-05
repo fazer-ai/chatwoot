@@ -243,10 +243,20 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   # is not filed anywhere, and another member's history of a group someone else owns is the
   # owner's to import: merging two phones' archives of the same thread would interleave two
   # partial copies of it.
+  # The gap is what the inbox missed while offline, so it can show a new group as a live
+  # message would, from the run's first message on (Whatsapp::Groups::Admission#record_message!).
+  # The archive only records that the inbox is in the group.
+  def record_group_run(admission, run, archived)
+    last = sent_at_of(run.last) || Time.current
+    return admission.record_activity!(at: last) if archived
+
+    admission.record_message!(sent_at: sent_at_of(run.first), at: last)
+  end
+
   def import_group_run(run, archived)
     @group_contact_inbox, @group_contact = find_or_create_group_contact
     admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
-    admission.record_activity!(at: sent_at_of(run.last) || Time.current)
+    record_group_run(admission, run, archived)
     return [] unless admission.filed?
     return [] if admission.relayed?
 

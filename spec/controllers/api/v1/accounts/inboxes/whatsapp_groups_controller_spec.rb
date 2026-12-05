@@ -34,13 +34,13 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(response.parsed_body['payload'].first['owner_inbox']).to eq('id' => other_inbox.id, 'name' => other_inbox.name)
     end
 
-    it 'lists a blocked group as not shown, even in the inbox configured as its owner' do
+    it 'lists a blocked group as blocked and not shown, even in the inbox configured as its owner' do
       row.update!(group_role: :owner)
       group_contact.update!(blocked: true)
 
       get base_url, headers: admin.create_new_auth_token, as: :json
 
-      expect(response.parsed_body['payload'].first).to include('shown_here' => false)
+      expect(response.parsed_body['payload'].first).to include('shown_here' => false, 'blocked' => true)
     end
 
     it 'lists a group whose owner was converted to Cloud as not shown there' do

@@ -276,3 +276,5 @@ app/services/whatsapp/groups/send_as.rb: Quarantine conflicting legacy keys from
 app/services/whatsapp/groups/send_as.rb: Preserve confirmed destinations when a group contact is recreated  # deferred to #1025 (PR#1033 r6)
 app/services/contacts/contactable_inboxes_service.rb: Let the global composer find groups without a phone or email  # deferred to #1025 (PR#1033 r7)
 app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Keep split replies in delivery order in conversation history  # deferred to #1040 (PR#1039 r2)
+app/models/contact_inbox.rb: Migrate persisted reply roles before removing the enum value  # PR#1051 r1: maintainer decision on #1050, the reply role ends with no migration, backfill or compatibility
+app/services/whatsapp/groups/auto_show.rb: Preserve first-seen group state across membership cleanup  # PR#1051 r1: the stale contact_inbox purge is upstream, off by default and already drops any group state it deletes, not something this PR introduces

@@ -42,10 +42,11 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   # the owner's own delivery or a hide could then run alongside the filing. Under the lock the
   # owner and the stored copy are checked again and the fetched file is only attached.
   #
-  # Only for a group filed here or through here, and not for a message already stored, so a
-  # hidden group downloads nothing and a photo both inboxes deliver is fetched once in the
-  # usual order. A failure is kept and read as the download failing. Set even when nothing is
-  # fetched: a group message never downloads under the lock.
+  # Only for a group filed here or through here, or one this message is about to show here
+  # (Whatsapp::Groups::AutoShow), and not for a message already stored, so a hidden group
+  # downloads nothing and a photo both inboxes deliver is fetched once in the usual order. A
+  # failure is kept and read as the download failing. Set even when nothing is fetched: a
+  # group message never downloads under the lock.
   def prefetch_group_media
     @group_media = {}
     return unless should_attach_media? && group_media_wanted?
@@ -59,9 +60,18 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     return false if find_message_by_source_id(raw_message_id)
 
     admission = group_admission_for_chat || first_delivery_admission
-    return false unless admission&.filed? && admission.admits_history_at?(group_message_sent_at)
+    return group_shown_by_this_message?(admission) unless admission&.filed?
+    return false unless admission.admits_history_at?(group_message_sent_at)
 
     admission.stored_message(raw_message_id).nil?
+  end
+
+  # A group the account has never seen has no contact yet, so nothing can show it or have
+  # hidden it: only the inbox's option counts.
+  def group_shown_by_this_message?(admission)
+    return Whatsapp::Groups::AutoShow.new(admission).expected? if admission
+
+    inbox.whatsapp_groups_auto_show && Whatsapp::Groups::Admission.handles_groups?(inbox)
   end
 
   def file_relayed_message(admission)

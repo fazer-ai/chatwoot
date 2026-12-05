@@ -40,6 +40,7 @@ const GROUPS = [
     owner_inbox: null,
   },
   { contact_id: 5, name: 'Left', shown_here: false, left: true },
+  { contact_id: 6, name: 'Blocked', shown_here: false, blocked: true },
 ];
 
 const stubs = {
@@ -77,7 +78,7 @@ describe('WhatsappGroupsPage', () => {
     const wrapper = await mountPage();
     const rows = rowsOf(wrapper);
 
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     expect(switchOf(rows[0]).attributes('aria-checked')).toBe('false');
     expect(switchOf(rows[1]).attributes('aria-checked')).toBe('true');
 
@@ -91,6 +92,14 @@ describe('WhatsappGroupsPage', () => {
     expect(switchOf(rows[4]).exists()).toBe(false);
     expect(rows[4].findAll('button')).toHaveLength(0);
     expect(rows[4].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.LEFT');
+  });
+
+  it('offers nothing for a blocked group, which no switch can show', async () => {
+    const wrapper = await mountPage();
+    const blocked = rowsOf(wrapper)[5];
+
+    expect(blocked.findAll('button')).toHaveLength(0);
+    expect(blocked.text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED');
   });
 
   it('shows a hidden group, and hides a shown one', async () => {

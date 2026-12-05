@@ -112,6 +112,19 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_hidden
       expect(Message.find_by!(source_id: '3EBAUTO3').conversation.inbox_id).to eq(owner_inbox.id)
     end
+
+    # Offline when the group was created, the inbox learns of it from the gap the import fills.
+    it 'shows a new group from the messages the inbox missed while offline, and not from its archive' do
+      old = inbound('3EBARCH1', timestamp: (5.days.ago.to_f * 1000).to_i)
+      Whatsapp::Session::Inbound::HistoryImporter.new(channel: member_channel, messages: [old], watermark: 3.days.ago).perform
+      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_hidden
+
+      gap = [inbound('3EBGAP1', timestamp: (2.hours.ago.to_f * 1000).to_i), inbound('3EBGAP2', timestamp: (1.hour.ago.to_f * 1000).to_i)]
+      Whatsapp::Session::Inbound::HistoryImporter.new(channel: member_channel, messages: gap, watermark: 3.days.ago).perform
+
+      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_owner
+      expect(Message.where(source_id: %w[3EBGAP1 3EBGAP2]).pluck(:conversation_id).uniq.size).to eq(1)
+    end
   end
 
   context 'when another inbox owns the group' do
