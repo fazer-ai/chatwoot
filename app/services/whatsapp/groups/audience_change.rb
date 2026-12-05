@@ -5,6 +5,7 @@
 #
 # - The sidebar's unread counts, cached per inbox, are recalculated for the group's
 #   conversations, and the dashboards of whoever lost the group are told to read them again.
+# - Open dashboards are told the group's new state.
 # - Advanced search indexes each message with the inboxes its conversation is seen through,
 #   so the group's messages are indexed again.
 class Whatsapp::Groups::AudienceChange
@@ -23,13 +24,14 @@ class Whatsapp::Groups::AudienceChange
       Conversations::UnreadCounts::Notifier.new(conversation, changed_attributes: @moves[conversation]).perform
     end
     tell_inboxes_turned_off
+    refresh_dashboards
     reindex_for_search
   end
 
   private
 
   def conversations
-    @conversations ||= (@moves.keys + @group_contact.conversations.to_a).uniq(&:id)
+    @conversations ||= (@moves.keys + @group_contact.conversations.group_type_group.to_a).uniq(&:id)
   end
 
   # The members of an inbox the group was turned off in no longer receive the conversation's
@@ -40,6 +42,18 @@ class Whatsapp::Groups::AudienceChange
     @turned_off.each do |inbox_id|
       Rails.configuration.dispatcher.dispatch(CONVERSATION_UNREAD_COUNT_CHANGED, Time.zone.now,
                                               conversation_data: { account_id: @group_contact.account_id, inbox_id: inbox_id })
+    end
+  end
+
+  # A conversation that did not move was not saved, and an open dashboard would keep the group's
+  # previous state (the notice in place of the composer, the numbers to send as) until a reload.
+  # Pushed to the dashboards only: no automation or webhook takes it for a change of the
+  # conversation.
+  def refresh_dashboards
+    conversations.each do |conversation|
+      next if @moves.key?(conversation)
+
+      ActionCableListener.instance.conversation_updated(Events::Base.new(CONVERSATION_UPDATED, Time.zone.now, conversation: conversation.reload))
     end
   end
 

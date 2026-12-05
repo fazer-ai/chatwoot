@@ -437,6 +437,21 @@ export default {
     inboxId() {
       return this.currentChat.inbox_id;
     },
+    // Instagram and TikTok do not support sending text and attachments in the same message.
+    // For Instagram, combining them causes duplicate messages due to separate echo events per component.
+    // For TikTok, the API rejects messages that mix text and media.
+    // To handle both cases, text and attachments are always sent as separate messages. A WhatsApp
+    // group's thread is WhatsApp whichever number it leaves through, even before the agent's
+    // numbers in it are known.
+    sendsPartsSeparately() {
+      if (this.isPrivate) return false;
+      return (
+        this.isAWhatsAppChannel ||
+        this.isGroupConversation ||
+        this.isAnInstagramChannel ||
+        this.isATiktokChannel
+      );
+    },
     // The inbox the reply leaves through decides how it is composed: in a WhatsApp group sent
     // as another number, that number's inbox, which may be the only one the agent has.
     inbox() {
@@ -1142,14 +1157,7 @@ export default {
       }
       if (!this.showMentions) {
         const copilotAcceptedMessage = this.getCopilotAcceptedMessage();
-        const isOnWhatsApp = this.isAWhatsAppChannel;
-        // Instagram and TikTok do not support sending text and attachments in the same message.
-        // For Instagram, combining them causes duplicate messages due to separate echo events per component.
-        // For TikTok, the API rejects messages that mix text and media.
-        // To handle both cases, text and attachments are always sent as separate messages.
-        const isOnInstagram = this.isAnInstagramChannel;
-        const isOnTiktok = this.isATiktokChannel;
-        if ((isOnWhatsApp || isOnInstagram || isOnTiktok) && !this.isPrivate) {
+        if (this.sendsPartsSeparately) {
           this.sendMessageAsMultipleMessages(
             this.message,
             copilotAcceptedMessage
@@ -1809,6 +1817,7 @@ export default {
       :contact-id="groupContactId"
       :conversation-id="currentChat.id"
       :owner-inbox-id="currentChat.inbox_id"
+      :audience-inbox-ids="currentChat.audience_inbox_ids || []"
     />
     <ArticleSearchPopover
       v-if="showArticleSearchPopover && connectedPortalSlug"

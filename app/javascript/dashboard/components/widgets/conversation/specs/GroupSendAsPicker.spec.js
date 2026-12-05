@@ -143,6 +143,25 @@ describe('GroupSendAsPicker', () => {
     expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([2]);
   });
 
+  it('reads the numbers again when the inboxes the group is on in change', async () => {
+    WhatsappGroupsAPI.groupInboxes
+      .mockResolvedValueOnce(memberships([row(1, 'Owner')]))
+      .mockResolvedValueOnce(memberships([row(1, 'Owner'), row(2, 'Sales')]));
+
+    const wrapper = mountPicker({ audienceInboxIds: [1] });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
+      false
+    );
+
+    await wrapper.setProps({ audienceInboxIds: [1, 2] });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
+      true
+    );
+  });
+
   it('does not show while groups are off', async () => {
     config.baileysWhatsappGroupsEnabled = false;
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(

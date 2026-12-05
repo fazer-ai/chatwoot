@@ -222,6 +222,23 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(owner_reaction.content_attributes['deleted']).to be_blank
     end
 
+    # A reaction the old owner's phone made moves with the conversation, and stays that number's.
+    it "keeps the old owner's reaction when the conversation moves and the new owner reacts too" do
+      deliver_message(member_channel, inbound('3EB0TGTMOVE'))
+      react = lambda do |channel, id, emoji|
+        deliver(channel, model::Events::MessageReaction.new(id: id, chat: group, sender: nil, from_me: true, target_id: '3EB0TGTMOVE',
+                                                            emoji: emoji, timestamp: reaction_time))
+      end
+      react.call(owner_channel, '3EB0OLDOWNER', '👍')
+      make_owner(member_inbox)
+      Whatsapp::Groups::Disable.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group.id)).perform
+
+      react.call(member_channel, '3EB0NEWOWNER', '❤️')
+
+      expect(Message.find_by!(source_id: '3EB0OLDOWNER').content).to eq('👍')
+      expect(Message.find_by!(source_id: '3EB0NEWOWNER').content).to eq('❤️')
+    end
+
     # It proves the member was listening, not the owner: counted, the owner's history import
     # would file what it missed during its own outage as archive.
     it "keeps a relayed reaction out of the owner's coverage" do

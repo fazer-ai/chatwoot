@@ -72,8 +72,15 @@ class Whatsapp::Groups::Admission
   #
   # And one whose owner's provider no longer handles groups: a session inbox converted to
   # Cloud keeps its rows, and a thread there could not reply to the group.
+  #
+  # Except while the conversation is being handed to another inbox the group is on in, after the
+  # owner's number left (Whatsapp::Groups::HandOverJob): what arrives meanwhile is filed in it and
+  # moves with it.
   def filed?
-    owner.present? && !owner.group_left? && !group_contact.blocked? && self.class.handles_groups?(owner.inbox)
+    return false if owner.nil? || group_contact.blocked?
+    return Whatsapp::Groups::Disable.successor(group_contact).present? if owner.group_left?
+
+    self.class.handles_groups?(owner.inbox)
   end
 
   # The owner's row for a group contact, when the group is filed at all.

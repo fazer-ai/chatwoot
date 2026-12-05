@@ -170,6 +170,59 @@ RSpec.describe 'Whatsapp::Groups::Enable and Disable' do # rubocop:disable RSpec
       expect(Whatsapp::Groups::Admission.new(inbox: second_inbox, group_contact_inbox: second_row)).to be_filed
     end
 
+    it 'keeps filing what arrives before the handover runs, and keeps the boundary where it was' do
+      boundary = first_row.reload.group_filed_since
+      first_row.update_columns(group_left_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+
+      expect(Whatsapp::Groups::Admission.new(inbox: second_inbox, group_contact_inbox: second_row.reload)).to be_filed
+
+      described_class.hand_over(group_contact)
+
+      expect(second_row.reload).to be_group_owner
+      expect(second_row.group_filed_since).to be_within(1.second).of(boundary)
+    end
+
+    it 'leaves the conversation unassigned when the inbox it is turned off in was how the assignee saw it' do
+      thread.update!(assignee: second_agent)
+
+      disable(second_row)
+
+      expect(thread.reload).to have_attributes(inbox_id: first_inbox.id, assignee_id: nil)
+    end
+
+    it 'keeps an assignee who still sees it when the inbox it is turned off in does not keep it' do
+      thread.update!(assignee: first_agent)
+
+      disable(second_row)
+
+      expect(thread.reload.assignee).to eq(first_agent)
+    end
+
+    it 'leaves it unassigned when it is turned off everywhere and the assignee no longer sees it' do
+      thread.update!(assignee: second_agent)
+
+      described_class.everywhere(group_contact)
+
+      expect(thread.reload.assignee).to be_nil
+    end
+
+    it 'tells open dashboards when the group is turned off in its last inbox, with nothing moved' do
+      disable(second_row)
+      allow(ActionCableBroadcastJob).to receive(:perform_later)
+
+      disable(first_row)
+
+      expect(ActionCableBroadcastJob).to have_received(:perform_later)
+        .with(include(first_agent.pubsub_token), 'conversation.updated', hash_including(id: thread.display_id, group_disabled: true))
+    end
+
+    it 'lands a conversation started for the group through another inbox in its one conversation' do
+      started = ConversationBuilder.new(contact_inbox: second_row, params: ActionController::Parameters.new({})).perform
+
+      expect(started).to eq(thread)
+      expect(group_contact.conversations.group_type_group.count).to eq(1)
+    end
+
     it 'takes the conversation over when an inbox it is already on in is turned on again after the keeper left' do
       first_row.reload.update_columns(group_left_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
 

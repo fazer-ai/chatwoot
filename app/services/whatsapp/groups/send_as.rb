@@ -108,8 +108,11 @@ class Whatsapp::Groups::SendAs
   # Whether a message went out through another number than its conversation's. Every public
   # message of a group names the number it was sent from (Message#name_group_sending_number), its
   # own included, and only another number takes the send-as checks and capabilities.
+  #
+  # Against the conversation's inbox as read now: a send that waited may hold a message read
+  # before the conversation moved (Whatsapp::Groups::Move).
   def self.another_number?(message)
-    message.sent_via_inbox_id.present? && message.sent_via_inbox_id != message.inbox_id
+    message.sent_via_inbox_id.present? && message.sent_via_inbox_id != (message.conversation&.inbox_id || message.inbox_id)
   end
 
   # The inbox a message leaves through: the one it was sent as, or its own.
@@ -143,7 +146,7 @@ class Whatsapp::Groups::SendAs
   # the first send took, checked for whoever asks. An inbox that is gone refuses too: no other
   # number can retry or edit what it sent.
   def self.check_sender!(user:, message:)
-    return unless another_number?(message)
+    return check_own_number!(user: user, message: message) unless another_number?(message)
 
     new(user: user, conversation: message.conversation, inbox_id: message.sent_via_inbox_id).checked_inbox
   end
@@ -151,13 +154,22 @@ class Whatsapp::Groups::SendAs
   # Access to the inbox the message was sent as, whether or not it is still in the group.
   # Nothing to check when that inbox is gone: no revoke can go out through it.
   def self.check_access!(user:, message:)
-    return unless another_number?(message)
+    return check_own_number!(user: user, message: message) unless another_number?(message)
 
     inbox = sending_inbox(message)
     return if inbox.nil?
 
     checker = new(user: user, conversation: message.conversation, inbox_id: inbox.id)
     raise NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless checker.accessible?(inbox)
+  end
+
+  # A message sent through the conversation's own number takes access to that number too, for a
+  # retry, an edit or a revoke: an agent who sees the group only through another inbox cannot act
+  # through it. Skips only the send-as capability checks, which are another number's.
+  def self.check_own_number!(user:, message:)
+    return if message.sent_via_inbox_id.blank?
+
+    own_number_pick(user: user, conversation: message.conversation)
   end
 
   # The channel an edit or a revoke of the message goes through: the number that sent it. Nil

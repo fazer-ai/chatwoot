@@ -26,8 +26,29 @@ class Whatsapp::Groups::Disable
       rows = ContactInbox.where(contact_id: group_contact.id).group_enabled.to_a
       turned_off = rows.map(&:inbox_id)
       rows.each { |row| row.update!(group_role: :hidden, group_hidden_at: Time.current) }
-      []
+      release_unseen_assignees(group_contact)
     end
+  end
+
+  # When the conversation stays where it is, an assignee who saw it only through an inbox it was
+  # just turned off in can no longer open it, and it is left unassigned, as a move does
+  # (Whatsapp::Groups::Move). Asked of the conversation policy, which knows teams and custom roles.
+  # Returns the changes, for Whatsapp::Groups::AudienceChange.
+  def self.release_unseen_assignees(group_contact)
+    group_contact.conversations.group_type_group.where.not(assignee_id: nil).filter_map do |conversation|
+      next if sees?(conversation.assignee, conversation)
+
+      changes = { 'assignee_id' => [conversation.assignee_id, nil] }
+      conversation.update!(assignee_id: nil)
+      [conversation, changes]
+    end
+  end
+
+  def self.sees?(user, conversation)
+    account_user = AccountUser.find_by(account_id: conversation.account_id, user_id: user.id)
+    return false if account_user.nil?
+
+    ConversationPolicy.new({ user: user, account: conversation.account, account_user: account_user }, conversation).show?
   end
 
   # Turning a group on or off, and the move that may come with it, is not an agent's action on the
@@ -49,7 +70,9 @@ class Whatsapp::Groups::Disable
       next [] if successor.nil?
 
       owner.update!(group_role: :shown)
-      successor.update!(group_role: :owner, group_filed_since: Time.current)
+      # The group was never off: the boundary stays where it was, so nothing delivered or replayed
+      # since is dropped.
+      successor.update!(group_role: :owner, group_filed_since: owner.group_filed_since || Time.current)
       Whatsapp::Groups::Move.new(group_contact: group_contact, destination: successor).perform
     end
   end
@@ -85,12 +108,11 @@ class Whatsapp::Groups::Disable
     # Stamped so an inbox showing new groups on its own does not turn it back on (Whatsapp::Groups::AutoShow).
     contact_inbox.update!(group_role: :hidden, group_hidden_at: Time.current)
     @turned_off = true
-    return [] unless owner&.id == contact_inbox.id
-
-    successor = self.class.successor(contact_inbox.contact)
-    return [] if successor.nil?
+    group_contact = contact_inbox.contact
+    successor = self.class.successor(group_contact) if owner&.id == contact_inbox.id
+    return self.class.release_unseen_assignees(group_contact) if successor.nil?
 
     successor.update!(group_role: :owner, group_filed_since: owner.group_filed_since || Time.current)
-    Whatsapp::Groups::Move.new(group_contact: contact_inbox.contact, destination: successor).perform
+    Whatsapp::Groups::Move.new(group_contact: group_contact, destination: successor).perform
   end
 end

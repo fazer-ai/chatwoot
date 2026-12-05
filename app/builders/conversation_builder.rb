@@ -17,10 +17,19 @@ class ConversationBuilder
   # A WhatsApp group's thread is its membership's: another row of the contact in the inbox may
   # address something else (Whatsapp::Groups::SendAs.group_id).
   def look_up_exising_conversation
+    return group_thread if whatsapp_group? && GroupAudience.groups_enabled?
     return unless @contact_inbox.inbox.lock_to_single_conversation?
     return @contact_inbox.conversations.last if whatsapp_group?
 
     @contact_inbox.inbox.conversations.where(contact_id: @contact_inbox.contact_id).last
+  end
+
+  # With groups on, a WhatsApp group has one conversation in the account, whichever inbox it is
+  # kept in (GroupAudience): starting one for the group lands in it, as an inbound message does
+  # (Whatsapp::Session::Inbound::ConversationFinder), when the caller may open it.
+  def group_thread
+    thread = @contact_inbox.contact.conversations.group_type_group.last
+    thread if thread.present? && caller_may_act_on?(thread)
   end
 
   # An email inbox set to continue the contact's open case answers here, for conversations created

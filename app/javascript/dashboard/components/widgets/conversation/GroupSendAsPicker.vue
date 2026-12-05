@@ -17,6 +17,9 @@ const props = defineProps({
   contactId: { type: Number, default: null },
   conversationId: { type: Number, required: true },
   ownerInboxId: { type: Number, required: true },
+  // The inboxes the conversation is seen through, pushed with every change of where the group
+  // is on: the numbers it can be sent as are read again when they change.
+  audienceInboxIds: { type: Array, default: () => [] },
 });
 
 // The inbox the reply is sent as, null for the conversation's own number.
@@ -132,6 +135,12 @@ watch(
     fetchMemberships();
   },
   { immediate: true }
+);
+watch(
+  () => [...props.audienceInboxIds].sort().join(','),
+  (now, before) => {
+    if (now !== before) fetchMemberships();
+  }
 );
 </script>
 

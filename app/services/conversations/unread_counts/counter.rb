@@ -141,7 +141,7 @@ class Conversations::UnreadCounts::Counter
     end
   end
 
-  def counts_for_grouped_keys(keys_by_id) = ::Conversations::UnreadCounts::GroupedCounts.new(keys_by_id).perform
+  def counts_for_grouped_keys(keys_by_id) = ::Conversations::UnreadCounts::GroupedCounts.new(keys_by_id, account: account).perform
 
   # A WhatsApp group's conversation sits in the set of every inbox it is on in, so a total over
   # several inboxes counts it once.

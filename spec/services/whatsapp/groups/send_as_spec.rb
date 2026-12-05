@@ -96,6 +96,29 @@ describe Whatsapp::Groups::SendAs do
       expect(attributes(owner_inbox.id)).to eq({})
     end
 
+    it "refuses a retry, an edit or a revoke through the conversation's own number to an agent without access to it" do
+      member_agent = create(:user, account: account, role: :agent)
+      create(:inbox_member, user: member_agent, inbox: member_inbox)
+      reply = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi')
+
+      expect { described_class.check_sender!(user: member_agent, message: reply) }.to raise_error(described_class::NotAllowed)
+      expect { described_class.check_access!(user: member_agent, message: reply) }.to raise_error(described_class::NotAllowed)
+      expect { described_class.check_sender!(user: agent, message: reply) }.not_to raise_error
+    end
+
+    # A send that waited may hold the message as it was read before the conversation moved.
+    it 'refuses a send held from before the conversation moved off the number it was written for' do
+      reply = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi')
+      held = Message.find(reply.id)
+      held.conversation
+
+      Whatsapp::Groups::Disable.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group_source_id)).perform
+      held.conversation.reload
+
+      expect(held.inbox_id).to eq(owner_inbox.id)
+      expect(described_class.still_allowed?(held)).to be(false)
+    end
+
     it 'refuses a reply with no pick from an agent with no inbox the group is on in that can send' do
       member_agent = create(:user, account: account, role: :agent)
       create(:inbox_member, user: member_agent, inbox: member_inbox)

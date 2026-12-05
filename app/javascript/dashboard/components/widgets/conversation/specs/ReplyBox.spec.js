@@ -352,6 +352,16 @@ describe('ReplyBox', () => {
     expect(wrapper.vm.isAWhatsAppChannel).toBe(true);
   });
 
+  it('sends a group reply one part per message before the numbers it can leave through are known', () => {
+    const { wrapper } = mountWith({
+      inbox: {},
+      chat: { group_type: 'group', inbox_id: 1 },
+    });
+
+    expect(wrapper.vm.sendAsInboxId).toBeNull();
+    expect(wrapper.vm.sendsPartsSeparately).toBe(true);
+  });
+
   it('hides the template action when the inbox has no templates synced', () => {
     const { wrapper } = mountWith({
       inbox: { channel_type: 'Channel::Whatsapp' },

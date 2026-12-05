@@ -41,12 +41,14 @@ class Whatsapp::Session::Inbound::ReactionStore
   # three questions below are asked of, so "which rows are this pair's" is answered in a
   # single place: `sender` decides it for a contact's reaction, and `message_type` for
   # one from the connected number, which has a single author on the WhatsApp side
-  # whether an agent or the phone wrote it.
+  # whether an agent or the phone wrote it. In a WhatsApp group the connected number is the one the
+  # row was sent from: a reaction another number made, kept in this conversation after it moved
+  # here (Whatsapp::Groups::Move), is that number's.
   def self.rows(inbox:, target_id:, sender:, from_me:)
     scope = Message.where(inbox_id: inbox.id)
                    .where("#{JSON_COLUMN}->>'is_reaction' = 'true'")
                    .where("#{JSON_COLUMN}->>'in_reply_to_external_id' = ?", target_id)
-    from_me ? scope.where(message_type: Message.message_types[:outgoing]) : scope.where(sender: sender)
+    from_me ? scope.where(message_type: Message.message_types[:outgoing], sent_via_inbox_id: [nil, inbox.id]) : scope.where(sender: sender)
   end
 
   # The subset that still shows an emoji on the bubble.
