@@ -51,7 +51,6 @@ const GROUPS = [
 ];
 
 const stubs = {
-  SettingsSection: { template: '<section><slot /></section>' },
   Avatar: true,
   NextButton: {
     props: ['label'],
