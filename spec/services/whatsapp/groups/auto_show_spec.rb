@@ -115,6 +115,19 @@ describe Whatsapp::Groups::AutoShow do
     expect(Message.find_by!(source_id: 'PIC1').attachments.count).to eq(1)
   end
 
+  # The account knows the group through another inbox, and this one has not listed it yet.
+  it 'keeps the file of the first message a new member inbox gets from a group no inbox shows' do
+    deliver(second_inbox, 'SEEN1')
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+    media = stub_request(:get, first_channel.media_url('PIC2')).to_return(status: 200, body: 'jpeg')
+
+    deliver(first_inbox, 'PIC2', content: { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } })
+
+    expect(row(first_inbox)).to be_group_owner
+    expect(media).to have_been_requested.once
+    expect(Message.find_by!(source_id: 'PIC2').attachments.count).to eq(1)
+  end
+
   it 'leaves hidden a group an administrator hid in another inbox, when this inbox joins it later' do
     deliver(second_inbox, 'OTHER1')
     Whatsapp::Groups::OwnerChange.new(contact_inbox: row(second_inbox)).perform
@@ -135,10 +148,15 @@ describe Whatsapp::Groups::AutoShow do
     expect(row(first_inbox)).to be_group_hidden
 
     second_inbox.update!(whatsapp_groups_auto_show: true)
-    import(second_inbox, [raw('GAP1', sent_at: 2.hours.ago), raw('GAP2', sent_at: 1.hour.ago)], watermark: 3.days.ago)
+    # Two frames of the same gap, the newer one imported first.
+    import(second_inbox, [raw('GAP2', sent_at: 1.hour.ago)], watermark: 3.days.ago)
+    import(second_inbox, [raw('GAP1', sent_at: 2.hours.ago), raw('OLD2', sent_at: 4.days.ago)], watermark: 3.days.ago)
 
     expect(row(second_inbox)).to be_group_owner
-    expect(Message.where(source_id: %w[GAP1 GAP2]).pluck(:conversation_id).uniq.size).to eq(1)
+    gap = Message.where(source_id: %w[GAP1 GAP2])
+    expect(gap.count).to eq(2)
+    expect(gap.pluck(:conversation_id).uniq.size).to eq(1)
+    expect(Message.where(source_id: 'OLD2')).to be_empty
   end
 
   it 'leaves hidden a new group an administrator hid after it was shown' do

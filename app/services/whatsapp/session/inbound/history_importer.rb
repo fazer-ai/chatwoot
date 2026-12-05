@@ -63,6 +63,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
     # against the same boundary, or the first imported message would move the line the
     # rest of its own batch is measured against.
     watermark = @watermark.equal?(UNREAD) ? inbound::Coverage.watermark(inbox) : @watermark
+    @coverage = watermark
     Whatsapp::Session::HistoryMediaJob.holding(inbox) do
       Import::SilentWrite.wrap do
         batches.each_value { |batch| import_chat(batch, watermark) }
@@ -210,12 +211,14 @@ class Whatsapp::Session::Inbound::HistoryImporter
   end
 
   # The gap is what the inbox missed while offline, so it can show a new group as a live
-  # message would (Whatsapp::Groups::Admission#record_message!). The archive only records
-  # that the inbox is in the group.
+  # message would (Whatsapp::Groups::Admission#record_message!). Kept from the coverage
+  # boundary on, not from this message: the slices of one gap may be imported newest first,
+  # and the boundary admits every one of them and no archive. The archive only records that
+  # the inbox is in the group.
   def record_group_message(admission, sent_at, archived)
     return admission.record_activity!(at: sent_at) if archived
 
-    admission.record_message!(sent_at: sent_at, at: sent_at)
+    admission.record_message!(sent_at: @coverage, at: sent_at)
   end
 
   # `overwrite: false` because the push name on a message from last June is what the

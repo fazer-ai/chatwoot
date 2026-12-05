@@ -130,8 +130,9 @@ const toggleShown = (group, shown) =>
 const bringHere = group =>
   setShown(group, true, t('INBOX_MGMT.WHATSAPP_GROUPS.BROUGHT_HERE'));
 
-// What a row offers: nothing for a group the number left or a blocked group, the move for a
-// group shown in another inbox, and the switch otherwise.
+// What a row offers: nothing for a group the number left, only turning it off for a blocked
+// group this inbox is set to show (unblocking would bring it back here), the move for a group
+// shown in another inbox, and the switch otherwise.
 const stateOf = group => {
   if (group.left) return 'left';
   if (group.blocked) return 'blocked';
@@ -232,13 +233,34 @@ onMounted(fetchGroups);
           >
             {{ t('INBOX_MGMT.WHATSAPP_GROUPS.LEFT') }}
           </span>
-          <span
+          <div
             v-else-if="stateOf(group) === 'blocked'"
-            class="text-xs text-n-slate-11"
-            data-testid="whatsapp-group-blocked"
+            class="flex items-center gap-3"
           >
-            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED') }}
-          </span>
+            <span
+              class="text-xs text-n-slate-11"
+              data-testid="whatsapp-group-blocked"
+            >
+              {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED') }}
+            </span>
+            <label
+              v-if="group.owner_here"
+              class="flex items-center gap-2 text-xs text-n-slate-11"
+              data-testid="whatsapp-group-shown"
+            >
+              {{ t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_LABEL') }}
+              <Switch
+                model-value
+                :disabled="!isAdmin || savingId === group.contact_id"
+                :aria-label="
+                  t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_ARIA', {
+                    groupName: group.name,
+                  })
+                "
+                @update:model-value="toggleShown(group, false)"
+              />
+            </label>
+          </div>
           <div
             v-else-if="stateOf(group) === 'elsewhere'"
             class="flex items-center gap-3"

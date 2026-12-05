@@ -40,7 +40,17 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
       get base_url, headers: admin.create_new_auth_token, as: :json
 
-      expect(response.parsed_body['payload'].first).to include('shown_here' => false, 'blocked' => true)
+      expect(response.parsed_body['payload'].first).to include('shown_here' => false, 'blocked' => true, 'owner_here' => true)
+    end
+
+    it 'turns off a blocked group in the inbox set to show it, so unblocking it does not bring it back there' do
+      row.update!(group_role: :owner)
+      group_contact.update!(blocked: true)
+
+      patch "#{base_url}/#{group_contact.id}", params: { shown: false }, headers: admin.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(row.reload).to be_group_hidden
     end
 
     it 'lists a group whose owner was converted to Cloud as not shown there' do

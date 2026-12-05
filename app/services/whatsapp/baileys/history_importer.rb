@@ -244,13 +244,15 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   # owner's to import: merging two phones' archives of the same thread would interleave two
   # partial copies of it.
   # The gap is what the inbox missed while offline, so it can show a new group as a live
-  # message would, from the run's first message on (Whatsapp::Groups::Admission#record_message!).
+  # message would (Whatsapp::Groups::Admission#record_message!). Kept from the coverage
+  # boundary on, not from this run's first message: the frames of one gap are separate jobs
+  # and may run newest first, and the boundary admits every one of them and no archive.
   # The archive only records that the inbox is in the group.
   def record_group_run(admission, run, archived)
     last = sent_at_of(run.last) || Time.current
     return admission.record_activity!(at: last) if archived
 
-    admission.record_message!(sent_at: sent_at_of(run.first), at: last)
+    admission.record_message!(sent_at: watermark, at: last)
   end
 
   def import_group_run(run, archived)

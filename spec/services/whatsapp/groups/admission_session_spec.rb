@@ -119,11 +119,15 @@ RSpec.describe Whatsapp::Groups::Admission do
       Whatsapp::Session::Inbound::HistoryImporter.new(channel: member_channel, messages: [old], watermark: 3.days.ago).perform
       expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_hidden
 
-      gap = [inbound('3EBGAP1', timestamp: (2.hours.ago.to_f * 1000).to_i), inbound('3EBGAP2', timestamp: (1.hour.ago.to_f * 1000).to_i)]
-      Whatsapp::Session::Inbound::HistoryImporter.new(channel: member_channel, messages: gap, watermark: 3.days.ago).perform
+      # Two slices of the same gap, the newer one imported first.
+      [inbound('3EBGAP2', timestamp: (1.hour.ago.to_f * 1000).to_i), inbound('3EBGAP1', timestamp: (2.hours.ago.to_f * 1000).to_i)].each do |slice|
+        Whatsapp::Session::Inbound::HistoryImporter.new(channel: member_channel, messages: [slice], watermark: 3.days.ago).perform
+      end
 
       expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_owner
-      expect(Message.where(source_id: %w[3EBGAP1 3EBGAP2]).pluck(:conversation_id).uniq.size).to eq(1)
+      gap = Message.where(source_id: %w[3EBGAP1 3EBGAP2])
+      expect(gap.count).to eq(2)
+      expect(gap.pluck(:conversation_id).uniq.size).to eq(1)
     end
   end
 

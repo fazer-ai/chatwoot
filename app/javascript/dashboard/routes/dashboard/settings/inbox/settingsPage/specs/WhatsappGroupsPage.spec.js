@@ -41,6 +41,13 @@ const GROUPS = [
   },
   { contact_id: 5, name: 'Left', shown_here: false, left: true },
   { contact_id: 6, name: 'Blocked', shown_here: false, blocked: true },
+  {
+    contact_id: 7,
+    name: 'Blocked here',
+    shown_here: false,
+    blocked: true,
+    owner_here: true,
+  },
 ];
 
 const stubs = {
@@ -78,7 +85,7 @@ describe('WhatsappGroupsPage', () => {
     const wrapper = await mountPage();
     const rows = rowsOf(wrapper);
 
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     expect(switchOf(rows[0]).attributes('aria-checked')).toBe('false');
     expect(switchOf(rows[1]).attributes('aria-checked')).toBe('true');
 
@@ -94,12 +101,24 @@ describe('WhatsappGroupsPage', () => {
     expect(rows[4].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.LEFT');
   });
 
-  it('offers nothing for a blocked group, which no switch can show', async () => {
+  it('offers nothing to show a blocked group, and lets the inbox set to show it turn it off', async () => {
+    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({});
     const wrapper = await mountPage();
     const blocked = rowsOf(wrapper)[5];
+    const blockedHere = rowsOf(wrapper)[6];
 
     expect(blocked.findAll('button')).toHaveLength(0);
     expect(blocked.text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED');
+
+    expect(blockedHere.text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED');
+    expect(switchOf(blockedHere).attributes('aria-checked')).toBe('true');
+    await switchOf(blockedHere).trigger('click');
+    await flushPromises();
+    expect(WhatsappGroupsAPI.setGroupShown).toHaveBeenLastCalledWith(
+      7,
+      7,
+      false
+    );
   });
 
   it('shows a hidden group, and hides a shown one', async () => {
