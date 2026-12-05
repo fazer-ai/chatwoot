@@ -6,6 +6,7 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
   include ConversationAssignmentTargetsConcern
 
   before_action :conversation, except: [:index, :meta, :sync, :search, :create, :filter, :presence_subscribe_bulk, :pins, :unpin]
+  before_action :validate_unread_only, only: [:index, :meta]
   before_action :validate_assignment_targets, :inbox, :contact, :contact_inbox, only: [:create]
 
   ATTACHMENT_RESULTS_PER_PAGE = 100
@@ -238,6 +239,7 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
     dispatch_messages_read_event if assignee?
 
     update_last_seen_on_conversation(DateTime.now.utc, assignee?)
+    dispatch_read_state_changed if has_unread
   end
 
   # Tells WhatsApp the contact's messages were read, and touches nothing else.
@@ -272,6 +274,7 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
     last_incoming_message = @conversation.messages.incoming.last
     last_seen_at = last_incoming_message.created_at - 1.second if last_incoming_message.present?
     update_last_seen_on_conversation(last_seen_at, true)
+    dispatch_read_state_changed if last_incoming_message
   end
 
   # Asks the phone for the page before the oldest message this thread holds.
@@ -342,6 +345,17 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
 
   def presence_subscribe_params
     params.permit(conversation_ids: [])
+  end
+
+  def dispatch_read_state_changed
+    Rails.configuration.dispatcher.sync_dispatcher.dispatch(CONVERSATION_READ_STATE_CHANGED, Time.zone.now, conversation: @conversation)
+  end
+
+  def validate_unread_only
+    return unless params.key?(:unread_only)
+    return if %w[true false].include?(params[:unread_only])
+
+    render_could_not_create_error('unread_only must be true or false')
   end
 
   def update_last_seen_on_conversation(last_seen_at, update_assignee)

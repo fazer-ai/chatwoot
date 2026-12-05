@@ -13,6 +13,7 @@ class ActionCableBroadcastJob < ApplicationJob
   # widget_members are contact sessions. They get widget_data, or the widget payload of a refreshed conversation.
   def perform(members, event_name, data, widget_members: [], widget_data: nil)
     return if members.blank? && widget_members.blank?
+    return broadcast_read_state(members, data) if event_name == CONVERSATION_READ_STATE_CHANGED
 
     conversation = latest_conversation(event_name, data)
     broadcast_to_members(members, event_name, conversation ? refreshed_data(conversation, event_name, data) : data)
@@ -20,6 +21,18 @@ class ActionCableBroadcastJob < ApplicationJob
   end
 
   private
+
+  def broadcast_read_state(members, data)
+    conversation = Conversation.find_by(account_id: data[:account_id], display_id: data[:id])
+    return unless conversation
+
+    payload = data.slice(:account_id, :id).merge(
+      inbox_id: conversation.inbox_id,
+      agent_last_seen_at: conversation.agent_last_seen_at.to_i,
+      unread_count: conversation.unread_incoming_messages.count
+    )
+    broadcast_to_members(members, CONVERSATION_READ_STATE_CHANGED, payload)
+  end
 
   # Ensures that only the latest available data is sent to prevent UI issues
   # caused by out-of-order events during high-traffic periods. This prevents

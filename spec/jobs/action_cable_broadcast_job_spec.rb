@@ -7,6 +7,23 @@ RSpec.describe ActionCableBroadcastJob do
   let(:base_data) { { id: conversation.display_id, account_id: account.id } }
 
   describe '#perform' do
+    it 'broadcasts the current read state when a queued event runs after another read' do
+      conversation.update!(agent_last_seen_at: nil, display_id: conversation.id + 100)
+      create(:message, conversation: conversation, account: account)
+      data = base_data
+      conversation.update!(agent_last_seen_at: Time.current)
+
+      expect(ActionCable.server).to receive(:broadcast).with(
+        'agent-token',
+        {
+          event: 'conversation.read_state_changed',
+          data: data.merge(inbox_id: conversation.inbox_id, agent_last_seen_at: conversation.agent_last_seen_at.to_i, unread_count: 0)
+        }
+      )
+
+      described_class.new.perform(members, 'conversation.read_state_changed', data)
+    end
+
     context 'when the event is a conversation update' do
       let(:event_name) { 'conversation.updated' }
       let(:data) { base_data.merge(event_metadata: { source: 'reaction_toggle' }) }

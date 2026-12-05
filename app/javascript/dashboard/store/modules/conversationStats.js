@@ -19,6 +19,8 @@ const getViewKey = ({
   labels,
   teamId,
   conversationType,
+  groupType,
+  unreadOnly,
   queryData,
 }) =>
   JSON.stringify([
@@ -29,6 +31,8 @@ const getViewKey = ({
       labels,
       teamId,
       conversationType,
+      groupType,
+      unreadOnly,
     },
   ]);
 

@@ -13,6 +13,17 @@ describe ActionCableListener do
     Current.account = nil
   end
 
+  it 'queues read state updates with the display id for agents and administrators' do
+    event = Events::Base.new(:'conversation.read_state_changed', Time.current, conversation: conversation)
+
+    expect(ActionCableBroadcastJob).to receive(:perform_later).with(
+      contain_exactly(agent.pubsub_token, admin.pubsub_token),
+      'conversation.read_state_changed',
+      { account_id: account.id, id: conversation.display_id }
+    )
+    listener.conversation_read_state_changed(event)
+  end
+
   # The roster arrives twice: once from the REST fetch and again on every sync. Both have
   # to answer "which row is us" the same way, or the second undoes the first -- which is
   # what happened while each carried its own phone-only query and only the fetch knew

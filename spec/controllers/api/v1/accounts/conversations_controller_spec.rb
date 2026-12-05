@@ -20,6 +20,79 @@ RSpec.describe 'Conversations API', type: :request do
         create(:inbox_member, user: agent, inbox: conversation.inbox)
       end
 
+      it 'filters unread conversations by inbox, status and assignee before counting and paginating' do
+        conversation.update!(agent_last_seen_at: nil, created_at: 1.day.ago)
+        inbox = conversation.inbox
+        read = create(:conversation, account: account, inbox: inbox, assignee: agent, agent_last_seen_at: 1.hour.ago)
+        unread = create(:conversation, account: account, inbox: inbox, assignee: agent, agent_last_seen_at: 1.hour.ago)
+        resolved = create(:conversation, account: account, inbox: inbox)
+        other_inbox = create(:conversation, account: account)
+        create(:inbox_member, user: agent, inbox: other_inbox.inbox)
+
+        create(:message, conversation: read, account: account, created_at: 2.hours.ago)
+        create(:message, :bot_message, conversation: read, account: account)
+        [conversation, unread, resolved, other_inbox].each do |chat|
+          create(:message, conversation: chat, account: account)
+        end
+        resolved.resolved!
+
+        headers = agent.create_new_auth_token
+        params = { inbox_id: inbox.id, status: 'open', unread_only: 'true', sort_by: 'created_at_asc' }
+        path = "/api/v1/accounts/#{account.id}/conversations"
+
+        with_modified_env(CONVERSATION_RESULTS_PER_PAGE: '1') do
+          get path, params: params.merge(page: 1), headers: headers
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body.dig('data', 'payload').pluck('id')).to eq([conversation.display_id])
+          expect(response.parsed_body.dig('data', 'meta')).to include('all_count' => 2, 'mine_count' => 1, 'unassigned_count' => 1)
+
+          get path, params: params.merge(page: 2), headers: headers
+          expect(response.parsed_body.dig('data', 'payload').pluck('id')).to eq([unread.display_id])
+
+          get path, params: params.merge(assignee_type: 'me'), headers: headers
+          expect(response.parsed_body.dig('data', 'payload').pluck('id')).to eq([unread.display_id])
+        end
+
+        get "#{path}/meta", params: params, headers: headers
+        expect(response.parsed_body['meta']).to include('all_count' => 2, 'mine_count' => 1, 'unassigned_count' => 1)
+      end
+
+      it 'publishes read state updates when an unread conversation is read or marked unread again' do
+        create(:message, conversation: conversation, account: account)
+        headers = agent.create_new_auth_token
+        path = "/api/v1/accounts/#{account.id}/conversations"
+        params = { inbox_id: conversation.inbox_id, unread_only: 'true' }
+
+        expect do
+          post "#{path}/#{conversation.display_id}/update_last_seen", headers: headers
+        end.to have_enqueued_job(ActionCableBroadcastJob).with(
+          anything, 'conversation.read_state_changed', hash_including(id: conversation.display_id)
+        )
+
+        get path, params: params, headers: headers
+        expect(response.parsed_body.dig('data', 'payload')).to be_empty
+
+        expect do
+          post "#{path}/#{conversation.display_id}/unread", headers: headers
+        end.to have_enqueued_job(ActionCableBroadcastJob).with(
+          anything, 'conversation.read_state_changed', hash_including(id: conversation.display_id)
+        )
+
+        get path, params: params, headers: headers
+        expect(response.parsed_body.dig('data', 'payload').pluck('id')).to eq([conversation.display_id])
+      end
+
+      it 'returns 422 for an invalid unread filter on the list or metadata endpoint' do
+        headers = agent.create_new_auth_token
+        path = "/api/v1/accounts/#{account.id}/conversations"
+
+        [path, "#{path}/meta"].each do |url|
+          get url, params: { unread_only: ['true'] }, headers: headers
+
+          expect(response).to have_http_status(:unprocessable_entity)
+        end
+      end
+
       it 'returns all conversations with messages' do
         message = create(:message, conversation: conversation, account: account)
         get "/api/v1/accounts/#{account.id}/conversations",

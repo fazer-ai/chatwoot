@@ -15,6 +15,8 @@ const props = defineProps({
   hasActiveFolders: { type: Boolean, required: true },
   canManageActiveFolder: { type: Boolean, default: true },
   activeStatus: { type: String, required: true },
+  showUnreadFilter: { type: Boolean, default: false },
+  unreadOnly: { type: Boolean, default: false },
   isOnExpandedLayout: { type: Boolean, required: true },
   conversationStats: { type: Object, required: true },
   isListLoading: { type: Boolean, required: true },
@@ -192,6 +194,8 @@ const toggleConversationLayout = () => {
         v-if="!isContactScoped"
         :is-on-expanded-layout="isOnExpandedLayout"
         :show-status-filter="!hasAppliedFiltersOrActiveFolders"
+        :show-unread-filter="showUnreadFilter"
+        :unread-only="unreadOnly"
         @change-filter="onBasicFilterChange"
       />
       <SwitchLayout

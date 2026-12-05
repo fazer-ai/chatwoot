@@ -86,7 +86,10 @@ export const applyPageFilters = (conversation, filters) => {
     teamId,
     conversationType,
     groupType,
+    unreadOnly,
   } = filters;
+  if (unreadOnly && !(conversation.unread_count > 0)) return false;
+
   const {
     status: chatStatus,
     inbox_id: chatInboxId,

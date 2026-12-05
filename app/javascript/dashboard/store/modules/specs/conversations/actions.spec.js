@@ -498,6 +498,23 @@ describe('#actions', () => {
         [types.UPDATE_MESSAGE_UNREAD_COUNT, { id: 1, lastSeen }],
       ]);
     });
+    it('updates the unread view immediately with the count returned by the server', async () => {
+      axios.post.mockResolvedValue({
+        data: { id: 1, agent_last_seen_at: 10, unread_count: 0 },
+      });
+
+      await actions.markMessagesRead(
+        { commit, state: { conversationFilters: { unreadOnly: true } } },
+        { id: 1 }
+      );
+
+      expect(commit).toHaveBeenCalledWith(types.UPDATE_MESSAGE_UNREAD_COUNT, {
+        id: 1,
+        lastSeen: 10,
+        unreadCount: 0,
+      });
+    });
+
     it('sends correct mutations if api is unsuccessful', async () => {
       axios.post.mockRejectedValue({ message: 'Incorrect header' });
       await actions.markMessagesRead({ commit }, { id: 1 });

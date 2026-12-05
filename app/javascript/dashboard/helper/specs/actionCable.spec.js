@@ -2,6 +2,10 @@ import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest';
 import ActionCableConnector from '../actionCable';
 import { FEATURE_FLAGS } from 'dashboard/featureFlags';
 import DashboardAudioNotificationHelper from '../AudioAlerts/DashboardAudioNotificationHelper';
+import { MESSAGE_TYPE } from 'shared/constants/messages';
+import types from 'dashboard/store/mutation-types';
+import { mutations } from 'dashboard/store/modules/conversations';
+import { applyPageFilters } from 'dashboard/store/modules/conversations/helpers';
 import { BUS_EVENTS } from 'shared/constants/busEvents';
 import { emitter } from 'shared/helpers/mitt';
 
@@ -83,6 +87,83 @@ describe('ActionCableConnector - Copilot Tests', () => {
         'addMessage',
         expect.anything()
       );
+    });
+  });
+
+  describe('unread conversation list updates', () => {
+    const event = {
+      id: 7,
+      inbox_id: 2,
+      unread_count: 0,
+      agent_last_seen_at: 10,
+    };
+
+    beforeEach(() => {
+      store.$store.getters.getChatListFilters = {
+        inboxId: '2',
+        unreadOnly: true,
+      };
+      store.$store.getters.getConversationById = vi.fn();
+      store.$store.commit = vi.fn();
+    });
+
+    it('removes a conversation from the unread view when its count reaches zero', () => {
+      const conversation = {
+        id: 7,
+        inbox_id: 2,
+        status: 'open',
+        unread_count: 1,
+      };
+      const state = { allConversations: [conversation] };
+      store.$store.getters.getConversationById.mockReturnValue(conversation);
+      store.$store.commit.mockImplementation((type, payload) => {
+        mutations[type](state, payload);
+      });
+      const filters = { inboxId: 2, status: 'open', unreadOnly: true };
+
+      expect(applyPageFilters(conversation, filters)).toBe(true);
+      actionCable.events['conversation.read_state_changed'](event);
+      expect(store.$store.commit).toHaveBeenCalledWith(
+        types.UPDATE_MESSAGE_UNREAD_COUNT,
+        { id: 7, lastSeen: 10, unreadCount: 0 }
+      );
+      expect(applyPageFilters(conversation, filters)).toBe(false);
+      expect(emitter.emit).toHaveBeenCalledWith('fetch_conversation_stats');
+    });
+
+    it('loads an uncached conversation marked unread in the active inbox', () => {
+      actionCable.onConversationReadStateChanged({ ...event, unread_count: 1 });
+
+      expect(mockDispatch).toHaveBeenCalledWith('getConversation', 7);
+    });
+
+    it('loads an uncached conversation that receives an unread message', () => {
+      actionCable.onMessageCreated({
+        inbox_id: 2,
+        conversation_id: 7,
+        conversation: { last_activity_at: 10, unread_count: 1 },
+        message_type: MESSAGE_TYPE.INCOMING,
+        content_attributes: { history_archive: true },
+      });
+
+      expect(mockDispatch).toHaveBeenCalledWith('getConversation', 7);
+      actionCable.onConversationReadStateChanged({ ...event, unread_count: 1 });
+      expect(
+        mockDispatch.mock.calls.filter(
+          ([action]) => action === 'getConversation'
+        )
+      ).toHaveLength(1);
+    });
+
+    it('ignores unread updates for a different inbox', () => {
+      actionCable.onConversationReadStateChanged({
+        ...event,
+        inbox_id: 3,
+        unread_count: 1,
+      });
+
+      expect(mockDispatch).not.toHaveBeenCalled();
+      expect(store.$store.commit).not.toHaveBeenCalled();
     });
   });
 

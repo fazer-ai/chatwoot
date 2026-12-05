@@ -59,6 +59,19 @@ describe('conversation count refresh races', () => {
     expect(state.allCount).toBe(10757);
   });
 
+  it('ignores unfiltered counts when the unread-only list becomes active', async () => {
+    const openRequest = actions.onListRequestStarted({}, { status: 'open' });
+    const unreadRequest = actions.onListRequestStarted(
+      {},
+      { status: 'open', unreadOnly: true }
+    );
+
+    actions.set({ commit }, { meta: { all_count: 2 }, request: unreadRequest });
+    actions.set({ commit }, { meta: { all_count: 30 }, request: openRequest });
+
+    expect(state.allCount).toBe(2);
+  });
+
   it('ignores an in-flight open-count response after filtered counts arrive', async () => {
     let resolveResponse;
     axios.get.mockReturnValue(

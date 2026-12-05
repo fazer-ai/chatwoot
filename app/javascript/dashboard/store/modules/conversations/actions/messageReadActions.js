@@ -3,11 +3,21 @@ import ConversationApi from '../../../../api/inbox/conversation';
 import mutationTypes from '../../../mutation-types';
 
 export default {
-  markMessagesRead: async ({ commit }, data) => {
+  markMessagesRead: async ({ commit, state }, data) => {
     try {
       const {
-        data: { id, agent_last_seen_at: lastSeen },
+        data: { id, agent_last_seen_at: lastSeen, unread_count: unreadCount },
       } = await ConversationApi.markMessageRead(data);
+      if (state?.conversationFilters?.unreadOnly) {
+        if (id) {
+          commit(mutationTypes.UPDATE_MESSAGE_UNREAD_COUNT, {
+            id,
+            lastSeen,
+            unreadCount,
+          });
+        }
+        return;
+      }
       setTimeout(
         () =>
           commit(mutationTypes.UPDATE_MESSAGE_UNREAD_COUNT, { id, lastSeen }),
