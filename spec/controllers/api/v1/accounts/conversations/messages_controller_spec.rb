@@ -581,7 +581,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
 
       post url, params: { content: 'oi', sent_via_inbox_id: member_inbox.id }, headers: agent.create_new_auth_token, as: :json
 
-      expect(conversation.messages.last.sent_via_inbox_id).to be_nil
+      expect(conversation.messages.last.sent_via_inbox_id).to eq(conversation.inbox_id)
     end
   end
 

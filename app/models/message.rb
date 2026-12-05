@@ -71,6 +71,7 @@ class Message < ApplicationRecord
   before_validation :prevent_message_flooding
   before_save :ensure_processed_message_content
   before_save :ensure_in_reply_to
+  before_create :name_group_sending_number
 
   validates :account_id, presence: true
   validates :inbox_id, presence: true
@@ -183,6 +184,7 @@ class Message < ApplicationRecord
   belongs_to :inbox
   belongs_to :conversation
   belongs_to :sender, polymorphic: true, optional: true
+  belongs_to :sent_via_inbox, class_name: 'Inbox', optional: true
 
   has_many :attachments, dependent: :destroy, autosave: true, before_add: :validate_attachments_limit
   has_one :csat_survey_response, dependent: :destroy_async
@@ -206,11 +208,17 @@ class Message < ApplicationRecord
       created_at: created_at.to_i,
       message_type: message_type_before_type_cast,
       conversation_id: conversation&.display_id,
-      conversation: conversation.present? ? conversation_push_event_data : nil
+      conversation: conversation.present? ? conversation_push_event_data : nil,
+      **sent_via_inbox_name_data
     )
     data[:echo_id] = echo_id if echo_id.present?
     data[:attachments] = attachments.map(&:push_event_data) if attachments.present?
     merge_sender_attributes(data)
+  end
+
+  # Named in the event because an agent's inbox list holds only their own inboxes.
+  def sent_via_inbox_name_data
+    sent_via_inbox_id.present? ? { sent_via_inbox_name: sent_via_inbox&.name } : {}
   end
 
   def public_chat_message?
@@ -673,6 +681,17 @@ class Message < ApplicationRecord
     # that ignores the sender cannot take (Whatsapp::Groups::SendAsReplyJob).
     job = Whatsapp::Groups::SendAsReplyJob.for(self)
     attachments.blank? ? job.perform_later(id) : job.set(wait: 2.seconds).perform_later(id)
+  end
+
+  # Every public message one of the account's numbers sends in a WhatsApp group names that number
+  # (#1050), the conversation's own included: the conversation can move to another inbox later,
+  # and what it sent must still read as sent from where it was. Whatsapp::Groups::SendAs and the
+  # group relay name another number; anything else that sends here sends as the conversation's.
+  def name_group_sending_number
+    return if sent_via_inbox_id.present? || !outgoing? || private?
+    return unless conversation&.group_type_group?
+
+    self.sent_via_inbox_id = inbox_id
   end
 
   def reopen_conversation

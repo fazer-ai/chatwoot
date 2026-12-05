@@ -2,7 +2,8 @@
 # kept it is turned off (Whatsapp::Groups::Disable) or when the group is turned back on in an
 # inbox after being off everywhere (Whatsapp::Groups::Enable). The same conversation, with its
 # whole history: nothing is resolved and nothing new is opened. Messages carry their inbox too,
-# for the searches that filter by it, and what was sent keeps the number it went out through.
+# for the searches that filter by it, and what was sent keeps the number it went out through
+# (Message#name_group_sending_number).
 #
 # The assignee stays while they can still see the conversation through an inbox the group is on
 # in (GroupAudience), and otherwise it is left unassigned.
@@ -36,17 +37,9 @@ class Whatsapp::Groups::Move
       changes['assignee_id'] = [conversation.assignee_id, nil]
       conversation.assignee_id = nil
     end
-    keep_sending_number(conversation)
     conversation.update!(inbox_id: destination.inbox_id, contact_inbox_id: destination.id)
     conversation.messages.update_all(inbox_id: destination.inbox_id) # rubocop:disable Rails/SkipsModelValidations
     [conversation, changes]
-  end
-
-  # What went out through the inbox it leaves names that inbox from now on, so each message keeps
-  # the number it was sent from (the dashboard places it by that number).
-  def keep_sending_number(conversation)
-    conversation.messages.where(message_type: :outgoing, private: false, sent_via_inbox_id: nil)
-                .update_all(sent_via_inbox_id: conversation.inbox_id) # rubocop:disable Rails/SkipsModelValidations
   end
 
   def keeps_assignee?(conversation)

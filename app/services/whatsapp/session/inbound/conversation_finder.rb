@@ -107,8 +107,9 @@ class Whatsapp::Session::Inbound::ConversationFinder
     conversations = contact.conversations.where(inbox_id: inbox.id)
     # An inbox locked to one conversation keeps the history in it too: the thread reads
     # in date order on its own, and filing by date would put it in threads from before the
-    # lock was turned on.
-    return conversations.last if inbox.lock_to_single_conversation
+    # lock was turned on. A WhatsApp group is one conversation too (GroupAudience): a resolved
+    # one takes the group's next message, which reopens it when a participant wrote it.
+    return conversations.last if inbox.lock_to_single_conversation || group_audience?
     return archive_thread if archived
 
     conversations.where.not(status: :resolved).last
@@ -154,6 +155,8 @@ class Whatsapp::Session::Inbound::ConversationFinder
   # group. A thread that predates the group being recognised as one is repaired here,
   # which is what GroupConversationHandler also does when it reuses a conversation.
   def group? = contact.group_type_group?
+
+  def group_audience? = group? && GroupAudience.groups_enabled?
 
   def mark_as_group(conversation)
     conversation.update!(group_type: :group) if group? && !conversation.group_type_group?

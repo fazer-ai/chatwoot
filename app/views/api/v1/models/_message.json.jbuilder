@@ -12,6 +12,8 @@ json.created_at message.created_at.to_i
 json.private message.private
 json.source_id message.source_id
 json.sent_via_inbox_id message.sent_via_inbox_id if message.sent_via_inbox_id
+# Named here because an agent's inbox list holds only their own inboxes.
+json.sent_via_inbox_name message.sent_via_inbox&.name if message.sent_via_inbox_id
 json.sender message.sender.push_event_data if message.sender
 json.attachments message.attachments.map(&:push_event_data) if message.attachments.present?
 

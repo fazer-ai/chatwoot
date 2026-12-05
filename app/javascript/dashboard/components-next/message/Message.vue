@@ -149,6 +149,8 @@ const props = defineProps({
   // The other number of the account a group message went out through, sent from Chatwoot
   // (Whatsapp::Groups::SendAs) or typed on that number's phone.
   sentViaInboxId: { type: Number, default: null },
+  // The server names it: an agent's inbox list holds only their own inboxes.
+  sentViaInboxName: { type: String, default: null },
   inboxSupportsReplyTo: { type: Object, default: () => ({}) },
   inboxSupportsEdit: { type: Boolean, default: false },
   inReplyTo: { type: Object, default: null }, // eslint-disable-line vue/no-unused-properties
@@ -230,12 +232,14 @@ const isOtherAccountNumber = computed(() => {
 const otherNumberLabel = computed(() => {
   if (!isOtherAccountNumber.value) return '';
   const viaInbox = inboxGetter.value(props.sentViaInboxId ?? props.inboxId);
+  const viaName =
+    viaInbox?.name || (props.sentViaInboxId ? props.sentViaInboxName : null);
   const senderType = props.sender?.type ?? props.senderType;
   const agentName =
     senderType?.toLowerCase() === SENDER_TYPES.USER.toLowerCase()
       ? props.sender?.available_name || props.sender?.name
       : '';
-  return [viaInbox?.name, agentName].filter(Boolean).join(' · ');
+  return [viaName, agentName].filter(Boolean).join(' · ');
 });
 
 /**
