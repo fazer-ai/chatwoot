@@ -248,6 +248,17 @@ describe GroupAudience, type: :request do
       expect(NotificationBuilder).not_to have_received(:new).with(hash_including(user: agent_z))
     end
 
+    it 'lists the notification with its conversation for an agent who sees the group through another inbox' do
+      NotificationBuilder.new(notification_type: 'assigned_conversation_new_message', user: agent_y, account: account,
+                              primary_actor: conversation).perform
+
+      get "/api/v1/accounts/#{account.id}/notifications", headers: agent_y.create_new_auth_token, as: :json
+
+      listed = response.parsed_body.dig('data', 'payload').find { |row| row['primary_actor_id'] == conversation.id }
+      expect(listed['primary_actor']).to include('id' => conversation.display_id)
+      expect(NotificationFinder.new(agent_z, account).accessible_conversation_ids([conversation.id])).to be_empty
+    end
+
     it 'lets a notification reach an agent who sees it and no other' do
       [agent_y, agent_z].each do |agent|
         NotificationBuilder.new(notification_type: 'conversation_mention', user: agent, account: account, primary_actor: conversation).perform

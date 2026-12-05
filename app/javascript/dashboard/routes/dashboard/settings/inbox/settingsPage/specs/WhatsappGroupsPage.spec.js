@@ -170,6 +170,39 @@ describe('WhatsappGroupsPage', () => {
     ).toBe('false');
   });
 
+  it('reads the list again only after a change made in the modal is saved', async () => {
+    const order = [];
+    let save;
+    WhatsappGroupsAPI.setGroupShown.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          save = () => {
+            order.push('saved');
+            resolve({});
+          };
+        })
+    );
+    const wrapper = await mountPage();
+    WhatsappGroupsAPI.inboxGroups.mockImplementation(() => {
+      order.push('reloaded');
+      return Promise.resolve({ data: { payload: GROUPS } });
+    });
+
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    await wrapper
+      .findAll('[data-testid="whatsapp-group-elsewhere-row"]')[1]
+      .find('button')
+      .trigger('click');
+    wrapper.findComponent(stubs.Dialog).vm.close();
+    await flushPromises();
+    save();
+    await flushPromises();
+
+    expect(order).toEqual(['saved', 'reloaded']);
+  });
+
   it('turns the group off everywhere from the modal, and reloads the list', async () => {
     WhatsappGroupsAPI.disableEverywhere.mockResolvedValue({});
     const wrapper = await mountPage();

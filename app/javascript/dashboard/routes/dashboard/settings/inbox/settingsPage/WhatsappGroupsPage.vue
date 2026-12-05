@@ -154,7 +154,10 @@ const notVisibleCount = computed(() => {
   );
 });
 
-const toggleElsewhere = async (row, shown) => {
+// Changes made in the modal that are still being saved: the list is read again only after them.
+const pendingElsewhere = new Set();
+
+const saveElsewhere = async (row, shown) => {
   const group = elsewhereGroup.value;
   savingElsewhereId.value = row.id;
   try {
@@ -171,6 +174,13 @@ const toggleElsewhere = async (row, shown) => {
   } finally {
     savingElsewhereId.value = null;
   }
+};
+
+const toggleElsewhere = (row, shown) => {
+  const saving = saveElsewhere(row, shown);
+  pendingElsewhere.add(saving);
+  saving.finally(() => pendingElsewhere.delete(saving));
+  return saving;
 };
 
 // Turns the group off everywhere, this inbox included.
@@ -193,9 +203,10 @@ const disableEverywhere = async () => {
 };
 
 // The list is read again when the modal closes, so the counts follow what changed in it.
-const onElsewhereClosed = () => {
+const onElsewhereClosed = async () => {
   elsewhereGroup.value = null;
   elsewhereRows.value = [];
+  await Promise.allSettled([...pendingElsewhere]);
   fetchGroups();
 };
 
