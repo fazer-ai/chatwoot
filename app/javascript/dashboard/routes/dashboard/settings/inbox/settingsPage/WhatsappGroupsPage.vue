@@ -6,6 +6,7 @@ import { useAlert } from 'dashboard/composables';
 import { useAdmin } from 'dashboard/composables/useAdmin';
 import { dynamicTime } from 'shared/helpers/timeHelper';
 import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
+import SettingsSection from 'dashboard/components/SettingsSection.vue';
 import Avatar from 'next/avatar/Avatar.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
 import Switch from 'dashboard/components-next/switch/Switch.vue';
@@ -172,21 +173,12 @@ onMounted(fetchGroups);
 </script>
 
 <template>
-  <!-- Title and explanation above the list at full width, not in the narrow side column of
-  SettingsSection: the explanation is one line, and that column would wrap it into four. -->
-  <div class="mx-6 max-w-4xl py-8">
-    <header class="mb-6">
-      <p class="text-base text-n-brand mb-0 font-medium">
-        {{ t('INBOX_MGMT.WHATSAPP_GROUPS.TITLE') }}
-      </p>
-      <p
-        class="text-sm mt-2 mb-0 text-n-slate-11 leading-5 tracking-normal"
-        data-testid="whatsapp-groups-description"
-      >
-        {{ t('INBOX_MGMT.WHATSAPP_GROUPS.DESCRIPTION') }}
-      </p>
-    </header>
-    <section>
+  <div class="mx-6 max-w-4xl">
+    <SettingsSection
+      :title="t('INBOX_MGMT.WHATSAPP_GROUPS.TITLE')"
+      :sub-title="t('INBOX_MGMT.WHATSAPP_GROUPS.DESCRIPTION')"
+      :show-border="false"
+    >
       <div
         class="flex items-start gap-3 pb-4 mb-2 border-b border-n-weak"
         data-testid="whatsapp-groups-auto-show"
@@ -320,6 +312,6 @@ onMounted(fetchGroups);
         :is-loading="isLoadingMore"
         @click="loadMore"
       />
-    </section>
+    </SettingsSection>
   </div>
 </template>
