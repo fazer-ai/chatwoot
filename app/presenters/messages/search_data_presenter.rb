@@ -22,7 +22,11 @@ class Messages::SearchDataPresenter < SimpleDelegator
     {
       id: id,
       account_id: account_id,
-      inbox_id: inbox_id,
+      # The inboxes the message's conversation is seen through: its own, and for a WhatsApp group
+      # every inbox the group is on in (GroupAudience). A list, so the search's filter by the
+      # agent's inboxes, or by one inbox, matches any of them. Indexed again when that changes
+      # (Whatsapp::Groups::AudienceChange).
+      inbox_id: conversation.audience_inbox_ids,
       conversation_id: conversation_id,
       message_type: message_type,
       private: private,

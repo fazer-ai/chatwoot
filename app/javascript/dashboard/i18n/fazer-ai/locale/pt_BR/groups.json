@@ -123,23 +123,6 @@
       "LEAVE_ERROR": "Falha ao sair do grupo. Por favor, tente novamente.",
       "UPDATE_SUCCESS": "Configuração do grupo atualizada com sucesso.",
       "UPDATE_ERROR": "Falha ao atualizar configuração do grupo. Por favor, tente novamente."
-    },
-    "OWNERSHIP": {
-      "TITLE": "Caixas neste grupo",
-      "DESCRIPTION": "A conversa fica na caixa dona e recebe as mensagens do grupo vindas de todos os números que estão nele. Uma caixa em Responde também envia no grupo, pela conversa da dona.",
-      "OWNER": "dona",
-      "NOT_SHOWN": "oculto",
-      "MAKE_OWNER": "Tornar dona",
-      "OWNER_CHANGED": "O grupo agora é atendido em {inboxName}. A próxima mensagem dele abre uma conversa lá.",
-      "HIDE": "Ocultar este grupo",
-      "HIDE_CONFIRM": "Ocultar e resolver?",
-      "HIDDEN": "O grupo foi ocultado.",
-      "SAVE_ERROR": "Não foi possível alterar este grupo.",
-      "LEFT": "saiu do grupo",
-      "REPLY": "responde",
-      "ROLE_LABEL": "Papel de {inboxName}",
-      "REPLY_SET": "{inboxName} agora pode enviar neste grupo a partir da conversa dele.",
-      "REPLY_REMOVED": "{inboxName} não envia mais neste grupo."
     }
   }
 }

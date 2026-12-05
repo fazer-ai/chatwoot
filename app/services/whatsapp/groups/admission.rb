@@ -3,10 +3,11 @@
 # creates a conversation, a message or a participant contact: the Baileys handlers, the
 # session handlers and both history importers.
 #
-# A group is hidden until one of the account's inboxes is made its owner. Hidden, nothing is
-# filed: the delivering inbox only records that it is in the group and when the group last
-# spoke there, which is what lists it in the inbox's Groups tab. Once the group has an owner,
-# everything is filed once, in the owner's conversation, whichever member inbox delivered it.
+# A group is off until it is turned on in one of the account's inboxes (Whatsapp::Groups::Enable).
+# Off everywhere, nothing is filed: the delivering inbox only records that it is in the group and
+# when the group last spoke there, which is what lists it in the inbox's Groups tab. Once it is on
+# somewhere, everything is filed once, in the group's one conversation, kept in one of the inboxes
+# it is on in (its `owner`, an internal detail), whichever member inbox delivered it.
 # A WhatsApp message id is the same for every participant, so the first delivery writes and
 # the others find it already stored.
 class Whatsapp::Groups::Admission
@@ -39,6 +40,16 @@ class Whatsapp::Groups::Admission
     describe_unless_named
   end
 
+  # What every message of the group that is news to the inbox does first: records the activity
+  # and, for a group this inbox lists for the first time, shows it here when the inbox is set to
+  # show new groups (Whatsapp::Groups::AutoShow). A live delivery, and the gap an import fills
+  # after the inbox was offline. Never an archive: old history shows no group. Asked before
+  # whether the group is filed.
+  def record_message!(sent_at:, at: Time.current)
+    record_activity!(at: at)
+    refresh! if Whatsapp::Groups::AutoShow.new(self).perform(sent_at: sent_at)
+  end
+
   # A group known only by its number gets its name read once a day at most, so the tab can
   # say which group it is without the roster sync a hidden group must not run.
   def describe_unless_named
@@ -56,14 +67,20 @@ class Whatsapp::Groups::Admission
     name.blank? || name == group_contact_inbox.source_id || name == group_contact.identifier
   end
 
-  # A blocked group is hidden everywhere, whatever its owner, and so is a group whose owner's
-  # number has left it: that inbox can no longer reply there, and an administrator picks
-  # another one.
+  # A blocked group files nothing, and neither does a group whose owner's number has left it:
+  # that inbox can no longer reply there.
   #
   # And one whose owner's provider no longer handles groups: a session inbox converted to
   # Cloud keeps its rows, and a thread there could not reply to the group.
+  #
+  # Except while the conversation is being handed to another inbox the group is on in, after the
+  # owner's number left (Whatsapp::Groups::HandOverJob): what arrives meanwhile is filed in it and
+  # moves with it.
   def filed?
-    owner.present? && !owner.group_left? && !group_contact.blocked? && self.class.handles_groups?(owner.inbox)
+    return false if owner.nil? || group_contact.blocked?
+    return Whatsapp::Groups::Disable.successor(group_contact).present? if owner.group_left?
+
+    self.class.handles_groups?(owner.inbox)
   end
 
   # The owner's row for a group contact, when the group is filed at all.
@@ -74,10 +91,10 @@ class Whatsapp::Groups::Admission
     owner unless owner.nil? || owner.group_left? || !handles_groups?(owner.inbox)
   end
 
-  # Whether a conversation can still send to its group. A thread left in a previous owner
-  # (Whatsapp::Groups::OwnerChange) or in a hidden group cannot: the group is answered from
-  # its owner's conversation, and a reply from another number would split it again. Only
-  # while groups are on; with them off every group thread works as before.
+  # Whether a conversation can still send to its group. The conversation of a group that is off
+  # everywhere cannot, and neither can a thread outside the group's owner: the group is answered
+  # from its one conversation. Only while groups are on; with them off every group thread works
+  # as before.
   #
   # Decided by the contact, which is what the provider addresses: a thread opened through the
   # API for a group contact is not marked as a group thread.
@@ -85,8 +102,7 @@ class Whatsapp::Groups::Admission
     return true unless conversation.contact&.group_type_group? && Whatsapp::Session::Registry.groups_enabled?
     return true unless conversation.inbox.channel.is_a?(Channel::Whatsapp)
 
-    owner = filing_owner(conversation.contact) || Whatsapp::Groups::OwnerBackfill.candidate(conversation.contact)
-    owner&.id == conversation.contact_inbox_id
+    filing_owner(conversation.contact)&.id == conversation.contact_inbox_id
   end
 
   # Whether an inbox's provider takes part in WhatsApp groups at all. The provider's own
@@ -102,8 +118,8 @@ class Whatsapp::Groups::Admission
   end
 
   # Whether something the group sent at `time` was sent while it was filed. The owner's row
-  # records since when (`group_filed_since`, set when a hidden group gets an owner and carried
-  # along when the ownership moves): anything older was sent while the group was hidden and
+  # records since when (`group_filed_since`, set when a group off everywhere is turned on and
+  # carried along when the conversation moves): anything older was sent while the group was off and
   # is not kept, whether a history import brings it or a live delivery that was queued or
   # replayed. Nil for a group owned before the boundary existed. Kept on the row rather than
   # on the contact, whose attributes any agent can edit.
@@ -113,10 +129,9 @@ class Whatsapp::Groups::Admission
     since.nil? || time.nil? || time.to_i >= since.to_i
   end
 
-  # A message a previous owner already filed in a thread a change of owner closed
-  # (Whatsapp::Groups::OwnerChange), delivered again after the change: it stays where it is.
-  # A change keeps the group's boundary, so without this a late redelivery would be filed a
-  # second time in the new owner.
+  # A message already filed in a thread of the group outside its owner (one opened for the group
+  # contact in another inbox), delivered again: it stays where it is. Without this a late
+  # redelivery would be filed a second time in the owner.
   def filed_in_retired_thread?(*ids)
     retired_messages(ids)&.exists? || false
   end
@@ -142,16 +157,7 @@ class Whatsapp::Groups::Admission
   def owner
     return @owner if defined?(@owner)
 
-    @owner = group_contact_inbox.group_owner? ? group_contact_inbox : group_contact_inbox.group_owner_elsewhere || adopted_owner
-  end
-
-  # A group with no owner and an open thread adopts one, by the deploy backfill's rule
-  # (Whatsapp::Groups::OwnerBackfill.adopt).
-  def adopted_owner
-    adopted = Whatsapp::Groups::OwnerBackfill.adopt(group_contact)
-    return if adopted.nil?
-
-    adopted.id == group_contact_inbox.id ? group_contact_inbox.reload : adopted
+    @owner = group_contact_inbox.group_owner? ? group_contact_inbox : group_contact_inbox.group_owner_elsewhere
   end
 
   def owner_inbox = owner&.inbox
@@ -159,10 +165,10 @@ class Whatsapp::Groups::Admission
   # Serializes everything filed for the group in its owner, under the keys the owner's own
   # path takes for the same chat: the Baileys layer locks the group JID and the session layer
   # the bare group id, so a delivery through another member and one through the owner itself
-  # never write the same message twice. Changing the owner and hiding the group take the
-  # same keys (self.with_owner_lock), so the decision is read again once they are held: a
-  # delivery that waited on an owner change files into the new owner, and one that waited
-  # on a hide files nothing. Yields nothing, and returns nil, when the group stopped being
+  # never write the same message twice. Turning the group on or off takes the same keys
+  # (self.with_owner_lock), so the decision is read again once they are held: a delivery that
+  # waited on a move files into the new owner, and one that waited on the group going off
+  # everywhere files nothing. Yields nothing, and returns nil, when the group stopped being
   # filed, or when what is being filed was sent (`sent_at`) before the group was filed again.
   # When this inbox became the owner meanwhile, its own chat lock is already held.
   def with_lock(sent_at: nil, &)
@@ -249,7 +255,7 @@ class Whatsapp::Groups::Admission
   # lookup off the group's history.
   #
   # `sent_as_only` is for a participant's message on the owner: it can only be the echo of a reply
-  # sent as that member (Whatsapp::Groups::SendAs), whatever its role is now. Those are few and
+  # sent as that member (Whatsapp::Groups::SendAs), even one that left the group since. Those are few and
   # indexed (index_messages_on_sent_via_conversation), so their lookup needs no window, and an
   # old row a retry reserved a fresh id on is still found.
   def reserved_message(*ids, sent_as_only: false)
@@ -277,26 +283,28 @@ class Whatsapp::Groups::Admission
     contact.present? && Whatsapp::Session::Owner.owns?(owner_inbox.channel, contact)
   end
 
-  # The contact of the delivering inbox's own number, for a message that inbox's phone sent:
-  # from the owner's side it is a participant like any other.
-  def delivering_number_contact
-    channel = inbox.channel
-    existing = Whatsapp::Session::Owner.group_member(channel, group_contact)&.contact
-    return existing if existing
+  # The account's inbox whose number wrote a group message, nil when a participant from outside
+  # the account did. Every number of the account writes as the account: its messages are stored
+  # as sent, typed on the phone or not, never as a participant's. `from_me` is a message the
+  # delivering inbox's own phone sent; otherwise the author is `sender`, looked up among the
+  # inboxes that are in the group.
+  def account_author(sender, from_me:)
+    return inbox if from_me
+    return if sender.blank?
+    return owner_inbox if owner_authored?(sender)
 
-    phone = Whatsapp::Session::PhoneMatch.digits(channel.phone_number).presence
-    lid = channel.try(:provider_connection).to_h['lid'].presence
-    return if phone.nil? && lid.nil?
-
-    ::ContactInboxWithContactBuilder.new(source_id: lid || phone, inbox: inbox, contact_attributes: number_attributes(phone, lid))
-                                    .perform.contact
+    member_inboxes.find { |member| member.id != owner_inbox.id && Whatsapp::Session::Owner.owns?(member.channel, sender) }
   end
 
-  def number_attributes(phone, lid)
-    attributes = { name: inbox.name }
-    attributes[:phone_number] = "+#{phone}" if phone
-    attributes[:identifier] = "#{lid}@lid" if lid
-    attributes
+  # The `sent_via_inbox_id` a message by that author is stored with: none for the owner's own
+  # number, which is the conversation's.
+  def sent_via_for(author)
+    author if author.present? && author.id != owner_inbox.id
+  end
+
+  def member_inboxes
+    @member_inboxes ||= ContactInbox.where(contact_id: group_contact.id).includes(inbox: :channel).map(&:inbox)
+                                    .select { |member| member.channel.is_a?(Channel::Whatsapp) }
   end
 
   # Where a relayed message's file is fetched from: the inbox that delivered it, which is

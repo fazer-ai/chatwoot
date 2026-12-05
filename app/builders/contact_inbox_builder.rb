@@ -51,7 +51,7 @@ class ContactInboxBuilder
   end
 
   def group_owner
-    Whatsapp::Groups::Admission.filing_owner(@contact) || Whatsapp::Groups::OwnerBackfill.candidate(@contact)
+    Whatsapp::Groups::Admission.filing_owner(@contact)
   end
 
   # Providers that address a contact by the exact number registered on WhatsApp, rather

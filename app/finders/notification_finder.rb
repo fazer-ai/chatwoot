@@ -59,7 +59,8 @@ class NotificationFinder
     conversations = @current_account.conversations
     return conversations if account_user&.administrator?
 
-    conversations.where(inbox_id: current_user.inboxes.where(account_id: @current_account.id).select(:id))
+    # Through any of the agent's inboxes, a WhatsApp group's included (GroupAudience).
+    conversations.through_inboxes(current_user.inboxes.where(account_id: @current_account.id).select(:id))
                  .or(conversations.where(team_id: current_user.teams.where(account_id: @current_account.id).select(:id)))
   end
 

@@ -1,11 +1,39 @@
 import { describe, it, expect } from 'vitest';
 import {
+  applyPageFilters,
   applyRoleFilter,
   isStaleConversation,
   sortComparator,
 } from '../helpers';
 
 describe('Conversation Helpers', () => {
+  describe('#applyPageFilters by inbox', () => {
+    const group = { status: 'open', inbox_id: 2, audience_inbox_ids: [2, 3] };
+
+    it('keeps a group conversation in every inbox it is seen through', () => {
+      expect(applyPageFilters(group, { inboxId: '3', status: 'open' })).toBe(
+        true
+      );
+      expect(applyPageFilters(group, { inboxId: 2, status: 'open' })).toBe(
+        true
+      );
+    });
+
+    it('leaves it out of an inbox the group is off in', () => {
+      expect(applyPageFilters(group, { inboxId: 4, status: 'open' })).toBe(
+        false
+      );
+    });
+
+    it('keeps the inbox of any other conversation as the only match', () => {
+      const chat = { status: 'open', inbox_id: 2 };
+      expect(applyPageFilters(chat, { inboxId: 2, status: 'open' })).toBe(true);
+      expect(applyPageFilters(chat, { inboxId: 3, status: 'open' })).toBe(
+        false
+      );
+    });
+  });
+
   describe('#isStaleConversation', () => {
     it('is stale when the incoming row is older than the stored one', () => {
       expect(

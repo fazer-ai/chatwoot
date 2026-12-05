@@ -243,22 +243,40 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   # is not filed anywhere, and another member's history of a group someone else owns is the
   # owner's to import: merging two phones' archives of the same thread would interleave two
   # partial copies of it.
+  # The gap is what the inbox missed while offline, so it can show a new group as a live
+  # message would (Whatsapp::Groups::Admission#record_message!). Kept from the coverage
+  # boundary on, not from this run's first message: the frames of one gap are separate jobs
+  # and may run newest first, and the boundary admits every one of them and no archive.
+  # The archive only records that the inbox is in the group.
+  def record_group_run(admission, run, archived)
+    last = sent_at_of(run.last) || Time.current
+    return admission.record_activity!(at: last) if archived
+
+    admission.record_message!(sent_at: watermark, at: last)
+  end
+
   def import_group_run(run, archived)
     @group_contact_inbox, @group_contact = find_or_create_group_contact
     admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
-    admission.record_activity!(at: sent_at_of(run.last) || Time.current)
+    record_group_run(admission, run, archived)
     return [] unless admission.filed?
     return [] if admission.relayed?
 
     run = admitted(admission, run)
     return [] if run.empty?
 
+    @group_admission = admission
     file_slices(@group_contact_inbox, run, archived) do |conversation, raw|
       @raw_message = raw
+      @relayed_incoming = @sent_via_number = nil
       resolve_group_sender_contact
+      # Another of the account's numbers wrote as the account (GroupRelayHandler).
+      read_owner_delivery_author
       add_group_member(@group_contact, @sender_contact) if @sender_contact
       write(conversation, @sender_contact, raw)
     end
+  ensure
+    @group_admission = @relayed_incoming = @sent_via_number = nil
   end
 
   # What the group sent while it was hidden is not kept, whenever an import brings it, and

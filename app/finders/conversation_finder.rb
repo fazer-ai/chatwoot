@@ -99,7 +99,8 @@ class ConversationFinder
     return unless params[:inbox_id]
 
     inbox_ids = @current_user.assigned_inboxes.where(id: params[:inbox_id]).pluck(:id)
-    @conversations = @conversations.where(inbox_id: inbox_ids)
+    # A WhatsApp group shows under every inbox it is on in (GroupAudience).
+    @conversations = @conversations.through_inboxes(inbox_ids)
   end
 
   def find_all_conversations

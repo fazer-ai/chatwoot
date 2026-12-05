@@ -797,6 +797,47 @@ RSpec.describe 'Inboxes API', type: :request do
         expect(inbox.reload.restrict_assignment_to_working_hours).to be(false)
       end
 
+      it 'turns showing new WhatsApp groups on and off and exposes it, off by default' do
+        get "/api/v1/accounts/#{account.id}/inboxes/#{inbox.id}", headers: admin.create_new_auth_token, as: :json
+        expect(response.parsed_body['whatsapp_groups_auto_show']).to be(false)
+
+        patch "/api/v1/accounts/#{account.id}/inboxes/#{inbox.id}",
+              headers: admin.create_new_auth_token, params: { whatsapp_groups_auto_show: true }, as: :json
+
+        expect(response).to have_http_status(:success)
+        expect(response.parsed_body['whatsapp_groups_auto_show']).to be(true)
+        expect(inbox.reload.whatsapp_groups_auto_show).to be(true)
+
+        patch "/api/v1/accounts/#{account.id}/inboxes/#{inbox.id}",
+              headers: admin.create_new_auth_token, params: { whatsapp_groups_auto_show: false }, as: :json
+
+        expect(response.parsed_body['whatsapp_groups_auto_show']).to be(false)
+        expect(inbox.reload.whatsapp_groups_auto_show).to be(false)
+      end
+
+      # Saving the inbox with the option already on must not move the moment it counts from.
+      it 'keeps when showing new WhatsApp groups was turned on across another save of it' do
+        inbox.update!(whatsapp_groups_auto_show: true)
+        since = inbox.reload.whatsapp_groups_auto_show_since
+
+        travel 1.hour do
+          patch "/api/v1/accounts/#{account.id}/inboxes/#{inbox.id}",
+                headers: admin.create_new_auth_token, params: { whatsapp_groups_auto_show: true }, as: :json
+        end
+
+        expect(inbox.reload.whatsapp_groups_auto_show_since).to eq(since)
+      end
+
+      it 'refuses a setting for new WhatsApp groups that is not a boolean' do
+        ['true', 1, '', nil].each do |value|
+          patch "/api/v1/accounts/#{account.id}/inboxes/#{inbox.id}",
+                headers: admin.create_new_auth_token, params: { whatsapp_groups_auto_show: value }, as: :json
+
+          expect(response).to have_http_status(:unprocessable_entity), "accepted #{value.inspect}"
+          expect(inbox.reload.whatsapp_groups_auto_show).to be(false)
+        end
+      end
+
       it 'refuses a business hours assignment setting that is not a boolean' do
         inbox.update!(restrict_assignment_to_working_hours: true)
 

@@ -1,10 +1,10 @@
 # Files a group message delivered by an inbox that is not the group's owner into the owner's
 # conversation (Whatsapp::Groups::Admission).
 #
-# The message is read as the owner sees it. What this inbox's own phone sent is, from the
-# owner's side, a participant writing; what the owner's number wrote is the owner's own
-# message, stored the way the owner's echo would store it. Media is fetched through this
-# inbox, which delivered it and is connected, while the owner may not be.
+# The message is read as the account sees it: what any of the account's numbers wrote, this
+# inbox's own phone included, is stored as sent, recording the number in `sent_via_inbox_id`
+# when it is not the owner's (Admission#account_author). Media is fetched through this inbox,
+# which delivered it and is connected, while the owner may not be.
 module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   extend ActiveSupport::Concern
 
@@ -14,7 +14,8 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   # another inbox. True when this inbox is not the one to file the message here.
   def group_message_diverted?
     admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
-    admission.record_activity!
+    @group_admission = admission
+    admission.record_message!(sent_at: group_message_sent_at)
     return true unless admission.filed?
     # Sent while the group was hidden, and delivered or replayed only after it was shown.
     return true unless admission.admits_history_at?(group_message_sent_at)
@@ -34,7 +35,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     admission.with_lock(sent_at: group_message_sent_at) { file_relayed_message(admission) }
   ensure
     @filing_admission = nil
-    @relayed_incoming = nil
+    @relayed_incoming = @sent_via_number = nil
   end
 
   # A group's file is fetched first, through the inbox that delivered it, and outside every
@@ -42,10 +43,11 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   # the owner's own delivery or a hide could then run alongside the filing. Under the lock the
   # owner and the stored copy are checked again and the fetched file is only attached.
   #
-  # Only for a group filed here or through here, and not for a message already stored, so a
-  # hidden group downloads nothing and a photo both inboxes deliver is fetched once in the
-  # usual order. A failure is kept and read as the download failing. Set even when nothing is
-  # fetched: a group message never downloads under the lock.
+  # Only for a group filed here or through here, or one this message is about to show here
+  # (Whatsapp::Groups::AutoShow), and not for a message already stored, so a hidden group
+  # downloads nothing and a photo both inboxes deliver is fetched once in the usual order. A
+  # failure is kept and read as the download failing. Set even when nothing is fetched: a
+  # group message never downloads under the lock.
   def prefetch_group_media
     @group_media = {}
     return unless should_attach_media? && group_media_wanted?
@@ -59,9 +61,18 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     return false if find_message_by_source_id(raw_message_id)
 
     admission = group_admission_for_chat || first_delivery_admission
-    return false unless admission&.filed? && admission.admits_history_at?(group_message_sent_at)
+    return group_shown_by_this_message?(admission) unless admission&.filed?
+    return false unless admission.admits_history_at?(group_message_sent_at)
 
     admission.stored_message(raw_message_id).nil?
+  end
+
+  # A group the account has never seen has no contact yet, so nothing can show it or have
+  # hidden it: only the inbox's option counts.
+  def group_shown_by_this_message?(admission)
+    return Whatsapp::Groups::AutoShow.new(admission).expected? if admission
+
+    inbox.whatsapp_groups_auto_show && Whatsapp::Groups::Admission.handles_groups?(inbox)
   end
 
   def file_relayed_message(admission)
@@ -79,10 +90,12 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     build_and_save_message(conversation: @conversation, sender: sender, attach_media: should_attach_media?)
   end
 
-  # Who the message is filed under, nil for the owner's own, and which side wrote it.
+  # Who the message is filed under, nil for one of the account's numbers, and which side wrote it.
   def relayed_participant(admission)
-    sender = relayed_sender(admission)
-    @relayed_incoming = !admission.owner_authored?(sender)
+    sender = relayed_sender
+    author = admission.account_author(sender, from_me: raw_from_me?)
+    @relayed_incoming = author.nil?
+    @sent_via_number = admission.sent_via_for(author)
     sender if @relayed_incoming
   end
 
@@ -97,9 +110,9 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     true
   end
 
-  # The participant who wrote it, or this inbox's own number when its phone did.
-  def relayed_sender(admission)
-    return admission.delivering_number_contact unless incoming?
+  # The participant who wrote it, nil when this inbox's own phone did.
+  def relayed_sender
+    return if raw_from_me?
 
     resolve_group_sender_contact
     @sender_contact

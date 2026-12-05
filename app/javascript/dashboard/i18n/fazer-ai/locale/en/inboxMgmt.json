@@ -274,34 +274,38 @@
     },
     "WHATSAPP_GROUPS": {
       "TITLE": "WhatsApp groups",
-      "DESCRIPTION": "The groups this number is in. A group stays hidden until an inbox is made its owner: from then on its messages, from every number in the group, go to a single conversation in that inbox. Messages sent while a group is hidden are not kept. A number set to reply gets no conversation of its own, but agents can send in the group through it from the owner's conversation.",
+      "DESCRIPTION": "Each inbox picks the groups it shows. Messages from a group turned off in every inbox are not kept.",
+      "AUTO_SHOW": {
+        "LABEL": "Show new groups automatically",
+        "HELP": "Applies to groups this inbox does not list yet. Groups already listed stay as they are.",
+        "ENABLED": "New groups will show up in this inbox automatically.",
+        "DISABLED": "New groups will arrive turned off."
+      },
       "LOADING": "Loading groups…",
       "EMPTY": "No group has had activity on this number yet.",
       "LOAD_ERROR": "Could not load the groups of this inbox.",
-      "SAVE_ERROR": "Could not change this group.",
+      "SAVE_ERROR": "Could not save the change.",
       "MEMBERS": "{count} members",
       "LAST_ACTIVITY": "active {time}",
-      "MAKE_OWNER": "Show in this inbox",
-      "HIDE": "Hide",
-      "OWNED": "The group's conversation now lives in this inbox.",
-      "HIDDEN": "The group is hidden.",
-      "STATUS": {
-        "OWNER": "shown in this inbox",
-        "OWNED_BY": "shown in {inboxName}",
-        "HIDDEN": "hidden",
-        "OWNED_ELSEWHERE": "shown in another inbox",
-        "LEFT": "this number left the group",
-        "REPLY": "replies in the group"
-      },
+      "SHOW_LABEL": "Show in Chatwoot",
+      "SHOW_ARIA": "Show {groupName} in Chatwoot",
+      "SHOWN": "The group now shows in this inbox.",
+      "HIDDEN": "The group no longer shows in this inbox.",
+      "LEFT": "This number left the group",
+      "BLOCKED": "Group blocked, messages are not kept",
       "LOAD_MORE": "Load more groups",
-      "ROLE_LABEL": "Role in {groupName}",
-      "ROLES": {
-        "HIDDEN": "Hidden",
-        "OWNER": "Owner",
-        "REPLY": "Reply"
-      },
-      "REPLY_SET": "This number can now send in the group from its conversation.",
-      "REPLY_REMOVED": "This number no longer sends in the group."
+      "ALSO_IN": "also in {count} inbox | also in {count} inboxes",
+      "ELSEWHERE": {
+        "TITLE": "{groupName} in other inboxes",
+        "DESCRIPTION": "Turn the group on or off in each inbox. It is the same conversation in all of them.",
+        "NOT_VISIBLE": "{count} more inbox you cannot access | {count} more inboxes you cannot access",
+        "DISABLE_ALL": "Disable in all",
+        "DISABLED_ALL": "The group was turned off in every inbox.",
+        "CLOSE": "Close",
+        "TOGGLE_ARIA": "Show {groupName} in {inboxName}",
+        "SHOWN_IN": "The group now shows in {inboxName}.",
+        "HIDDEN_IN": "The group no longer shows in {inboxName}."
+      }
     }
   }
 }

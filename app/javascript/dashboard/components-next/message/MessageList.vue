@@ -260,6 +260,12 @@ const shouldGroupWithNext = (current, next) => {
 
   if (currentMessageType !== nextMessageType) return false;
 
+  // In a WhatsApp group, what two of the account's numbers sent is never one block: each is
+  // placed and named by its own number.
+  const sentVia = message =>
+    message.sentViaInboxId ?? message.sent_via_inbox_id;
+  if ((sentVia(current) ?? null) !== (sentVia(next) ?? null)) return false;
+
   // Check if messages are in the same minute by rounding down to nearest minute
   return Math.floor(next.createdAt / 60) === Math.floor(current.createdAt / 60);
 };

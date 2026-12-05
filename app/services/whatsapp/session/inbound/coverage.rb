@@ -49,7 +49,7 @@ module Whatsapp::Session::Inbound::Coverage
          .where.not(source_id: nil)
          .where.not(Import::IMPORTED_SQL)
          .where(delivered_by_another_inbox.eq(nil))
-         .where(sent_via_inbox_id: nil)
+         .where(sent_via_inbox_id: [nil, inbox.id])
          .maximum(:created_at)
   end
 

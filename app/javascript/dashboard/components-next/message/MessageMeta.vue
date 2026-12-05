@@ -48,6 +48,7 @@ const {
   currentUserId,
   inboxId,
   sentViaInboxId,
+  sentViaInboxName: namedSentViaInbox,
 } = useMessageContext();
 
 const readableTime = computed(() =>
@@ -140,7 +141,7 @@ const sentViaInboxName = computed(() => {
     return '';
   }
   const viaInbox = store.getters['inboxes/getInbox'](sentViaInboxId.value);
-  return viaInbox?.name || '';
+  return viaInbox?.name || namedSentViaInbox?.value || '';
 });
 
 const exactTime = computed(() => exactTimestamp(createdAt.value));

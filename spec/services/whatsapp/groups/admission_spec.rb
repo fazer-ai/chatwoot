@@ -68,9 +68,10 @@ RSpec.describe Whatsapp::Groups::Admission do
   end
 
   describe '#with_lock' do
-    it 'files into the new owner when the owner changed while the delivery waited' do
+    it 'files into the inbox the conversation moved to while the delivery waited' do
       admission.owner
-      Whatsapp::Groups::OwnerChange.new(contact_inbox: second_row).perform
+      Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
+      Whatsapp::Groups::Disable.new(contact_inbox: first_row).perform
 
       yielded_owner = admission.with_lock { admission.owner_inbox }
 
@@ -79,16 +80,16 @@ RSpec.describe Whatsapp::Groups::Admission do
 
     it 'files nothing sent before the group was shown again while the delivery waited' do
       admission.owner
-      Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
-      Whatsapp::Groups::OwnerChange.new(contact_inbox: first_row).perform
+      Whatsapp::Groups::Disable.everywhere(group_contact)
+      Whatsapp::Groups::Enable.new(contact_inbox: first_row).perform
 
       expect(admission.with_lock(sent_at: 1.minute.ago) { :filed }).to be_nil
       expect(admission.with_lock(sent_at: 1.minute.from_now) { :filed }).to eq(:filed)
     end
 
-    it 'files nothing when the group was hidden while the delivery waited' do
+    it 'files nothing when the group was turned off everywhere while the delivery waited' do
       admission.owner
-      Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
+      Whatsapp::Groups::Disable.everywhere(group_contact)
 
       expect(admission.with_lock { :filed }).to be_nil
     end

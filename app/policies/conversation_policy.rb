@@ -44,8 +44,9 @@ class ConversationPolicy < ApplicationPolicy
     user.is_a?(AgentBot)
   end
 
+  # Through any inbox the conversation is seen through (GroupAudience).
   def inbox_access?
-    user.inboxes.where(account_id: account&.id).exists?(id: record.inbox_id)
+    user.inboxes.where(account_id: account&.id).exists?(id: record.audience_inbox_ids)
   end
 
   def team_access?

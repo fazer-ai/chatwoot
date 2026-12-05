@@ -46,7 +46,7 @@ RSpec.describe Whatsapp::Groups::Admission do
   def group_contact = Contact.find_by(account: account, identifier: group.to_jid)
 
   def make_owner(inbox)
-    Whatsapp::Groups::OwnerChange.new(contact_inbox: inbox.contact_inboxes.find_by!(source_id: group.id)).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: inbox.contact_inboxes.find_by!(source_id: group.id)).perform
   end
 
   context 'when no inbox owns the group' do
@@ -93,6 +93,44 @@ RSpec.describe Whatsapp::Groups::Admission do
     end
   end
 
+  context 'when the inbox shows new groups automatically' do
+    before { member_inbox.update!(whatsapp_groups_auto_show: true) }
+
+    it "files a group's first message in a conversation of the inbox, which owns it now" do
+      expect(deliver_message(member_channel, inbound('3EBAUTO1', timestamp: (20.seconds.ago.to_f * 1000).to_i))).to eq(:handled)
+
+      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_owner
+      expect(Message.find_by!(source_id: '3EBAUTO1').conversation.inbox_id).to eq(member_inbox.id)
+    end
+
+    it 'turns the group on here too, keeping its conversation in the inbox that already keeps it' do
+      deliver_message(owner_channel, inbound('3EBAUTO2'))
+      make_owner(owner_inbox)
+
+      deliver_message(member_channel, inbound('3EBAUTO3'))
+
+      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_shown
+      expect(Message.find_by!(source_id: '3EBAUTO3').conversation.inbox_id).to eq(owner_inbox.id)
+    end
+
+    # Offline when the group was created, the inbox learns of it from the gap the import fills.
+    it 'shows a new group from the messages the inbox missed while offline, and not from its archive' do
+      old = inbound('3EBARCH1', timestamp: (5.days.ago.to_f * 1000).to_i)
+      Whatsapp::Session::Inbound::HistoryImporter.new(channel: member_channel, messages: [old], watermark: 3.days.ago).perform
+      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_hidden
+
+      # Two slices of the same gap, the newer one imported first.
+      [inbound('3EBGAP2', timestamp: (1.hour.ago.to_f * 1000).to_i), inbound('3EBGAP1', timestamp: (2.hours.ago.to_f * 1000).to_i)].each do |slice|
+        Whatsapp::Session::Inbound::HistoryImporter.new(channel: member_channel, messages: [slice], watermark: 3.days.ago).perform
+      end
+
+      expect(member_inbox.contact_inboxes.find_by!(source_id: group.id)).to be_group_owner
+      gap = Message.where(source_id: %w[3EBGAP1 3EBGAP2])
+      expect(gap.count).to eq(2)
+      expect(gap.pluck(:conversation_id).uniq.size).to eq(1)
+    end
+  end
+
   context 'when another inbox owns the group' do
     before do
       deliver_message(member_channel, inbound('3EB0SEEN'))
@@ -118,12 +156,23 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(Message.where(source_id: '3EB0TWICE').count).to eq(1)
     end
 
-    it "files the member phone's own message as that participant's" do
+    it "files what the member's phone typed as sent through the member's number" do
       deliver_message(member_channel, inbound('3EB0MINE', from_me: true, sender: nil))
 
       message = Message.find_by(source_id: '3EB0MINE')
-      expect(message).to be_incoming
-      expect(message.sender.phone_number).to eq(member_channel.phone_number)
+      expect(message).to be_outgoing
+      expect(message.sender).to be_nil
+      expect(message.sent_via_inbox_id).to eq(member_inbox.id)
+    end
+
+    it "files what the member's number wrote, delivered by the owner, as sent through the member's number" do
+      member_number = model::Party.new(phone: member_channel.phone_number.delete('+'), lid: nil, push_name: nil)
+      deliver_message(owner_channel, inbound('3EB0BYMEMBER', sender: member_number))
+
+      message = Message.find_by(source_id: '3EB0BYMEMBER')
+      expect(message).to be_outgoing
+      expect(message.sender).to be_nil
+      expect(message.sent_via_inbox_id).to eq(member_inbox.id)
     end
 
     it "files what the owner's number wrote as the owner's own message" do
@@ -153,6 +202,41 @@ RSpec.describe Whatsapp::Groups::Admission do
       reaction = Message.find_by(source_id: '3EB0REACT')
       expect(reaction.conversation).to eq(Message.find_by(source_id: '3EB0TARGET').conversation)
       expect(reaction.inbox).to eq(owner_inbox)
+    end
+
+    # Reactions are kept one per reactor: the owner's number and the member's number reacting to
+    # the same message are two reactions, and one taken back leaves the other.
+    it "keeps the reactions of two of the account's numbers to the same message apart" do
+      deliver_message(member_channel, inbound('3EB0TGTBOTH'))
+      react = lambda do |channel, id, emoji|
+        deliver(channel, model::Events::MessageReaction.new(id: id, chat: group, sender: nil, from_me: true, target_id: '3EB0TGTBOTH',
+                                                            emoji: emoji, timestamp: reaction_time))
+      end
+
+      react.call(owner_channel, '3EB0OWNREACT', '👍')
+      react.call(member_channel, '3EB0MEMREACT', '❤️')
+      react.call(member_channel, '3EB0MEMUNREACT', '')
+
+      owner_reaction = Message.find_by!(source_id: '3EB0OWNREACT')
+      expect(owner_reaction.content).to eq('👍')
+      expect(owner_reaction.content_attributes['deleted']).to be_blank
+    end
+
+    # A reaction the old owner's phone made moves with the conversation, and stays that number's.
+    it "keeps the old owner's reaction when the conversation moves and the new owner reacts too" do
+      deliver_message(member_channel, inbound('3EB0TGTMOVE'))
+      react = lambda do |channel, id, emoji|
+        deliver(channel, model::Events::MessageReaction.new(id: id, chat: group, sender: nil, from_me: true, target_id: '3EB0TGTMOVE',
+                                                            emoji: emoji, timestamp: reaction_time))
+      end
+      react.call(owner_channel, '3EB0OLDOWNER', '👍')
+      make_owner(member_inbox)
+      Whatsapp::Groups::Disable.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group.id)).perform
+
+      react.call(member_channel, '3EB0NEWOWNER', '❤️')
+
+      expect(Message.find_by!(source_id: '3EB0OLDOWNER').content).to eq('👍')
+      expect(Message.find_by!(source_id: '3EB0NEWOWNER').content).to eq('❤️')
     end
 
     # It proves the member was listening, not the owner: counted, the owner's history import
@@ -246,11 +330,12 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(Message.find_by(source_id: '3EB0NOTIME').inbox).to eq(owner_inbox)
     end
 
-    # The change keeps the group's boundary: what the old owner already filed stays in its
-    # closed thread, and what it never got is filed once, in the new owner.
-    it 'files a message delivered across a change of owner once' do
+    # The move keeps the group's boundary and its conversation: what was already filed moves
+    # with it, and what never arrived is filed once, in the inbox it moved to.
+    it 'files a message delivered across a move of the conversation once' do
       deliver_message(owner_channel, inbound('3EB0BEFORE'))
       make_owner(member_inbox)
+      Whatsapp::Groups::Disable.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group.id)).perform
 
       expect(deliver_message(member_channel, inbound('3EB0BEFORE'))).to eq(:duplicate)
       expect(Message.where(source_id: '3EB0BEFORE').count).to eq(1)

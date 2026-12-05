@@ -502,6 +502,11 @@ export default {
         this.currentChat?.group_left === true
       );
     },
+    isGroupDisabled() {
+      return (
+        this.isGroupConversation && this.currentChat?.group_disabled === true
+      );
+    },
     isGroupsDisabled() {
       // The server already strips the group capabilities when the kill switch is off, so
       // the absence of `groups` is what "disabled" means here — for every provider.
@@ -1061,7 +1066,7 @@ export default {
         :banner-message="$t('CONVERSATION.ANONYMOUS_CALLER_CANNOT_REPLY')"
       />
       <Banner
-        v-else-if="!currentChat.can_reply"
+        v-else-if="!currentChat.can_reply && !isGroupDisabled"
         color-scheme="alert"
         class="mx-2 mt-2 overflow-hidden rounded-lg"
         :banner-message="replyWindowBannerMessage"
@@ -1073,6 +1078,13 @@ export default {
         color-scheme="alert"
         class="mx-2 mt-2 overflow-hidden rounded-lg"
         :banner-message="$t('CONVERSATION.OLD_INSTAGRAM_INBOX_REPLY_BANNER')"
+      />
+      <Banner
+        v-else-if="isGroupDisabled"
+        color-scheme="alert"
+        class="mx-2 mt-2 overflow-hidden rounded-lg"
+        :banner-message="$t('CONVERSATION.GROUP_DISABLED_BANNER')"
+        data-testid="group-disabled-banner"
       />
       <Banner
         v-else-if="isGroupLeft"

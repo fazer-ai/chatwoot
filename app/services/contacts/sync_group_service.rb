@@ -65,7 +65,7 @@ class Contacts::SyncGroupService
   end
 
   # The sync files the roster and the group's details, not a conversation: the group's next
-  # message opens that (Whatsapp::Groups::OwnerChange), and an empty thread opened by showing
+  # message opens that (Whatsapp::Groups::Enable), and an empty thread opened by showing
   # the group would be assigned to somebody with nothing in it.
   def unsaved_group_conversation(contact_inbox)
     Conversation.new(

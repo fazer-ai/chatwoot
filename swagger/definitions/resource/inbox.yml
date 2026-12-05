@@ -167,6 +167,9 @@ properties:
   lock_to_single_conversation:
     type: boolean
     description: Whether to lock a contact to a single conversation
+  whatsapp_groups_auto_show:
+    type: boolean
+    description: Whether new WhatsApp groups this inbox starts listing are shown here automatically
   sender_name_type:
     type: string
     description: Type of sender name to display (e.g., friendly)

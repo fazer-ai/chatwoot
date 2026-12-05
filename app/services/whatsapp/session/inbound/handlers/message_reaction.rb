@@ -97,10 +97,12 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   end
 
   # A reaction in a group another inbox owns, filed against the target in the owner's
-  # conversation and read as the owner sees it: what the owner's number did is the owner's.
+  # conversation. The owner's number reacts as the conversation's own side. Any other number,
+  # of the account or not, keeps its own contact, since reactions are kept one per reactor and
+  # two of the account's numbers reacting to the same message are two reactions.
   def relay(admission)
     outcome = admission.with_lock(sent_at: reacted_at) do
-      sender = payload.from_me ? admission.delivering_number_contact : group_result&.sender_contact
+      sender = payload.from_me ? delivering_number_contact(admission) : group_result&.sender_contact
       owner_side = admission.owner_authored?(sender)
       reactor = sender unless owner_side
       store = inbound::ReactionStore.new(inbox: admission.owner_inbox, reaction: payload.with(from_me: owner_side), sender: reactor,
@@ -108,6 +110,24 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
       payload.removal? ? relay_removal(admission, store, reactor, owner_side) : relay_addition(admission, store, owner_side)
     end
     outcome || :ignored
+  end
+
+  # The contact of the delivering inbox's own number, for a reaction its phone sent: a reaction is
+  # kept per reactor, so another of the account's numbers reacts as itself.
+  def delivering_number_contact(admission)
+    existing = Whatsapp::Session::Owner.group_member(channel, admission.group_contact)&.contact
+    return existing if existing
+
+    phone = Whatsapp::Session::PhoneMatch.digits(channel.phone_number).presence
+    lid = channel.try(:provider_connection).to_h['lid'].presence
+    return if phone.nil? && lid.nil?
+
+    ::ContactInboxWithContactBuilder.new(source_id: lid || phone, inbox: inbox, contact_attributes: number_attributes(phone, lid))
+                                    .perform.contact
+  end
+
+  def number_attributes(phone, lid)
+    { name: inbox.name, phone_number: ("+#{phone}" if phone), identifier: ("#{lid}@lid" if lid) }.compact
   end
 
   # The owner's half of `remove`, with the same reading of what is recorded: nothing at all

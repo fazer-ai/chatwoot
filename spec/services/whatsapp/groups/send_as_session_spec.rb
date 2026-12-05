@@ -1,7 +1,7 @@
 require 'rails_helper'
 
-# The session layer side of sending as a group's reply inbox (Whatsapp::Groups::SendAs): two
-# native connector inboxes, and uazapi, which cannot be one.
+# The session layer side of sending in a group as another member inbox (Whatsapp::Groups::SendAs):
+# two native connector inboxes, and uazapi, which cannot send as one.
 RSpec.describe Whatsapp::Groups::SendAs do
   let(:model) { Whatsapp::Session::Model }
   let(:account) { create(:account) }
@@ -29,9 +29,10 @@ RSpec.describe Whatsapp::Groups::SendAs do
     allow(Contacts::SyncGroupJob).to receive(:perform_later)
     allow(Whatsapp::Groups::DescribeJob).to receive(:perform_later)
     deliver(owner_channel, inbound('3EB0SEED1'))
-    Whatsapp::Groups::OwnerChange.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group.id)).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: owner_inbox.contact_inboxes.find_by!(source_id: group.id)).perform
     deliver(member_channel, inbound('3EB0SEED2'))
-    Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).enable!
+    # The group is on in the member inbox too: only those send.
+    Whatsapp::Groups::Enable.new(contact_inbox: member_row).perform
   end
 
   def inbound(id, from_me: false, sender: author)
@@ -62,8 +63,8 @@ RSpec.describe Whatsapp::Groups::SendAs do
       expect(sent.reload.source_id).to eq('3EB0SENDAS1')
     end
 
-    it "is matched on the owner's delivery, where it reads as the member's message, even after the role was taken away" do
-      Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
+    it "is matched on the owner's delivery, where it reads as the member's message, even after the number left the group" do
+      member_row.mark_group_left!
       expect { deliver(owner_channel, inbound('3EB0SENDAS1', sender: member_number)) }.not_to change(Message, :count)
       expect(sent.reload.source_id).to eq('3EB0SENDAS1')
     end
@@ -97,10 +98,10 @@ RSpec.describe Whatsapp::Groups::SendAs do
     expect(fake.last_command.to).to have_attributes(kind: 'group', id: group.id)
   end
 
-  it 'fails, sending nothing, when the member stopped being a reply inbox while the send was queued' do
+  it 'fails, sending nothing, when the member left the group while the send was queued' do
     message = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi',
                                sent_via_inbox_id: member_inbox.id)
-    Whatsapp::Groups::ReplyRole.new(contact_inbox: member_row).disable!
+    member_row.mark_group_left!
     allow(Whatsapp::Session::Registry).to receive(:backend_for)
 
     Whatsapp::SendOnWhatsappService.new(message: message).perform
@@ -120,17 +121,32 @@ RSpec.describe Whatsapp::Groups::SendAs do
   end
 
   # uazapi picks its own id, so the echo of a reply sent through it could not be told from a
-  # participant's message until the send returned: it cannot be a reply inbox.
-  it 'refuses the reply role to a provider that does not send under the reserved id' do
+  # participant's message until the send returned: nobody sends as it.
+  it 'refuses to send as a provider that does not send under the reserved id' do
     allow(Whatsapp::Session::Registry).to receive(:capabilities_for) do |channel|
       channel.provider == 'uazapi' ? %w[groups] : %w[groups echo_by_reserved_id]
     end
     uazapi_channel = create(:channel_whatsapp, account: account, phone_number: '+5541900000003', provider: 'uazapi',
                                                validate_provider_config: false, sync_templates: false)
     deliver(uazapi_channel, inbound('3EB0SEED3'))
-    row = uazapi_channel.inbox.contact_inboxes.find_by!(source_id: group.id)
+    agent = create(:user, account: account, role: :agent)
+    [owner_inbox, member_inbox, uazapi_channel.inbox].each { |inbox| create(:inbox_member, user: agent, inbox: inbox) }
 
-    expect { Whatsapp::Groups::ReplyRole.new(contact_inbox: row).enable! }.to raise_error(Whatsapp::Groups::ReplyRole::NotAllowed)
+    expect(described_class.attributes_for(user: agent, conversation: conversation, inbox_id: member_inbox.id, outgoing: true))
+      .to eq(sent_via_inbox_id: member_inbox.id)
+    expect { described_class.attributes_for(user: agent, conversation: conversation, inbox_id: uazapi_channel.inbox.id, outgoing: true) }
+      .to raise_error(described_class::NotAllowed)
+  end
+
+  # Naming the number a group message was sent from is not sending as another number: a provider
+  # that cannot send as one still replies through its own.
+  it "keeps a reply through the conversation's own number allowed on a provider that does not send under the reserved id" do
+    allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
+    reply = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing, content: 'oi')
+
+    expect(reply.sent_via_inbox_id).to eq(owner_inbox.id)
+    expect(described_class.still_allowed?(reply)).to be(true)
+    expect { described_class.check_sender!(user: nil, message: reply) }.not_to raise_error
   end
 
   describe 'receipts' do

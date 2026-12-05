@@ -40,13 +40,15 @@ class ContactInbox < ApplicationRecord
 
   has_many :conversations, dependent: :destroy_async
 
-  # What this inbox does with a WhatsApp group it is in (only meaningful on a group contact's
-  # row). A group starts hidden in every inbox: nothing it sends is filed until an inbox is
-  # made its owner, and then everything is filed once, in the owner's conversation, whichever
-  # member inbox delivered it (Whatsapp::Groups::Admission). A reply inbox files nothing either,
-  # like a hidden one, but agents can send in the group through its number from the owner's
-  # conversation (Whatsapp::Groups::SendAs).
-  enum :group_role, { hidden: 0, owner: 1, reply: 2 }, prefix: :group
+  # Whether this inbox shows a WhatsApp group it is in (only meaningful on a group contact's
+  # row). A group starts hidden in every inbox. Each inbox turns it on or off on its own, and
+  # the group's one conversation is visible to whoever accesses any inbox it is on in
+  # (Conversation.through_inboxes). The conversation lives in one of those inboxes, the
+  # `owner`: an internal detail never shown, which only says where the conversation is kept and
+  # where everything the group sends is filed, whichever member inbox delivered it
+  # (Whatsapp::Groups::Admission). The other inboxes it is on are `shown`.
+  enum :group_role, { hidden: 0, owner: 1, shown: 2 }, prefix: :group
+  scope :group_enabled, -> { where(group_role: %i[owner shown]) }
   validate :single_group_owner, if: -> { group_owner? && will_save_change_to_group_role? }
 
   # A merge moves this row under a contact with its own phone, and a session inbox sends to
@@ -226,17 +228,22 @@ class ContactInbox < ApplicationRecord
   # clears it and they never left.
   def group_left? = group_left_at.present? || legacy_group_left?
 
+  def group_enabled? = group_owner? || group_shown?
+
   def group_owner_elsewhere
     return if contact_id.blank?
 
     ContactInbox.where(contact_id: contact_id).group_owner.where.not(id: id).first
   end
 
+  # The owner leaving hands the group's conversation to another inbox it is on in, after the
+  # handler that saw the leave is done with the group (Whatsapp::Groups::Disable.hand_over).
   def mark_group_left!
     convert_legacy_group_left!
     return if group_left_at.present?
 
     update!(group_left_at: Time.current)
+    Whatsapp::Groups::HandOverJob.perform_later(contact) if group_owner?
   end
 
   # An owner that comes back files again from now on: nothing was filed while it was out, and
@@ -250,9 +257,9 @@ class ContactInbox < ApplicationRecord
 
   private
 
-  # One conversation per group needs one owner per group. Changing the owner goes through
-  # Whatsapp::Groups::OwnerChange, which demotes the previous one first under a lock on the
-  # group contact, so this only catches a write that skipped it.
+  # One conversation per group needs one owner per group. Turning a group on or off
+  # (Whatsapp::Groups::Enable, Whatsapp::Groups::Disable) moves the owner under a lock on the
+  # group contact, demoting the previous one first, so this only catches a write that skipped it.
   def single_group_owner
     errors.add(:group_role, :taken) if group_owner_elsewhere.present?
   end

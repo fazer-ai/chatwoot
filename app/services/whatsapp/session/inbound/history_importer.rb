@@ -63,6 +63,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
     # against the same boundary, or the first imported message would move the line the
     # rest of its own batch is measured against.
     watermark = @watermark.equal?(UNREAD) ? inbound::Coverage.watermark(inbox) : @watermark
+    @coverage = watermark
     Whatsapp::Session::HistoryMediaJob.holding(inbox) do
       Import::SilentWrite.wrap do
         batches.each_value { |batch| import_chat(batch, watermark) }
@@ -196,7 +197,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
     # is not filed anywhere, and another member's history of a group someone else owns is
     # the owner's to import: two phones' archives of one thread would interleave.
     admission = resolver.admission
-    admission.record_activity!(at: message.sent_at)
+    record_group_message(admission, message.sent_at, archived)
     return unless admission.filed?
     return if admission.relayed?
     # What the group sent while it was hidden is not kept, whenever an import brings it.
@@ -206,7 +207,27 @@ class Whatsapp::Session::Inbound::HistoryImporter
     group = resolver.perform
     conversation = track(resolver.conversation_for(group.group_contact_inbox, archived: archived, occurred_at: message.sent_at))
 
-    write(conversation, group.sender_contact, message)
+    write(conversation, group.sender_contact, message, relay: other_number(admission, group.sender_contact, message))
+  end
+
+  # A participant that is another of the account's numbers wrote as the account: stored as sent,
+  # through that number (Whatsapp::Groups::Admission#account_author).
+  def other_number(admission, sender, message)
+    return unless message.incoming?
+
+    author = admission.account_author(sender, from_me: false)
+    Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: false, sent_via: admission.sent_via_for(author)) if author
+  end
+
+  # The gap is what the inbox missed while offline, so it can show a new group as a live
+  # message would (Whatsapp::Groups::Admission#record_message!). Kept from the coverage
+  # boundary on, not from this message: the slices of one gap may be imported newest first,
+  # and the boundary admits every one of them and no archive. The archive only records that
+  # the inbox is in the group.
+  def record_group_message(admission, sent_at, archived)
+    return admission.record_activity!(at: sent_at) if archived
+
+    admission.record_message!(sent_at: @coverage, at: sent_at)
   end
 
   # `overwrite: false` because the push name on a message from last June is what the
@@ -228,8 +249,8 @@ class Whatsapp::Session::Inbound::HistoryImporter
 
   # A file the dump carried no reference for goes to the inbox's history queue, which asks
   # for it by message id (Whatsapp::Session::HistoryMedia).
-  def write(conversation, sender, message)
-    inbound::MessageWriter.new(conversation: conversation, inbound: message, sender: sender, imported: true).perform
+  def write(conversation, sender, message, relay: nil)
+    inbound::MessageWriter.new(conversation: conversation, inbound: message, sender: sender, imported: true, relay: relay).perform
                           .tap { |stored| Whatsapp::Session::HistoryMedia.track(stored) if stored.is_a?(Message) }
   end
 

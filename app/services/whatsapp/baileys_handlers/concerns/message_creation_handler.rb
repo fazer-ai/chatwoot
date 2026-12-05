@@ -42,6 +42,8 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
       source_id: raw_message_id,
       sender: incoming? ? sender : nil,
       message_type: incoming? ? :incoming : :outgoing,
+      # Another of the account's numbers in a group (GroupRelayHandler#relayed_participant).
+      sent_via_inbox_id: (@sent_via_number&.id unless incoming?),
       content_attributes: build_message_content_attributes.merge(relay_content_attributes)
     }
   end

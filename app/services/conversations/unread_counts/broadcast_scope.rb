@@ -6,7 +6,7 @@ class Conversations::UnreadCounts::BroadcastScope
   end
 
   def perform
-    return [conversation.account, conversation.inbox.members] if conversation.present?
+    return [conversation.account, conversation.audience_members] if conversation.present?
 
     deleted_conversation_scope
   end
@@ -24,13 +24,12 @@ class Conversations::UnreadCounts::BroadcastScope
     account = Account.find_by(id: conversation_data[:account_id])
     return if account.blank?
 
-    [account, inbox_members_for(account, conversation_data[:inbox_id])]
+    [account, inbox_members_for(account, conversation_data[:inbox_ids].presence || [conversation_data[:inbox_id]])]
   end
 
-  def inbox_members_for(account, inbox_id)
-    inbox = account.inboxes.find_by(id: inbox_id)
-    return User.none if inbox.blank?
-
-    inbox.members
+  # The members of the inboxes whose count held the conversation: its own, or for a WhatsApp group
+  # every inbox whose number is in it. The push carries no data, only that counts changed.
+  def inbox_members_for(account, inbox_ids)
+    User.where(id: InboxMember.where(inbox_id: account.inboxes.where(id: inbox_ids).select(:id)).select(:user_id))
   end
 end

@@ -54,7 +54,7 @@ describe Whatsapp::Groups::Admission do
     row = ContactInbox.find_or_create_by!(inbox: inbox, source_id: group_source_id) do |ci|
       ci.contact = group_contact || create(:contact, account: account, identifier: group_jid, group_type: :group, name: 'Equipe')
     end
-    Whatsapp::Groups::OwnerChange.new(contact_inbox: row).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: row).perform
   end
 
   context 'when no inbox owns the group' do
@@ -110,87 +110,18 @@ describe Whatsapp::Groups::Admission do
       expect(a_request(:get, /media/)).not_to have_been_made
     end
 
-    # A worker from the release before owners existed can open a group's thread after the
-    # ownership backfill ran: the group adopts the inbox of that thread, by the backfill's
-    # own rule, instead of going quiet in it. Only for threads opened in the deploy window.
-    def record_cutover(at)
-      create(:installation_config, name: Whatsapp::Groups::OwnerBackfill::CUTOVER_KEY, value: at.to_i)
-    end
-
-    it 'adopts as owner the inbox of a thread an older worker opened during the deploy' do
-      record_cutover(1.hour.ago)
-      deliver(member_inbox, group_message('HID5'))
-      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
-      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
-
-      deliver(member_inbox, group_message('AFTER1'))
-
-      expect(row.reload).to be_group_owner
-      expect(Message.find_by(source_id: 'AFTER1').conversation).to eq(thread)
-    end
-
-    it 'lets that thread reply before the group speaks again, without adopting on the read' do
-      record_cutover(1.hour.ago)
-      deliver(member_inbox, group_message('HID7'))
-      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
-      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
-
-      expect(thread.can_reply?).to be(true)
-      expect(row.reload).to be_group_hidden
-    end
-
-    # A thread an agent opens or reopens once the deploy is over is not a choice of owner.
-    it 'adopts nothing from a thread opened after the deploy window' do
-      record_cutover(3.days.ago)
-      deliver(member_inbox, group_message('HID6'))
-      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
-      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
-
-      expect { deliver(member_inbox, group_message('AFTER2')) }.not_to change(Message, :count)
-      expect(row.reload).to be_group_hidden
-      expect(thread.can_reply?).to be(false)
-    end
-
-    it 'adopts nothing for a group an administrator hid, even from a thread reopened in the window' do
-      record_cutover(1.hour.ago)
+    # Turned off everywhere, the conversation stays where it was kept and neither files nor replies.
+    it 'files nothing and cannot reply once the group is off in every inbox' do
       deliver(member_inbox, group_message('HID8'))
       row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
       make_owner(member_inbox)
       thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
-      Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
-      thread.update!(status: :open)
-
-      expect { deliver(member_inbox, group_message('AFTER3')) }.not_to change(Message, :count)
-      expect(row.reload).to be_group_hidden
-    end
-
-    # Contact attributes are editable through the API, the hide decision is not.
-    it "keeps the hide decision when the group contact's attributes are edited" do
-      record_cutover(1.hour.ago)
-      deliver(member_inbox, group_message('HID9'))
-      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
-      make_owner(member_inbox)
-      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row, group_type: :group)
-      Whatsapp::Groups::Hide.new(group_contact: group_contact).perform
-      group_contact.update!(additional_attributes: {})
-      thread.update!(status: :open)
-
-      expect(thread.can_reply?).to be(false)
-      expect { deliver(member_inbox, group_message('AFTER4')) }.not_to change(Message, :count)
-    end
-
-    # A thread an agent opens through the API for a group contact is not a group thread, and
-    # no choice of owner.
-    it 'adopts nothing from a thread an agent opened through the API' do
-      record_cutover(1.hour.ago)
-      deliver(member_inbox, group_message('HID10'))
-      row = member_inbox.contact_inboxes.find_by(source_id: group_source_id)
-      thread = create(:conversation, account: account, inbox: member_inbox, contact: group_contact, contact_inbox: row)
-      thread.update_columns(group_type: :individual) # rubocop:disable Rails/SkipsModelValidations
+      Whatsapp::Groups::Disable.everywhere(group_contact)
 
       expect(thread.reload.can_reply?).to be(false)
-      expect { deliver(member_inbox, group_message('AFTER5')) }.not_to change(Message, :count)
-      expect(row.reload).to be_group_hidden
+      expect(thread.group_disabled?).to be(true)
+      expect(thread.reload).to be_open
+      expect { deliver(member_inbox, group_message('AFTER3')) }.not_to change(Message, :count)
     end
   end
 
@@ -307,13 +238,25 @@ describe Whatsapp::Groups::Admission do
       expect(Message.find_by(source_id: 'PIC3').attachments.count).to eq(1)
     end
 
-    it "files the member phone's own message as that participant's" do
+    it "files what the member's phone typed as sent through the member's number" do
       deliver(member_inbox, group_message('MINE', from_me: true))
 
       message = Message.find_by(source_id: 'MINE')
-      expect(message).to be_incoming
+      expect(message).to be_outgoing
       expect(message.inbox).to eq(owner_inbox)
-      expect(message.sender.phone_number).to eq(member_channel.phone_number)
+      expect(message.sender).to be_nil
+      expect(message.sent_via_inbox_id).to eq(member_inbox.id)
+    end
+
+    it "files what the member's number wrote, delivered by the owner, as sent through the member's number" do
+      member_digits = member_channel.phone_number.delete('+')
+      deliver(owner_inbox, group_message('BYMEMBER', author: ["#{member_digits}@s.whatsapp.net", nil]))
+
+      message = Message.find_by(source_id: 'BYMEMBER')
+      expect(message).to be_outgoing
+      expect(message.sender).to be_nil
+      expect(message.sent_via_inbox_id).to eq(member_inbox.id)
+      expect(message.conversation.reload).to be_open
     end
 
     it "files what the owner's number wrote as the owner's own message" do

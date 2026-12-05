@@ -94,7 +94,7 @@ class Conversations::UnreadCounts::Listener < BaseListener
   def remove_deleted_base_membership(account, conversation_data)
     store.remove_base_membership(
       account_id: account.id,
-      inbox_ids: [conversation_data[:inbox_id]],
+      inbox_ids: deleted_inbox_ids(conversation_data),
       label_ids: label_ids_for(account, conversation_data[:cached_label_list]),
       team_ids: [conversation_data[:team_id]],
       conversation_id: conversation_data[:id]
@@ -104,12 +104,16 @@ class Conversations::UnreadCounts::Listener < BaseListener
   def remove_deleted_assignment_membership(account, conversation_data)
     store.remove_assignment_membership(
       account_id: account.id,
-      inbox_ids: [conversation_data[:inbox_id]],
+      inbox_ids: deleted_inbox_ids(conversation_data),
       label_ids: label_ids_for(account, conversation_data[:cached_label_list]),
       assignee_ids: [conversation_data[:assignee_id]],
       team_ids: [conversation_data[:team_id]],
       conversation_id: conversation_data[:id]
     )
+  end
+
+  def deleted_inbox_ids(conversation_data)
+    conversation_data[:inbox_ids].presence || [conversation_data[:inbox_id]]
   end
 
   def label_ids_for(account, label_list)

@@ -200,7 +200,7 @@ export default {
     return {
       message: '',
       inReplyTo: {},
-      // The reply inbox a group reply goes out through, or null for the owner's own number.
+      // The member inbox a group reply goes out through, or null for the conversation's own number.
       // Picked per conversation: GroupSendAsPicker is keyed on it and resets on mount.
       sendAsInboxId: null,
       isFocused: false,
@@ -342,6 +342,13 @@ export default {
         this.currentChat?.group_left === true
       );
     },
+    // The group is off in every inbox: its conversation stays, and nothing goes out of it
+    // until the group is turned on again (GroupAudience#group_disabled? on the server).
+    isGroupDisabled() {
+      return (
+        this.isGroupConversation && this.currentChat?.group_disabled === true
+      );
+    },
     isGroupsDisabled() {
       // The server already strips the group capabilities when the kill switch is off, so
       // the absence of `groups` is what "disabled" means here — for every provider.
@@ -430,12 +437,36 @@ export default {
     inboxId() {
       return this.currentChat.inbox_id;
     },
+    // Instagram and TikTok do not support sending text and attachments in the same message.
+    // For Instagram, combining them causes duplicate messages due to separate echo events per component.
+    // For TikTok, the API rejects messages that mix text and media.
+    // To handle both cases, text and attachments are always sent as separate messages. A WhatsApp
+    // group's thread is WhatsApp whichever number it leaves through, even before the agent's
+    // numbers in it are known.
+    sendsPartsSeparately() {
+      if (this.isPrivate) return false;
+      return (
+        this.isAWhatsAppChannel ||
+        this.isGroupConversation ||
+        this.isAnInstagramChannel ||
+        this.isATiktokChannel
+      );
+    },
+    // The inbox the reply leaves through decides how it is composed: in a WhatsApp group sent
+    // as another number, that number's inbox, which may be the only one the agent has.
     inbox() {
-      return this.$store.getters['inboxes/getInbox'](this.inboxId);
+      const sendingInboxId =
+        this.isGroupConversation && this.sendAsInboxId
+          ? this.sendAsInboxId
+          : this.inboxId;
+      return this.$store.getters['inboxes/getInbox'](sendingInboxId);
     },
     messagePlaceHolder() {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.GROUPS_DISABLED_RESTRICTED');
+      }
+      if (this.isGroupDisabled && !this.isOnPrivateNote) {
+        return this.$t('CONVERSATION.FOOTER.GROUP_DISABLED_RESTRICTED');
       }
       if (this.isGroupLeft && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.GROUP_LEFT_RESTRICTED');
@@ -689,6 +720,9 @@ export default {
     },
     isEditorDisabled() {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
+        return true;
+      }
+      if (this.isGroupDisabled && !this.isOnPrivateNote) {
         return true;
       }
       if (this.isGroupLeft && !this.isOnPrivateNote) {
@@ -1123,14 +1157,7 @@ export default {
       }
       if (!this.showMentions) {
         const copilotAcceptedMessage = this.getCopilotAcceptedMessage();
-        const isOnWhatsApp = this.isAWhatsAppChannel;
-        // Instagram and TikTok do not support sending text and attachments in the same message.
-        // For Instagram, combining them causes duplicate messages due to separate echo events per component.
-        // For TikTok, the API rejects messages that mix text and media.
-        // To handle both cases, text and attachments are always sent as separate messages.
-        const isOnInstagram = this.isAnInstagramChannel;
-        const isOnTiktok = this.isATiktokChannel;
-        if ((isOnWhatsApp || isOnInstagram || isOnTiktok) && !this.isPrivate) {
+        if (this.sendsPartsSeparately) {
           this.sendMessageAsMultipleMessages(
             this.message,
             copilotAcceptedMessage
@@ -1502,7 +1529,7 @@ export default {
 
       return payload;
     },
-    // The reply inbox picked in a group (GroupSendAsPicker) goes on every public part of the
+    // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
     // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
     setSendAsInPayload(payload) {
       if (!this.sendAsInboxId || !this.isGroupConversation || payload.private) {
@@ -1783,11 +1810,14 @@ export default {
       @execute-copilot-action="executeCopilotAction"
     />
     <GroupSendAsPicker
-      v-if="isGroupConversation && !isOnPrivateNote && groupContactId"
+      v-if="isGroupConversation && groupContactId"
+      v-show="!isOnPrivateNote"
       :key="currentChat.id"
       v-model="sendAsInboxId"
       :contact-id="groupContactId"
+      :conversation-id="currentChat.id"
       :owner-inbox-id="currentChat.inbox_id"
+      :audience-inbox-ids="currentChat.audience_inbox_ids || []"
     />
     <ArticleSearchPopover
       v-if="showArticleSearchPopover && connectedPortalSlug"
