@@ -101,5 +101,11 @@ RSpec.describe AutomationRules::InteractiveListService do
     let(:conversation) { create(:conversation, account: account, contact: contact) }
 
     it_behaves_like 'a numbered text menu'
+
+    it 'renders the body once, so template syntax in a contact name stays literal' do
+      contact.update!(name: '{{agent.email}}')
+
+      expect(perform(conversation).content).to start_with('Olá {{agent.email}}, escolha o atendimento:')
+    end
   end
 end

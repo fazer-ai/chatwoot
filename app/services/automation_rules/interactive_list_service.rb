@@ -34,7 +34,7 @@ class AutomationRules::InteractiveListService
     # The same render Liquidable runs at create, done now so the final body can be checked first. It
     # marks the message rendered, so the create callback does not render it a second time.
     message.send(:process_liquid_in_content)
-    return create_text_message(message.content) unless list_supported? && list_body_fits?(message)
+    return create_text_message(message.content.to_s.strip.present?) unless list_supported? && list_body_fits?(message)
 
     message.save!
     message
@@ -71,8 +71,10 @@ class AutomationRules::InteractiveListService
     )
   end
 
-  def create_text_message(rendered_body)
-    params = { content: numbered_text(rendered_body), private: false, content_attributes: { automation_rule_id: @rule.id } }
+  # The text message renders its own Liquid at create, so it gets the raw body: a body rendered here and
+  # rendered again there would run whatever template syntax a contact's name or attribute carries.
+  def create_text_message(body_renders_text)
+    params = { content: numbered_text(body_renders_text), private: false, content_attributes: { automation_rule_id: @rule.id } }
     Messages::MessageBuilder.new(nil, @conversation, params).perform
   end
 
@@ -84,13 +86,14 @@ class AutomationRules::InteractiveListService
     list_item
   end
 
-  # Takes the body already rendered, so a body that renders empty leaves the options on their own.
-  def numbered_text(rendered_body)
+  # A body that renders empty is left out, so the options stand on their own.
+  def numbered_text(body_renders_text)
     lines = items.each_with_index.map do |item, index|
       line = "#{index + 1}. #{item[:title].strip}"
       item[:description].present? ? "#{line} - #{item[:description]}" : line
     end
-    [rendered_body.to_s.strip.presence, lines.join("\n")].compact.join("\n\n")
+    body = body_renders_text ? @params[:body] : nil
+    [body, lines.join("\n")].compact.join("\n\n")
   end
 
   def items

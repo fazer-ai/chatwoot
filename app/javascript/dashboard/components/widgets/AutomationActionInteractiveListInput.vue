@@ -109,7 +109,12 @@ const removeItem = index => {
           :placeholder="
             $t('AUTOMATION.ACTION.INTERACTIVE_LIST.ITEM_TITLE_PLACEHOLDER')
           "
-          v-bind="counter(item.title, INTERACTIVE_LIST_LIMITS.MAX_TITLE_LENGTH)"
+          v-bind="
+            counter(
+              item.title?.trim(),
+              INTERACTIVE_LIST_LIMITS.MAX_TITLE_LENGTH
+            )
+          "
           data-testid="interactive-list-item-title"
           @update:model-value="value => updateItem(index, 'title', value)"
         />
