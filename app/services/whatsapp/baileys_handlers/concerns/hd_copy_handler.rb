@@ -11,7 +11,7 @@
 # way a job waits for a busy chat, by retrying, and only after WAIT_FOR_STANDARD_COPY without
 # one is it filed as a message of its own, leaving a note under the standard copy's id so a
 # standard copy that turns up even later is recognized and not filed beside it.
-module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
+module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler # rubocop:disable Metrics/ModuleLength
   extend ActiveSupport::Concern
 
   # Matched on the name, since protobufjs writes the enum by name and WhatsApp keeps adding
@@ -24,8 +24,13 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
   # behind. Three retries of the job (15s apart) cover a backlog and a slow download, and a
   # standard copy that has not shown up by then was lost.
   WAIT_FOR_STANDARD_COPY = 45.seconds
+  # A standard copy still being processed (a long video downloading) is waited for longer,
+  # up to this, so a slow download does not split the pair. The bound covers a worker killed
+  # mid-processing, whose marker outlives it.
+  WAIT_FOR_STANDARD_COPY_IN_PROGRESS = 5.minutes
   HD_COPY_FIRST_SEEN_KEY = 'BAILEYS_HD_COPY_FIRST_SEEN::%<inbox_id>s::%<source_id>s'.freeze
-  # Receipts keep coming under the HD copy's own id, which has no row of its own once merged.
+  # Receipts, edits and revokes keep coming under the id of the copy that was not filed, and
+  # this points them at the row that holds the message.
   HD_COPY_MERGED_KEY = 'BAILEYS_HD_COPY_MERGED::%<inbox_id>s::%<source_id>s'.freeze
   HD_COPY_MERGED_TTL = 30.days
   HD_COPY_FILED_ALONE_KEY = 'BAILEYS_HD_COPY_FILED_ALONE::%<inbox_id>s::%<source_id>s'.freeze
@@ -42,35 +47,59 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
     standard = inbox.messages.find_by(source_id: parent_id)
     return merge_into_standard_message(standard) if standard
 
-    raise Whatsapp::Session::Inbound::Locks::Busy, "HD copy #{raw_message_id} waits for #{parent_id}" if waiting_for_standard_copy?
+    raise Whatsapp::Session::Inbound::Locks::Busy, "HD copy #{raw_message_id} waits for #{parent_id}" if waiting_for_standard_copy?(parent_id)
 
     Redis::Alfred.set(hd_copy_filed_alone_key(parent_id), raw_message_id, ex: HD_COPY_MERGED_TTL)
     false
   end
 
   # A standard copy arriving after its HD copy gave up waiting and was filed: the HD row is
-  # the message, and the standard copy's receipts are acknowledged like a merged copy's.
+  # the message, and later events under the standard id are pointed at it. When the HD
+  # download had failed, the standard file is what the row gets.
   def standard_copy_of_hd_copy_filed_alone?
     return false unless should_attach_media?
 
     hd_copy_id = Redis::Alfred.get(hd_copy_filed_alone_key(raw_message_id))
-    return false if hd_copy_id.blank? || !inbox.messages.exists?(source_id: hd_copy_id)
+    return false if hd_copy_id.blank?
 
-    mark_hd_copy_merged
+    hd_copy = inbox.messages.find_by(source_id: hd_copy_id)
+    return false if hd_copy.nil?
+
+    mark_hd_copy_merged(hd_copy)
+    give_missing_file(hd_copy)
     true
+  end
+
+  def give_missing_file(message)
+    return if message.deleted? || message.attachments.exists?
+
+    blob = upload_blob
+    return if blob.nil?
+
+    message.with_lock do
+      next if message.deleted? || message.attachments.exists?
+
+      message.attachments.create!(account_id: message.account_id, file_type: file_content_type, file: blob)
+      message.update!(is_unsupported: false)
+    end
   end
 
   def hd_copy_filed_alone_key(standard_id)
     format(HD_COPY_FILED_ALONE_KEY, inbox_id: inbox.id, source_id: standard_id)
   end
 
-  def mark_hd_copy_merged
-    Redis::Alfred.set(format(HD_COPY_MERGED_KEY, inbox_id: inbox.id, source_id: raw_message_id), 1, ex: HD_COPY_MERGED_TTL)
+  def mark_hd_copy_merged(message)
+    Redis::Alfred.set(format(HD_COPY_MERGED_KEY, inbox_id: inbox.id, source_id: raw_message_id), message.id, ex: HD_COPY_MERGED_TTL)
   end
 
-  # An event about an HD copy that lives in its standard copy's row (merge_into_standard_message).
-  def merged_hd_copy?(source_id)
-    Redis::Alfred.exists?(format(HD_COPY_MERGED_KEY, inbox_id: inbox.id, source_id: source_id))
+  # The message an event under the id of an unfiled copy is about, or nil.
+  def find_hd_pair_message(source_id)
+    return if source_id.blank?
+
+    message_id = Redis::Alfred.get(format(HD_COPY_MERGED_KEY, inbox_id: inbox.id, source_id: source_id))
+    return if message_id.blank?
+
+    @message = inbox.messages.find_by(id: message_id)
   end
 
   # The id of the standard copy this message is the HD copy of, or nil when it is not one.
@@ -105,25 +134,35 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
 
   # Counted from the first time this HD copy was seen, which a retry of the same job, or a
   # redelivery of the same webhook, finds already written.
-  def waiting_for_standard_copy?
+  def waiting_for_standard_copy?(standard_id)
     key = format(HD_COPY_FIRST_SEEN_KEY, inbox_id: inbox.id, source_id: raw_message_id)
     now = Time.current.to_i
     Redis::Alfred.set(key, now, nx: true, ex: 1.day)
-    now - Redis::Alfred.get(key).to_i < WAIT_FOR_STANDARD_COPY.to_i
+    waited = now - Redis::Alfred.get(key).to_i
+    return true if waited < WAIT_FOR_STANDARD_COPY.to_i
+
+    waited < WAIT_FOR_STANDARD_COPY_IN_PROGRESS.to_i && standard_copy_in_progress?(standard_id)
+  end
+
+  # The marker the standard copy's own job holds while it downloads and files it.
+  def standard_copy_in_progress?(standard_id)
+    Redis::Alfred.exists?(format(Redis::RedisKeys::MESSAGE_SOURCE_KEY, id: "#{inbox.id}_#{standard_id}"))
   end
 
   # Always answers true: the HD copy belongs to this row whether or not its file made it in.
   def merge_into_standard_message(standard)
-    mark_hd_copy_merged
+    mark_hd_copy_merged(standard)
     return true if hd_copy_already_merged?(standard)
 
-    file = download_hd_file(standard)
-    return true if file.nil?
+    # Uploaded before the row is touched: a storage failure then leaves the standard file in
+    # place and the HD copy free to be retried.
+    blob = upload_blob
+    return true if blob.nil?
 
     standard.with_lock do
       # Read again under the row lock: an agent deleting the message while the HD file was
       # downloading must not get the file back on a message they removed.
-      replace_standard_file(standard, file) unless hd_copy_already_merged?(standard)
+      replace_standard_file(standard, blob) unless hd_copy_already_merged?(standard)
     end
     true
   end
@@ -133,11 +172,12 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
     standard.deleted? || standard.content_attributes[HD_SOURCE_ID] == raw_message_id
   end
 
-  # A failed download keeps the standard file, which is the same picture in less detail.
-  def download_hd_file(standard)
-    { io: download_attachment_file, filename: build_attachment_filename, content_type: message_mimetype }
+  # The file of the message being handled, stored, or nil when it could not be downloaded:
+  # the row then keeps what it has.
+  def upload_blob
+    ActiveStorage::Blob.create_and_upload!(io: download_attachment_file, filename: build_attachment_filename, content_type: message_mimetype)
   rescue Down::Error => e
-    Rails.logger.error "Failed to download the HD copy #{raw_message_id} of message #{standard.source_id}: #{e.message}"
+    Rails.logger.error "Failed to download the file of #{raw_message_id} for its HD pair: #{e.message}"
     nil
   end
 

@@ -111,6 +111,8 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
 
     expect { deliver(standard_copy('SD14')) }.not_to change(Message, :count)
     expect(inbox.messages.where(source_id: 'SD14')).to be_empty
+    expect(stored_bytes(inbox.messages.find_by!(source_id: 'HD14'))).to eq(['hd HD14'])
+    expect(a_request(:get, whatsapp_channel.media_url('SD14'))).not_to have_been_made
 
     params = { webhookVerifyToken: webhook_verify_token, event: 'messages.update',
                data: [{ key: key('SD14', from_me: true), update: { status: 3 } }] }
@@ -123,6 +125,61 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
     Redis::Alfred.set(key, 'HD16', ex: 1.day)
 
     expect { deliver(standard_copy('SD16')) }.to change(inbox.messages, :count).by(1)
+  end
+
+  it 'gives a lone HD copy whose download failed the file of its late standard copy' do
+    hd = hd_copy('HD17', 'SD17')
+    stub_request(:get, whatsapp_channel.media_url('HD17')).to_return(status: 500)
+    expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+    travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) { deliver(hd) }
+    expect(inbox.messages.find_by!(source_id: 'HD17').is_unsupported).to be(true)
+
+    expect { deliver(standard_copy('SD17')) }.not_to change(Message, :count)
+
+    message = inbox.messages.find_by!(source_id: 'HD17')
+    expect(message.is_unsupported).to be(false)
+    expect(stored_bytes(message)).to eq(['standard SD17'])
+  end
+
+  # A long video still downloading on its own job holds its processing marker.
+  it 'keeps waiting past the first window while the standard copy is still being filed' do
+    hd = hd_copy('HD18', 'SD18')
+    expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+    Redis::Alfred.set(format(Redis::RedisKeys::MESSAGE_SOURCE_KEY, id: "#{inbox.id}_SD18"), true, ex: 1.day)
+
+    travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) do
+      expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+    end
+    travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY_IN_PROGRESS + 1.second) do
+      expect { deliver(hd) }.to change(inbox.messages, :count).by(1)
+    end
+  end
+
+  it 'applies a receipt and a revoke under the HD id to the standard message' do
+    deliver(standard_copy('SD19'))
+    deliver(hd_copy('HD19', 'SD19'))
+    standard = inbox.messages.find_by!(source_id: 'SD19')
+
+    update = { webhookVerifyToken: webhook_verify_token, event: 'messages.update',
+               data: [{ key: key('HD19', from_me: true), update: { status: 3 } }] }
+    Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: update).perform
+    expect(standard.reload.status).to eq('delivered')
+
+    revoke = { key: key('REVOKE19', from_me: true), messageTimestamp: timestamp,
+               message: { protocolMessage: { type: 'REVOKE', key: key('HD19', from_me: true) } } }
+    deliver(revoke)
+    expect(standard.reload.content_attributes['deleted_by_contact']).to be(true)
+  end
+
+  it 'leaves the standard file and the HD copy retryable when storing the HD file fails' do
+    deliver(standard_copy('SD20'))
+    allow(ActiveStorage::Blob).to receive(:create_and_upload!).and_raise(Errno::ECONNRESET)
+
+    expect { deliver(hd_copy('HD20', 'SD20')) }.to raise_error(Errno::ECONNRESET)
+
+    standard = inbox.messages.find_by!(source_id: 'SD20')
+    expect(stored_bytes(standard)).to eq(['standard SD20'])
+    expect(standard.content_attributes).not_to have_key('hd_source_id')
   end
 
   it 'drops an HD copy from a blocked contact without waiting for its standard copy' do

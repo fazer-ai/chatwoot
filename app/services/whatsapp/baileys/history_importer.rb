@@ -33,6 +33,8 @@
 class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysService
   include Import::HistorySettlement
 
+  HD_COPY_ID = :hd_copy_id
+
   # All Inbound::Coverage asks of a message is when it was sent. The raw Baileys hash is
   # not a model and never will be, so it is asked through this rather than by teaching
   # Coverage a second shape.
@@ -171,12 +173,13 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   # its standard copy it is then a repeat, which `unstored` drops (the standard one is sent
   # first and sorts first). Without one, because the standard entry is a marker or sits in
   # another frame, the message is kept, and a standard copy imported later is recognized as
-  # already stored.
+  # already stored. The copy's own id rides along (HD_COPY_ID) because the live path files a
+  # lone HD copy under it, and that row is the same message too.
   def under_standard_ids(rows)
     rows.map do |raw|
       @raw_message = raw
       standard_id = dual_upload_parent_id
-      standard_id.blank? ? raw : raw.merge(key: raw[:key].merge(id: standard_id))
+      standard_id.blank? ? raw : raw.merge(key: raw[:key].merge(id: standard_id)).merge(HD_COPY_ID => raw.dig(:key, :id))
     end
   end
 
@@ -199,11 +202,13 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   # One query for the chat rather than one per message, and inside the lock, so a
   # redelivery cannot pass this check alongside the run writing the rows it checks for.
   # `uniq` first because the phone repeats itself within a single dump.
+  #
+  # An HD copy's own id counts for its whole pair: the live path files a lone HD copy under it.
   def unstored(ordered)
-    ordered = ordered.uniq { |raw| raw.dig(:key, :id) }
-    ids = ordered.filter_map { |raw| raw.dig(:key, :id) }
+    ids = ordered.flat_map { |raw| [raw.dig(:key, :id), raw[HD_COPY_ID]] }.compact
     stored = inbox.messages.where(source_id: ids).pluck(:source_id).to_set
-    ordered.reject { |raw| stored.include?(raw.dig(:key, :id)) }
+    stored += ordered.filter_map { |raw| raw.dig(:key, :id) if stored.include?(raw[HD_COPY_ID]) }
+    ordered.uniq { |raw| raw.dig(:key, :id) }.reject { |raw| stored.include?(raw.dig(:key, :id)) }
   end
 
   def gap?(raw)

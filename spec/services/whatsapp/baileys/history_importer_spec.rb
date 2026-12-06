@@ -537,6 +537,16 @@ describe Whatsapp::Baileys::HistoryImporter do
       expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
     end
 
+    # The live path files an HD copy whose standard one never came under the HD copy's own id.
+    it 'leaves out a pair whose HD copy the live path already stored on its own' do
+      conversation = create(:conversation, inbox: inbox, account: inbox.account)
+      create(:message, conversation: conversation, inbox: inbox, source_id: 'HD', content: 'stored live')
+
+      import([standard, hd_copy('HD', 'SD')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['HD'])
+    end
+
     it 'files every item of an album' do
       import([standard, hd_copy('ITEM', 'SD', association: 'MEDIA_ALBUM')], watermark: 3.days.ago)
 

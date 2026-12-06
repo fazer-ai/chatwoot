@@ -53,7 +53,8 @@ module Whatsapp::BaileysHandlers::MessagesUpsert
   def handle_revoke
     # The owner's copy first, for a group this inbox only delivers for: a copy it kept from
     # before the group had an owner is retired history.
-    return unless find_relayed_group_message(protocol_revoke_target_id) || find_message_by_source_id(protocol_revoke_target_id)
+    return unless find_relayed_group_message(protocol_revoke_target_id) || find_message_by_source_id(protocol_revoke_target_id) ||
+                  find_hd_pair_message(protocol_revoke_target_id)
 
     @message.update!(deleted_by_contact: true)
   end
