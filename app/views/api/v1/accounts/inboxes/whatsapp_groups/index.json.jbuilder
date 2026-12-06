@@ -18,6 +18,8 @@ json.payload @memberships do |membership|
   json.shown_elsewhere(elsewhere[:inboxes]) do |inbox|
     json.id inbox.id
     json.name inbox.name
+    # Two inboxes can share a name: the number is what tells them apart.
+    json.phone_number inbox.channel.try(:phone_number)
   end
 end
 json.meta do

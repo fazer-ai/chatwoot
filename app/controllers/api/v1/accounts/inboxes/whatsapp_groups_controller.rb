@@ -56,7 +56,8 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
   # named, the others are only counted.
   def enabled_elsewhere(memberships)
     rows = ContactInbox.group_enabled.where(contact_id: memberships.map(&:contact_id)).where.not(inbox_id: @inbox.id)
-    visible = (Current.user ? Current.user.assigned_inboxes : Current.account.inboxes).where(id: rows.select(:inbox_id)).index_by(&:id)
+    scope = Current.user ? Current.user.assigned_inboxes : Current.account.inboxes
+    visible = scope.where(id: rows.select(:inbox_id)).includes(:channel).index_by(&:id)
     rows.order(:id).pluck(:contact_id, :inbox_id).group_by(&:first).transform_values do |pairs|
       { count: pairs.size, inboxes: pairs.filter_map { |_, inbox_id| visible[inbox_id] } }
     end

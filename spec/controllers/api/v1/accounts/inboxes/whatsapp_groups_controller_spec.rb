@@ -32,7 +32,23 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
       get base_url, headers: admin.create_new_auth_token, as: :json
 
-      expect(response.parsed_body['payload'].first['shown_elsewhere']).to eq([{ 'id' => other_inbox.id, 'name' => other_inbox.name }])
+      expect(response.parsed_body['payload'].first['shown_elsewhere'])
+        .to eq([{ 'id' => other_inbox.id, 'name' => other_inbox.name, 'phone_number' => other_inbox.channel.phone_number }])
+    end
+
+    it 'names each other inbox by its number, so two inboxes with the same name can be told apart' do
+      twin = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false,
+                                       phone_number: '+5511900000999').inbox
+      twin.update!(name: other_inbox.name)
+      [other_inbox, twin].each do |i|
+        create(:contact_inbox, contact: group_contact, inbox: i, source_id: '120363000000000010', group_enabled: true)
+      end
+
+      get base_url, headers: admin.create_new_auth_token, as: :json
+
+      elsewhere = response.parsed_body['payload'].first['shown_elsewhere']
+      expect(elsewhere.pluck('name').uniq).to eq([other_inbox.name])
+      expect(elsewhere.pluck('phone_number')).to eq([other_inbox.channel.phone_number, '+5511900000999'])
     end
 
     it 'counts only the inboxes the group is on in' do
