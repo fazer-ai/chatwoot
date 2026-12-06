@@ -352,19 +352,6 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
       expect(inbox.messages.find_by!(source_id: 'X33').content_attributes['deleted']).to be(true)
     end
 
-    # Stored before replies and reactions were moved onto the surviving message.
-    it 'removes a reaction stored under the HD id before the move' do
-      deliver(standard_copy('SD34'))
-      deliver(hd_copy('HD34', 'SD34'))
-      deliver(contact_reaction('X34', 'HD34'))
-      stored = inbox.messages.find_by!(source_id: 'X34')
-      stored.update!(content_attributes: stored.content_attributes.merge('in_reply_to_external_id' => 'HD34'))
-
-      deliver(contact_reaction('X34B', 'HD34', emoji: ''))
-
-      expect(stored.reload.content_attributes['deleted']).to be(true)
-    end
-
     it 'quotes and reacts to a lone HD message when the reply names its late standard copy' do
       hd_message = file_hd_alone('HD35', 'SD35')
 

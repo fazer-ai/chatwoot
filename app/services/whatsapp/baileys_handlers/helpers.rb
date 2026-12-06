@@ -360,13 +360,7 @@ module Whatsapp::BaileysHandlers::Helpers # rubocop:disable Metrics/ModuleLength
   # written later in build_message_content_attributes), so read the target id
   # straight from the raw reaction webhook here.
   def reaction_target_external_id
-    surviving_source_id(raw_reaction_target_external_id)
-  end
-
-  # The id exactly as the reaction carries it, which a reaction stored before targets were moved
-  # onto the surviving message still holds.
-  def raw_reaction_target_external_id
-    unwrap_message_content(@raw_message[:message]).dig(:reactionMessage, :key, :id)
+    surviving_source_id(unwrap_message_content(@raw_message[:message]).dig(:reactionMessage, :key, :id))
   end
 
   # A photo or video sent in HD is one message under two ids (HdCopyHandler), and a quote or a

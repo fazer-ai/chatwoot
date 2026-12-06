@@ -143,8 +143,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
     target_external_id = reaction_target_external_id
     return if target_external_id.blank?
 
-    # A reaction stored before HD pairs were resolved holds the id the reaction named.
-    existing = find_existing_reaction(sender, [target_external_id, raw_reaction_target_external_id].uniq)
+    existing = find_existing_reaction(sender, target_external_id)
     return if existing.nil?
 
     new_attrs = existing.content_attributes.merge('deleted' => true)
@@ -159,14 +158,14 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
     existing
   end
 
-  def find_existing_reaction(sender, target_external_ids)
+  def find_existing_reaction(sender, target_external_id)
     json_path = "(content_attributes#>>'{}')::jsonb"
     # Scope by inbox: the senderless outgoing branch would otherwise match any
     # reaction with the same provider message id, and two inboxes that ever
     # receive colliding WhatsApp ids would step on each other's rows.
     base = Message.where(inbox_id: filing_inbox.id)
                   .where("#{json_path}->>'is_reaction' = 'true'")
-                  .where("#{json_path}->>'in_reply_to_external_id' IN (?)", target_external_ids)
+                  .where("#{json_path}->>'in_reply_to_external_id' = ?", target_external_id)
     matches = if incoming?
                 base.where(sender: sender)
               else
