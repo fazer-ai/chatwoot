@@ -266,7 +266,7 @@ class AutomationRule < ApplicationRecord
     actions.each do |action|
       next unless action['action_name'] == 'send_interactive_list'
 
-      error = AutomationRules::InteractiveListParams.new(action['action_params']&.first).error
+      error = AutomationRules::InteractiveListParams.new(action['action_params']).error
       errors.add(:actions, I18n.t("errors.automation.interactive_list.#{error}")) if error
     end
   end

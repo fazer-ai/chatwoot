@@ -10,6 +10,11 @@
 # renders empty or over WhatsApp's limit (a long contact name, an unset attribute) would make it refuse
 # the list, so that contact gets the numbered text instead, which a text message can always carry.
 #
+# The body is the part the rule renders, the options are sent as the admin typed them, on both paths. So
+# the numbered text is built from the body already rendered here and made inert to any later render:
+# the message renders its content again at create, and an e-mail inbox renders the HTML body once more,
+# with no agent at all, which would otherwise change what `{{agent.name}}` says or fill an option in.
+#
 # A tap on an option comes back as an incoming message whose content is the option's title
 # (`interactive.list_reply.title`, see Whatsapp::IncomingMessageServiceHelpers::CONTENT_PATHS), so a
 # "message content equal to <title>" condition picks it up. That is why the rule requires the titles to
@@ -34,7 +39,7 @@ class AutomationRules::InteractiveListService
     # The same render Liquidable runs at create, done now so the final body can be checked first. It
     # marks the message rendered, so the create callback does not render it a second time.
     message.send(:process_liquid_in_content)
-    return create_text_message(message.content.to_s.strip.present?) unless list_supported? && list_body_fits?(message)
+    return create_text_message(message.content.to_s) unless list_supported? && list_body_fits?(message)
 
     message.save!
     message
@@ -71,10 +76,10 @@ class AutomationRules::InteractiveListService
     )
   end
 
-  # The text message renders its own Liquid at create, so it gets the raw body: a body rendered here and
-  # rendered again there would run whatever template syntax a contact's name or attribute carries.
-  def create_text_message(body_renders_text)
-    params = { content: numbered_text(body_renders_text), private: false, content_attributes: { automation_rule_id: @rule.id } }
+  # The rendered body is escaped for Liquid rather than rendered a second time, which would run whatever
+  # template syntax a contact's name or attribute carries.
+  def create_text_message(rendered_body)
+    params = { content: liquid_literal(numbered_text(rendered_body)), private: false, content_attributes: { automation_rule_id: @rule.id } }
     Messages::MessageBuilder.new(nil, @conversation, params).perform
   end
 
@@ -87,13 +92,28 @@ class AutomationRules::InteractiveListService
   end
 
   # A body that renders empty is left out, so the options stand on their own.
-  def numbered_text(body_renders_text)
+  def numbered_text(rendered_body)
     lines = items.each_with_index.map do |item, index|
-      line = "#{index + 1}. #{item[:title].strip}"
+      line = "#{index + 1}#{line_markdown? ? '\\.' : '.'} #{item[:title].strip}"
       item[:description].present? ? "#{line} - #{item[:description]}" : line
     end
-    body = body_renders_text ? @params[:body] : nil
-    [body, lines.join("\n")].compact.join("\n\n")
+    body = rendered_body.strip.present? ? rendered_body : nil
+    [body, lines.join(line_markdown? ? "\\\n" : "\n")].compact.join("\n\n")
+  end
+
+  # LINE reads the text as Markdown and keeps neither the numbers of an ordered list nor a single line
+  # break, so its options would arrive unnumbered, or all on one line. An escaped marker is plain text and a
+  # trailing backslash is a hard break, which reach the contact as `1.` on lines of their own.
+  def line_markdown?
+    @conversation.inbox.channel_type == 'Channel::Line'
+  end
+
+  # Text that comes out of a Liquid render exactly as it went in. Every render first wraps each `code`
+  # span in a raw block (`modified_liquid_content`), so only what sits outside those spans is escaped.
+  def liquid_literal(text)
+    text.split(/(`.*?`)/m).each_with_index.map do |part, index|
+      index.odd? ? part : part.gsub(/\{\{|\{%/) { |tag| "{{ '#{tag}' }}" }
+    end.join
   end
 
   def items

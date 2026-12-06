@@ -108,4 +108,58 @@ RSpec.describe AutomationRules::InteractiveListService do
       expect(perform(conversation).content).to start_with('Olá {{agent.email}}, escolha o atendimento:')
     end
   end
+
+  # The body is what the rule renders, the options are what the admin typed. Both paths have to agree on
+  # that: a list sends the options as typed, so the numbered text cannot render them.
+  context 'when an option carries template syntax' do
+    before { params['items'] = [{ 'title' => '{{contact.name}}', 'description' => '{{agent.name}}' }, { 'title' => 'Suporte' }] }
+
+    it 'keeps it literal in the interactive list' do
+      channel = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false)
+      conversation = create(:conversation, account: account, inbox: channel.inbox, contact: contact)
+
+      expect(perform(conversation).content_attributes['items'].first).to include('title' => '{{contact.name}}',
+                                                                                 'description' => '{{agent.name}}')
+    end
+
+    it 'keeps it literal in the numbered text' do
+      conversation = create(:conversation, account: account, contact: contact)
+
+      expect(perform(conversation).content).to end_with("1. {{contact.name}} - {{agent.name}}\n2. Suporte")
+    end
+  end
+
+  context 'when the inbox is e-mail and the conversation has an agent' do
+    let(:agent) { create(:user, account: account, name: 'Nina Atendente') }
+    let(:channel) { create(:channel_email, account: account) }
+    let(:conversation) { create(:conversation, account: account, inbox: channel.inbox, contact: contact, assignee: agent) }
+
+    before do
+      params['body'] = 'Atendimento por {{agent.name}}'
+      params['items'] = [{ 'title' => '{{contact.name}}' }, { 'title' => 'Suporte' }]
+    end
+
+    it 'sends the HTML with the same body and options as the message' do
+      message = perform(conversation)
+      html = message.content_attributes.dig('email', 'html_content', 'full')
+
+      expect(message.content).to eq("Atendimento por Nina Atendente\n\n1. {{contact.name}}\n2. Suporte")
+      expect(html).to include('Atendimento por Nina Atendente')
+      expect(html).to include('{{contact.name}}')
+      expect(html).not_to include('Contato Teste')
+      expect(message.content_attributes.dig('email', 'text_content', 'full')).to include('Atendimento por Nina Atendente')
+    end
+  end
+
+  context 'when the inbox is LINE and the body renders empty' do
+    let(:channel) { create(:channel_line, account: account) }
+    let(:conversation) { create(:conversation, account: account, inbox: channel.inbox, contact: contact) }
+
+    it 'delivers the options with the numbers the contact answers with' do
+      params['body'] = '{{contact.email}}'
+      contact.update!(email: nil)
+
+      expect(perform(conversation).outgoing_content).to eq("1. Falar com vendas - Planos e preços\n2. Segunda via de boleto")
+    end
+  end
 end
