@@ -64,7 +64,7 @@ class Api::V1::Accounts::Conversations::ScheduledMessagesController < Api::V1::A
   def ensure_group_canceller
     return if @scheduled_message.cancellable_by?(Current.user)
 
-    raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed')
+    raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.scheduled_messages.cancel_not_allowed')
   end
 
   def scheduled_message

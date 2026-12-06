@@ -71,7 +71,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
   def ensure_group_canceller
     return if @recurring_scheduled_message.cancellable_by?(Current.user)
 
-    raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed')
+    raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.scheduled_messages.cancel_not_allowed')
   end
 
   def set_recurring_scheduled_message

@@ -57,6 +57,7 @@ pt_BR:
         item_titles_not_unique: Os títulos das opções da lista interativa precisam ser diferentes entre si
     scheduled_messages:
       cannot_delete_processed: Não é possível excluir uma mensagem agendada que já foi enviada ou falhou
+      cancel_not_allowed: Só o autor, um administrador ou quem tem acesso à caixa pela qual ela sai pode remover esta mensagem agendada.
     conversations:
       already_assigned: "%{agent_name} já está atendendo esta conversa."
       outside_working_hours: "Esta caixa está fora do horário de funcionamento, então as conversas dela não podem ser atribuídas agora."

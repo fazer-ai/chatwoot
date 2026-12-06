@@ -8,23 +8,36 @@
 #
 # Narrowed where the payload leaves for one person: the conversation partial and the notification
 # list for the requester, and ActionCableBroadcastJob for each pubsub token, since one broadcast
-# reaches agents who see the group through different inboxes. A payload is narrowed wherever the
-# conversation sits in it (the event itself, under `conversation` in a typing event, under
-# `notification.primary_actor` in a notification), so a new event that carries one is covered too.
+# reaches agents who see the group through different inboxes. In an event the conversation sits at
+# one of PATHS (the event itself, the conversation of a typing event, the primary actor of a
+# notification), and only the hashes on that path are copied: a key of the same name anywhere else,
+# a custom attribute say, is somebody's data and is left alone.
 class Conversations::AudienceNarrowing
   KEY = :audience_inbox_ids
+  PATHS = [[], [:conversation], [:notification, :primary_actor]].freeze
 
   # For a page of conversations, the requester's account user comes from the request and the
   # requester's memberships load once with the user, so a page costs no query per conversation.
   def self.ids_for(conversation, user)
-    ids = conversation.audience_inbox_ids
-    return ids if ids == [conversation.inbox_id]
+    narrow_for_user(conversation.audience_inbox_ids, conversation.inbox_id, user, conversation.account_id)
+  end
 
-    account_user = account_user_of(user, conversation.account_id)
+  # `data`, a conversation's push payload, as `user` may see it, for a list rendered for one person.
+  def self.payload_for(user, account_id, data)
+    ids = fetch(data, KEY)
+    return data if ids.nil?
+
+    data.merge(key_in(data) => narrow_for_user(Array(ids), fetch(data, :inbox_id), user, account_id))
+  end
+
+  def self.narrow_for_user(ids, own, user, account_id)
+    return ids if ids == [own]
+
+    account_user = account_user_of(user, account_id)
     return ids if account_user&.administrator?
 
     seen = account_user ? user.inbox_members.map(&:inbox_id) : []
-    ids & ([conversation.inbox_id] | seen)
+    ids & ([own] | seen)
   end
 
   def self.account_user_of(user, account_id)
@@ -34,61 +47,56 @@ class Conversations::AudienceNarrowing
     user.account_users.find_by(account_id: account_id)
   end
 
-  # `data` as `user` may see it, for a payload rendered for one person.
-  def self.payload_for(user, account_id, data)
-    token = user.try(:pubsub_token)
-    new(account_id: account_id, tokens: [token].compact).data_for(token, data)
+  def self.fetch(hash, key)
+    return unless hash.is_a?(Hash)
+
+    hash.key?(key) ? hash[key] : hash[key.to_s]
   end
 
-  # Whether any conversation in `data` carries an audience.
-  def self.carries_audience?(data)
-    case data
-    when Hash then data.key?(KEY) || data.key?(KEY.to_s) || data.each_value.any? { |value| carries_audience?(value) }
-    when Array then data.any? { |value| carries_audience?(value) }
-    else false
+  def self.key_in(hash) = hash.key?(KEY) ? KEY : KEY.to_s
+
+  # The conversations in `data` that carry an audience, as [path, hash] pairs.
+  def self.audiences_in(data)
+    PATHS.filter_map do |path|
+      holder = path.reduce(data) { |node, key| fetch(node, key) }
+      [path, holder] if holder.is_a?(Hash) && !fetch(holder, KEY).nil?
     end
   end
+
+  def self.carries_audience?(data) = audiences_in(data).any?
 
   def initialize(account_id:, tokens:)
     @account_id = account_id
     @tokens = tokens
   end
 
-  # What `token` receives: `data` with the audience of every conversation in it narrowed to what its
+  # What `token` receives: `data` with the audience of each conversation in it narrowed to what its
   # person sees, or `data` itself when it carries none.
   def data_for(token, data)
-    return data unless self.class.carries_audience?(data)
+    audiences = self.class.audiences_in(data)
+    return data if audiences.empty?
 
-    @audience_ids ||= audience_ids_in(data)
-    narrow_tree(data, token)
+    @audience_ids ||= audiences.flat_map { |_path, holder| Array(self.class.fetch(holder, KEY)) }.uniq
+    audiences.reduce(data) { |result, (path, holder)| replace_at(result, path, narrowed(holder, token)) }
   end
 
   private
 
-  def narrow_tree(value, token)
-    case value
-    when Hash
-      narrowed = value.transform_values { |item| narrow_tree(item, token) }
-      key = [KEY, KEY.to_s].find { |candidate| value.key?(candidate) }
-      key ? narrowed.merge(key => narrow(value, token)) : narrowed
-    when Array then value.map { |item| narrow_tree(item, token) }
-    else value
-    end
+  def narrowed(conversation, token)
+    conversation.merge(self.class.key_in(conversation) => narrow(conversation, token))
   end
 
-  def fetch(hash, key) = hash.key?(key) ? hash[key] : hash[key.to_s]
+  # `data` with the hash at `path` swapped for `value`, copying only the hashes along the path.
+  def replace_at(data, path, value)
+    return value if path.empty?
 
-  def audience_ids_in(value)
-    case value
-    when Hash then Array(fetch(value, KEY)) | value.each_value.flat_map { |item| audience_ids_in(item) }
-    when Array then value.flat_map { |item| audience_ids_in(item) }.uniq
-    else []
-    end
+    key = data.key?(path.first) ? path.first : path.first.to_s
+    data.merge(key => replace_at(data[key], path.drop(1), value))
   end
 
   def narrow(conversation, token)
-    ids = Array(fetch(conversation, KEY))
-    own = fetch(conversation, :inbox_id)
+    ids = Array(self.class.fetch(conversation, KEY))
+    own = self.class.fetch(conversation, :inbox_id)
     return ids if ids == [own]
 
     seen = visible[token]

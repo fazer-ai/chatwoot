@@ -99,16 +99,16 @@ describe 'WhatsApp group access follow-ups', type: :request do
   end
 
   describe 'cancelling once the group can no longer send through the number' do
-    def schedule_series(user)
+    def schedule_series(user, **extra)
       post "#{base}/recurring_scheduled_messages",
            params: { content: 'diário', status: 'active', recurrence_rule: { frequency: 'daily', interval: 1, end_type: 'never' },
-                     scheduled_at: 5.minutes.from_now.iso8601 },
+                     scheduled_at: 5.minutes.from_now.iso8601, **extra },
            headers: user.create_new_auth_token, as: :json
       RecurringScheduledMessage.last
     end
 
-    def schedule(user)
-      post "#{base}/scheduled_messages", params: { content: 'lembrete', status: 'pending', scheduled_at: 5.minutes.from_now.iso8601 },
+    def schedule(user, **extra)
+      post "#{base}/scheduled_messages", params: { content: 'lembrete', status: 'pending', scheduled_at: 5.minutes.from_now.iso8601, **extra },
                                          headers: user.create_new_auth_token, as: :json
       ScheduledMessage.last
     end
@@ -126,6 +126,27 @@ describe 'WhatsApp group access follow-ups', type: :request do
       delete "#{base}/scheduled_messages/#{scheduled.id}", headers: admin.create_new_auth_token, as: :json
       expect(response).to have_http_status(:success)
       expect(ScheduledMessage.exists?(scheduled.id)).to be(false)
+    end
+
+    it 'lets an administrator, and the author, stop a series whose sending inbox was deleted' do
+      by_admin = schedule_series(agent_xy, send_as_inbox_id: inbox_x.id)
+      by_author = schedule_series(agent_xy, send_as_inbox_id: inbox_x.id)
+      scheduled = schedule(agent_xy, send_as_inbox_id: inbox_x.id)
+      expect([by_admin, by_author, scheduled].map(&:sent_via_inbox_id)).to all(eq(inbox_x.id))
+      stub_request(:delete, %r{x\.baileys\.test/connections/}).to_return(status: 200, body: '{}', headers: json)
+      inbox_x.destroy!
+
+      delete "#{base}/recurring_scheduled_messages/#{by_admin.id}", headers: admin.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:success)
+      expect(by_admin.reload).not_to be_active
+
+      delete "#{base}/recurring_scheduled_messages/#{by_author.id}", headers: agent_xy.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:success)
+      expect(by_author.reload).not_to be_active
+
+      delete "#{base}/scheduled_messages/#{scheduled.id}", headers: agent_y.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.parsed_body['error']).to eq(I18n.t('errors.scheduled_messages.cancel_not_allowed'))
     end
 
     it 'lets someone with access to the number cancel after the number left the group, and still not someone without it' do
@@ -237,6 +258,14 @@ describe 'WhatsApp group access follow-ups', type: :request do
 
       payload = received_by(agent_x.pubsub_token, 'notification.created', data)
       expect(payload[:notification][:primary_actor][:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id)
+    end
+
+    it 'leaves a custom attribute that happens to share the name alone' do
+      data = conversation_data.merge(custom_attributes: { 'audience_inbox_ids' => [999] })
+
+      payload = received_by(agent_x.pubsub_token, 'conversation.mentioned', data)
+      expect(payload[:custom_attributes]).to eq('audience_inbox_ids' => [999])
+      expect(payload[:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id)
     end
 
     it 'leaves an event about anything else as it was' do
