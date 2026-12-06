@@ -127,6 +127,14 @@ RSpec.describe AutomationRules::InteractiveListService do
 
       expect(perform(conversation).content).to end_with("1. {{contact.name}} - {{agent.name}}\n2. Suporte")
     end
+
+    # Every render leaves a `code` span alone, so escaping inside one would show the escape itself.
+    it 'keeps a code span in the body as written' do
+      conversation = create(:conversation, account: account, contact: contact)
+      params['body'] = 'Digite `{{contact.name}}` ou {{contact.name}}:'
+
+      expect(perform(conversation).content).to start_with("Digite `{{contact.name}}` ou Contato Teste:\n\n1. {{contact.name}}")
+    end
   end
 
   context 'when the inbox is e-mail and the conversation has an agent' do
