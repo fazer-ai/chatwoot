@@ -7,7 +7,7 @@
 class Api::V1::Accounts::Inboxes::ProviderConnectionsController < Api::V1::Accounts::BaseController
   def index
     inboxes = policy_scope(Current.account.inboxes).where(channel_type: 'Channel::Whatsapp').select(:id, :channel_id)
-    channels = Channel::Whatsapp.where(id: inboxes.map(&:channel_id), provider: session_providers)
+    channels = Channel::Whatsapp.where(id: inboxes.map(&:channel_id), provider: Whatsapp::Session::Registry.session_family_providers)
                                 .select(:id, :provider, :provider_connection)
                                 .index_by(&:id)
 
@@ -23,9 +23,5 @@ class Api::V1::Accounts::Inboxes::ProviderConnectionsController < Api::V1::Accou
 
       { id: inbox.id, provider_connection: channel.provider_connection_data }
     end
-  end
-
-  def session_providers
-    Channel::Whatsapp::PROVIDERS.select { |provider| Whatsapp::Session::Registry.session_family?(provider) }
   end
 end
