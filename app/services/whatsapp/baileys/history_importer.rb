@@ -95,7 +95,7 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   end
 
   def messages = @messages ||= Array(processed_params[:messages])
-  def batch = @batch ||= messages.select { |raw| writable?(raw) }
+  def batch = @batch ||= under_standard_ids(messages.select { |raw| writable?(raw) })
   def requested = processed_params[:requested]
   def announce = processed_params[:announce]
   def maybe_announcing(&) = announce ? announcing(&) : yield
@@ -162,12 +162,22 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   def writable?(raw)
     @raw_message = raw
     return false if raw[:messageStubType].present?
-    # The HD copy of a photo or video (HdCopyHandler). History carries no file for either copy
-    # and WhatsApp sends the standard one first, so the HD copy could only add a second empty
-    # bubble for the one message the phone shows.
-    return false if dual_upload_parent_id.present?
 
     !(protocol_revoke? || ignore_message? || reaction_removal?)
+  end
+
+  # The HD copy of a photo or video (HdCopyHandler) is the same message the phone shows once,
+  # and history carries no file for either copy, so it takes the standard copy's id. Beside
+  # its standard copy it is then a repeat, which `unstored` drops (the standard one is sent
+  # first and sorts first). Without one, because the standard entry is a marker or sits in
+  # another frame, the message is kept, and a standard copy imported later is recognized as
+  # already stored.
+  def under_standard_ids(rows)
+    rows.map do |raw|
+      @raw_message = raw
+      standard_id = dual_upload_parent_id
+      standard_id.blank? ? raw : raw.merge(key: raw[:key].merge(id: standard_id))
+    end
   end
 
   # Every id this chat can be addressed by, because WhatsApp names the same peer by phone

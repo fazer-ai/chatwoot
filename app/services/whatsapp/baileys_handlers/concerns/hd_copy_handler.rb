@@ -9,8 +9,9 @@
 # The two copies are two webhooks, and their jobs can run in either order (two workers picking
 # up a backlog start them together). An HD copy that finds no standard message waits for it the
 # way a job waits for a busy chat, by retrying, and only after WAIT_FOR_STANDARD_COPY without
-# one is it filed as a message of its own. So the row is always the standard copy's, the id
-# replies, reactions and receipts point at, and nothing has to be renamed afterwards.
+# one is it filed as a message of its own. Even then it is filed under the standard copy's id,
+# the one replies, reactions and receipts point at, so a standard copy that turns up later
+# still finds its message and is not filed a second time.
 module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
   extend ActiveSupport::Concern
 
@@ -27,6 +28,7 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
   HD_COPY_FIRST_SEEN_KEY = 'BAILEYS_HD_COPY_FIRST_SEEN::%<inbox_id>s::%<source_id>s'.freeze
   # Receipts keep coming under the HD copy's own id, which has no row of its own once merged.
   HD_COPY_MERGED_KEY = 'BAILEYS_HD_COPY_MERGED::%<inbox_id>s::%<source_id>s'.freeze
+  HD_COPY_MERGED_TTL = 30.days
 
   private
 
@@ -42,7 +44,28 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
 
     raise Whatsapp::Session::Inbound::Locks::Busy, "HD copy #{raw_message_id} waits for #{parent_id}" if waiting_for_standard_copy?
 
+    @hd_copy_filed_alone = { hd_id: raw_message_id, standard_id: parent_id }
+    mark_hd_copy_merged
     false
+  end
+
+  # The id the message being filed is stored under: the standard copy's for an HD copy filed
+  # on its own (settled_as_hd_copy_pair?), its own for everything else. Keyed by the HD id, so
+  # nothing else in the same webhook batch can pick it up.
+  def filed_source_id
+    hd_copy_filed_alone? ? @hd_copy_filed_alone[:standard_id] : raw_message_id
+  end
+
+  def hd_copy_content_attributes
+    hd_copy_filed_alone? ? { HD_SOURCE_ID => raw_message_id } : {}
+  end
+
+  def hd_copy_filed_alone?
+    @hd_copy_filed_alone.present? && @hd_copy_filed_alone[:hd_id] == raw_message_id
+  end
+
+  def mark_hd_copy_merged
+    Redis::Alfred.set(format(HD_COPY_MERGED_KEY, inbox_id: inbox.id, source_id: raw_message_id), 1, ex: HD_COPY_MERGED_TTL)
   end
 
   # An event about an HD copy that lives in its standard copy's row (merge_into_standard_message).
@@ -91,7 +114,7 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
 
   # Always answers true: the HD copy belongs to this row whether or not its file made it in.
   def merge_into_standard_message(standard)
-    Redis::Alfred.set(format(HD_COPY_MERGED_KEY, inbox_id: inbox.id, source_id: raw_message_id), standard.id, ex: 1.week)
+    mark_hd_copy_merged
     return true if hd_copy_already_merged?(standard)
 
     file = download_hd_file(standard)

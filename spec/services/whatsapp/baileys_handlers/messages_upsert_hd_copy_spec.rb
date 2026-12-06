@@ -23,8 +23,8 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
     stub_request(:get, /profile-picture-url/).to_return(status: 200, body: { data: { profilePictureUrl: nil } }.to_json)
   end
 
-  def deliver(raw_message)
-    params = { webhookVerifyToken: webhook_verify_token, event: 'messages.upsert', data: { type: 'notify', messages: [raw_message] } }
+  def deliver(*raw_messages)
+    params = { webhookVerifyToken: webhook_verify_token, event: 'messages.upsert', data: { type: 'notify', messages: raw_messages } }
     Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: params).perform
   end
 
@@ -92,16 +92,39 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
     expect(stored_bytes(inbox.messages.find_by!(source_id: 'SD4'))).to eq(['hd HD4'])
   end
 
-  it 'retries an HD copy whose standard one is not stored yet, then stores it as its own message' do
-    hd = hd_copy('HD5', 'SD5-missing')
+  it 'retries an HD copy whose standard one is not stored yet, then stores it under the standard id' do
+    hd = hd_copy('HD5', 'SD5')
     expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
-    expect(inbox.messages.where(source_id: 'HD5')).to be_empty
+    expect(inbox.messages.where(source_id: %w[HD5 SD5])).to be_empty
 
     travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) do
       expect { deliver(hd) }.to change(inbox.messages, :count).by(1)
+      # A standard copy held up even longer finds its message already there.
+      expect { deliver(standard_copy('SD5')) }.not_to change(Message, :count)
     end
 
-    expect(stored_bytes(inbox.messages.find_by!(source_id: 'HD5'))).to eq(['hd HD5'])
+    message = inbox.messages.find_by!(source_id: 'SD5')
+    expect(stored_bytes(message)).to eq(['hd HD5'])
+    expect(message.content_attributes['hd_source_id']).to eq('HD5')
+  end
+
+  it 'keeps the id of the next message in the same webhook after an HD copy filed alone' do
+    hd = hd_copy('HD14', 'SD14')
+    expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+
+    travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) do
+      deliver(hd, standard_copy('OTHER14'))
+    end
+
+    expect(inbox.messages.where(source_id: 'SD14').count).to eq(1)
+    expect(stored_bytes(inbox.messages.find_by!(source_id: 'OTHER14'))).to eq(['standard OTHER14'])
+  end
+
+  it 'drops an HD copy from a blocked contact without waiting for its standard copy' do
+    allow(Whatsapp::BlockedSender).to receive(:silenced?).and_return(true)
+
+    expect { deliver(hd_copy('HD15', 'SD15', from_me: false)) }.not_to raise_error
+    expect(inbox.messages.where(source_id: %w[HD15 SD15])).to be_empty
   end
 
   # Two workers picking up a backlog run the two jobs together, and the HD one can win the lock.

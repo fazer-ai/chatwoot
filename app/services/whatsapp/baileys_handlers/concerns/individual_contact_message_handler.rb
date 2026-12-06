@@ -27,7 +27,6 @@ module Whatsapp::BaileysHandlers::Concerns::IndividualContactMessageHandler
     # 3. Webhook handler times out waiting for channel lock and proceeds
     # 4. By now, source_id should be set, so we can find the message
     return if find_message_by_source_id(raw_message_id)
-    return if settled_as_hd_copy_pair?
 
     set_contact
 
@@ -45,6 +44,8 @@ module Whatsapp::BaileysHandlers::Concerns::IndividualContactMessageHandler
     return mark_existing_reaction_as_removed(sender: @contact) if reaction_removal?
 
     return if Whatsapp::BlockedSender.silenced?(@contact, from_me: !incoming?)
+    # After the sender checks: an HD copy of a message deliberately not filed has nothing to wait for.
+    return if settled_as_hd_copy_pair?
 
     set_first_touch_attribution
     set_conversation
