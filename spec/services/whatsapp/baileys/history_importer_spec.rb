@@ -406,6 +406,24 @@ describe Whatsapp::Baileys::HistoryImporter do
       }.with_indifferent_access
     end
 
+    # The dashboard opens a group's first thread holding the system row's database lock
+    # (ConversationBuilder#group_conversation). The import takes the same lock to find or open the
+    # thread, so the two cannot each open one.
+    { 'an archive' => 10.days.ago, 'a gap' => 1.hour.ago }.each do |kind, sent_at|
+      it "opens the thread of #{kind} under the system row's lock" do
+        locked = []
+        allow_any_instance_of(ContactInbox).to receive(:lock!).and_wrap_original do |original, *args| # rubocop:disable RSpec/AnyInstance
+          locked << original.receiver.id
+          original.call(*args)
+        end
+
+        import([group_message('GRP').merge(messageTimestamp: sent_at.to_i)], watermark: 3.days.ago)
+
+        contact = account_messages.find_by!(source_id: 'GRP').conversation.contact
+        expect(locked).to include(Whatsapp::Groups::SystemInbox.row_for(contact).id)
+      end
+    end
+
     it 'takes the subject the dump carries' do
       import([group_message('GRP')], watermark: 3.days.ago, group_name: 'Obra da casa')
 

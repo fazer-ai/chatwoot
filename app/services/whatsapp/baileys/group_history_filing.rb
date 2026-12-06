@@ -34,11 +34,15 @@ module Whatsapp::Baileys::GroupHistoryFiling
     return [] if run.empty?
 
     @filing_admission = admission
-    file_slices(admission.system_row, run, archived, inbox: admission.system_inbox) do |conversation, raw|
+    # One thread, the system inbox being locked to one conversation, opened under the system row's
+    # lock (Admission#group_conversation), the lock the dashboard takes to open the group's first
+    # thread: otherwise each could open one.
+    conversation = track(admission.group_conversation(archived: archived, occurred_at: sent_at_of(run.first)))
+    run.filter_map do |raw|
       @raw_message = raw
       sender = group_history_author(admission)
       add_group_member(@group_contact, sender) if sender
-      write(conversation, sender, raw)
+      write(reaction_thread(raw, admission.system_inbox) || conversation, sender, raw)
     end
   end
 
