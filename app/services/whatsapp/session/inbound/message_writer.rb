@@ -248,7 +248,7 @@ class Whatsapp::Session::Inbound::MessageWriter
       # receipt is ever going to move.
       status: incoming? ? :sent : :delivered,
       # sent_via_inbox_id: the account's number that wrote a group message (Whatsapp::Groups::Relay).
-      content_attributes: content_attributes, sent_via_inbox_id: self.attributes.sent_via_inbox_id
+      content_attributes: content_attributes, sent_via_inbox_id: self.attributes.sent_via_inbox_id, provider_ingested: true
     }
     # Dated to when it was sent, not to when it was filed. The thread renders in
     # `created_at` order, so an import written at today's timestamp would stack a year of

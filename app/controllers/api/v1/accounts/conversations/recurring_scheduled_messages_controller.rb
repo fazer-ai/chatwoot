@@ -2,7 +2,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
   include Events::Types
 
   before_action :set_recurring_scheduled_message, only: [:update, :destroy]
-  before_action :ensure_group_editor, only: [:update]
+  before_action :ensure_group_editor, only: [:update, :destroy]
 
   rescue_from Whatsapp::Groups::SendAs::NotAllowed do |e|
     render json: { error: e.message }, status: :unprocessable_entity
@@ -58,7 +58,8 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
   private
 
   # Before anything changes, the attachment purged or the next occurrence moved included: in a
-  # WhatsApp group, whoever changes it needs access to the number it leaves through (#1050).
+  # WhatsApp group, whoever changes or removes it needs access to the number it leaves through
+  # (#1050, #1064). Removing a series cancels every occurrence still to come.
   def ensure_group_editor
     return if @recurring_scheduled_message.editable_by?(Current.user)
 

@@ -64,7 +64,13 @@ describe Message, '#group_outbound_allowed' do
 
   it '[M5] leaves private notes and what the inbound path records alone' do
     expect(build_outgoing(sender: agent_x, via: nil, private: true)).to be_valid
-    expect(build_outgoing(sender: nil, via: inbox_y, source_id: 'WA-ECHO')).to be_valid
+    expect(build_outgoing(sender: nil, via: inbox_y, source_id: 'WA-ECHO', provider_ingested: true)).to be_valid
+  end
+
+  # A provider id alone is no proof the provider reported the row: the API takes one from the client (#1064).
+  it '[M5] holds a message with a provider id to the rule unless a WhatsApp writer stored it' do
+    expect(build_outgoing(sender: nil, via: inbox_y, source_id: 'WA-ECHO')).not_to be_valid
+    expect(build_outgoing(sender: agent_x, via: inbox_y, source_id: 'WA-ECHO')).not_to be_valid
   end
 
   it '[M5] [A22] [A30] checks a change a person makes later, against the person making it' do

@@ -53,8 +53,9 @@ RSpec.describe Whatsapp::Session::Inbound::Coverage do
     # watermark past its outage and drop what the outage's history sync brings back.
     it 'ignores replies sent through another member inbox' do
       create(:message, conversation: conversation, inbox: inbox, source_id: 'A', created_at: 3.days.ago)
-      create(:message, conversation: conversation, inbox: inbox, message_type: :outgoing, source_id: 'C', created_at: 1.hour.ago,
-                       sent_via_inbox_id: inbox.id + 1)
+      other = create(:inbox, account: inbox.account)
+      create(:message, conversation: conversation, inbox: inbox, account: inbox.account, message_type: :outgoing, source_id: 'C',
+                       created_at: 1.hour.ago, sent_via_inbox_id: other.id)
 
       expect(described_class.watermark(inbox)).to be_within(1.second).of(3.days.ago)
     end
