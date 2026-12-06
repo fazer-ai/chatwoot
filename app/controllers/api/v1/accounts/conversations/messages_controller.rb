@@ -165,7 +165,11 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   def retry_content_attributes
     return message.content_attributes if message.content_attributes.dig('whatsapp_contact_info', 'type') == 'request'
 
-    message.content_attributes.slice(*RETRY_KEPT_CONTENT_ATTRIBUTES)
+    kept = message.content_attributes.slice(*RETRY_KEPT_CONTENT_ATTRIBUTES)
+    # Whoever retries a group send answers for it at send time (Whatsapp::Groups::SendAs.still_allowed?).
+    return kept unless Whatsapp::Groups::SendAs.group_thread?(@conversation) && Current.user.is_a?(User)
+
+    kept.merge(Whatsapp::Groups::SendAs.queued_by(Current.user))
   end
 
   def permitted_params

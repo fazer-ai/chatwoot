@@ -146,20 +146,33 @@ class Whatsapp::Groups::SendAs
     Whatsapp::Session::Model::Address.phone(author.channel.try(:phone_number).to_s.delete('^0-9').presence)
   end
 
+  # Who answers for a group send that is queued again by someone other than its author (a retry, a
+  # reaction replaced on the same number), kept on the message for the check at send time.
+  ACTOR = 'group_send_actor_id'.freeze
+
+  def self.queued_by(user) = { ACTOR => user.id }
+
+  # The person a queued group send is held to: whoever queued it last, else its author. Nil when
+  # that person is gone, and then nobody answers for it.
+  def self.queued_actor(message)
+    actor_id = message.content_attributes.to_h[ACTOR]
+    return User.find_by(id: actor_id) if actor_id.present?
+
+    message.sender if message.sender.is_a?(User)
+  end
+
   # Whether the number a group message names can still send it: read again at send time, since
   # while the send was queued the number may have left the group, the group may have been turned
-  # off there or blocked, or the agent who wrote it may have lost access to the number. With groups
-  # switched off nothing more goes out in a group.
+  # off there or blocked, or the person who queued it may have lost access to the number or be gone.
+  # With groups switched off nothing more goes out in a group.
   def self.still_allowed?(message)
     conversation = message.conversation
     return true unless group_thread?(conversation)
     return false if Contact.exists?(id: conversation.contact_id, blocked: true)
 
     inbox = sending_inbox(message)
-    return false if inbox.nil?
-    return allowed?(actor: message.sender, conversation: conversation, inbox: inbox) if message.sender.is_a?(User)
-
-    member_membership(conversation.contact_id, inbox).present?
+    actor = queued_actor(message)
+    inbox.present? && actor.present? && allowed?(actor: actor, conversation: conversation, inbox: inbox)
   end
 
   # The group a group conversation is addressed to: the id its membership (contact inbox) was

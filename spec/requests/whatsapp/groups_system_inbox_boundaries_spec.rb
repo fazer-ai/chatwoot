@@ -225,6 +225,23 @@ describe 'WhatsApp groups system inbox boundaries', type: :request do
       expect(Whatsapp::Groups::SendAs.still_allowed?(message.reload)).to be(false)
     end
 
+    it 'is refused once its author is gone, since nobody answers for it' do
+      message.update_columns(sender_id: nil, sender_type: nil) # rubocop:disable Rails/SkipsModelValidations
+      expect(Whatsapp::Groups::SendAs.still_allowed?(message.reload)).to be(false)
+    end
+
+    it 'is held to whoever queued it again, not to its author' do
+      message
+      Current.user = agent_xy
+      message.update!(content_attributes: message.content_attributes.merge(Whatsapp::Groups::SendAs.queued_by(agent_xy)))
+      Current.reset
+      agent_x.inbox_members.find_by(inbox: inbox_x).destroy!
+      expect(Whatsapp::Groups::SendAs.still_allowed?(message.reload)).to be(true)
+
+      agent_xy.inbox_members.find_by(inbox: inbox_x).destroy!
+      expect(Whatsapp::Groups::SendAs.still_allowed?(message.reload)).to be(false)
+    end
+
     it 'is refused once its author lost access to the number' do
       message
       agent_x.inbox_members.find_by(inbox: inbox_x).destroy!
@@ -250,6 +267,33 @@ describe 'WhatsApp groups system inbox boundaries', type: :request do
                                                                      headers: agent_y.create_new_auth_token, as: :json
       end.not_to(change { group_conversation.messages.count })
       expect(response).not_to have_http_status(:ok)
+    end
+
+    it 'holds a reaction one agent replaced to that agent, not to the one who reacted first' do
+      target = group_conversation.messages.incoming.where.not(source_id: nil).first
+      post "#{conversation_path}/messages/#{target.id}/reactions", params: { emoji: '👍', send_as_inbox_id: inbox_x.id },
+                                                                   headers: agent_x.create_new_auth_token, as: :json
+      post "#{conversation_path}/messages/#{target.id}/reactions", params: { emoji: '🎉', send_as_inbox_id: inbox_x.id },
+                                                                   headers: agent_xy.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:ok)
+      reaction = group_conversation.messages.where(sent_via_inbox_id: inbox_x.id).where("content_attributes::text LIKE '%is_reaction%'").sole
+
+      agent_x.inbox_members.find_by(inbox: inbox_x).destroy!
+      expect(Whatsapp::Groups::SendAs.still_allowed?(reaction.reload)).to be(true)
+      agent_xy.inbox_members.find_by(inbox: inbox_x).destroy!
+      expect(Whatsapp::Groups::SendAs.still_allowed?(reaction.reload)).to be(false)
+    end
+
+    it 'holds a retry to the agent who retried it' do
+      message = create(:message, conversation: group_conversation, inbox: system_inbox, account: account, message_type: :outgoing,
+                                 sender: agent_x, sent_via_inbox_id: inbox_x.id, content: 'falhou', status: :failed)
+      post "#{conversation_path}/messages/#{message.id}/retry_send_as", headers: agent_xy.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:ok)
+
+      agent_x.inbox_members.find_by(inbox: inbox_x).destroy!
+      expect(Whatsapp::Groups::SendAs.still_allowed?(message.reload)).to be(true)
+      agent_xy.inbox_members.find_by(inbox: inbox_x).destroy!
+      expect(Whatsapp::Groups::SendAs.still_allowed?(message.reload)).to be(false)
     end
 
     it 'names the number that wrote the target when another number reacts to it' do

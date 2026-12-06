@@ -101,6 +101,17 @@ describe 'Scheduled messages in a WhatsApp group', type: :request do
       expect(scheduled.reload.content).to eq('lembrete')
     end
 
+    it 'refuses removing the attachment for someone without access to the number, keeping the file' do
+      schedule(agent_x)
+      scheduled = ScheduledMessage.last
+      scheduled.attachment.attach(io: StringIO.new('conteúdo'), filename: 'nota.txt', content_type: 'text/plain')
+      agent_y = agent_of(inbox_y)
+
+      patch "#{base}/scheduled_messages/#{scheduled.id}", params: { remove_attachment: true }, headers: agent_y.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(scheduled.reload.attachment).to be_attached
+    end
+
     it 'takes an edit by someone else who also has the number' do
       schedule(agent_x)
       scheduled = ScheduledMessage.last
@@ -190,6 +201,18 @@ describe 'Scheduled messages in a WhatsApp group', type: :request do
     it 'is refused with two possible numbers and none picked' do
       expect { schedule_series(agent_xy) }.not_to change(RecurringScheduledMessage, :count)
       expect(response).to have_http_status(:unprocessable_entity)
+    end
+
+    it 'refuses moving the next occurrence for someone without access to the number' do
+      schedule_series(agent_x)
+      series = RecurringScheduledMessage.last
+      pending = series.scheduled_messages.pending.sole
+      agent_y = agent_of(inbox_y)
+
+      patch "#{base}/recurring_scheduled_messages/#{series.id}", params: { scheduled_at: 2.days.from_now.iso8601 },
+                                                                 headers: agent_y.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(series.scheduled_messages.pending.sole).to eq(pending)
     end
 
     it 'refuses an edit of the series by someone without access to its number' do

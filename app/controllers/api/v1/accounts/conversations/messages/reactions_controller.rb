@@ -100,6 +100,8 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
     # with it: this row is about to be sent again, and reusing the id of the
     # previous reaction would make WhatsApp see the resend as that same message.
     new_attrs.delete('pending_source_id')
+    # In a group the row is the number's reaction, and whoever changes it answers for the send.
+    new_attrs.merge!(Whatsapp::Groups::SendAs.queued_by(Current.user)) if group_thread? && Current.user.is_a?(User)
     existing.update!(content: new_content, content_attributes: new_attrs, source_id: nil)
   end
 
