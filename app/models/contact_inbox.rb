@@ -231,27 +231,39 @@ class ContactInbox < ApplicationRecord
   # The number leaving changes who sees the group's conversation and which numbers can answer it,
   # never where the conversation is kept (GroupAudience). As when the group is turned off there, an
   # assignee who saw it only through this inbox is left unassigned (Whatsapp::Groups::Disable.run).
+  # The same departure is heard by every member inbox whose session is up
+  # (Whatsapp::Groups::AccountNumbers), so the row is read again under the group lock: whichever
+  # inbox comes second finds it already marked and changes nothing.
   def mark_group_left!
     convert_legacy_group_left!
     return if group_left_at.present?
 
+    marked = false
     left = Whatsapp::Groups::Disable.run(contact) do
+      next [] if reload.group_left_at.present?
+
+      marked = true
       update!(group_left_at: Time.current)
       group_enabled? ? [inbox_id] : []
     end
-    Whatsapp::Groups::AudienceChange.new(group_contact: contact, turned_off: left).perform
+    Whatsapp::Groups::AudienceChange.new(group_contact: contact, turned_off: left).perform if marked
   end
 
   # A number that comes back counts again from now on. When the group was kept by no number while
   # it was out, what the group sent meanwhile is not kept (Whatsapp::Groups::SystemInbox.resume_filing!).
+  # Read again under the group lock for the same reason as #mark_group_left!.
   def mark_group_rejoined!
     convert_legacy_group_left!
     return if group_left_at.nil?
 
+    marked = false
     Whatsapp::Groups::SystemInbox.under_group_lock(contact) do
+      next if reload.group_left_at.nil?
+
+      marked = true
       Whatsapp::Groups::SystemInbox.resume_filing!(contact) { update!(group_left_at: nil) }
     end
-    Whatsapp::Groups::AudienceChange.new(group_contact: contact).perform
+    Whatsapp::Groups::AudienceChange.new(group_contact: contact).perform if marked
   end
 
   private

@@ -34,6 +34,31 @@ RSpec.describe 'the inbox a WhatsApp group was left from' do # rubocop:disable R
     expect { first.mark_group_left! }.not_to(change { first.reload.group_left_at })
   end
 
+  # Two member inboxes hear the same departure, each holding the row as it read it before the
+  # other marked it: the second one finds it marked under the group lock and changes nothing.
+  it 'marks a departure once when two copies of the row race to mark it' do
+    stale = ContactInbox.find(first.id)
+    first.mark_group_left!
+    left_at = first.reload.group_left_at
+
+    expect(Whatsapp::Groups::AudienceChange).not_to receive(:new)
+    stale.mark_group_left!
+
+    expect(first.reload.group_left_at).to eq(left_at)
+  end
+
+  it 'marks a return once when two copies of the row race to mark it' do
+    first.mark_group_left!
+    stale = ContactInbox.find(first.id)
+    first.mark_group_rejoined!
+
+    expect(Whatsapp::Groups::AudienceChange).not_to receive(:new)
+    expect(Whatsapp::Groups::SystemInbox).not_to receive(:resume_filing!)
+    stale.mark_group_rejoined!
+
+    expect(first.reload.group_left_at).to be_nil
+  end
+
   # The migration that added the column deleted `group_left` from every contact, so a
   # truthy one can only come from a worker of the release before it: the rolling deploy
   # window, where a group left through the old code would otherwise read as still joined.
