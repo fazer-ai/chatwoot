@@ -81,7 +81,9 @@ class Whatsapp::Groups::SendAs
   def self.sendable_inboxes(user:, conversation:)
     return [] unless group_thread?(conversation)
 
-    rows = ContactInbox.group_enabled.where(contact_id: conversation.contact_id, group_left_at: nil).order(:id).includes(inbox: :channel)
+    # Joined to the inboxes: a deleted inbox's rows outlive it until its async destroy runs.
+    rows = ContactInbox.group_enabled.joins(:inbox).where(contact_id: conversation.contact_id, group_left_at: nil).order(:id)
+                       .includes(inbox: :channel)
     accessible = accessible_inboxes(user, conversation).where(id: rows.map(&:inbox_id)).pluck(:id).to_set
     rows.map(&:inbox).select { |inbox| accessible.include?(inbox.id) && sends_as?(inbox) }
   end

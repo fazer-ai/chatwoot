@@ -135,6 +135,21 @@ describe 'WhatsApp group inbound into the system inbox' do # rubocop:disable RSp
       Current.reset
     end
 
+    # Inbox#contact_inboxes is destroyed asynchronously: until that job runs, X's row in the group
+    # points to an inbox that is gone. Found in the live exercise of v3.
+    it '[D10] deleting X: Y keeps receiving and replying while X\'s rows are still being removed' do
+      conversation_id = group_conversation.id
+      admin = create(:user, account: account, role: :administrator)
+      stub_request(:delete, %r{x\.baileys\.test/connections})
+
+      perform_enqueued_jobs(except: [ActiveRecord::DestroyAssociationAsyncJob]) { inbox_x.destroy! }
+      expect(ContactInbox.where(contact: group_contact, inbox_id: inbox_x.id)).to exist
+
+      deliver(inbox_y.reload, group_message('AFTER-DELETE-PENDING'))
+      expect(Message.find_by!(source_id: 'AFTER-DELETE-PENDING').conversation_id).to eq(conversation_id)
+      expect(Whatsapp::Groups::SendAs.sendable_inboxes(user: admin, conversation: group_conversation.reload)).to eq([inbox_y])
+    end
+
     it '[D11] converting X to a provider without groups: it stops counting, Y keeps receiving' do
       conversation_id = group_conversation.id
       channel_x.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations

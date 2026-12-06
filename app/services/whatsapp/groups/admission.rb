@@ -193,8 +193,9 @@ class Whatsapp::Groups::Admission
     member_inboxes.find { |member| Whatsapp::Session::Owner.owns?(member.channel, sender) }
   end
 
+  # Joined to the inboxes: a deleted inbox's rows outlive it until its async destroy runs.
   def member_inboxes
-    @member_inboxes ||= ContactInbox.where(contact_id: group_contact.id).includes(inbox: :channel).map(&:inbox)
+    @member_inboxes ||= ContactInbox.joins(:inbox).where(contact_id: group_contact.id).includes(inbox: :channel).map(&:inbox)
                                     .select { |member| member.channel.is_a?(Channel::Whatsapp) }
   end
 
