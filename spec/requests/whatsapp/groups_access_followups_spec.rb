@@ -98,6 +98,49 @@ describe 'WhatsApp group access follow-ups', type: :request do
     end
   end
 
+  describe 'cancelling once the group can no longer send through the number' do
+    def schedule_series(user)
+      post "#{base}/recurring_scheduled_messages",
+           params: { content: 'diário', status: 'active', recurrence_rule: { frequency: 'daily', interval: 1, end_type: 'never' },
+                     scheduled_at: 5.minutes.from_now.iso8601 },
+           headers: user.create_new_auth_token, as: :json
+      RecurringScheduledMessage.last
+    end
+
+    def schedule(user)
+      post "#{base}/scheduled_messages", params: { content: 'lembrete', status: 'pending', scheduled_at: 5.minutes.from_now.iso8601 },
+                                         headers: user.create_new_auth_token, as: :json
+      ScheduledMessage.last
+    end
+
+    it 'lets an administrator stop a series and remove a schedule after the group is turned off everywhere' do
+      series = schedule_series(agent_x)
+      scheduled = schedule(agent_x)
+      group_off_in(inbox_x)
+      group_off_in(inbox_y)
+
+      delete "#{base}/recurring_scheduled_messages/#{series.id}", headers: admin.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:success)
+      expect(series.reload).not_to be_active
+
+      delete "#{base}/scheduled_messages/#{scheduled.id}", headers: admin.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:success)
+      expect(ScheduledMessage.exists?(scheduled.id)).to be(false)
+    end
+
+    it 'lets someone with access to the number cancel after the number left the group, and still not someone without it' do
+      series = schedule_series(agent_x)
+      row_in(inbox_x).mark_group_left!
+
+      delete "#{base}/recurring_scheduled_messages/#{series.id}", headers: agent_y.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+
+      delete "#{base}/recurring_scheduled_messages/#{series.id}", headers: agent_xy.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:success)
+      expect(series.reload).not_to be_active
+    end
+  end
+
   describe 'cancelling a recurring series' do
     def schedule_series(user)
       post "#{base}/recurring_scheduled_messages",
@@ -142,6 +185,15 @@ describe 'WhatsApp group access follow-ups', type: :request do
       expect(audience_for(admin)).to contain_exactly(system_inbox.id, inbox_x.id, inbox_y.id)
     end
 
+    it 'names in the notification list only the inboxes the agent sees' do
+      create(:notification, account: account, user: agent_x, primary_actor: group_conversation, notification_type: 'conversation_mention')
+
+      get "/api/v1/accounts/#{account.id}/notifications", headers: agent_x.create_new_auth_token, as: :json
+
+      row = response.parsed_body.dig('data', 'payload').find { |item| item['primary_actor_id'] == group_conversation.id }
+      expect(row.dig('primary_actor', 'audience_inbox_ids')).to contain_exactly(system_inbox.id, inbox_x.id)
+    end
+
     it 'names in the conversation list only the inboxes the agent sees' do
       get "/api/v1/accounts/#{account.id}/conversations", params: { status: 'all' }, headers: agent_x.create_new_auth_token, as: :json
 
@@ -176,6 +228,15 @@ describe 'WhatsApp group access follow-ups', type: :request do
 
       payload = received_by(agent_x.pubsub_token, 'conversation.typing_on', data)
       expect(payload[:conversation][:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id)
+    end
+
+    it 'narrows the conversation a notification carries' do
+      notification = create(:notification, account: account, user: agent_x, primary_actor: group_conversation,
+                                           notification_type: 'conversation_mention')
+      data = { notification: notification.push_event_data, unread_count: 1, count: 1, account_id: account.id }
+
+      payload = received_by(agent_x.pubsub_token, 'notification.created', data)
+      expect(payload[:notification][:primary_actor][:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id)
     end
 
     it 'leaves an event about anything else as it was' do

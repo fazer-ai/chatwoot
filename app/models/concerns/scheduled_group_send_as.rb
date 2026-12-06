@@ -30,6 +30,17 @@ module ScheduledGroupSendAs
     Whatsapp::Groups::SendAs.allowed?(actor: user, conversation: conversation, inbox: named_sending_inbox)
   end
 
+  # Whether `user` may cancel it: in a group's conversation in the system inbox, its author or
+  # someone with access to the number it names (an administrator has every number). Unlike an edit,
+  # it does not ask whether the number can still send: a schedule whose group was turned off, or
+  # whose number left the group, has to stay cancellable, or a series would go on failing (#1064).
+  def cancellable_by?(user)
+    return true unless system_inbox_thread? && sent_via_inbox_id.present?
+    return true if !user.is_a?(User) || user == author
+
+    Whatsapp::Groups::SendAs.accessible_inboxes(user, conversation).exists?(id: sent_via_inbox_id)
+  end
+
   # Whether the number it names can still send it for its author, read now.
   def group_send_as_allowed_now?
     actor = author if author.is_a?(User)

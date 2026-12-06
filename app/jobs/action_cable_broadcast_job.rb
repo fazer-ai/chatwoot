@@ -65,7 +65,9 @@ class ActionCableBroadcastJob < ApplicationJob
   # A WhatsApp group's conversation names to each member only the inboxes that member sees
   # (Conversations::AudienceNarrowing, #1064).
   def broadcast_to_members(members, event_name, broadcast_data)
-    audience = Conversations::AudienceNarrowing.new(account_id: broadcast_data.try(:[], :account_id), tokens: members) if broadcast_data.is_a?(Hash)
+    if Conversations::AudienceNarrowing.carries_audience?(broadcast_data)
+      audience = Conversations::AudienceNarrowing.new(account_id: broadcast_data[:account_id] || broadcast_data['account_id'], tokens: members)
+    end
     members.each do |member|
       ActionCable.server.broadcast(
         member,
