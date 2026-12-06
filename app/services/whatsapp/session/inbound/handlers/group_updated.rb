@@ -23,15 +23,13 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
     result = @resolver.perform
     @group_contact = result.group_contact
     @group_contact_inbox = result.group_contact_inbox
-    @conversation = @resolver.event_conversation
+    @conversation = @resolver.event_conversation(departing: account_rows_named('leave'))
     @activity = inbound::GroupActivityWriter.new(conversation: @conversation, actor: payload.actor, delivered_by: inbox)
 
     apply_subject
     apply_description
     apply_settings
-    # A number of the account coming back counts whoever keeps the group, and whichever inbox
-    # heard it: its own session may be down (Whatsapp::Groups::AccountNumbers).
-    account_rows_named('join').each(&:mark_group_rejoined!)
+    track_account_numbers_return
     # Members are filed as contacts, which a hidden group must not do: only whether the account's
     # numbers are still in it is recorded.
     @resolver.admission.filed? ? apply_participants : track_account_numbers_left
@@ -78,18 +76,30 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
     end
   end
 
+  # A number of the account coming back counts whoever keeps the group, and whichever inbox heard
+  # it: its own session may be down. Another inbox's number comes back only on a join newer than its
+  # departure (Whatsapp::Groups::AccountNumbers.mark_returned).
+  def track_account_numbers_return
+    Whatsapp::Groups::AccountNumbers.mark_returned(account_rows_named('join'), hearing_inbox: inbox, at: happened_at)
+  end
+
   # A number of the account left or was removed. That only stops its inbox counting for the group
   # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
   # it is, since another number may still answer it. The filed path also matches the resolved
   # contacts, which may carry the phone a LID-only party did not.
   def track_account_numbers_left(contacts = [])
-    rows = account_rows_named('leave') | Whatsapp::Groups::AccountNumbers.rows_for_contacts(@group_contact, contacts)
-    rows.each(&:mark_group_left!)
+    rows = account_rows_named('leave') | Whatsapp::Groups::AccountNumbers.rows_for_contacts(@group_contact, contacts, hearing_inbox: inbox)
+    Whatsapp::Groups::AccountNumbers.mark_left(rows, at: happened_at)
   end
 
   def account_rows_named(action)
     parties = Array(changes.public_send(action)).map { |party| [party.try(:phone), party.try(:lid)] }
-    Whatsapp::Groups::AccountNumbers.rows_for_parties(@group_contact, parties)
+    Whatsapp::Groups::AccountNumbers.rows_for_parties(@group_contact, parties, hearing_inbox: inbox)
+  end
+
+  # When the change happened, as the session reports it (milliseconds), or nil when it does not.
+  def happened_at
+    Time.zone.at(payload.timestamp / 1000.0) if payload.timestamp.present?
   end
 
   def resolve_participant(party)

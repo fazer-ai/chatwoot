@@ -18,10 +18,10 @@ module Whatsapp::BaileysHandlers::Concerns::GroupEventHelper
   # The thread a group event writes its activity line in, or nil. A group no number keeps has no
   # thread, and every member reports the same event, so only one writes the line
   # (Whatsapp::Groups::Admission#reports_events?).
-  def group_event_conversation(group_contact_inbox)
+  def group_event_conversation(group_contact_inbox, departing: [])
     admission = group_admission(group_contact_inbox)
     admission.record_activity!
-    return unless admission.filed? && admission.reports_events?
+    return unless admission.filed? && admission.reports_events?(departing: departing)
 
     admission.group_conversation
   end

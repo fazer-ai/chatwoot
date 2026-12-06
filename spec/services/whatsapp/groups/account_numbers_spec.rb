@@ -22,7 +22,7 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
       stub_request(:get, /group-invite-code/).to_return(status: 200, body: { code: 'ABC' }.to_json)
       stub_request(:get, /group-request-participants-list/).to_return(status: 200, body: [].to_json)
       stub_request(:get, /profile-picture-url/).to_return(status: 200, body: { data: { profilePictureUrl: nil } }.to_json)
-      stub_request(:get, /group-metadata/).to_return(status: 200, body: { data: { subject: 'Equipe', participants: [] } }.to_json)
+      group_has(channel_a.phone_number, channel_b.phone_number)
       deliver_message(inbox_a, 'SEEN')
       deliver_message(inbox_b, 'SEEN')
     end
@@ -40,9 +40,15 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
       ).perform
     end
 
-    def deliver_participants(inbox, action, phone)
-      update = { id: group_jid, action: action, author: '99999999@lid',
-                 participants: [{ id: '22222222@lid', phoneNumber: "#{phone.delete('+')}@s.whatsapp.net" }] }
+    # The group as the provider describes it now: who is in it.
+    def group_has(*phones)
+      participants = phones.map.with_index { |phone, index| { id: "#{70_000_000 + index}@lid", phoneNumber: "#{phone.delete('+')}@s.whatsapp.net" } }
+      stub_request(:get, /group-metadata/).to_return(status: 200, body: { subject: 'Equipe', participants: participants }.to_json)
+    end
+
+    def deliver_participants(inbox, action, phone, lid: '22222222')
+      participant = { id: "#{lid}@lid", phoneNumber: phone && "#{phone.delete('+')}@s.whatsapp.net" }.compact
+      update = { id: group_jid, action: action, author: '99999999@lid', participants: [participant] }
       Whatsapp::IncomingMessageBaileysService.new(
         inbox: inbox, params: { webhookVerifyToken: token, event: 'group-participants.update', data: update }
       ).perform
@@ -86,6 +92,105 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
       it 'changes no row of the account when the removed number is nobody in it' do
         expect { deliver_participants(inbox_b, 'remove', '+5511977776666') }
           .not_to(change { ContactInbox.where(source_id: group_source_id).order(:id).pluck(:id, :group_left_at) })
+      end
+
+      it 'keeps the other number out when a late copy of an older add arrives after it was removed' do
+        deliver_participants(inbox_b, 'remove', channel_a.phone_number)
+        group_has(channel_b.phone_number)
+
+        deliver_participants(inbox_b, 'add', channel_a.phone_number)
+
+        expect(row_of(inbox_a).reload).to be_group_left
+      end
+
+      it 'keeps the other number out when the group cannot be read to confirm the add' do
+        deliver_participants(inbox_b, 'remove', channel_a.phone_number)
+        stub_request(:get, /group-metadata/).to_return(status: 500)
+
+        deliver_participants(inbox_b, 'add', channel_a.phone_number)
+
+        expect(row_of(inbox_a).reload).to be_group_left
+      end
+
+      it 'brings its own row back on its own add without asking the group' do
+        row_of(inbox_b).mark_group_left!
+        stub_request(:get, /group-metadata/).to_return(status: 500)
+
+        deliver_participants(inbox_b, 'add', channel_b.phone_number)
+
+        expect(row_of(inbox_b).reload).not_to be_group_left
+      end
+
+      it 'writes the removal line once whichever inbox hears it first' do
+        expect do
+          deliver_participants(inbox_b, 'remove', channel_a.phone_number)
+          deliver_participants(inbox_a, 'remove', channel_a.phone_number)
+        end.to change { Message.activity.where(account: account).count }.by(1)
+      end
+
+      [%w[a b], %w[b a]].each do |order|
+        it "writes the removal line once when it takes out every number of the account, heard by #{order.join(' then ')}" do
+          numbers = [channel_a, channel_b].map.with_index do |channel, index|
+            { id: "#{55_000_000 + index}@lid", phoneNumber: "#{channel.phone_number.delete('+')}@s.whatsapp.net" }
+          end
+          update = { id: group_jid, action: 'remove', author: '99999999@lid', participants: numbers }
+
+          expect do
+            order.each do |name|
+              Whatsapp::IncomingMessageBaileysService.new(
+                inbox: public_send("inbox_#{name}"), params: { webhookVerifyToken: token, event: 'group-participants.update', data: update }
+              ).perform
+            end
+          end.to change { Message.activity.where(account: account).count }.by(1)
+        end
+      end
+
+      it 'writes the removal line once when the removed inbox hears it first' do
+        expect do
+          deliver_participants(inbox_a, 'remove', channel_a.phone_number)
+          deliver_participants(inbox_b, 'remove', channel_a.phone_number)
+        end.to change { Message.activity.where(account: account).count }.by(1)
+      end
+    end
+
+    context 'when a number of the account is named by LID alone' do
+      before do
+        turn_on(inbox_a, inbox_b)
+        create(:contact, account: account, identifier: '33333333@lid', phone_number: channel_a.phone_number)
+      end
+
+      it "marks and brings back that number's row through the phone the account filed for the LID" do
+        deliver_participants(inbox_b, 'remove', nil, lid: '33333333')
+        expect(row_of(inbox_a).reload).to be_group_left
+
+        deliver_participants(inbox_b, 'add', nil, lid: '33333333')
+        expect(row_of(inbox_a).reload).not_to be_group_left
+      end
+    end
+
+    context 'when the LID-only number leaves a group that is off everywhere' do
+      before { create(:contact, account: account, identifier: '33333333@lid', phone_number: channel_a.phone_number) }
+
+      it "marks that number's row without filing anyone" do
+        expect { deliver_participants(inbox_b, 'remove', nil, lid: '33333333') }.not_to change(Contact, :count)
+
+        expect(row_of(inbox_a).reload).to be_group_left
+      end
+    end
+
+    context 'when an Argentine landline is in the account and the mobile with the same digits is not' do
+      let(:channel_a) { baileys_channel('+541123456789') }
+
+      before { turn_on(inbox_a, inbox_b) }
+
+      it "neither marks the landline's row on the mobile's removal nor brings it back on the mobile's add" do
+        deliver_participants(inbox_b, 'remove', '+5491123456789')
+        expect(row_of(inbox_a).reload).not_to be_group_left
+
+        row_of(inbox_a).mark_group_left!
+        group_has('+5491123456789', channel_b.phone_number)
+        deliver_participants(inbox_b, 'add', '+5491123456789')
+        expect(row_of(inbox_a).reload).to be_group_left
       end
     end
 
@@ -164,8 +269,9 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
       deliver(channel, model::Events::MessageReceived.new(message: message))
     end
 
-    def deliver_change(channel, **changes)
-      deliver(channel, model::Events::GroupUpdated.new(group: group, actor: author, changes: model::Events::GroupUpdated::Changes.new(**changes)))
+    def deliver_change(channel, at: Time.current, **changes)
+      deliver(channel, model::Events::GroupUpdated.new(group: group, actor: author, timestamp: (at.to_f * 1000).to_i,
+                                                       changes: model::Events::GroupUpdated::Changes.new(**changes)))
     end
 
     def row_of(inbox) = inbox.contact_inboxes.find_by!(source_id: group.id)
@@ -182,6 +288,41 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
         deliver_change(channel_b, join: [number_a])
 
         expect(row_of(inbox_a).reload).not_to be_group_left
+      end
+
+      it 'keeps the other number out when a late copy of an older join arrives after its leave' do
+        deliver_change(channel_b, at: 1.minute.ago, leave: [number_a])
+
+        deliver_change(channel_b, at: 2.minutes.ago, join: [number_a])
+
+        expect(row_of(inbox_a).reload).to be_group_left
+      end
+
+      it 'keeps the other number out on a join that says nothing of when it happened' do
+        deliver_change(channel_b, leave: [number_a])
+
+        deliver(channel_b, model::Events::GroupUpdated.new(group: group, actor: author, timestamp: nil,
+                                                           changes: model::Events::GroupUpdated::Changes.new(join: [number_a])))
+
+        expect(row_of(inbox_a).reload).to be_group_left
+      end
+
+      it 'brings the other number back on a join through its LID, by the phone the account filed for it' do
+        create(:contact, account: account, identifier: '445566778899@lid', phone_number: channel_a.phone_number)
+        by_lid = model::Party.new(phone: nil, lid: '445566778899', push_name: nil)
+        deliver_change(channel_b, at: 1.minute.ago, leave: [by_lid])
+        expect(row_of(inbox_a).reload).to be_group_left
+
+        deliver_change(channel_b, join: [by_lid])
+
+        expect(row_of(inbox_a).reload).not_to be_group_left
+      end
+
+      it 'writes the leave line once whichever inbox hears it first' do
+        expect do
+          deliver_change(channel_b, leave: [number_a])
+          deliver_change(channel_a, leave: [number_a])
+        end.to change { Message.activity.where(account: account).count }.by(1)
       end
     end
 

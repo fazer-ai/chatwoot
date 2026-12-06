@@ -59,6 +59,39 @@ RSpec.describe 'the inbox a WhatsApp group was left from' do # rubocop:disable R
     expect(first.reload.group_left_at).to be_nil
   end
 
+  it 'records when the departure happened, when the event says so' do
+    left_at = 3.minutes.ago.change(usec: 0)
+
+    first.mark_group_left!(at: left_at)
+
+    expect(first.reload.group_left_at).to eq(left_at)
+  end
+
+  # A copy of a join delivered late, after a newer departure was recorded, is not a return.
+  it 'brings an inbox back only on a join newer than its departure' do
+    first.mark_group_left!(at: 1.minute.ago)
+
+    first.mark_group_rejoined!(at: 2.minutes.ago)
+    expect(first.reload.group_left?).to be(true)
+
+    first.mark_group_rejoined!(at: Time.current)
+    expect(first.reload.group_left?).to be(false)
+  end
+
+  # A group never turned on has no system row, so no group lock: the row itself is locked while
+  # it is read and written, or two inboxes hearing the same event both mark it.
+  it 'locks the row while it checks and marks it, in a group never turned on' do
+    expect(row_locks { first.mark_group_left! }).to be_positive
+    expect(row_locks { first.mark_group_rejoined! }).to be_positive
+  end
+
+  def row_locks(&)
+    count = 0
+    callback = ->(*, payload) { count += 1 if payload[:sql].match?(/FROM "contact_inboxes".*FOR UPDATE/m) }
+    ActiveSupport::Notifications.subscribed(callback, 'sql.active_record', &)
+    count
+  end
+
   # The migration that added the column deleted `group_left` from every contact, so a
   # truthy one can only come from a worker of the release before it: the rolling deploy
   # window, where a group left through the old code would otherwise read as still joined.

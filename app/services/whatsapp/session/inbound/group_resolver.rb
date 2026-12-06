@@ -45,9 +45,9 @@ class Whatsapp::Session::Inbound::GroupResolver
   # The thread a group event writes its activity line in, or nil: a group no number keeps has
   # none, and only one member writes the line, since every member reports the same event
   # (Whatsapp::Groups::Admission#reports_events?).
-  def event_conversation
+  def event_conversation(departing: [])
     admission.record_activity!
-    return unless admission.filed? && admission.reports_events?
+    return unless admission.filed? && admission.reports_events?(departing: departing)
 
     admission.group_conversation
   end
