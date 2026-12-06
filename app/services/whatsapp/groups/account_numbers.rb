@@ -1,18 +1,23 @@
 # The account's own numbers in a group: which of the group's inbox rows belong to the number an
 # event names.
 #
-# A number leaving or coming back is heard by every member inbox whose session is up, and its own
-# session may be down at that moment. So whichever inbox delivers the event, the row it changes is
-# the one of the inbox that number belongs to: that row is what Whatsapp::Groups::GroupAudience
-# reads to decide who still sees the group. Marking is idempotent, so the same event heard by two
-# inboxes changes the row once (ContactInbox#mark_group_left!, #mark_group_rejoined!).
+# A number leaving is heard by every member inbox whose session is up, and its own session may be
+# down at that moment. So whichever inbox delivers the departure, the row it marks is the one of
+# the inbox that number belongs to: that row is what Whatsapp::Groups::GroupAudience reads to decide
+# who still sees the group. Marking is idempotent, so the same event heard by two inboxes changes
+# the row once (ContactInbox#mark_group_left!). A departure only ever takes access away.
+#
+# A return gives access back, so only the number's own connection is taken at its word: its own add
+# event, or a group message it delivers (Whatsapp::Groups::Admission#confirm_membership!). Another
+# inbox hearing the add changes nothing.
 #
 # The delivering inbox's own row is matched as it always was (Whatsapp::Session::Owner), since its
 # own session is describing itself. Another inbox's row is matched only by a number that cannot be
 # a different subscriber: the exact digits, or a form the country normalizer declares safe
-# (`contact_candidates`), never the Argentine landline a mobile 9 strips down to. A participant
-# named by LID alone is matched through the LID the channel paired under, or through the phone
-# the account already filed for that LID, without filing anything new.
+# (`contact_candidates`), never the Argentine landline a mobile 9 strips down to. A participant the
+# event names by LID alone is matched through the LID the channel paired under, or through the phone
+# the account already filed for that LID, without filing anything new. A phone the event names is
+# never replaced by a filed one.
 module Whatsapp::Groups::AccountNumbers
   module_function
 
@@ -25,58 +30,21 @@ module Whatsapp::Groups::AccountNumbers
     rows_owned(group_contact) { |channel| parties.any? { |phone, lid| owns?(channel, phone, lid, hearing_inbox) } }
   end
 
+  # One lookup for every party named by LID alone.
   def with_known_phones(account_id, parties)
-    parties.map { |phone, lid| [phone.presence || known_phone(account_id, lid_from(lid)), lid] }
+    lids = parties.filter_map { |phone, lid| lid_from(lid) if phone.blank? }.uniq
+    known = known_phones(account_id, lids)
+    parties.map { |phone, lid| [phone.presence || known[lid_from(lid)], lid] }
   end
 
-  # The same question about participants already filed as contacts, which may carry the phone a
-  # LID-only party did not.
-  def rows_for_contacts(group_contact, contacts, hearing_inbox:)
-    contacts = Array(contacts).compact
-    return [] if group_contact.blank? || contacts.empty?
-
-    rows_owned(group_contact) do |channel|
-      contacts.any? { |contact| owns?(channel, contact.phone_number, contact.identifier, hearing_inbox) }
-    end
+  # A departure is taken on any member's word.
+  def mark_left(rows)
+    rows.each(&:mark_group_left!)
   end
 
-  # A departure is taken on any member's word: it only ever takes access away. `at` is when it
-  # happened, when the event says.
-  def mark_left(rows, at: nil)
-    rows.each { |row| row.mark_group_left!(at: at || Time.current) }
-  end
-
-  # A return gives access back, so a late copy of an older join must not do it. The delivering
-  # inbox's own row comes back on its own word, as it always did. Another inbox's row comes back
-  # only on evidence the join is current: the event's time, newer than the departure recorded
-  # (ContactInbox#mark_group_rejoined!), or, for an event that carries no time, the group as the
-  # provider describes it now, which the block answers with its participants as [phone, lid] pairs
-  # (nil when it cannot be read, which brings nobody back).
-  def mark_returned(rows, hearing_inbox:, at: nil)
-    rows.each do |row|
-      if row.inbox_id == hearing_inbox.id || at.present?
-        row.mark_group_rejoined!(at: at)
-      elsif block_given? && row.group_left_at.present? && in_group_now?(row, hearing_inbox, yield)
-        row.mark_group_rejoined!
-      end
-    end
-  end
-
-  def in_group_now?(row, hearing_inbox, parties)
-    Array(parties).any? { |phone, lid| owns?(row.inbox.channel, phone, lid, hearing_inbox) }
-  end
-
-  # A Baileys group's participants as the provider lists them now, read through `channel`, as
-  # [phone, lid] pairs. Nil when the provider cannot answer, which is no reason to touch the
-  # connection state the way the wrapped metadata call does on an error (Whatsapp::Groups::DescribeJob).
-  def parties_in_group(channel, group_jid)
-    metadata = channel.provider_service.group_metadata_without_error_handling(group_jid)
-    Array(metadata&.dig(:participants)).map do |participant|
-      [participant[:phoneNumber].to_s.split('@').first.presence, lid_from(participant[:id])]
-    end
-  rescue StandardError => e
-    Rails.logger.warn "[WHATSAPP GROUPS] could not read #{group_jid} to confirm a return: #{e.message}"
-    nil
+  # Only the delivering inbox's own row comes back, on its own word.
+  def mark_returned(rows, hearing_inbox:)
+    rows.select { |row| row.inbox_id == hearing_inbox.id }.each(&:mark_group_rejoined!)
   end
 
   def rows_owned(group_contact)
@@ -115,10 +83,12 @@ module Whatsapp::Groups::AccountNumbers
     Whatsapp::Session::PhoneMatch.normalizer_for(number)&.contact_candidates(number) || [number]
   end
 
-  # The phone the account already filed for a LID, if any. Read only: a hidden group files nobody.
-  def known_phone(account_id, lid)
-    return if lid.blank?
+  # The phones the account already filed for these LIDs, by LID. Read only: a hidden group files
+  # nobody.
+  def known_phones(account_id, lids)
+    return {} if lids.empty?
 
-    Contact.where(account_id: account_id, identifier: "#{lid}@lid").where.not(phone_number: [nil, '']).pick(:phone_number)
+    Contact.where(account_id: account_id, identifier: lids.map { |lid| "#{lid}@lid" }).where.not(phone_number: [nil, ''])
+           .pluck(:identifier, :phone_number).to_h.transform_keys { |identifier| identifier.delete_suffix('@lid') }
   end
 end

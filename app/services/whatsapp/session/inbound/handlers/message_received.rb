@@ -246,6 +246,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   # Kept at all, and not sent while the group was off and queued or replayed until after it was
   # turned on.
   def group_admits?(admission)
+    admission.confirm_membership!(sent_at: message.sent_at)
     admission.record_message!(sent_at: message.sent_at)
     admission.filed? && admission.admits_history_at?(message.sent_at)
   end

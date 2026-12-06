@@ -15,8 +15,7 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
     with_contact_lock(group_jid) do
       group_contact_inbox = find_or_create_group_contact_inbox_by_jid(group_jid)
       conversation = group_event_conversation(group_contact_inbox, departing: departing_rows(action, participants, group_contact_inbox))
-      # A number of the account coming back counts whoever keeps the group, and whichever inbox
-      # heard it: its own session may be down (Whatsapp::Groups::AccountNumbers).
+      # This inbox's own number coming back counts whoever keeps the group (Whatsapp::Groups::AccountNumbers).
       track_account_numbers_return(action, participants, group_contact_inbox)
       # A hidden group files no participant: only whether the account's numbers are still in it.
       return track_account_numbers_left(action, participants, group_contact_inbox) unless group_admission(group_contact_inbox).filed?
@@ -30,31 +29,23 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
       create_participant_activity(conversation, action, contacts, author)
       dispatch_group_synced_event(group_contact)
 
-      track_account_numbers_left(action, participants, group_contact_inbox, contacts)
+      track_account_numbers_left(action, participants, group_contact_inbox)
     end
   end
 
-  # The event carries no time, so another inbox's number comes back only when the group, read now
-  # through this inbox's connection, still has it (Whatsapp::Groups::AccountNumbers.mark_returned).
   def track_account_numbers_return(action, participants, group_contact_inbox)
     return unless action == 'add'
 
-    rows = account_number_rows(participants, group_contact_inbox)
-    Whatsapp::Groups::AccountNumbers.mark_returned(rows, hearing_inbox: inbox) do
-      @parties_in_group ||= Whatsapp::Groups::AccountNumbers.parties_in_group(inbox.channel, group_contact_inbox.contact.identifier)
-    end
+    Whatsapp::Groups::AccountNumbers.mark_returned(account_number_rows(participants, group_contact_inbox), hearing_inbox: inbox)
   end
 
   # A number of the account left or was removed. That only stops its inbox counting for the group
   # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
-  # it is, since another number may still answer it. The filed path also matches the resolved
-  # contacts, which may carry the phone a LID-only participant did not.
-  def track_account_numbers_left(action, participants, group_contact_inbox, contacts = [])
+  # it is, since another number may still answer it.
+  def track_account_numbers_left(action, participants, group_contact_inbox)
     return unless action == 'remove'
 
-    rows = account_number_rows(participants, group_contact_inbox) |
-           Whatsapp::Groups::AccountNumbers.rows_for_contacts(group_contact_inbox.contact, contacts, hearing_inbox: inbox)
-    Whatsapp::Groups::AccountNumbers.mark_left(rows)
+    Whatsapp::Groups::AccountNumbers.mark_left(account_number_rows(participants, group_contact_inbox))
   end
 
   # The rows of the account's numbers a removal takes out, which do not elect who writes its line

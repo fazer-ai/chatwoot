@@ -14,6 +14,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   def file_group_message
     admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
     @group_admission = admission
+    admission.confirm_membership!(sent_at: group_message_sent_at)
     admission.record_message!(sent_at: group_message_sent_at)
     return unless admission.filed? && admission.admits_history_at?(group_message_sent_at)
 

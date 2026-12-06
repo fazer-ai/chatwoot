@@ -72,34 +72,25 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
 
       contacts.each { |contact| apply_membership(action, contact) }
       @activity.write_participants(activity_action(action, parties), contacts)
-      track_account_numbers_left(contacts) if action == 'leave'
+      track_account_numbers_left if action == 'leave'
     end
   end
 
-  # A number of the account coming back counts whoever keeps the group, and whichever inbox heard
-  # it: its own session may be down. Another inbox's number comes back only on a join newer than its
-  # departure (Whatsapp::Groups::AccountNumbers.mark_returned).
+  # This inbox's own number coming back counts whoever keeps the group (Whatsapp::Groups::AccountNumbers).
   def track_account_numbers_return
-    Whatsapp::Groups::AccountNumbers.mark_returned(account_rows_named('join'), hearing_inbox: inbox, at: happened_at)
+    Whatsapp::Groups::AccountNumbers.mark_returned(account_rows_named('join'), hearing_inbox: inbox)
   end
 
   # A number of the account left or was removed. That only stops its inbox counting for the group
   # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
-  # it is, since another number may still answer it. The filed path also matches the resolved
-  # contacts, which may carry the phone a LID-only party did not.
-  def track_account_numbers_left(contacts = [])
-    rows = account_rows_named('leave') | Whatsapp::Groups::AccountNumbers.rows_for_contacts(@group_contact, contacts, hearing_inbox: inbox)
-    Whatsapp::Groups::AccountNumbers.mark_left(rows, at: happened_at)
+  # it is, since another number may still answer it.
+  def track_account_numbers_left
+    Whatsapp::Groups::AccountNumbers.mark_left(account_rows_named('leave'))
   end
 
   def account_rows_named(action)
     parties = Array(changes.public_send(action)).map { |party| [party.try(:phone), party.try(:lid)] }
     Whatsapp::Groups::AccountNumbers.rows_for_parties(@group_contact, parties, hearing_inbox: inbox)
-  end
-
-  # When the change happened, as the session reports it (milliseconds), or nil when it does not.
-  def happened_at
-    Time.zone.at(payload.timestamp / 1000.0) if payload.timestamp.present?
   end
 
   def resolve_participant(party)

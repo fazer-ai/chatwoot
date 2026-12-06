@@ -59,22 +59,14 @@ RSpec.describe 'the inbox a WhatsApp group was left from' do # rubocop:disable R
     expect(first.reload.group_left_at).to be_nil
   end
 
-  it 'records when the departure happened, when the event says so' do
-    left_at = 3.minutes.ago.change(usec: 0)
+  # A late copy of a message sent before the departure is no evidence of a return.
+  it 'brings an inbox back only on evidence newer than its departure' do
+    first.mark_group_left!
 
-    first.mark_group_left!(at: left_at)
-
-    expect(first.reload.group_left_at).to eq(left_at)
-  end
-
-  # A copy of a join delivered late, after a newer departure was recorded, is not a return.
-  it 'brings an inbox back only on a join newer than its departure' do
-    first.mark_group_left!(at: 1.minute.ago)
-
-    first.mark_group_rejoined!(at: 2.minutes.ago)
+    first.mark_group_rejoined!(at: 1.minute.ago)
     expect(first.reload.group_left?).to be(true)
 
-    first.mark_group_rejoined!(at: Time.current)
+    first.mark_group_rejoined!(at: 1.second.from_now)
     expect(first.reload.group_left?).to be(false)
   end
 

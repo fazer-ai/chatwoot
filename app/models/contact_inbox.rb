@@ -234,8 +234,8 @@ class ContactInbox < ApplicationRecord
   # The same departure is heard by every member inbox whose session is up
   # (Whatsapp::Groups::AccountNumbers), so the row is read again under the group lock and its own
   # row lock, which is the only lock a group never turned on has: whichever inbox comes second finds
-  # it already marked and changes nothing. `at` is when the departure happened, when the event says.
-  def mark_group_left!(at: Time.current)
+  # it already marked and changes nothing.
+  def mark_group_left!
     convert_legacy_group_left!
     return if group_left_at.present?
 
@@ -245,7 +245,7 @@ class ContactInbox < ApplicationRecord
         next [] if group_left_at.present?
 
         marked = true
-        update!(group_left_at: at)
+        update!(group_left_at: Time.current)
         group_enabled? ? [inbox_id] : []
       end
     end
@@ -254,9 +254,9 @@ class ContactInbox < ApplicationRecord
 
   # A number that comes back counts again from now on. When the group was kept by no number while
   # it was out, what the group sent meanwhile is not kept (Whatsapp::Groups::SystemInbox.resume_filing!).
-  # Read again under the same locks as #mark_group_left!. A join that says when it happened brings
-  # the row back only when it is newer than the departure recorded: a late copy of an older join is
-  # not a return.
+  # Read again under the same locks as #mark_group_left!. `at`, when given, is when the evidence of
+  # the return was produced (a message the group delivered through this inbox): it brings the row
+  # back only when newer than the departure recorded, so a late copy of an older one is no return.
   def mark_group_rejoined!(at: nil)
     convert_legacy_group_left!
     return if group_left_at.nil?

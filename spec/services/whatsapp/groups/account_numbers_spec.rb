@@ -1,9 +1,11 @@
 require 'rails_helper'
 
-# A number of the account leaves or comes back to a group while its own session is down, so only
-# another member inbox hears about it. Whichever inbox delivers the event, the row of the inbox that
-# number belongs to is the one marked (ContactInbox#group_left_at), since it is the row
-# GroupAudience reads. Both entry paths: the Baileys webhook and the session layer.
+# A number of the account leaves a group while its own session is down, so only another member
+# inbox hears about it. Whichever inbox delivers the departure, the row of the inbox that number
+# belongs to is the one marked (ContactInbox#group_left_at), since it is the row GroupAudience reads.
+# A return gives access back, so only the number's own connection brings its row back: its own add,
+# or a group message it delivers after the departure. Both entry paths: the Baileys webhook and the
+# session layer.
 RSpec.describe Whatsapp::Groups::AccountNumbers do
   let(:account) { create(:account) }
 
@@ -22,7 +24,7 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
       stub_request(:get, /group-invite-code/).to_return(status: 200, body: { code: 'ABC' }.to_json)
       stub_request(:get, /group-request-participants-list/).to_return(status: 200, body: [].to_json)
       stub_request(:get, /profile-picture-url/).to_return(status: 200, body: { data: { profilePictureUrl: nil } }.to_json)
-      group_has(channel_a.phone_number, channel_b.phone_number)
+      stub_request(:get, /group-metadata/).to_return(status: 200, body: { subject: 'Equipe', participants: [] }.to_json)
       deliver_message(inbox_a, 'SEEN')
       deliver_message(inbox_b, 'SEEN')
     end
@@ -32,18 +34,12 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
                                 received_messages: false, provider_config: { 'webhook_verify_token' => token })
     end
 
-    def deliver_message(inbox, id)
+    def deliver_message(inbox, id, sent_at: 1.minute.from_now)
       message = { key: { id: id, remoteJid: group_jid, fromMe: false, participant: '98765432@lid', participantAlt: '5511912345678@s.whatsapp.net' },
-                  pushName: 'Autora', messageTimestamp: 1.minute.from_now.to_i, message: { conversation: 'oi' } }
+                  pushName: 'Autora', messageTimestamp: sent_at.to_i, message: { conversation: 'oi' } }
       Whatsapp::IncomingMessageBaileysService.new(
         inbox: inbox, params: { webhookVerifyToken: token, event: 'messages.upsert', data: { type: 'notify', messages: [message] } }
       ).perform
-    end
-
-    # The group as the provider describes it now: who is in it.
-    def group_has(*phones)
-      participants = phones.map.with_index { |phone, index| { id: "#{70_000_000 + index}@lid", phoneNumber: "#{phone.delete('+')}@s.whatsapp.net" } }
-      stub_request(:get, /group-metadata/).to_return(status: 200, body: { subject: 'Equipe', participants: participants }.to_json)
     end
 
     def deliver_participants(inbox, action, phone, lid: '22222222')
@@ -59,6 +55,14 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
     def turn_on(*inboxes)
       inboxes.each { |inbox| Whatsapp::Groups::Enable.new(contact_inbox: row_of(inbox)).perform }
     end
+
+    def deliver_update(inbox, update)
+      Whatsapp::IncomingMessageBaileysService.new(
+        inbox: inbox, params: { webhookVerifyToken: token, event: 'group-participants.update', data: update }
+      ).perform
+    end
+
+    def activity_lines = Message.activity.where(account: account).count
 
     context 'when the group is on in both inboxes' do
       before { turn_on(inbox_a, inbox_b) }
@@ -80,13 +84,38 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
         expect(ContactInbox.where(source_id: group_source_id, inbox: [inbox_a, inbox_b]).count).to eq(2)
       end
 
-      it "brings the other number's row back when only this inbox hears it added" do
+      it "does not bring the other number's row back when only this inbox hears it added" do
         row_of(inbox_a).mark_group_left!
 
         deliver_participants(inbox_b, 'add', channel_a.phone_number)
 
-        expect(row_of(inbox_a).reload).not_to be_group_left
+        expect(row_of(inbox_a).reload).to be_group_left
+      end
+
+      it 'brings its own row back on its own add' do
+        row_of(inbox_b).mark_group_left!
+
+        deliver_participants(inbox_b, 'add', channel_b.phone_number)
+
         expect(row_of(inbox_b).reload).not_to be_group_left
+      end
+
+      it 'brings a row back on a group message its own connection delivers, sent after the departure' do
+        row_of(inbox_a).mark_group_left!
+
+        deliver_message(inbox_b, 'FROM-B', sent_at: 1.minute.from_now)
+        expect(row_of(inbox_a).reload).to be_group_left
+
+        deliver_message(inbox_a, 'FROM-A', sent_at: 1.minute.from_now)
+        expect(row_of(inbox_a).reload).not_to be_group_left
+      end
+
+      it 'keeps a row out on a late copy of a group message sent before the departure' do
+        row_of(inbox_a).mark_group_left!
+
+        deliver_message(inbox_a, 'OLD-A', sent_at: 1.minute.ago)
+
+        expect(row_of(inbox_a).reload).to be_group_left
       end
 
       it 'changes no row of the account when the removed number is nobody in it' do
@@ -94,38 +123,18 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
           .not_to(change { ContactInbox.where(source_id: group_source_id).order(:id).pluck(:id, :group_left_at) })
       end
 
-      it 'keeps the other number out when a late copy of an older add arrives after it was removed' do
-        deliver_participants(inbox_b, 'remove', channel_a.phone_number)
-        group_has(channel_b.phone_number)
-
-        deliver_participants(inbox_b, 'add', channel_a.phone_number)
-
-        expect(row_of(inbox_a).reload).to be_group_left
-      end
-
-      it 'keeps the other number out when the group cannot be read to confirm the add' do
-        deliver_participants(inbox_b, 'remove', channel_a.phone_number)
-        stub_request(:get, /group-metadata/).to_return(status: 500)
-
-        deliver_participants(inbox_b, 'add', channel_a.phone_number)
-
-        expect(row_of(inbox_a).reload).to be_group_left
-      end
-
-      it 'brings its own row back on its own add without asking the group' do
-        row_of(inbox_b).mark_group_left!
-        stub_request(:get, /group-metadata/).to_return(status: 500)
-
-        deliver_participants(inbox_b, 'add', channel_b.phone_number)
-
-        expect(row_of(inbox_b).reload).not_to be_group_left
-      end
-
       it 'writes the removal line once whichever inbox hears it first' do
         expect do
           deliver_participants(inbox_b, 'remove', channel_a.phone_number)
           deliver_participants(inbox_a, 'remove', channel_a.phone_number)
-        end.to change { Message.activity.where(account: account).count }.by(1)
+        end.to change { activity_lines }.by(1)
+      end
+
+      it 'writes the removal line once when the removed inbox hears it first' do
+        expect do
+          deliver_participants(inbox_a, 'remove', channel_a.phone_number)
+          deliver_participants(inbox_b, 'remove', channel_a.phone_number)
+        end.to change { activity_lines }.by(1)
       end
 
       [%w[a b], %w[b a]].each do |order|
@@ -135,21 +144,20 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
           end
           update = { id: group_jid, action: 'remove', author: '99999999@lid', participants: numbers }
 
-          expect do
-            order.each do |name|
-              Whatsapp::IncomingMessageBaileysService.new(
-                inbox: public_send("inbox_#{name}"), params: { webhookVerifyToken: token, event: 'group-participants.update', data: update }
-              ).perform
-            end
-          end.to change { Message.activity.where(account: account).count }.by(1)
+          expect { order.each { |name| deliver_update(public_send("inbox_#{name}"), update) } }.to change { activity_lines }.by(1)
         end
       end
+    end
 
-      it 'writes the removal line once when the removed inbox hears it first' do
-        expect do
-          deliver_participants(inbox_a, 'remove', channel_a.phone_number)
-          deliver_participants(inbox_b, 'remove', channel_a.phone_number)
-        end.to change { Message.activity.where(account: account).count }.by(1)
+    context 'when the group is on only in the inbox whose number is removed' do
+      before { turn_on(inbox_a) }
+
+      [%w[a b], %w[b a]].each do |order|
+        it "writes the removal line once, heard by #{order.join(' then ')}" do
+          expect do
+            order.each { |name| deliver_participants(public_send("inbox_#{name}"), 'remove', channel_a.phone_number) }
+          end.to change { activity_lines }.by(1)
+        end
       end
     end
 
@@ -159,12 +167,10 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
         create(:contact, account: account, identifier: '33333333@lid', phone_number: channel_a.phone_number)
       end
 
-      it "marks and brings back that number's row through the phone the account filed for the LID" do
+      it "marks that number's row through the phone the account filed for the LID" do
         deliver_participants(inbox_b, 'remove', nil, lid: '33333333')
-        expect(row_of(inbox_a).reload).to be_group_left
 
-        deliver_participants(inbox_b, 'add', nil, lid: '33333333')
-        expect(row_of(inbox_a).reload).not_to be_group_left
+        expect(row_of(inbox_a).reload).to be_group_left
       end
     end
 
@@ -183,14 +189,10 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
 
       before { turn_on(inbox_a, inbox_b) }
 
-      it "neither marks the landline's row on the mobile's removal nor brings it back on the mobile's add" do
+      it "does not mark the landline's row on the mobile's removal" do
         deliver_participants(inbox_b, 'remove', '+5491123456789')
-        expect(row_of(inbox_a).reload).not_to be_group_left
 
-        row_of(inbox_a).mark_group_left!
-        group_has('+5491123456789', channel_b.phone_number)
-        deliver_participants(inbox_b, 'add', '+5491123456789')
-        expect(row_of(inbox_a).reload).to be_group_left
+        expect(row_of(inbox_a).reload).not_to be_group_left
       end
     end
 
@@ -212,12 +214,14 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
         expect(row_of(inbox_b).reload).not_to be_group_left
       end
 
-      it "brings the other number's row back from the same path" do
-        row_of(inbox_a).mark_group_left!
+      it 'brings its own row back from the same path, and not the other number\'s' do
+        [inbox_a, inbox_b].each { |inbox| row_of(inbox).mark_group_left! }
 
         deliver_participants(inbox_b, 'add', channel_a.phone_number)
+        deliver_participants(inbox_b, 'add', channel_b.phone_number)
 
-        expect(row_of(inbox_a).reload).not_to be_group_left
+        expect(row_of(inbox_a).reload).to be_group_left
+        expect(row_of(inbox_b).reload).not_to be_group_left
       end
     end
 
@@ -263,14 +267,14 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
       Whatsapp::Session::Inbound::Dispatcher.dispatch(channel, model::Event.build(payload, epoch: 1, seq: 1))
     end
 
-    def deliver_message(channel, id)
-      message = model::InboundMessage.new(id: id, chat: group, sender: author, from_me: false, timestamp: (1.minute.from_now.to_f * 1000).to_i,
+    def deliver_message(channel, id, sent_at: 1.minute.from_now)
+      message = model::InboundMessage.new(id: id, chat: group, sender: author, from_me: false, timestamp: (sent_at.to_f * 1000).to_i,
                                           content: model::Content::Text.new(body: 'oi grupo'))
       deliver(channel, model::Events::MessageReceived.new(message: message))
     end
 
-    def deliver_change(channel, at: Time.current, **changes)
-      deliver(channel, model::Events::GroupUpdated.new(group: group, actor: author, timestamp: (at.to_f * 1000).to_i,
+    def deliver_change(channel, **changes)
+      deliver(channel, model::Events::GroupUpdated.new(group: group, actor: author, timestamp: (Time.current.to_f * 1000).to_i,
                                                        changes: model::Events::GroupUpdated::Changes.new(**changes)))
     end
 
@@ -279,7 +283,7 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
     context 'when the group is on in both inboxes' do
       before { [inbox_a, inbox_b].each { |inbox| Whatsapp::Groups::Enable.new(contact_inbox: row_of(inbox)).perform } }
 
-      it "marks the other number's row when only this inbox hears it leave, and brings it back on its join" do
+      it "marks the other number's row when only this inbox hears it leave, and does not bring it back on that inbox's join" do
         deliver_change(channel_b, leave: [number_a])
 
         expect(row_of(inbox_a).reload).to be_group_left
@@ -287,35 +291,28 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
 
         deliver_change(channel_b, join: [number_a])
 
-        expect(row_of(inbox_a).reload).not_to be_group_left
-      end
-
-      it 'keeps the other number out when a late copy of an older join arrives after its leave' do
-        deliver_change(channel_b, at: 1.minute.ago, leave: [number_a])
-
-        deliver_change(channel_b, at: 2.minutes.ago, join: [number_a])
-
         expect(row_of(inbox_a).reload).to be_group_left
       end
 
-      it 'keeps the other number out on a join that says nothing of when it happened' do
+      it 'brings the row back on its own join, and on a group message its own session delivers after the departure' do
         deliver_change(channel_b, leave: [number_a])
+        deliver_change(channel_a, join: [number_a])
+        expect(row_of(inbox_a).reload).not_to be_group_left
 
-        deliver(channel_b, model::Events::GroupUpdated.new(group: group, actor: author, timestamp: nil,
-                                                           changes: model::Events::GroupUpdated::Changes.new(join: [number_a])))
-
+        deliver_change(channel_b, leave: [number_a])
+        deliver_message(channel_a, '3EB0OLD', sent_at: 1.minute.ago)
         expect(row_of(inbox_a).reload).to be_group_left
+
+        deliver_message(channel_a, '3EB0NEW', sent_at: 1.minute.from_now)
+        expect(row_of(inbox_a).reload).not_to be_group_left
       end
 
-      it 'brings the other number back on a join through its LID, by the phone the account filed for it' do
+      it 'marks the other number left through its LID, by the phone the account filed for it' do
         create(:contact, account: account, identifier: '445566778899@lid', phone_number: channel_a.phone_number)
-        by_lid = model::Party.new(phone: nil, lid: '445566778899', push_name: nil)
-        deliver_change(channel_b, at: 1.minute.ago, leave: [by_lid])
+
+        deliver_change(channel_b, leave: [model::Party.new(phone: nil, lid: '445566778899', push_name: nil)])
+
         expect(row_of(inbox_a).reload).to be_group_left
-
-        deliver_change(channel_b, join: [by_lid])
-
-        expect(row_of(inbox_a).reload).not_to be_group_left
       end
 
       it 'writes the leave line once whichever inbox hears it first' do
@@ -326,16 +323,33 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
       end
     end
 
+    # The hearing inbox already filed the landline, so resolving the mobile can land on that contact:
+    # the phone the event names is what decides whose row it is.
+    context 'when an Argentine landline is in the account and the event names the mobile with the same digits' do
+      let(:channel_a) do
+        create(:channel_whatsapp, account: account, phone_number: '+541123456789', provider: 'native', validate_provider_config: false,
+                                  sync_templates: false)
+      end
+
+      before do
+        [inbox_a, inbox_b].each { |inbox| Whatsapp::Groups::Enable.new(contact_inbox: row_of(inbox)).perform }
+        landline = create(:contact, account: account, phone_number: '+541123456789')
+        ContactInbox.create!(contact: landline, inbox: inbox_b, source_id: '541123456789')
+      end
+
+      it "does not mark the landline's row" do
+        deliver_change(channel_b, leave: [model::Party.new(phone: '5491123456789', lid: nil, push_name: nil)])
+
+        expect(row_of(inbox_a).reload).not_to be_group_left
+      end
+    end
+
     context 'when the group is off in every inbox' do
-      it "marks the other number's row from the path that files no participant, and brings it back" do
+      it "marks the other number's row from the path that files no participant" do
         deliver_change(channel_b, leave: [number_a])
 
         expect(row_of(inbox_a).reload).to be_group_left
         expect(row_of(inbox_b).reload).not_to be_group_left
-
-        deliver_change(channel_b, join: [number_a])
-
-        expect(row_of(inbox_a).reload).not_to be_group_left
       end
     end
   end
