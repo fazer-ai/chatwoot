@@ -523,10 +523,12 @@ describe Whatsapp::Baileys::HistoryImporter do
       expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
     end
 
-    it 'files an HD copy whose standard message it never saw' do
+    # WhatsApp sends the standard copy first, so a dump that splits the pair has it in an
+    # earlier batch.
+    it 'leaves out an HD copy whose standard message is in another batch' do
       import([hd_copy('HD', 'SD-elsewhere')], watermark: 3.days.ago)
 
-      expect(inbox.messages.pluck(:source_id)).to eq(['HD'])
+      expect(inbox.messages).to be_empty
     end
 
     it 'files every item of an album' do

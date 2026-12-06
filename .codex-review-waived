@@ -278,3 +278,4 @@ app/services/contacts/contactable_inboxes_service.rb: Let the global composer fi
 app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Keep split replies in delivery order in conversation history  # deferred to #1040 (PR#1039 r2)
 app/services/whatsapp/providers/base_service.rb: Send the WhatsApp list action as a JSON object  # PR#1054 r1: pre-existing upstream encoding, unchanged by this PR and already delivering lists from bots
 app/services/automation_rules/interactive_list_service.rb: Fit the numbered fallback to the destination channel  # PR#1054 r1: same as a long send_message on those channels, not a new limit
+app/services/whatsapp/baileys_handlers/concerns/individual_contact_message_handler.rb: Settle live HD pairs in group conversations too  # PR#1058: groups out of scope, group path reworked in #1050/#1055; HD copy in a group keeps the main behaviour

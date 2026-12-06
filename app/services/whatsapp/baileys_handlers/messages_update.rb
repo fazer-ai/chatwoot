@@ -39,6 +39,7 @@ module Whatsapp::BaileysHandlers::MessagesUpdate
   # is this inbox's to apply there: its delivery and read ticks are about this phone.
   def handle_relayed_group_update
     return if hidden_group_chat?
+    return if merged_hd_copy?(raw_message_id)
     raise MessageNotFoundError unless find_relayed_group_message(raw_message_id)
 
     handle_edited_content if @raw_message.dig(:update, :message).present?

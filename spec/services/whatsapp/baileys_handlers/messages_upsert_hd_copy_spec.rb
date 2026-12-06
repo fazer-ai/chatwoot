@@ -92,21 +92,74 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
     expect(stored_bytes(inbox.messages.find_by!(source_id: 'SD4'))).to eq(['hd HD4'])
   end
 
-  it 'stores the HD copy as its own message when the standard one is not there' do
-    expect { deliver(hd_copy('HD5', 'SD5-missing')) }.to change(inbox.messages, :count).by(1)
+  it 'retries an HD copy whose standard one is not stored yet, then stores it as its own message' do
+    hd = hd_copy('HD5', 'SD5-missing')
+    expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+    expect(inbox.messages.where(source_id: 'HD5')).to be_empty
+
+    travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) do
+      expect { deliver(hd) }.to change(inbox.messages, :count).by(1)
+    end
 
     expect(stored_bytes(inbox.messages.find_by!(source_id: 'HD5'))).to eq(['hd HD5'])
   end
 
   # Two workers picking up a backlog run the two jobs together, and the HD one can win the lock.
-  it 'ends with the same single message when the HD copy is filed first' do
-    deliver(hd_copy('HD9', 'SD9'))
-    expect { deliver(standard_copy('SD9')) }.not_to change(Message, :count)
+  it 'ends with the same single message when the HD copy is picked up first' do
+    hd = hd_copy('HD9', 'SD9')
+    expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+    deliver(standard_copy('SD9'))
+    expect { deliver(hd) }.not_to change(Message, :count)
 
     message = inbox.messages.find_by!(source_id: 'SD9')
     expect(stored_bytes(message)).to eq(['hd HD9'])
     expect(message.content_attributes['hd_source_id']).to eq('HD9')
     expect(inbox.messages.where(source_id: 'HD9')).to be_empty
+  end
+
+  it 'does not download a redelivered HD copy again' do
+    deliver(standard_copy('SD10'))
+    hd = hd_copy('HD10', 'SD10')
+    deliver(hd)
+    expect { deliver(hd) }.not_to change(Message, :count)
+
+    expect(a_request(:get, whatsapp_channel.media_url('HD10'))).to have_been_made.once
+  end
+
+  it 'does not put a file back on a message an agent deleted' do
+    deliver(standard_copy('SD11'))
+    standard = inbox.messages.find_by!(source_id: 'SD11')
+    standard.update!(content_attributes: standard.content_attributes.merge('deleted' => true))
+
+    expect { deliver(hd_copy('HD11', 'SD11')) }.not_to change(Message, :count)
+
+    expect(standard.reload.content_attributes).not_to have_key('hd_source_id')
+    expect(stored_bytes(standard)).to eq(['standard SD11'])
+  end
+
+  it 'does not put a file back on a message deleted while the HD copy was downloading' do
+    deliver(standard_copy('SD12'))
+    standard = inbox.messages.find_by!(source_id: 'SD12')
+    hd = hd_copy('HD12', 'SD12')
+    stub_request(:get, whatsapp_channel.media_url('HD12')).to_return do
+      Message.find(standard.id).update!(content_attributes: standard.content_attributes.merge('deleted' => true))
+      { status: 200, body: 'hd HD12' }
+    end
+
+    deliver(hd)
+
+    expect(standard.reload.content_attributes).not_to have_key('hd_source_id')
+    expect(stored_bytes(standard)).to eq(['standard SD12'])
+  end
+
+  # Receipts and edits keep arriving under the HD copy's own id, which has no row.
+  it 'acknowledges a status update for a merged HD copy' do
+    deliver(standard_copy('SD13'))
+    deliver(hd_copy('HD13', 'SD13'))
+    params = { webhookVerifyToken: webhook_verify_token, event: 'messages.update',
+               data: [{ key: key('HD13', from_me: true), update: { status: 3 } }] }
+
+    expect { Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: params).perform }.not_to raise_error
   end
 
   it 'tells the dashboard the standard message changed' do
