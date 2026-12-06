@@ -224,7 +224,7 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
     render json: { error: error.message, code: error.class::CODE }, status: status
   end
 
-  STRICT_BOOLEAN_SETTINGS = %i[drop_assignee_outside_team_on_reopen restrict_assignment_to_working_hours].freeze
+  STRICT_BOOLEAN_SETTINGS = %i[drop_assignee_outside_team_on_reopen restrict_assignment_to_working_hours whatsapp_groups_auto_show].freeze
 
   # Strong params would cast "yes", 1 or "" into a boolean (or nil, which the column refuses
   # with a 500), so only a JSON boolean is accepted.
@@ -247,7 +247,16 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
     render_could_not_create_error('reopen_owner_window_hours must be an integer or null')
   end
 
-  def inbox_scope = policy_scope(Current.account.inboxes)
+  # The account's hidden WhatsApp groups inbox (Whatsapp::Groups::SystemInbox) only when asked for,
+  # and only to an administrator, who is the only one who sees a group that is off everywhere: the
+  # dashboard keeps it for reports and never lists it.
+  def inbox_scope
+    visible = policy_scope(Current.account.inboxes)
+    return visible unless params[:include_system].to_s == 'true' && Current.account_user&.administrator?
+
+    all = Current.account.inboxes_with_system
+    all.where(id: visible.select(:id)).or(all.where(whatsapp_groups_system: true))
+  end
 
   def fetch_inbox
     @inbox = Current.account.inboxes.find(params[:id])
@@ -369,6 +378,7 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
     [:name, :avatar, :greeting_enabled, :greeting_message, :enable_email_collect, :csat_survey_enabled,
      :enable_auto_assignment, :working_hours_enabled, :out_of_office_message, :timezone, :allow_messages_after_resolved,
      :lock_to_single_conversation, :prevent_assignment_takeover, :restrict_assignment_to_working_hours, :drop_assignee_outside_team_on_reopen,
+     :whatsapp_groups_auto_show,
      :portal_id, :sender_name_type, :business_name,
      :reopen_owner, :reopen_owner_window_hours,
      { csat_config: [:display_type, :message, :button_text, :language, :response_window_days,

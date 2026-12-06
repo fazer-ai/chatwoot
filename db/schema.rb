@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_01_144832) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_06_010412) do
   create_schema "whatsapp_connector"
 
   # These extensions should be enabled to support this database
@@ -864,10 +864,10 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_01_144832) do
     t.string "pubsub_token"
     t.datetime "group_left_at"
     t.datetime "whatsapp_missing_checked_at"
-    t.integer "group_role", default: 0, null: false
     t.datetime "group_last_activity_at"
     t.datetime "group_filed_since"
     t.datetime "group_hidden_at"
+    t.boolean "group_enabled", default: false, null: false
     t.index ["contact_id"], name: "index_contact_inboxes_on_contact_id"
     t.index ["contact_id", "inbox_id"], name: "index_contact_inboxes_on_contact_id_and_inbox_id"
     t.index ["inbox_id", "source_id"], name: "index_contact_inboxes_on_inbox_id_and_source_id", unique: true
@@ -1511,7 +1511,10 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_01_144832) do
     t.integer "reopen_owner", default: 0, null: false
     t.integer "reopen_owner_window_hours"
     t.boolean "restrict_assignment_to_working_hours", default: false, null: false
+    t.datetime "whatsapp_groups_auto_show_since"
+    t.boolean "whatsapp_groups_system", default: false, null: false
     t.index ["account_id"], name: "index_inboxes_on_account_id"
+    t.index ["account_id"], name: "index_inboxes_on_account_id_whatsapp_groups_system", unique: true, where: "whatsapp_groups_system"
     t.index ["channel_id", "channel_type"], name: "index_inboxes_on_channel_id_and_channel_type"
     t.index ["portal_id"], name: "index_inboxes_on_portal_id"
   end
@@ -1910,6 +1913,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_01_144832) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.boolean "hold_on_reply", default: false, null: false
+    t.bigint "sent_via_inbox_id"
     t.index ["account_id", "status"], name: "idx_recurring_sched_msgs_on_account_status"
     t.index ["account_id"], name: "index_recurring_scheduled_messages_on_account_id"
     t.index ["author_type", "author_id"], name: "index_recurring_scheduled_messages_on_author"
@@ -1982,6 +1986,8 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_01_144832) do
     t.datetime "updated_at", null: false
     t.bigint "recurring_scheduled_message_id"
     t.boolean "hold_on_reply", default: false, null: false
+    t.bigint "sent_via_inbox_id"
+    t.string "failure_reason"
     t.index ["account_id", "status"], name: "index_scheduled_messages_on_account_id_and_status"
     t.index ["account_id"], name: "index_scheduled_messages_on_account_id"
     t.index ["author_type", "author_id", "status"], name: "idx_on_author_type_author_id_status_6997d67ef6"

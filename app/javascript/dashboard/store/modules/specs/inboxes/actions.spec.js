@@ -24,16 +24,19 @@ describe('#actions', () => {
 
       axios.get = mockedGet;
 
-      await actions.get({ commit });
+      const dispatch = vi.fn();
+      await actions.get({ commit, dispatch });
       expect(commit.mock.calls).toEqual([
         [types.default.SET_INBOXES_UI_FLAG, { isFetching: true }],
         [types.default.SET_INBOXES_UI_FLAG, { isFetching: false }],
         [types.default.SET_INBOXES, inboxList],
       ]);
+      // [C17] The hidden WhatsApp groups inbox is asked for apart, for reports.
+      expect(dispatch).toHaveBeenCalledWith('getSystemInbox');
     });
     it('sends correct actions if API is error', async () => {
       axios.get.mockRejectedValue({ message: 'Incorrect header' });
-      await actions.get({ commit });
+      await actions.get({ commit, dispatch: vi.fn() });
       expect(commit.mock.calls).toEqual([
         [types.default.SET_INBOXES_UI_FLAG, { isFetching: true }],
         [types.default.SET_INBOXES_UI_FLAG, { isFetching: false }],

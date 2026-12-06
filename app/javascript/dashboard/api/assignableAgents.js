@@ -6,11 +6,14 @@ class AssignableAgents extends ApiClient {
     super('assignable_agents', { accountScoped: true });
   }
 
-  get(inboxIds, { includeAIAssignees = false } = {}) {
+  // `conversationId` asks for a WhatsApp group's conversation, which is assigned to the agents of
+  // the inboxes it is seen through rather than to those of the hidden inbox that keeps it.
+  get(inboxIds, { includeAIAssignees = false, conversationId = null } = {}) {
     return axios.get(this.url, {
       params: {
         inbox_ids: inboxIds,
         ...(includeAIAssignees ? { include_ai_assignees: true } : {}),
+        ...(conversationId ? { conversation_id: conversationId } : {}),
       },
     });
   }

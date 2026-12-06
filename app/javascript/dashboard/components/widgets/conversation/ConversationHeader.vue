@@ -94,8 +94,12 @@ const inbox = computed(() => {
   return store.getters['inboxes/getInbox'](inboxId);
 });
 
+// A WhatsApp group's conversation is kept in a hidden inbox, which is not named: the group is seen
+// through each inbox it is on in.
 const hasMultipleInboxes = computed(
-  () => store.getters['inboxes/getInboxes'].length > 1
+  () =>
+    store.getters['inboxes/getInboxes'].length > 1 &&
+    props.chat?.group_type !== 'group'
 );
 
 const hasSlaPolicyId = computed(

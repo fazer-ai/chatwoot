@@ -96,6 +96,13 @@ properties:
 
       Available for: `API` `LINE` `Telegram` `WhatsApp` `SMS`
     example: true
+  whatsapp_groups_auto_show:
+    type: boolean
+    description: |
+      Show new WhatsApp groups automatically: a group this inbox starts listing after the option is turned on is shown here at its first message. Groups already listed stay as they are. Off by default.
+
+      Available for: `WhatsApp`
+    example: false
   portal_id:
     type: integer
     description: Id of the help center portal to attach to the inbox.

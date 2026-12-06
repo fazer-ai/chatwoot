@@ -30,7 +30,7 @@ describe Contacts::ContactableInboxesService do
 
     # Replies to a group go to its membership's source_id, which only the provider records.
     describe 'for a WhatsApp group' do
-      # The owner, another member, one that left the group, and one never in it.
+      # One the group is on in, one it is off in, one that left the group, and one never in it.
       let(:whatsapp_inboxes) do
         Array.new(4) do
           create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
@@ -41,9 +41,9 @@ describe Contacts::ContactableInboxesService do
       end
 
       before do
-        owner, member, left, = whatsapp_inboxes
-        create(:contact_inbox, contact: group, inbox: owner, source_id: '120363000000000097', group_role: :owner)
-        create(:contact_inbox, contact: group, inbox: member, source_id: '120363000000000097')
+        on, off, left, = whatsapp_inboxes
+        create(:contact_inbox, contact: group, inbox: on, source_id: '120363000000000097', group_enabled: true)
+        create(:contact_inbox, contact: group, inbox: off, source_id: '120363000000000097')
         create(:contact_inbox, contact: group, inbox: left, source_id: '120363000000000097').mark_group_left!
       end
 
@@ -51,8 +51,9 @@ describe Contacts::ContactableInboxesService do
         described_class.new(contact: group).get.select { |row| row[:inbox].channel_type == 'Channel::Whatsapp' }
       end
 
-      # Another member's thread could not send (Whatsapp::Groups::Admission.replies_through?).
-      it 'offers only the owner while groups are on, under the group id' do
+      # A conversation started through an inbox lands in the group's one conversation and sends
+      # through that inbox, so only one the group is on in can be offered.
+      it 'offers only the inboxes the group is on in while groups are on, under the group id' do
         with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') do
           expect(whatsapp_rows).to eq([{ source_id: '120363000000000097', inbox: whatsapp_inboxes[0] }])
         end

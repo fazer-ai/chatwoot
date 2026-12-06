@@ -1,7 +1,7 @@
 {
   "CONVERSATION": {
     "ANNOUNCEMENT_MODE_BANNER": "Solo los administradores pueden enviar mensajes en este grupo",
-    "GROUP_LEFT_BANNER": "Ya no forma parte de este grupo y no puede enviar mensajes en él",
+    "GROUP_NO_NUMBER_BANNER": "Ninguna de sus bandejas puede enviar en este grupo.",
     "GROUPS_DISABLED_BANNER": "Los mensajes de grupo están desactivados. Active la compatibilidad completa con grupos (gratis) para ver y enviar mensajes.",
     "GROUPS_DISABLED_BANNER_NON_ADMIN": "Los mensajes de grupo están desactivados. Contacte a su administrador para activar la compatibilidad completa con grupos.",
     "GROUPS_DISABLED_CTA": "Vea cómo activarla (gratis)",
@@ -11,8 +11,9 @@
       "SIGNATURE_LABEL_BOTTOM": "↑ Firma",
       "SIGNATURE_LABEL_BOTTOM_TOOLTIP": "La firma se enviará al final del mensaje",
       "ANNOUNCEMENT_MODE_RESTRICTED": "Solo los administradores pueden enviar mensajes en este grupo",
-      "GROUP_LEFT_RESTRICTED": "Ya no forma parte de este grupo y no puede enviar mensajes en él",
-      "GROUPS_DISABLED_RESTRICTED": "Los mensajes de grupo están desactivados: actívelos gratis"
+      "GROUP_NO_NUMBER_RESTRICTED": "Ninguna de sus bandejas puede enviar en este grupo.",
+      "GROUPS_DISABLED_RESTRICTED": "Los mensajes de grupo están desactivados: actívelos gratis",
+      "GROUP_DISABLED_RESTRICTED": "Grupo desactivado. Actívalo en una bandeja para responder."
     },
     "REPLYBOX": {
       "SCHEDULE_SEND": "Programar envío",
@@ -141,7 +142,8 @@
       "LABEL": "Enviar como",
       "DISCONNECTED": "{inboxName} (desconectada)",
       "SENT_VIA": "Enviado por {inboxName}"
-    }
+    },
+    "GROUP_DISABLED_BANNER": "Grupo desactivado en todas las bandejas. Sus mensajes nuevos no se guardan."
   },
   "CONVERSATION_SIDEBAR": {
     "ACCORDION": {

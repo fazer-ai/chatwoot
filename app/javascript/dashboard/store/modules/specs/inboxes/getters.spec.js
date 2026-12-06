@@ -10,6 +10,24 @@ describe('#getters', () => {
     expect(getters.getInboxes(state)).toEqual(inboxList);
   });
 
+  it('[C17] keeps the hidden WhatsApp groups inbox out of every list but reports, and finds it by id', () => {
+    const system = {
+      id: 99,
+      name: 'Grupos do WhatsApp',
+      channel_type: 'Channel::Api',
+      whatsapp_groups_system: true,
+    };
+    const state = { records: inboxList, systemInbox: system };
+
+    expect(getters.getInboxes(state)).toEqual(inboxList);
+    expect(getters.getInboxesWithSystem(state)).toEqual([...inboxList, system]);
+    expect(getters.getInbox(state)(99)).toEqual(system);
+    expect(getters.getInboxById(state)(99).whatsappGroupsSystem).toBe(true);
+    expect(getters.getInboxesWithSystem({ records: inboxList })).toEqual(
+      inboxList
+    );
+  });
+
   it('getWebsiteInboxes', () => {
     const state = { records: inboxList };
     expect(getters.getWebsiteInboxes(state).length).toEqual(3);

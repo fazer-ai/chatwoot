@@ -19,11 +19,13 @@ RSpec.describe Whatsapp::Session::Groups::Syncer do
   end
   let(:info) { model::GroupInfo.new(group: group, subject: 'Equipe de Vendas') }
 
-  # The roster is applied only by the group's owner (Whatsapp::Groups::Admission).
-  # A session inbox owns a group only while its provider takes part in groups.
+  # The roster is applied only while the group is kept, through a number still in it
+  # (Whatsapp::Groups::Admission). A session inbox takes part in a group only while its provider
+  # takes part in groups. The group is on here, so it has its row in the account's system inbox.
   before do
-    create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890', group_role: :owner)
+    create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890', group_enabled: true)
     allow(Whatsapp::Session::Registry).to receive(:capabilities_for).and_return(%w[groups])
+    Whatsapp::Groups::SystemInbox.row_for!(group_contact)
   end
 
   it 'brings the name in line with what the provider reports' do
@@ -176,6 +178,48 @@ RSpec.describe Whatsapp::Session::Groups::Syncer do
       described_class.new(channel: channel, group_contact: group_contact).perform
 
       expect(group_contact.reload.name).not_to eq('Equipe de Vendas')
+    end
+  end
+
+  # A group that is off everywhere gets no roster, and neither does a number that left it, whose
+  # fetch could only describe a group it no longer sees.
+  context 'when the group is not kept, or this number left it' do
+    let(:backend) { Whatsapp::Session::Backends::Fake.new(channel) }
+    let(:row) { inbox.contact_inboxes.find_by!(contact: group_contact) }
+
+    before do
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).and_return(backend)
+      allow(backend).to receive(:group_info).and_return(model::GroupInfo.new(group: group, subject: 'Equipe de Vendas'))
+    end
+
+    it 'files nothing for a group that is off everywhere' do
+      row.update!(group_enabled: false)
+
+      described_class.new(channel: channel, group_contact: group_contact).perform
+
+      expect(group_contact.reload.name).not_to eq('Equipe de Vendas')
+    end
+
+    it 'files nothing through a number that left the group, while another number keeps it' do
+      other = create(:channel_whatsapp, account: channel.account, provider: 'native', phone_number: '+5541966665555',
+                                        validate_provider_config: false, sync_templates: false).inbox
+      create(:contact_inbox, inbox: other, contact: group_contact, source_id: '120363041234567890', group_enabled: true)
+      row.mark_group_left!
+
+      described_class.new(channel: channel, group_contact: group_contact).perform
+
+      expect(group_contact.reload.name).not_to eq('Equipe de Vendas')
+    end
+
+    it 'files the roster through a number still in the group with the group off in its inbox' do
+      other = create(:channel_whatsapp, account: channel.account, provider: 'native', phone_number: '+5541966665555',
+                                        validate_provider_config: false, sync_templates: false).inbox
+      create(:contact_inbox, inbox: other, contact: group_contact, source_id: '120363041234567890', group_enabled: true)
+      row.update!(group_enabled: false)
+
+      described_class.new(channel: channel, group_contact: group_contact).perform
+
+      expect(group_contact.reload.name).to eq('Equipe de Vendas')
     end
   end
 

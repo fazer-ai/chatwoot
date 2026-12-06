@@ -1,6 +1,4 @@
 export const BUS_EVENTS = {
-  // A member inbox's role in a WhatsApp group changed (payload: the group contact id).
-  GROUP_INBOX_ROLES_CHANGED: 'GROUP_INBOX_ROLES_CHANGED',
   MONITOR_UPDATED: 'MONITOR_UPDATED',
   SHOW_ALERT: 'SHOW_ALERT',
   START_NEW_CONVERSATION: 'START_NEW_CONVERSATION',

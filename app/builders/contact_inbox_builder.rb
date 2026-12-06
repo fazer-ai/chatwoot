@@ -27,9 +27,9 @@ class ContactInboxBuilder
     from_api && @inbox.channel_type == 'Channel::Whatsapp' && @contact.group_type_group?
   end
 
-  # The one the caller named, when the contact has it here. Else the one discovery offers
-  # (Contacts::ContactableInboxesService): the group's owner, then a row still in the group under
-  # a group id, then any.
+  # The one the caller named, when the contact has it here. Else a row still in the group under a
+  # group id, then any. The group's conversation itself is kept in the system inbox
+  # (ConversationBuilder files it there): this row only says which number the caller acts through.
   def existing_group_membership
     memberships = @contact.contact_inboxes.where(inbox: @inbox).order(:id).to_a
     raise ActiveRecord::RecordNotFound, 'no WhatsApp group membership in this inbox' if memberships.empty?
@@ -38,8 +38,7 @@ class ContactInboxBuilder
   end
 
   def offered_membership(memberships)
-    owner_id = group_owner&.id
-    memberships.find { |row| row.id == owner_id } || memberships.find { |row| in_group_under_its_id?(row) }
+    memberships.find { |row| in_group_under_its_id?(row) }
   end
 
   def named_membership(memberships)
@@ -48,10 +47,6 @@ class ContactInboxBuilder
 
   def in_group_under_its_id?(row)
     !row.group_left? && Whatsapp::Groups::SendAs.addresses_group?(@contact, row.source_id)
-  end
-
-  def group_owner
-    Whatsapp::Groups::Admission.filing_owner(@contact) || Whatsapp::Groups::OwnerBackfill.candidate(@contact)
   end
 
   # Providers that address a contact by the exact number registered on WhatsApp, rather

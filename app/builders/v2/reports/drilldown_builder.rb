@@ -150,7 +150,7 @@ class V2::Reports::DrilldownBuilder
     end
   end
 
-  def inbox = @inbox ||= account.inboxes.find(params[:id])
+  def inbox = @inbox ||= account.inboxes_with_system.find(params[:id])
 
   def user = @user ||= account.users.find(params[:id])
 

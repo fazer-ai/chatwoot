@@ -9,6 +9,7 @@ export const buildScheduledMessagePayload = ({
   attachment,
   removeAttachment,
   holdOnReply,
+  sendAsInboxId,
 } = {}) => {
   if (!attachment) {
     return {
@@ -18,6 +19,7 @@ export const buildScheduledMessagePayload = ({
       template_params: templateParams,
       remove_attachment: removeAttachment || undefined,
       hold_on_reply: holdOnReply,
+      send_as_inbox_id: sendAsInboxId || undefined,
     };
   }
 
@@ -32,6 +34,7 @@ export const buildScheduledMessagePayload = ({
   if (holdOnReply !== undefined) {
     payload.append('hold_on_reply', holdOnReply);
   }
+  if (sendAsInboxId) payload.append('send_as_inbox_id', sendAsInboxId);
 
   return payload;
 };

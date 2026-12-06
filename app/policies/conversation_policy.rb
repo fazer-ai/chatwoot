@@ -44,12 +44,14 @@ class ConversationPolicy < ApplicationPolicy
     user.is_a?(AgentBot)
   end
 
+  # Through any inbox the conversation is seen through (GroupAudience).
   def inbox_access?
-    user.inboxes.where(account_id: account&.id).exists?(id: record.inbox_id)
+    user.inboxes.where(account_id: account&.id).exists?(id: record.audience_inbox_ids)
   end
 
+  # Never to a WhatsApp group's conversation in the system inbox (GroupAudience.reached_by_teams).
   def team_access?
-    return false if record.team_id.blank?
+    return false if record.team_id.blank? || Whatsapp::Groups::SystemInbox.system?(record.inbox)
 
     user.teams.where(account_id: account&.id).exists?(id: record.team_id)
   end

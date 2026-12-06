@@ -76,21 +76,19 @@ class Conversations::EventDataPresenter < SimpleDelegator
       priority: priority,
       waiting_since: waiting_since.to_i,
       **push_timestamps,
-      **group_left_data,
+      **group_audience_data,
       **whatsapp_missing_data,
       **redirect_origin_data
     }
   end
 
-  # Whether THIS thread's number has left the WhatsApp group. The group contact is
-  # account-scoped and can be in two inboxes of one account, so the answer belongs to the
-  # conversation rather than to the contact every thread shares. Absent, rather than
-  # false, on everything that is not a group: the question does not apply there, and the
-  # conversation partial leaves it out on the same terms.
-  def group_left_data
+  # Whether no number keeps the WhatsApp group any more, and the inboxes it is seen through
+  # (GroupAudience). Absent, rather than false, on everything that is not a group: the question does
+  # not apply there, and the conversation partial leaves it out on the same terms.
+  def group_audience_data
     return {} unless group_type_group?
 
-    { group_left: contact_inbox&.group_left? }
+    { group_disabled: group_disabled?, audience_inbox_ids: audience_inbox_ids }
   end
 
   # Same field, on the same terms, as the conversation partial: see the comment there.
@@ -104,7 +102,7 @@ class Conversations::EventDataPresenter < SimpleDelegator
   # per-account number, the same one `id` above carries) — never the primary key, which is a
   # different number for the same conversation and is what a consumer would silently mis-join on.
   #
-  # ALWAYS present, nil included, and that is the opposite of group_left right above. The two look
+  # ALWAYS present, nil included, and that is the opposite of the group fields above. The two look
   # alike and are not: a conversation does not stop being a group, but a pairing IS cleared — by a
   # re-entry whose token names no origin (see the widget controller). Omitting nil would make that
   # clear indistinguishable from "this conversation was never part of an episode", and a consumer

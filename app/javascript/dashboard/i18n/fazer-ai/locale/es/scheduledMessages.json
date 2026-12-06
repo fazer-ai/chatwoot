@@ -53,7 +53,8 @@
       "CUSTOM_INPUT_HINT": "Pruebe: mañana a las 15, el próximo lunes, en 2 horas",
       "PARSED_DATE_IN_PAST": "Esta fecha ya pasó",
       "DATEPICKER_TOOLTIP": "Elegir en el calendario",
-      "SCHEDULE_LABEL": "Programar envío"
+      "SCHEDULE_LABEL": "Programar envío",
+      "SEND_AS": "Envía como {inboxName}"
     },
     "CONFIRM_CLOSE": {
       "TITLE": "Cambios sin guardar",

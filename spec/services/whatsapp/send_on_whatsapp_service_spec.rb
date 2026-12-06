@@ -466,17 +466,27 @@ describe Whatsapp::SendOnWhatsappService do
         expect(message.reload.source_id).to eq('msg_lid')
       end
 
-      # The group's membership names the JID, never the contact's editable identifier or phone.
+      # A group's conversation is kept in the account's system inbox and leaves through the number
+      # it names. The group's membership names the JID, never the contact's editable identifier or phone.
       it "uses the group membership's JID as recipient_id for group contacts" do
-        conversation.contact.update!(identifier: '123456789123456789@g.us', group_type: :group, phone_number: '+5511977776666')
-        conversation.contact_inbox.update!(source_id: '123456789123456789')
-        message = create(:message, message_type: :outgoing, content: 'test', conversation: conversation)
+        with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') do
+          group = create(:contact, account: whatsapp_channel.account, identifier: '123456789123456789@g.us', group_type: :group,
+                                   phone_number: '+5511977776666')
+          create(:contact_inbox, inbox: whatsapp_channel.inbox, contact: group, source_id: '123456789123456789', group_enabled: true)
+          system_row = Whatsapp::Groups::SystemInbox.row_for!(group)
+          thread = create(:conversation, account: whatsapp_channel.account, inbox: system_row.inbox, contact: group, contact_inbox: system_row,
+                                         group_type: :group)
+          admin = create(:user, account: whatsapp_channel.account, role: :administrator)
+          message = create(:message, message_type: :outgoing, content: 'test', conversation: thread, inbox: system_row.inbox, sender: admin,
+                                     account: whatsapp_channel.account, sent_via_inbox_id: whatsapp_channel.inbox.id)
 
-        allow(whatsapp_channel).to receive(:send_message).with('123456789123456789@g.us', message).and_return('msg_group')
+          allow(Whatsapp::Groups::SendAs).to receive(:sending_channel).and_return(whatsapp_channel)
+          allow(whatsapp_channel).to receive(:send_message).with('123456789123456789@g.us', message).and_return('msg_group')
 
-        described_class.new(message: message).perform
+          described_class.new(message: message).perform
 
-        expect(message.reload.source_id).to eq('msg_group')
+          expect(message.reload.source_id).to eq('msg_group')
+        end
       end
 
       # The bubble used to sit on "sent" with a clock next to it while Sidekiq retried a

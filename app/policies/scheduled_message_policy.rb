@@ -38,11 +38,13 @@ class ScheduledMessagePolicy < ApplicationPolicy
   end
 
   def inbox_access?
-    user.inboxes.where(account_id: account&.id).exists?(id: conversation.inbox_id)
+    # GroupAudience: for a WhatsApp group, any inbox it is seen through.
+    user.inboxes.where(account_id: account&.id).exists?(id: conversation.audience_inbox_ids)
   end
 
+  # Never to a WhatsApp group's conversation in the system inbox (GroupAudience.reached_by_teams).
   def team_access?
-    return false if conversation.team_id.blank?
+    return false if conversation.team_id.blank? || Whatsapp::Groups::SystemInbox.system?(conversation.inbox)
 
     user.teams.where(account_id: account&.id).exists?(id: conversation.team_id)
   end

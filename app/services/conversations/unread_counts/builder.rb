@@ -1,5 +1,6 @@
 class Conversations::UnreadCounts::Builder
   BATCH_SIZE = 1000
+  COLUMNS = %i[id inbox_id assignee_id cached_label_list team_id contact_id group_type].freeze
 
   attr_reader :account
 
@@ -29,16 +30,9 @@ class Conversations::UnreadCounts::Builder
   def write_memberships(assignment:)
     unread_conversations.in_batches(of: BATCH_SIZE) do |relation|
       relation = relation.where(assignee_agent_bot_id: nil) if assignment
-      columns = %i[id inbox_id assignee_id cached_label_list team_id]
-      memberships = relation.pluck(*columns).map do |id, inbox_id, assignee_id, cached_label_list, team_id|
-        {
-          conversation_id: id,
-          inbox_id: inbox_id,
-          assignee_id: assignee_id,
-          team_id: team_id,
-          label_ids: label_ids_for(cached_label_list)
-        }
-      end
+      rows = relation.pluck(*COLUMNS).map { |row| COLUMNS.zip(row).to_h }
+      group_inboxes = group_inboxes_for(rows)
+      memberships = rows.flat_map { |row| memberships_for(row, group_inboxes) }
 
       store.add_memberships(account_id: account.id, memberships: memberships, assignment: assignment)
     end
@@ -59,6 +53,26 @@ class Conversations::UnreadCounts::Builder
     messages = Message.arel_table
 
     conversations[:agent_last_seen_at].eq(nil).or(messages[:created_at].gt(conversations[:agent_last_seen_at]))
+  end
+
+  # A WhatsApp group's conversation counts under every inbox the group is on in (GroupAudience).
+  def memberships_for(row, group_inboxes)
+    audience = [row[:inbox_id]] | group_inboxes.fetch(row[:contact_id], [])
+    audience.map do |inbox_id|
+      { conversation_id: row[:id], inbox_id: inbox_id, assignee_id: row[:assignee_id], team_id: row[:team_id],
+        label_ids: label_ids_for(row[:cached_label_list]) }
+    end
+  end
+
+  # The real inboxes each WhatsApp group of the batch is seen through (GroupAudience.visible_rows).
+  def group_inboxes_for(rows)
+    return {} unless GroupAudience.groups_enabled?
+
+    contact_ids = rows.select { |row| row[:group_type] == 'group' }.pluck(:contact_id)
+    return {} if contact_ids.empty?
+
+    GroupAudience.visible_rows.where(contact_id: contact_ids).pluck(:contact_id, :inbox_id)
+                 .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
   end
 
   def label_ids_for(cached_label_list)

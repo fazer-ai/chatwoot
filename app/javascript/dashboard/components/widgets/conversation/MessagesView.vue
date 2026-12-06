@@ -39,6 +39,7 @@ import ConversationHistorySync from './ConversationHistorySync.vue';
 import { mapGetters } from 'vuex';
 
 // mixins
+import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
 import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
 
@@ -242,10 +243,12 @@ export default {
       isMetaMessageSendingDisabled: 'globalConfig/isMetaMessageSendingDisabled',
     }),
     currentInbox() {
-      return this.$store.getters['inboxes/getInbox'](this.currentChat.inbox_id);
+      return this.$store.getters['inboxes/getInbox'](this.inboxId);
     },
+    // A WhatsApp group's conversation is kept in a hidden inbox with no number: it is read through
+    // the number it is sent through (dashboard/helper/groupPerspective).
     inboxId() {
-      return this.currentChat.inbox_id;
+      return chatInboxId(this.currentChat);
     },
     inbox() {
       return this.$store.getters['inboxes/getInbox'](this.inboxId);
@@ -450,7 +453,7 @@ export default {
       // until the server refused the message.
       if (!this.hasInboxCapability(CAPABILITIES.GROUPS)) return null;
 
-      return `${this.groupContactId}:${this.currentChat?.inbox_id}`;
+      return `${this.groupContactId}:${this.inboxId}`;
     },
     groupContactId() {
       return this.currentChat?.meta?.sender?.id || null;
@@ -468,7 +471,7 @@ export default {
       return (
         this.$store.getters['groupMembers/getGroupMembersMeta'](
           this.groupContactId,
-          this.currentChat?.inbox_id
+          this.inboxId
         ) || {}
       );
     },
@@ -491,15 +494,9 @@ export default {
         !this.isInboxAdminInCurrentGroup
       );
     },
-    // Read off the conversation, not off the contact: a group contact is
-    // account-scoped and the same group can be open in two inboxes of one account,
-    // where only one of them may have left. The server answers for this thread's own
-    // number.
-    isGroupLeft() {
+    isGroupDisabled() {
       return (
-        this.isASessionWhatsAppChannel &&
-        this.isGroupConversation &&
-        this.currentChat?.group_left === true
+        this.isGroupConversation && this.currentChat?.group_disabled === true
       );
     },
     isGroupsDisabled() {
@@ -639,7 +636,7 @@ export default {
         if (target && !this.isGroupMembersLoaded) {
           this.$store.dispatch('groupMembers/fetch', {
             contactId: this.groupContactId,
-            inboxId: this.currentChat?.inbox_id,
+            inboxId: this.inboxId,
           });
         }
       },
@@ -1061,7 +1058,7 @@ export default {
         :banner-message="$t('CONVERSATION.ANONYMOUS_CALLER_CANNOT_REPLY')"
       />
       <Banner
-        v-else-if="!currentChat.can_reply"
+        v-else-if="!currentChat.can_reply && !isGroupDisabled"
         color-scheme="alert"
         class="mx-2 mt-2 overflow-hidden rounded-lg"
         :banner-message="replyWindowBannerMessage"
@@ -1075,10 +1072,11 @@ export default {
         :banner-message="$t('CONVERSATION.OLD_INSTAGRAM_INBOX_REPLY_BANNER')"
       />
       <Banner
-        v-else-if="isGroupLeft"
+        v-else-if="isGroupDisabled"
         color-scheme="alert"
         class="mx-2 mt-2 overflow-hidden rounded-lg"
-        :banner-message="$t('CONVERSATION.GROUP_LEFT_BANNER')"
+        :banner-message="$t('CONVERSATION.GROUP_DISABLED_BANNER')"
+        data-testid="group-disabled-banner"
       />
       <Banner
         v-else-if="isAnnouncementModeRestricted"

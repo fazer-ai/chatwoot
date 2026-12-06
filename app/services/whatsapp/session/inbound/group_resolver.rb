@@ -42,14 +42,14 @@ class Whatsapp::Session::Inbound::GroupResolver
     @admission ||= Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: group_records.first)
   end
 
-  # The thread a group event writes its activity line in, or nil: a hidden group has none,
-  # and only the owner writes one, since every member reports the same event.
+  # The thread a group event writes its activity line in, or nil: a group no number keeps has
+  # none, and only one member writes the line, since every member reports the same event
+  # (Whatsapp::Groups::Admission#reports_events?).
   def event_conversation
     admission.record_activity!
-    return unless admission.filed?
-    return if admission.relayed?
+    return unless admission.filed? && admission.reports_events?
 
-    conversation_for(group_records.first)
+    admission.group_conversation
   end
 
   # The thread of the group, honouring the same reopen rules as a 1:1 conversation.
@@ -116,7 +116,7 @@ class Whatsapp::Session::Inbound::GroupResolver
   # also lets a `group.joined` arriving alongside the first message fill the name first,
   # which the job's cooldown then reads as work already done.
   def sync_unless_known(group_contact)
-    # A roster sync files every member as a contact, which a hidden group must not do.
+    # A roster sync files every member as a contact, which a group that is off must not do.
     return unless admission.filed?
     return if group_contact.additional_attributes&.dig('group_last_synced_at').present?
     return unless inbox.channel.respond_to?(:session_capabilities)

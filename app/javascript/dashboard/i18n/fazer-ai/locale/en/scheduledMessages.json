@@ -53,7 +53,8 @@
       "CUSTOM_INPUT_HINT": "Try: tomorrow at 3pm, next monday, in 2 hours",
       "PARSED_DATE_IN_PAST": "This date is in the past",
       "DATEPICKER_TOOLTIP": "Pick from calendar",
-      "SCHEDULE_LABEL": "Schedule send"
+      "SCHEDULE_LABEL": "Schedule send",
+      "SEND_AS": "Sends as {inboxName}"
     },
     "CONFIRM_CLOSE": {
       "TITLE": "Unsaved changes",

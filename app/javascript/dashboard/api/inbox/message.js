@@ -94,8 +94,8 @@ class MessageApi extends ApiClient {
     forwardedAttachmentIds,
     sendAsInboxId,
   }) {
-    // A reply sent as a group's reply inbox goes to its own path, which a server without send-as
-    // refuses instead of sending it through the owner's number.
+    // A group reply names the number it leaves through and goes to its own path, which a server
+    // that does not know that path refuses rather than sending it through some other number.
     const path = sendAsInboxId ? 'messages/send_as' : 'messages';
     return axios({
       method: 'post',
@@ -131,8 +131,8 @@ class MessageApi extends ApiClient {
     );
   }
 
-  // A reply sent as a group's reply inbox retries and deletes through its own paths, which a
-  // server without send-as refuses instead of acting through the owner's number.
+  // A group reply retries and deletes through its own paths, which a server that does not know
+  // them refuses rather than acting through some other number.
   retry(conversationID, messageId, { sentViaInboxId } = {}) {
     const action = sentViaInboxId ? 'retry_send_as' : 'retry';
     return axios.post(
@@ -165,10 +165,15 @@ class MessageApi extends ApiClient {
     );
   }
 
-  toggleReaction(conversationId, messageId, emoji, echoId) {
+  // In a WhatsApp group the reaction goes out through the number the agent sends as.
+  toggleReaction(conversationId, messageId, emoji, echoId, sendAsInboxId) {
     return axios.post(
       `${this.url}/${conversationId}/messages/${messageId}/reactions`,
-      { emoji, echo_id: echoId }
+      {
+        emoji,
+        echo_id: echoId,
+        ...(sendAsInboxId ? { send_as_inbox_id: sendAsInboxId } : {}),
+      }
     );
   }
 

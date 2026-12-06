@@ -32,6 +32,7 @@
 # lands in.
 class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysService
   include Import::HistorySettlement
+  include Whatsapp::Baileys::GroupHistoryFiling
 
   HD_COPY_ID = :hd_copy_id
 
@@ -255,51 +256,18 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
     run.reject { |raw| Whatsapp::BlockedSender.silenced?(@contact, from_me: raw.dig(:key, :fromMe) == true) }
   end
 
-  # A group is the one chat whose author changes from message to message, so its sender is
-  # resolved per message while the group contact and its threads are resolved once.
-  #
-  # Only for a group this inbox owns (Whatsapp::Groups::Admission). A hidden group's history
-  # is not filed anywhere, and another member's history of a group someone else owns is the
-  # owner's to import: merging two phones' archives of the same thread would interleave two
-  # partial copies of it.
-  def import_group_run(run, archived)
-    @group_contact_inbox, @group_contact = find_or_create_group_contact
-    admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
-    admission.record_activity!(at: sent_at_of(run.last) || Time.current)
-    return [] unless admission.filed?
-    return [] if admission.relayed?
-
-    run = admitted(admission, run)
-    return [] if run.empty?
-
-    file_slices(@group_contact_inbox, run, archived) do |conversation, raw|
-      @raw_message = raw
-      resolve_group_sender_contact
-      add_group_member(@group_contact, @sender_contact) if @sender_contact
-      write(conversation, @sender_contact, raw)
-    end
-  end
-
-  # What the group sent while it was hidden is not kept, whenever an import brings it, and
-  # neither is what a previous owner already filed in the thread a change of owner closed.
-  def admitted(admission, run)
-    run = run.select { |raw| admission.admits_history_at?(sent_at_of(raw)) }
-    retired = admission.retired_source_ids(run.filter_map { |raw| raw.dig(:key, :id) }).to_set
-    run.reject { |raw| retired.include?(raw.dig(:key, :id)) }
-  end
-
   # Hands each message of the run to the block with the thread it is filed in. A gap is
   # one thread, the one the reopen policy picks; an archive is filed by date and can span
   # several (see ConversationFinder.archive_slices).
-  def file_slices(contact_inbox, run, archived)
+  def file_slices(contact_inbox, run, archived, inbox: self.inbox)
     slices = if archived
                inbound::ConversationFinder.archive_slices(inbox: inbox, contact_inbox: contact_inbox, messages: run) { |raw| sent_at_of(raw) }
              else
-               [[conversation_for(contact_inbox, run.first, archived), run]]
+               [[conversation_for(contact_inbox, run.first, archived, inbox: inbox), run]]
              end
     slices.flat_map do |conversation, slice|
       track(conversation)
-      slice.filter_map { |raw| yield(reaction_thread(raw) || conversation, raw) }
+      slice.filter_map { |raw| yield(reaction_thread(raw, inbox) || conversation, raw) }
     end
   end
 
@@ -307,12 +275,12 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   # the live path (ConversationFinder#conversation_for_reaction). Filed by its own date it
   # can land in another thread, where the reply lookup cannot find its target and the
   # thread never shows it. The run is oldest first, so a target in the same run is stored.
-  def reaction_thread(raw)
+  def reaction_thread(raw, inbox)
     target = unwrap_message_content(raw[:message])&.dig(:reactionMessage, :key, :id)
     inbox.messages.find_by(source_id: target)&.conversation if target.present?
   end
 
-  def conversation_for(contact_inbox, raw, archived)
+  def conversation_for(contact_inbox, raw, archived, inbox: self.inbox)
     inbound::ConversationFinder.new(
       inbox: inbox, contact: contact_inbox.contact, contact_inbox: contact_inbox,
       archived: archived, occurred_at: sent_at_of(raw)
@@ -350,7 +318,7 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
     return message if sent_at.blank?
 
     if message_type == 'contact'
-      inbox.messages.where(source_id: raw_message_id).update_all(created_at: sent_at) # rubocop:disable Rails/SkipsModelValidations
+      filing_inbox.messages.where(source_id: raw_message_id).update_all(created_at: sent_at) # rubocop:disable Rails/SkipsModelValidations
       message.reload
     else
       message.update_column(:created_at, sent_at) # rubocop:disable Rails/SkipsModelValidations

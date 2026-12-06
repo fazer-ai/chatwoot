@@ -12,6 +12,7 @@ import ReplyToMessage from './ReplyToMessage.vue';
 import AttachmentPreview from 'dashboard/components/widgets/AttachmentsPreview.vue';
 import ReplyTopPanel from 'dashboard/components/widgets/WootWriter/ReplyTopPanel.vue';
 import GroupSendAsPicker from './GroupSendAsPicker.vue';
+import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import ReplyEmailHead from './ReplyEmailHead.vue';
 import ReplyBottomPanel from 'dashboard/components/widgets/WootWriter/ReplyBottomPanel.vue';
 import CopilotReplyBottomPanel from 'dashboard/components/widgets/WootWriter/CopilotReplyBottomPanel.vue';
@@ -200,9 +201,11 @@ export default {
     return {
       message: '',
       inReplyTo: {},
-      // The reply inbox a group reply goes out through, or null for the owner's own number.
+      // The member inbox a group reply goes out through, or null for the conversation's own number.
       // Picked per conversation: GroupSendAsPicker is keyed on it and resets on mount.
       sendAsInboxId: null,
+      // Whether GroupSendAsPicker has read the agent's numbers in the group.
+      sendAsResolved: false,
       isFocused: false,
       showEmojiPicker: false,
       attachedFiles: [],
@@ -287,7 +290,7 @@ export default {
       // until the server refused the message.
       if (!this.hasInboxCapability(CAPABILITIES.GROUPS)) return null;
 
-      return `${this.groupContactId}:${this.currentChat?.inbox_id}`;
+      return `${this.groupContactId}:${this.inboxId}`;
     },
     groupContactId() {
       return this.currentChat?.meta?.sender?.id || null;
@@ -308,7 +311,7 @@ export default {
       return (
         this.$store.getters['groupMembers/getGroupMembersMeta'](
           this.groupContactId,
-          this.currentChat?.inbox_id
+          this.inboxId
         ) || {}
       );
     },
@@ -331,15 +334,21 @@ export default {
         !this.isInboxAdminInCurrentGroup
       );
     },
-    // Read off the conversation, not off the contact: a group contact is
-    // account-scoped and the same group can be open in two inboxes of one account,
-    // where only one of them may have left. The server answers for this thread's own
-    // number.
-    isGroupLeft() {
+    // None of the agent's inboxes can send in the group: none it has access to is one the group
+    // is on in with its number still in it. Known once the picker has read the numbers.
+    isGroupWithoutNumber() {
       return (
-        this.isASessionWhatsAppChannel &&
         this.isGroupConversation &&
-        this.currentChat?.group_left === true
+        this.sendAsResolved &&
+        !this.sendAsInboxId &&
+        !this.isGroupDisabled
+      );
+    },
+    // The group is off in every inbox: its conversation stays, and nothing goes out of it
+    // until the group is turned on again (GroupAudience#group_disabled? on the server).
+    isGroupDisabled() {
+      return (
+        this.isGroupConversation && this.currentChat?.group_disabled === true
       );
     },
     isGroupsDisabled() {
@@ -427,18 +436,43 @@ export default {
         isAIAssigneeType(this.currentChat?.meta?.assignee_type)
       );
     },
+    // A WhatsApp group's conversation is kept in a hidden inbox with no number: it is composed for
+    // the number it is sent through (GroupSendAsPicker).
     inboxId() {
-      return this.currentChat.inbox_id;
+      return chatInboxId(this.currentChat);
     },
+    // Instagram and TikTok do not support sending text and attachments in the same message.
+    // For Instagram, combining them causes duplicate messages due to separate echo events per component.
+    // For TikTok, the API rejects messages that mix text and media.
+    // To handle both cases, text and attachments are always sent as separate messages. A WhatsApp
+    // group's thread is WhatsApp whichever number it leaves through, even before the agent's
+    // numbers in it are known.
+    sendsPartsSeparately() {
+      if (this.isPrivate) return false;
+      return (
+        this.isAWhatsAppChannel ||
+        this.isGroupConversation ||
+        this.isAnInstagramChannel ||
+        this.isATiktokChannel
+      );
+    },
+    // The inbox the reply leaves through decides how it is composed: in a WhatsApp group, the
+    // number picked, which may be the only one the agent has.
     inbox() {
-      return this.$store.getters['inboxes/getInbox'](this.inboxId);
+      const sendingInboxId = this.isGroupConversation
+        ? this.sendAsInboxId
+        : this.inboxId;
+      return this.$store.getters['inboxes/getInbox'](sendingInboxId);
     },
     messagePlaceHolder() {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.GROUPS_DISABLED_RESTRICTED');
       }
-      if (this.isGroupLeft && !this.isOnPrivateNote) {
-        return this.$t('CONVERSATION.FOOTER.GROUP_LEFT_RESTRICTED');
+      if (this.isGroupDisabled && !this.isOnPrivateNote) {
+        return this.$t('CONVERSATION.FOOTER.GROUP_DISABLED_RESTRICTED');
+      }
+      if (this.isGroupWithoutNumber && !this.isOnPrivateNote) {
+        return this.$t('CONVERSATION.FOOTER.GROUP_NO_NUMBER_RESTRICTED');
       }
       if (this.isAnnouncementModeRestricted && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.ANNOUNCEMENT_MODE_RESTRICTED');
@@ -691,7 +725,10 @@ export default {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
         return true;
       }
-      if (this.isGroupLeft && !this.isOnPrivateNote) {
+      if (this.isGroupDisabled && !this.isOnPrivateNote) {
+        return true;
+      }
+      if (this.isGroupWithoutNumber && !this.isOnPrivateNote) {
         return true;
       }
       if (this.isAnnouncementModeRestricted && !this.isOnPrivateNote) {
@@ -727,6 +764,7 @@ export default {
     currentChat(conversation, oldConversation) {
       if (oldConversation && oldConversation.id !== conversation.id) {
         this.sendAsInboxId = null;
+        this.sendAsResolved = false;
         // Only update email fields when switching to a completely different conversation (by ID)
         // This prevents overwriting user input (e.g., CC/BCC fields) when performing actions
         // like self-assign or other updates that do not actually change the conversation context
@@ -790,7 +828,7 @@ export default {
         if (target && !this.isGroupMembersLoaded) {
           this.$store.dispatch('groupMembers/fetch', {
             contactId: this.groupContactId,
-            inboxId: this.currentChat?.inbox_id,
+            inboxId: this.inboxId,
           });
         }
       },
@@ -1123,14 +1161,7 @@ export default {
       }
       if (!this.showMentions) {
         const copilotAcceptedMessage = this.getCopilotAcceptedMessage();
-        const isOnWhatsApp = this.isAWhatsAppChannel;
-        // Instagram and TikTok do not support sending text and attachments in the same message.
-        // For Instagram, combining them causes duplicate messages due to separate echo events per component.
-        // For TikTok, the API rejects messages that mix text and media.
-        // To handle both cases, text and attachments are always sent as separate messages.
-        const isOnInstagram = this.isAnInstagramChannel;
-        const isOnTiktok = this.isATiktokChannel;
-        if ((isOnWhatsApp || isOnInstagram || isOnTiktok) && !this.isPrivate) {
+        if (this.sendsPartsSeparately) {
           this.sendMessageAsMultipleMessages(
             this.message,
             copilotAcceptedMessage
@@ -1502,7 +1533,7 @@ export default {
 
       return payload;
     },
-    // The reply inbox picked in a group (GroupSendAsPicker) goes on every public part of the
+    // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
     // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
     setSendAsInPayload(payload) {
       if (!this.sendAsInboxId || !this.isGroupConversation || payload.private) {
@@ -1783,11 +1814,14 @@ export default {
       @execute-copilot-action="executeCopilotAction"
     />
     <GroupSendAsPicker
-      v-if="isGroupConversation && !isOnPrivateNote && groupContactId"
+      v-if="isGroupConversation && groupContactId"
+      v-show="!isOnPrivateNote"
       :key="currentChat.id"
       v-model="sendAsInboxId"
       :contact-id="groupContactId"
-      :owner-inbox-id="currentChat.inbox_id"
+      :conversation-id="currentChat.id"
+      :audience-inbox-ids="currentChat.audience_inbox_ids || []"
+      @resolved="sendAsResolved = true"
     />
     <ArticleSearchPopover
       v-if="showArticleSearchPopover && connectedPortalSlug"
@@ -1965,7 +1999,9 @@ export default {
         :message="message"
         :portal-slug="connectedPortalSlug"
         :new-conversation-modal-active="newConversationModalActive"
-        :show-schedule-options="!isPrivate && !sendAsInboxId"
+        :show-schedule-options="
+          !isPrivate && (!isGroupConversation || !!sendAsInboxId)
+        "
         @select-whatsapp-template="openWhatsappTemplateModal"
         @select-content-template="openContentTemplateModal"
         @toggle-insert-article="toggleInsertArticle"
@@ -1998,6 +2034,7 @@ export default {
       :inbox-id="inbox.id"
       :initial-content="message"
       :initial-attachment="attachedFiles[0] || null"
+      :send-as-inbox-id="isGroupConversation ? sendAsInboxId : null"
       @scheduled-message-created="onScheduledMessageCreated"
     />
     <ConversationResolveAttributesModal

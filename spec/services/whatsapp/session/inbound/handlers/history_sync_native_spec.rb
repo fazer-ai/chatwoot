@@ -3,7 +3,7 @@ require 'rails_helper'
 # The connector's slices: one chat each, typed by `sync`, with the chat's name and whether
 # the phone has anything older.
 RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   let(:channel) { create(:channel_whatsapp, provider: 'native', validate_provider_config: false, sync_templates: false) }
   let(:inbox) { channel.inbox }
@@ -474,7 +474,10 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
 
       expect(inbox.contact_inboxes.find_by(source_id: unnamed.id).contact.name).to eq('Grupo WAC 407')
       expect(inbox.contact_inboxes.find_by(source_id: named.id).contact.name).to eq('Nome Antigo')
-      expect(inbox.messages.where(source_id: %w[3EB0G11 3EB0G12 3EB0G21 3EB0G22]).count).to eq(4)
+      # Filed in the groups' conversations, kept in the account's system inbox.
+      filed = Message.where(source_id: %w[3EB0G11 3EB0G12 3EB0G21 3EB0G22])
+      expect(filed.count).to eq(4)
+      expect(filed.pluck(:inbox_id).uniq).to eq([Whatsapp::Groups::SystemInbox.find(inbox.account).id])
     end
   end
 

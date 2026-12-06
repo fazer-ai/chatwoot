@@ -9,34 +9,29 @@ class Contacts::SyncGroupJob < ApplicationJob
 
   # `channel` is the inbox the sync was asked for.
   #
-  # A WhatsApp group is synced only while an inbox owns it, and through that inbox: a hidden
-  # group gets no roster and no thread (Whatsapp::Groups::Admission). A sync that names a
-  # channel runs through it or not at all: that is the inbox a person was allowed to ask
-  # through, and a job queued before this rule existed carries no other flag. Automatic
-  # syncs, queued by an event a member inbox saw or before the owner changed, say `reroute`
-  # and run through the current owner.
+  # A WhatsApp group is synced only while it is kept, through a number still in it: a group that
+  # is off gets no roster (Whatsapp::Groups::Admission). A sync that names a channel runs through
+  # it or not at all: that is the inbox a person was allowed to ask through. Automatic syncs,
+  # queued by an event a member inbox saw, say `reroute` and run through any number the group is
+  # kept through (Whatsapp::Groups::Admission.sync_row).
   #
   # Nothing while groups are turned off, which can happen after the job was queued.
   def perform(contact, force: false, soft: false, channel: nil, reroute: false)
     return unless Whatsapp::Session::Registry.groups_enabled?
     return if !force && recently_synced?(contact)
 
-    owner = sync_owner(contact, reroute ? nil : channel)
-    return if owner.nil?
+    row = sync_row(contact, channel, reroute)
+    return if row.nil?
 
-    Contacts::SyncGroupService.new(contact: contact, soft: soft, channel: owner.inbox.channel).perform
+    Contacts::SyncGroupService.new(contact: contact, soft: soft, channel: row.inbox.channel).perform
   rescue Whatsapp::Session::Errors::ProviderUnavailable => e
     Rails.logger.error "SyncGroupJob failed for contact #{contact.id}: #{e.message}"
   end
 
   private
 
-  # The group's filing owner, and only when it is the inbox a request named.
-  def sync_owner(contact, required_channel)
-    owner = Whatsapp::Groups::Admission.filing_owner(contact)
-    return owner if owner.nil? || required_channel.nil?
-
-    owner if owner.inbox_id == required_channel.inbox.id
+  def sync_row(contact, channel, reroute)
+    Whatsapp::Groups::Admission.sync_row(contact, reroute ? nil : channel&.inbox)
   end
 
   def recently_synced?(contact)

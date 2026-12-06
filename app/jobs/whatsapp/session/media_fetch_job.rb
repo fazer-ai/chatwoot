@@ -117,7 +117,7 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     message.with_lock { message.update!(content_attributes: message.content_attributes.except(history_media)) }
   end
 
-  # A later delivery, another member's or a new owner's, replaced the reference this job was
+  # A later delivery, through another member number, replaced the reference this job was
   # asking for: the refusal is about a file the row no longer points at.
   def superseded?(message)
     pending = message.content_attributes.to_h['pending_media']

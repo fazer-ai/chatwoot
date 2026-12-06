@@ -1,7 +1,7 @@
 require 'rails_helper'
 
 describe Whatsapp::BaileysHandlers::GroupsActivity do
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
@@ -24,9 +24,11 @@ describe Whatsapp::BaileysHandlers::GroupsActivity do
 
   def create_group_conversation
     contact = create(:contact, account: inbox.account, identifier: group_jid, group_type: :group, name: group_source_id)
-    contact_inbox = create(:contact_inbox, inbox: inbox, contact: contact, source_id: group_source_id)
-    conversation = create(:conversation, account: inbox.account, inbox: inbox, contact: contact,
-                                         contact_inbox: contact_inbox, group_type: :group, status: :open)
+    contact_inbox = create(:contact_inbox, inbox: inbox, contact: contact, source_id: group_source_id, group_enabled: true)
+    # The group's conversation is kept in the account's system inbox, not in the inbox that delivers.
+    system_row = Whatsapp::Groups::SystemInbox.row_for!(contact)
+    conversation = create(:conversation, account: inbox.account, inbox: system_row.inbox, contact: contact,
+                                         contact_inbox: system_row, group_type: :group, status: :open)
     [conversation, contact, contact_inbox]
   end
 
@@ -49,10 +51,11 @@ describe Whatsapp::BaileysHandlers::GroupsActivity do
   end
 
   describe 'group that does not exist yet' do
-    it 'creates the group contact, contact_inbox, and conversation' do
+    # The inbox's row and the group's row in the system inbox, where its one conversation is kept.
+    it 'creates the group contact, its rows, and its conversation in the system inbox' do
       expect { perform([{ jid: group_jid }]) }
         .to change(Contact, :count).by(1)
-        .and change(ContactInbox, :count).by(1)
+        .and change(ContactInbox, :count).by(2)
         .and change(Conversation, :count).by(1)
 
       contact = Contact.find_by(identifier: group_jid, account: inbox.account)
@@ -61,7 +64,7 @@ describe Whatsapp::BaileysHandlers::GroupsActivity do
 
       conversation = contact.conversations.last
       expect(conversation.group_type).to eq('group')
-      expect(conversation.inbox).to eq(inbox)
+      expect(conversation.inbox).to eq(Whatsapp::Groups::SystemInbox.find(inbox.account))
     end
 
     it 'enqueues SyncGroupJob in soft mode for the new contact' do

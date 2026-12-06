@@ -45,7 +45,7 @@ class V2::Reports::FirstResponseTimeDistributionBuilder
   end
 
   def inbox_channel_types
-    @inbox_channel_types ||= account.inboxes.pluck(:id, :channel_type).to_h
+    @inbox_channel_types ||= account.inboxes_with_system.pluck(:id, :channel_type).to_h
   end
 
   def map_to_channel_types(results)

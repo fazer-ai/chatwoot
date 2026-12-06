@@ -68,13 +68,15 @@ class Conversations::UnreadCounts::Refresher
     )
     return unless unread?
 
-    store.add_base_membership(
-      account_id: account.id,
-      inbox_id: conversation.inbox_id,
-      label_ids: current_label_ids,
-      team_id: conversation.team_id,
-      conversation_id: conversation.id
-    )
+    audience_inbox_ids.each do |inbox_id|
+      store.add_base_membership(
+        account_id: account.id,
+        inbox_id: inbox_id,
+        label_ids: current_label_ids,
+        team_id: conversation.team_id,
+        conversation_id: conversation.id
+      )
+    end
   end
 
   def refresh_assignment_membership
@@ -90,13 +92,17 @@ class Conversations::UnreadCounts::Refresher
     return unless unread?
     return if conversation.assignee_agent_bot_id
 
+    audience_inbox_ids.each { |inbox_id| add_assignment_membership(inbox_id) }
+  end
+
+  def add_assignment_membership(inbox_id)
     store.add_assignment_membership(
       account_id: account.id,
-      inbox_id: conversation.inbox_id,
+      inbox_id: inbox_id,
       label_ids: current_label_ids,
       assignee_id: conversation.assignee_id,
       team_id: conversation.team_id,
-      conversation_id: conversation_id
+      conversation_id: conversation.id
     )
   end
 
@@ -111,8 +117,15 @@ class Conversations::UnreadCounts::Refresher
     incoming_messages.exists?
   end
 
+  # A WhatsApp group's conversation counts under every inbox the group is on in (GroupAudience),
+  # and is taken out of every inbox whose number is in the group, so turning it off somewhere
+  # takes it out of that inbox's count.
   def affected_inbox_ids
-    [previous_value_for(:inbox_id), conversation.inbox_id].compact.uniq
+    @affected_inbox_ids ||= ([previous_value_for(:inbox_id)].compact | conversation.group_member_inbox_ids | audience_inbox_ids)
+  end
+
+  def audience_inbox_ids
+    @audience_inbox_ids ||= conversation.audience_inbox_ids
   end
 
   def affected_assignee_ids

@@ -34,6 +34,7 @@
 #  fk_rails_...  (inbox_id => inboxes.id)
 #
 class RecurringScheduledMessage < ApplicationRecord
+  include ScheduledGroupSendAs
   include Rails.application.routes.url_helpers
 
   FREQUENCIES = %w[daily weekly monthly yearly].freeze
@@ -85,6 +86,8 @@ class RecurringScheduledMessage < ApplicationRecord
     }
   end
 
+  def scheduled_to_send? = active?
+
   private
 
   def base_event_data
@@ -94,7 +97,7 @@ class RecurringScheduledMessage < ApplicationRecord
       status: status, template_params: template_params,
       recurrence_rule: recurrence_rule, recurrence_description: recurrence_description,
       occurrences_sent: occurrences_sent, author_id: author_id, author_type: author_type,
-      hold_on_reply: hold_on_reply,
+      hold_on_reply: hold_on_reply, sent_via_inbox_id: sent_via_inbox_id,
       created_at: created_at.to_i, updated_at: updated_at.to_i
     }
   end

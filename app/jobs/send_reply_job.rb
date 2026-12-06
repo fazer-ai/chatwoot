@@ -72,7 +72,7 @@ class SendReplyJob < ApplicationJob
     return if message.blank?
     return unless delivers_message?(message)
 
-    return fail_email_message(message, reason) if message.conversation.inbox.channel.is_a?(Channel::Email)
+    return fail_email_message(message, reason) if routing_channel(message).is_a?(Channel::Email)
 
     Whatsapp::Session::Inbound::StatusTransition.fail_send(message, reason)
   rescue StandardError => e
@@ -120,7 +120,7 @@ class SendReplyJob < ApplicationJob
   # purpose and its empty content is the payload that clears the emoji on the contact's
   # phone, so it is a send like any other and a send that failed has to say so.
   def self.delivers_message?(message)
-    return false if CHANNEL_SERVICES[message.conversation.inbox.channel.class.to_s] == NOTIFICATION_ONLY_SERVICE
+    return false if CHANNEL_SERVICES[routing_channel(message).class.to_s] == NOTIFICATION_ONLY_SERVICE
 
     (message.outgoing? || message.template?) && !message.private? &&
       message.content_type != 'voice_call' && !(message.deleted? && !message.removed_reaction?)
@@ -140,6 +140,19 @@ class SendReplyJob < ApplicationJob
     'Channel::Api' => '::Messages::SendEmailNotificationService'
   }.freeze
 
+  # The channel a message is sent through: its conversation's, except in a WhatsApp group, whose
+  # conversation is kept in the account's system inbox (Whatsapp::Groups::SystemInbox) and leaves
+  # through the number the message names (Whatsapp::Groups::SendAs.sending_channel), nil when it
+  # names none it can use. The system inbox's own channel is never one, groups switched off for the
+  # installation included: a message queued in a group then reaches no channel at all.
+  def self.routing_channel(message)
+    inbox = message.conversation.inbox
+    return inbox.channel unless Whatsapp::Groups::SystemInbox.system?(inbox)
+    return unless Whatsapp::Groups::SendAs.group_thread?(message.conversation)
+
+    Whatsapp::Groups::SendAs.sending_channel(message)
+  end
+
   # The value the two notification-only channels above share, named so delivers_message?
   # can ask the table about them instead of keeping a second list of channels.
   NOTIFICATION_ONLY_SERVICE = '::Messages::SendEmailNotificationService'.freeze
@@ -150,7 +163,11 @@ class SendReplyJob < ApplicationJob
     # a send-as job on its own class (Whatsapp::Groups::SendAsReplyJob).
     return self.class.set(wait: Whatsapp::SplitReplyOrder::WAIT).perform_later(message_id) if Whatsapp::SplitReplyOrder.wait?(message)
 
-    channel_name = message.conversation.inbox.channel.class.to_s
+    channel = self.class.routing_channel(message)
+    # A group message with no number to leave through reaches no provider at all.
+    return self.class.fail_message(message.id, I18n.t('errors.whatsapp.send_as_not_allowed')) if channel.nil?
+
+    channel_name = channel.class.to_s
 
     Captain::Conversation::AgentMessageTranslationService.new(message: message).perform if message.content_attributes['translation_pending']
 

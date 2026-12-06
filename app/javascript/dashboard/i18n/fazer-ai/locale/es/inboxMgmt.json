@@ -274,34 +274,38 @@
     },
     "WHATSAPP_GROUPS": {
       "TITLE": "Grupos de WhatsApp",
-      "DESCRIPTION": "Los grupos en los que participa este número. Un grupo queda oculto hasta que una bandeja se define como su propietaria: desde entonces, los mensajes del grupo, de cualquier número que esté en él, van a una sola conversación en esa bandeja. Los mensajes enviados mientras el grupo está oculto no se guardan. Un número en Responde no recibe conversación, pero los agentes pueden enviar en el grupo por él desde la conversación de la propietaria.",
+      "DESCRIPTION": "Cada bandeja elige los grupos que muestra. Los mensajes de un grupo desactivado en todas las bandejas no se guardan.",
+      "AUTO_SHOW": {
+        "LABEL": "Mostrar grupos nuevos automáticamente",
+        "HELP": "Se aplica a los grupos que esta bandeja todavía no lista. Los que ya están en la lista no cambian.",
+        "ENABLED": "Los grupos nuevos aparecerán automáticamente en esta bandeja.",
+        "DISABLED": "Los grupos nuevos llegarán desactivados."
+      },
       "LOADING": "Cargando grupos…",
       "EMPTY": "Ningún grupo ha tenido actividad en este número todavía.",
       "LOAD_ERROR": "No se pudieron cargar los grupos de esta bandeja.",
-      "SAVE_ERROR": "No se pudo cambiar este grupo.",
+      "SAVE_ERROR": "No se pudo guardar el cambio.",
       "MEMBERS": "{count} participantes",
       "LAST_ACTIVITY": "activo {time}",
-      "MAKE_OWNER": "Mostrar en esta bandeja",
-      "HIDE": "Ocultar",
-      "OWNED": "La conversación del grupo ahora está en esta bandeja.",
-      "HIDDEN": "El grupo quedó oculto.",
-      "STATUS": {
-        "OWNER": "visible en esta bandeja",
-        "OWNED_BY": "visible en {inboxName}",
-        "HIDDEN": "oculto",
-        "OWNED_ELSEWHERE": "visible en otra bandeja",
-        "LEFT": "este número salió del grupo",
-        "REPLY": "responde en el grupo"
-      },
+      "SHOW_LABEL": "Mostrar en Chatwoot",
+      "SHOW_ARIA": "Mostrar {groupName} en Chatwoot",
+      "SHOWN": "El grupo ahora aparece en esta bandeja.",
+      "HIDDEN": "El grupo ya no aparece en esta bandeja.",
+      "LEFT": "Este número salió del grupo",
+      "BLOCKED": "Grupo bloqueado, los mensajes no se guardan",
       "LOAD_MORE": "Cargar más grupos",
-      "ROLE_LABEL": "Rol en {groupName}",
-      "ROLES": {
-        "HIDDEN": "Oculto",
-        "OWNER": "Propietaria",
-        "REPLY": "Responde"
-      },
-      "REPLY_SET": "Este número ahora puede enviar en el grupo desde su conversación.",
-      "REPLY_REMOVED": "Este número ya no envía en el grupo."
+      "ALSO_IN": "también en {count} bandeja | también en {count} bandejas",
+      "ELSEWHERE": {
+        "TITLE": "{groupName} en otras bandejas",
+        "DESCRIPTION": "Activa o desactiva el grupo en cada bandeja. Es la misma conversación en todas.",
+        "NOT_VISIBLE": "{count} bandeja más a la que no tienes acceso | {count} bandejas más a las que no tienes acceso",
+        "DISABLE_ALL": "Desactivar en todas",
+        "DISABLED_ALL": "El grupo se desactivó en todas las bandejas.",
+        "CLOSE": "Cerrar",
+        "TOGGLE_ARIA": "Mostrar {groupName} en {inboxName}",
+        "SHOWN_IN": "El grupo ahora aparece en {inboxName}.",
+        "HIDDEN_IN": "El grupo ya no aparece en {inboxName}."
+      }
     }
   }
 }

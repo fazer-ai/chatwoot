@@ -11,6 +11,7 @@ import {
   inboxCapabilities as capabilitiesOf,
   isSessionProvider,
 } from 'dashboard/helper/whatsappSession';
+import { chatInboxId } from 'dashboard/helper/groupPerspective';
 
 export const INBOX_FEATURES = {
   REPLY_TO: 'replyTo',
@@ -49,7 +50,8 @@ export const useInbox = (inboxId = null) => {
   const inboxGetter = useMapGetter('inboxes/getInboxById');
 
   const inbox = computed(() => {
-    const targetInboxId = inboxId || currentChat.value?.inbox_id;
+    // A WhatsApp group's conversation reads its features from the number it is sent through.
+    const targetInboxId = inboxId || chatInboxId(currentChat.value);
 
     if (!targetInboxId) return null;
 

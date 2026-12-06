@@ -25,6 +25,7 @@ class ScheduledMessages::SendScheduledMessageJob < ApplicationJob
   def send_if_ready(scheduled_message)
     return unless scheduled_message.pending?
     return unless scheduled_message.due_for_sending?
+    return fail_send_as(scheduled_message) if scheduled_message.system_inbox_thread? && !scheduled_message.group_send_as_allowed_now?
 
     message = send_message(scheduled_message)
     update_scheduled_message_status(scheduled_message, message)
@@ -41,6 +42,7 @@ class ScheduledMessages::SendScheduledMessageJob < ApplicationJob
     params[:template_params] = scheduled_message.template_params if scheduled_message.template_params.present?
     params[:attachments] = [scheduled_message.attachment.blob.signed_id] if scheduled_message.attachment.attached?
     params.merge!(scheduled_message_content_attributes(scheduled_message))
+    params[:send_as_inbox_id] = scheduled_message.sent_via_inbox_id if scheduled_message.group_thread?
 
     Messages::MessageBuilder.new(message_author(scheduled_message), scheduled_message.conversation, params).perform
   end
@@ -53,6 +55,15 @@ class ScheduledMessages::SendScheduledMessageJob < ApplicationJob
     return {} unless scheduled_message.author.is_a?(AutomationRule)
 
     { content_attributes: { automation_rule_id: scheduled_message.author_id } }
+  end
+
+  # The number it was scheduled through can no longer send it in the group (#1050): its number left
+  # the group, the group was turned off there or the author lost access to it. Failed with the
+  # reason, as any refused send, never sent through another number.
+  def fail_send_as(scheduled_message)
+    scheduled_message.update!(status: :failed, failure_reason: I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
+    dispatch_event(scheduled_message)
+    handle_recurrence_on_failure(scheduled_message)
   end
 
   def update_scheduled_message_status(scheduled_message, message)

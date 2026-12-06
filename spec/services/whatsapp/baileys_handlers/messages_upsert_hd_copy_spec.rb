@@ -4,7 +4,7 @@ require 'rails_helper'
 # copy under its own message id, wrapped in associatedChildMessage and pointing back at the
 # standard one through messageContextInfo.messageAssociation. The phone shows one message.
 describe Whatsapp::BaileysHandlers::MessagesUpsert do
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   let(:webhook_verify_token) { 'valid_token' }
   let!(:whatsapp_channel) do

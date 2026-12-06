@@ -13,7 +13,7 @@ class V2::Reports::InboxSummaryBuilder < V2::Reports::BaseSummaryBuilder
 
   def prepare_report
     reject_untouched_rows(
-      account.inboxes.map { |inbox| build_inbox_stats(inbox) }
+      account.inboxes_with_system.map { |inbox| build_inbox_stats(inbox) }
     )
   end
 

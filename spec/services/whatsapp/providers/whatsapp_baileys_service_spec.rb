@@ -1939,8 +1939,10 @@ describe Whatsapp::Providers::WhatsappBaileysService do
       context 'when a group sync finds the chat lock busy' do
         it 'leaves the connection open' do
           whatsapp_channel.update!(provider_connection: { 'connection' => 'open' })
-          conversation = instance_double(Conversation, contact: instance_double(Contact), inbox: whatsapp_channel.inbox, contact_inbox: nil)
-          allow(Whatsapp::Groups::Admission).to receive(:filing_owner).and_raise(Whatsapp::Session::Inbound::Locks::Busy, 'busy')
+          group = create(:contact, account: whatsapp_channel.account, identifier: '123456789@g.us', group_type: :group)
+          create(:contact_inbox, inbox: whatsapp_channel.inbox, contact: group, source_id: '123456789', group_enabled: true)
+          conversation = instance_double(Conversation, contact: group, inbox: whatsapp_channel.inbox, contact_inbox: nil)
+          allow(Whatsapp::Groups::Admission).to receive(:kept?).and_raise(Whatsapp::Session::Inbound::Locks::Busy, 'busy')
 
           expect { service.sync_group(conversation) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
           expect(whatsapp_channel.reload.provider_connection['connection']).to eq('open')
@@ -2298,8 +2300,18 @@ describe Whatsapp::Providers::WhatsappBaileysService do
   end
 
   describe '#sync_group' do
-    let(:group_contact) { create(:contact, account: whatsapp_channel.account, identifier: '123456789@g.us', name: 'Old Group Name') }
-    let(:conversation) { create(:conversation, inbox: whatsapp_channel.inbox, contact: group_contact) }
+    let(:group_contact) do
+      create(:contact, account: whatsapp_channel.account, identifier: '123456789@g.us', name: 'Old Group Name', group_type: :group)
+    end
+    # The group's conversation is kept in the account's system inbox. The roster is applied through
+    # any number still in the group while some inbox keeps it (Whatsapp::Groups::Admission.kept?).
+    let(:group_row) { create(:contact_inbox, inbox: whatsapp_channel.inbox, contact: group_contact, source_id: '123456789', group_enabled: true) }
+    let(:conversation) do
+      group_row
+      system_row = Whatsapp::Groups::SystemInbox.row_for!(group_contact)
+      create(:conversation, account: whatsapp_channel.account, inbox: system_row.inbox, contact: group_contact, contact_inbox: system_row,
+                            group_type: :group)
+    end
     let(:base_url) { "#{whatsapp_channel.provider_config['provider_url']}/connections/#{whatsapp_channel.phone_number}" }
     let(:metadata) do
       {
@@ -2315,8 +2327,7 @@ describe Whatsapp::Providers::WhatsappBaileysService do
     end
 
     before do
-      # The roster is applied only by the group's owner (Whatsapp::Groups::Admission).
-      conversation.contact_inbox.update!(group_role: :owner)
+      conversation
       stub_request(:get, "#{base_url}/group-invite-code")
         .with(headers: stub_headers(whatsapp_channel), query: { jid: group_contact.identifier })
         .to_return(status: 200, body: { code: 'ABC123' }.to_json)

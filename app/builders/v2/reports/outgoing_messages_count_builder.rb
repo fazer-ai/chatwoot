@@ -52,7 +52,7 @@ class V2::Reports::OutgoingMessagesCountBuilder
              .group(:inbox_id)
              .count
 
-    inbox_names = account.inboxes.where(id: counts.keys).index_by(&:id)
+    inbox_names = account.inboxes_with_system.where(id: counts.keys).index_by(&:id)
 
     counts.map do |inbox_id, count|
       inbox = inbox_names[inbox_id]

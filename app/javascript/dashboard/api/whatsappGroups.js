@@ -2,10 +2,9 @@
 import ApiClient from './ApiClient';
 
 /**
- * Which inbox files each WhatsApp group (Whatsapp::Groups::Admission on the server).
- *
- * A group is hidden in every inbox until one of them is made its owner; then its single
- * conversation lives in the owner, whichever member number delivered each message.
+ * Which inboxes each WhatsApp group is on in (Whatsapp::Groups::Enable and Disable on the
+ * server). Each inbox turns a group on or off on its own, and the group's one conversation is
+ * seen through every inbox it is on in.
  */
 class WhatsappGroupsAPI extends ApiClient {
   constructor() {
@@ -18,29 +17,23 @@ class WhatsappGroupsAPI extends ApiClient {
     });
   }
 
-  // `reply_off` takes the reply role away and nothing else, so a row that became the owner
-  // meanwhile is not hidden; `hidden` on the owner hides the group.
-  setInboxGroupRole(inboxId, contactId, role) {
+  // Turns the group on (`true`) or off (`false`) in this inbox only.
+  setGroupShown(inboxId, contactId, shown) {
     return axios.patch(
       `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/${contactId}`,
-      { role }
+      { shown }
+    );
+  }
+
+  // Turns the group off in every inbox it is on in.
+  disableEverywhere(inboxId, contactId) {
+    return axios.post(
+      `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/${contactId}/disable_everywhere`
     );
   }
 
   groupInboxes(contactId) {
     return axios.get(`${this.baseUrl()}/contacts/${contactId}/group_inboxes`);
-  }
-
-  makeOwner(contactId, inboxId) {
-    return axios.patch(
-      `${this.baseUrl()}/contacts/${contactId}/group_inboxes/${inboxId}`
-    );
-  }
-
-  hideGroup(contactId) {
-    return axios.post(
-      `${this.baseUrl()}/contacts/${contactId}/group_inboxes/hide`
-    );
   }
 }
 

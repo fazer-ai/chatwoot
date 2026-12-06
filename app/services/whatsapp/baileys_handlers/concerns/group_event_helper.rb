@@ -15,16 +15,15 @@ module Whatsapp::BaileysHandlers::Concerns::GroupEventHelper
     ).perform
   end
 
-  # The thread a group event writes its activity line in, or nil. Only the owner writes it:
-  # a hidden group has no thread, and every member reports the same event, so a line from
-  # each would repeat it in the owner's conversation (Whatsapp::Groups::Admission).
+  # The thread a group event writes its activity line in, or nil. A group no number keeps has no
+  # thread, and every member reports the same event, so only one writes the line
+  # (Whatsapp::Groups::Admission#reports_events?).
   def group_event_conversation(group_contact_inbox)
     admission = group_admission(group_contact_inbox)
     admission.record_activity!
-    return unless admission.filed?
-    return if admission.relayed?
+    return unless admission.filed? && admission.reports_events?
 
-    find_or_create_group_conversation(group_contact_inbox)
+    admission.group_conversation
   end
 
   def group_admission(group_contact_inbox)

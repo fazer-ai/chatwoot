@@ -23,12 +23,11 @@ class Whatsapp::Session::Inbound::MessageAttributes
     attributes['is_unsupported'].present? && attributes[HISTORY_MEDIA].blank?
   end
 
-  # `relay` is set for a group message relayed into its owner's conversation by another
-  # member inbox (Whatsapp::Groups::Relay): it is read from the owner's side, and it names
-  # the inbox that delivered it, which is where its file is fetched.
+  # `relay` is set for a group message, filed in the group's conversation in the account's system
+  # inbox (Whatsapp::Groups::Relay): it is read as the account sees it, and it names the inbox
+  # that delivered it, which is where its file is fetched.
   # `via` is the inbox of the thread being written to. The inbox delivering this copy is that
-  # one or a relay's, and is kept with a file the import defers: the row can move to another
-  # inbox before the drain asks for it.
+  # one or a relay's, and is kept with a file the import defers.
   def initialize(inbound:, imported: false, relay: nil, via: nil)
     @inbound = inbound
     @imported = imported
@@ -44,6 +43,11 @@ class Whatsapp::Session::Inbound::MessageAttributes
 
   def incoming?
     @relay.nil? ? inbound.incoming? : @relay.incoming
+  end
+
+  # The inbox of another of the account's numbers that wrote a group message (Whatsapp::Groups::Relay).
+  def sent_via_inbox_id
+    @relay&.sent_via&.id unless incoming?
   end
 
   # A rich card with no text and no media header renders as an empty bubble, which is

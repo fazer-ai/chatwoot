@@ -84,6 +84,19 @@ describe('#scheduledMessages actions', () => {
         { conversationId: 7, scheduledMessageId: 3 }
       );
     });
+
+    it('rethrows the request error, so the reason the server gave reaches the screen', async () => {
+      const commit = vi.fn();
+      const error = { response: { data: { error: 'sem acesso ao número' } } };
+      vi.spyOn(ScheduledMessagesAPI, 'delete').mockRejectedValue(error);
+
+      await expect(
+        actions.delete(
+          { commit },
+          { conversationId: '7', scheduledMessageId: 3 }
+        )
+      ).rejects.toBe(error);
+    });
   });
 
   describe('#upsertFromEvent', () => {

@@ -22,7 +22,7 @@ class Conversations::UnreadCounts::Counter
     inbox_counts = unread_inbox_counts
 
     {
-      all_count: inbox_counts.values.sum,
+      all_count: all_count,
       inboxes: inbox_counts,
       labels: unread_label_counts,
       teams: unread_team_counts
@@ -141,13 +141,12 @@ class Conversations::UnreadCounts::Counter
     end
   end
 
-  def counts_for_grouped_keys(keys_by_id)
-    counts_by_key = store.counts_for_keys(keys_by_id.values.flatten)
+  def counts_for_grouped_keys(keys_by_id) = ::Conversations::UnreadCounts::GroupedCounts.new(keys_by_id, account: account).perform
 
-    keys_by_id.each_with_object({}) do |(id, keys), result|
-      count = keys.sum { |key| counts_by_key[key].to_i }
-      result[id.to_s] = count if count.positive?
-    end
+  # A WhatsApp group's conversation sits in the set of every inbox it is on in, so a total over
+  # several inboxes counts it once.
+  def all_count
+    counts_for_grouped_keys(all: visible_inbox_ids.flat_map { |inbox_id| inbox_keys_for_mode(inbox_id) })['all'].to_i
   end
 
   def assignment_mode?
@@ -181,9 +180,11 @@ class Conversations::UnreadCounts::Counter
     @account_user ||= account.account_users.find_by(user_id: user.id)
   end
 
+  # An administrator sees every conversation, a WhatsApp group off everywhere included, which is
+  # counted only in the hidden system inbox it is kept in (#1050).
   def visible_inbox_ids
     @visible_inbox_ids ||= if account_user&.administrator?
-                             account.inboxes.pluck(:id)
+                             account.inboxes_with_system.pluck(:id)
                            else
                              user.inboxes.where(account_id: account.id).pluck(:id)
                            end

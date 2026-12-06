@@ -15,8 +15,11 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
     with_contact_lock(group_jid) do
       group_contact_inbox = find_or_create_group_contact_inbox_by_jid(group_jid)
       conversation = group_event_conversation(group_contact_inbox)
+      # This inbox's own number coming back counts whoever keeps the group: another inbox keeping
+      # it files the roster below, and that path only ever sees the number leave.
+      track_own_group_return(action, participants, group_contact_inbox)
       # A hidden group files no participant: only whether this inbox's own number is still in it.
-      return track_own_group_membership(action, participants, group_contact_inbox) unless group_admission(group_contact_inbox).filed?
+      return track_own_group_departure(action, participants, group_contact_inbox) unless group_admission(group_contact_inbox).filed?
 
       group_contact = group_contact_inbox.contact
 
@@ -27,19 +30,23 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
       create_participant_activity(conversation, action, contacts, author)
       dispatch_group_synced_event(group_contact)
 
-      resolve_conversations_if_inbox_left(action, author, contacts, group_contact_inbox)
+      track_inbox_left(action, author, contacts, group_contact_inbox)
     end
   end
 
-  def track_own_group_membership(action, participants, group_contact_inbox)
-    own = participants.any? do |participant|
+  def track_own_group_return(action, participants, group_contact_inbox)
+    group_contact_inbox.mark_group_rejoined! if action == 'add' && own_participant?(participants)
+  end
+
+  def track_own_group_departure(action, participants, group_contact_inbox)
+    group_contact_inbox.mark_group_left! if action == 'remove' && own_participant?(participants)
+  end
+
+  def own_participant?(participants)
+    participants.any? do |participant|
       Whatsapp::Session::Owner.owns_party?(inbox.channel, phone: extract_phone_from_participant(participant),
                                                           lid: extract_lid_from_participant(participant))
     end
-    return unless own
-
-    group_contact_inbox.mark_group_left! if action == 'remove'
-    group_contact_inbox.mark_group_rejoined! if action == 'add'
   end
 
   def valid_participant_update?(group_jid, action, participants)
@@ -106,7 +113,10 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
     end
   end
 
-  def resolve_conversations_if_inbox_left(action, author_jid, contacts, group_contact_inbox)
+  # This inbox's number left or was removed. That only stops this inbox counting for the group
+  # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
+  # it is, since another number may still answer it.
+  def track_inbox_left(action, author_jid, contacts, group_contact_inbox)
     return unless action == 'remove'
     return unless inbox_phone_in_participants?(contacts)
 
@@ -114,10 +124,6 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
     return unless effective_action.in?(%w[leave remove])
 
     group_contact_inbox.mark_group_left!
-
-    group_contact_inbox.conversations.where(status: %i[open pending]).find_each do |conversation|
-      conversation.update!(status: :resolved)
-    end
   end
 
   def inbox_phone_in_participants?(contacts)

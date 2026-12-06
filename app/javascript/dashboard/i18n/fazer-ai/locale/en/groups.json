@@ -113,7 +113,7 @@
       "JOIN_APPROVAL": "Admin Approval to Join",
       "JOIN_APPROVAL_DESCRIPTION": "Admins must approve new members",
       "ADVANCED_OPTIONS": "Advanced Options",
-      "GROUP_LEFT_BANNER": "You are no longer a member of this group",
+      "GROUP_NO_NUMBER_BANNER": "None of your inboxes can send in this group.",
       "LEAVE_GROUP": "Leave Group",
       "LEAVING": "Leaving group...",
       "LEAVE_CONFIRM": "Are you sure you want to leave this group?",
@@ -123,23 +123,6 @@
       "LEAVE_ERROR": "Failed to leave the group. Please try again.",
       "UPDATE_SUCCESS": "Group setting updated successfully.",
       "UPDATE_ERROR": "Failed to update group setting. Please try again."
-    },
-    "OWNERSHIP": {
-      "TITLE": "Inboxes in this group",
-      "DESCRIPTION": "The conversation lives in the owner inbox and receives the group's messages from every number in it. An inbox set to reply can also send in the group, from the owner's conversation.",
-      "OWNER": "owner",
-      "NOT_SHOWN": "hidden",
-      "MAKE_OWNER": "Make owner",
-      "OWNER_CHANGED": "The group is now answered in {inboxName}. Its next message opens a conversation there.",
-      "HIDE": "Hide this group",
-      "HIDE_CONFIRM": "Hide and resolve?",
-      "HIDDEN": "The group is hidden.",
-      "SAVE_ERROR": "Could not change this group.",
-      "LEFT": "left the group",
-      "REPLY": "reply",
-      "ROLE_LABEL": "Role of {inboxName}",
-      "REPLY_SET": "{inboxName} can now send in this group from its conversation.",
-      "REPLY_REMOVED": "{inboxName} no longer sends in this group."
     }
   }
 }

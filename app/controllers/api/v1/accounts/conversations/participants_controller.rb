@@ -59,7 +59,7 @@ class Api::V1::Accounts::Conversations::ParticipantsController < Api::V1::Accoun
   end
 
   def validate_participant_ids
-    invalid_ids = participants_to_be_added_ids - @conversation.inbox.assignable_agents.map(&:id)
+    invalid_ids = participants_to_be_added_ids - @conversation.assignable_agents.map(&:id)
     return if invalid_ids.empty?
 
     render json: { error: 'Invalid participant IDs' }, status: :unprocessable_entity

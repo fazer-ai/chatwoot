@@ -2,8 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createStore } from 'vuex';
 import GroupSendAsPicker from '../GroupSendAsPicker.vue';
 import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
-import { emitter } from 'shared/helpers/mitt';
-import { BUS_EVENTS } from 'shared/constants/busEvents';
+import { groupPerspective } from 'dashboard/helper/groupPerspective';
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual('vue-i18n');
@@ -19,26 +18,46 @@ vi.mock('dashboard/api/whatsappGroups', () => ({
 }));
 
 const INBOXES = {
-  1: { id: 1, name: 'Owner', provider_connection: { connection: 'open' } },
+  1: { id: 1, name: 'Support', provider_connection: { connection: 'open' } },
   2: { id: 2, name: 'Sales', provider_connection: { connection: 'open' } },
   3: { id: 3, name: 'Support', provider_connection: { connection: 'close' } },
 };
 
+const config = { baileysWhatsappGroupsEnabled: true };
 const store = createStore({
   modules: {
     inboxes: {
       namespaced: true,
       getters: { getInbox: () => id => INBOXES[id] },
     },
+    globalConfig: {
+      namespaced: true,
+      getters: { get: () => config },
+    },
   },
 });
 
+const row = (inboxId, name, extra = {}) => ({
+  inbox_id: inboxId,
+  inbox_name: name,
+  shown: true,
+  left: false,
+  can_send_as: true,
+  ...extra,
+});
 const memberships = rows => ({ data: { payload: rows } });
 
 let mounted = [];
+let conversationId = 100;
 const mountPicker = (props = {}) => {
+  conversationId += 1;
   const wrapper = mount(GroupSendAsPicker, {
-    props: { contactId: 7, ownerInboxId: 1, modelValue: null, ...props },
+    props: {
+      contactId: 7,
+      conversationId,
+      modelValue: null,
+      ...props,
+    },
     global: { plugins: [store] },
   });
   mounted.push(wrapper);
@@ -46,47 +65,25 @@ const mountPicker = (props = {}) => {
 };
 
 describe('GroupSendAsPicker', () => {
-  beforeEach(() => vi.clearAllMocks());
-  // Every picker listens on the shared emitter until it unmounts.
+  beforeEach(() => {
+    vi.clearAllMocks();
+    config.baileysWhatsappGroupsEnabled = true;
+  });
   afterEach(() => {
     mounted.forEach(wrapper => wrapper.unmount());
     mounted = [];
   });
 
-  it('lists the reply inboxes after the owner, and an offline one cannot be picked', async () => {
+  it('[C20] lists the inboxes the group is on in, oldest first, with no owner, and an offline one cannot be picked', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
       memberships([
-        { inbox_id: 1, inbox_name: 'Owner', role: 'owner', left: false },
-        {
-          inbox_id: 2,
-          inbox_name: 'Sales',
-          role: 'reply',
-          left: false,
-          can_reply: true,
-        },
-        {
-          inbox_id: 3,
-          inbox_name: 'Support',
-          role: 'reply',
-          left: false,
-          can_reply: true,
-        },
-        { inbox_id: 4, inbox_name: 'Hidden', role: 'hidden', left: false },
-        {
-          inbox_id: 5,
-          inbox_name: 'Gone',
-          role: 'reply',
-          left: true,
-          can_reply: true,
-        },
-        // A reply inbox whose provider no longer sends under the reserved id.
-        {
-          inbox_id: 6,
-          inbox_name: 'Converted',
-          role: 'reply',
-          left: false,
-          can_reply: false,
-        },
+        row(1, 'Support'),
+        row(2, 'Sales'),
+        row(3, 'Support'),
+        row(4, 'Off here', { shown: false }),
+        row(5, 'Gone', { left: true }),
+        // A provider that does not send under the reserved id.
+        row(6, 'Converted', { can_send_as: false }),
       ])
     );
 
@@ -95,107 +92,119 @@ describe('GroupSendAsPicker', () => {
     const options = wrapper.findAll('option');
 
     expect(options.map(option => option.text())).toEqual([
-      'Owner',
+      'Support',
       'Sales',
       'CONVERSATION.GROUP_SEND_AS.DISCONNECTED:Support',
     ]);
+    expect(wrapper.find('select').element.value).toBe('1');
     expect(options[2].attributes('disabled')).toBeDefined();
     expect(options[1].attributes('disabled')).toBeUndefined();
   });
 
-  it('emits the picked inbox id, and null back on the owner', async () => {
+  it('[M5] always emits the number in effect: the first one, then the pick', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
-      memberships([
-        {
-          inbox_id: 2,
-          inbox_name: 'Sales',
-          role: 'reply',
-          left: false,
-          can_reply: true,
-        },
-      ])
+      memberships([row(1, 'Support'), row(2, 'Sales')])
     );
 
     const wrapper = mountPicker();
     await flushPromises();
     await wrapper.find('select').setValue('2');
-    await wrapper.find('select').setValue('');
+    await wrapper.find('select').setValue('1');
 
     const updates = wrapper.emitted('update:modelValue').map(([v]) => v);
-    expect(updates.slice(-2)).toEqual([2, null]);
+    expect(updates).toContain(1);
+    expect(updates.slice(-2)).toEqual([2, 1]);
+    expect(updates).not.toContain(undefined);
   });
 
-  it('does not show with no reply inbox', async () => {
+  it('[M5] emits null and says it is resolved when the agent has no number in the group', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
-      memberships([
-        { inbox_id: 1, inbox_name: 'Owner', role: 'owner', left: false },
-      ])
+      memberships([row(1, 'Support', { shown: false })])
     );
 
-    const wrapper = mountPicker();
+    const wrapper = mountPicker({ modelValue: 9 });
     await flushPromises();
 
-    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
-      false
-    );
-  });
-
-  // Set in the group panel of the open conversation, the composer is told.
-  it('refreshes after a role change in the same group, dropping a pick that stopped being a reply inbox', async () => {
-    const sales = {
-      inbox_id: 2,
-      inbox_name: 'Sales',
-      role: 'reply',
-      left: false,
-      can_reply: true,
-    };
-    WhatsappGroupsAPI.groupInboxes
-      .mockResolvedValueOnce(memberships([sales]))
-      .mockResolvedValueOnce(memberships([{ ...sales, role: 'hidden' }]));
-
-    const wrapper = mountPicker();
-    await flushPromises();
-    await wrapper.find('select').setValue('2');
-    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, 99);
-    await flushPromises();
-    expect(WhatsappGroupsAPI.groupInboxes).toHaveBeenCalledTimes(1);
-
-    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, 7);
-    await flushPromises();
-
-    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
-      false
-    );
-    expect(WhatsappGroupsAPI.groupInboxes).toHaveBeenCalledTimes(2);
     expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([null]);
+    expect(wrapper.emitted('resolved')).toBeTruthy();
   });
 
-  it('keeps the pick when a refresh fails', async () => {
-    WhatsappGroupsAPI.groupInboxes
-      .mockResolvedValueOnce(
-        memberships([
-          {
-            inbox_id: 2,
-            inbox_name: 'Sales',
-            role: 'reply',
-            left: false,
-            can_reply: true,
-          },
-        ])
-      )
-      .mockRejectedValueOnce(new Error('offline'));
+  it('does not show with a single inbox to send through', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
+      memberships([row(1, 'Support'), row(2, 'Sales', { shown: false })])
+    );
 
     const wrapper = mountPicker();
     await flushPromises();
-    await wrapper.find('select').setValue('2');
-    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, 7);
+
+    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
+      false
+    );
+  });
+
+  it("sends through the agent's only inbox, with no picker", async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
+      memberships([row(2, 'Sales')])
+    );
+
+    const wrapper = mountPicker();
     await flushPromises();
 
-    expect(wrapper.find('select').element.value).toBe('2');
+    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
+      false
+    );
     expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([2]);
   });
 
-  it('applies only the latest answer for the same group', async () => {
+  it('reads the numbers again when the inboxes the group is on in change', async () => {
+    WhatsappGroupsAPI.groupInboxes
+      .mockResolvedValueOnce(memberships([row(1, 'Support')]))
+      .mockResolvedValueOnce(memberships([row(1, 'Support'), row(2, 'Sales')]));
+
+    const wrapper = mountPicker({ audienceInboxIds: [1] });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
+      false
+    );
+
+    await wrapper.setProps({ audienceInboxIds: [1, 2] });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
+      true
+    );
+  });
+
+  it('does not show while groups are off', async () => {
+    config.baileysWhatsappGroupsEnabled = false;
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
+      memberships([row(1, 'Support'), row(2, 'Sales')])
+    );
+
+    const wrapper = mountPicker();
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="group-send-as-picker"]').exists()).toBe(
+      false
+    );
+  });
+
+  it('reads the thread from the picked number', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
+      memberships([row(1, 'Support'), row(2, 'Sales')])
+    );
+
+    const wrapper = mountPicker();
+    await flushPromises();
+    const id = wrapper.props('conversationId');
+    expect(groupPerspective(id)).toBe(1);
+
+    await wrapper.find('select').setValue('2');
+    await wrapper.setProps({ modelValue: 2 });
+    expect(groupPerspective(id)).toBe(2);
+  });
+
+  it('applies only the latest answer when the group changes', async () => {
     let answerFirst;
     WhatsappGroupsAPI.groupInboxes
       .mockImplementationOnce(
@@ -204,20 +213,10 @@ describe('GroupSendAsPicker', () => {
             answerFirst = resolve;
           })
       )
-      .mockResolvedValueOnce(
-        memberships([
-          {
-            inbox_id: 2,
-            inbox_name: 'Sales',
-            role: 'reply',
-            left: false,
-            can_reply: true,
-          },
-        ])
-      );
+      .mockResolvedValueOnce(memberships([row(1, 'Support'), row(2, 'Sales')]));
 
     const wrapper = mountPicker();
-    emitter.emit(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, 7);
+    await wrapper.setProps({ contactId: 8 });
     await flushPromises();
     answerFirst(memberships([]));
     await flushPromises();

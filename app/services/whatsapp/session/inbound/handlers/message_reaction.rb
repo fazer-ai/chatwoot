@@ -1,7 +1,5 @@
 # Someone reacted to a message, or took their reaction back.
 class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session::Inbound::Handlers::Base
-  # A group's path is chosen under this inbox's chat lock, which hiding the group and moving
-  # its owner take for the owner: deciding before it would let either land in between.
   def perform
     return :ignored unless actionable?
 
@@ -14,15 +12,14 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
 
   def apply = payload.removal? ? remove : add
 
-  # Nothing is filed for a hidden group, and its reactions have nothing to land on.
+  # Nothing is filed for a group no number keeps, and its reactions have nothing to land on.
   def group_reaction
     admission = group_admission
     return :ignored unless admission&.filed?
-    # Made while the group was hidden, and delivered or replayed after it was shown.
+    # Made while the group was off, and delivered or replayed after it was turned on.
     return :ignored unless admission.admits_history_at?(reacted_at)
-    return relay(admission) if admission.relayed?
 
-    apply
+    relay(admission)
   end
 
   def reacted_at
@@ -96,24 +93,34 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
     written.nil? ? :ignored : :handled
   end
 
-  # A reaction in a group another inbox owns, filed against the target in the owner's
-  # conversation and read as the owner sees it: what the owner's number did is the owner's.
+  # A reaction in a group, filed against the target in the group's conversation in the account's
+  # system inbox, whichever member delivered it. Reactions are kept one per reactor: a participant
+  # reacts as its contact, and each of the account's numbers reacts as itself, stored as sent
+  # through that number (`sent_via_inbox_id`), so two of the account's numbers reacting to the same
+  # message are two reactions.
   def relay(admission)
     outcome = admission.with_lock(sent_at: reacted_at) do
-      sender = payload.from_me ? admission.delivering_number_contact : group_result&.sender_contact
-      owner_side = admission.owner_authored?(sender)
-      reactor = sender unless owner_side
-      store = inbound::ReactionStore.new(inbox: admission.owner_inbox, reaction: payload.with(from_me: owner_side), sender: reactor,
-                                         delivered_by: inbox)
-      payload.removal? ? relay_removal(admission, store, reactor, owner_side) : relay_addition(admission, store, owner_side)
+      sender = group_result&.sender_contact unless payload.from_me
+      author = admission.account_author(sender, from_me: payload.from_me)
+      reactor = sender if author.nil?
+      store = group_reaction_store(admission, reactor, author)
+      payload.removal? ? relay_removal(group_reaction_scope(admission, reactor, author), store) : relay_addition(admission, store, author.present?)
     end
     outcome || :ignored
   end
 
-  # The owner's half of `remove`, with the same reading of what is recorded: nothing at all
-  # is a removal that overtook its reaction, and waits for it.
-  def relay_removal(admission, store, reactor, owner_side)
-    scope = { inbox: admission.owner_inbox, target_id: payload.target_id, sender: reactor, from_me: owner_side }
+  def group_reaction_scope(admission, reactor, author)
+    { inbox: admission.system_inbox, target_id: payload.target_id, sender: reactor, from_me: author.present?, sent_via: author }
+  end
+
+  def group_reaction_store(admission, reactor, author)
+    inbound::ReactionStore.new(inbox: admission.system_inbox, reaction: payload.with(from_me: author.present?), sender: reactor,
+                               delivered_by: inbox, sent_via: author)
+  end
+
+  # The group's half of `remove`, with the same reading of what is recorded: nothing at all is a
+  # removal that overtook its reaction, and waits for it.
+  def relay_removal(scope, store)
     return :deferred unless inbound::ReactionStore.recorded?(**scope)
 
     unless inbound::ReactionStore.active?(**scope)
@@ -124,9 +131,9 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
     store.remove ? :handled : :ignored
   end
 
-  def relay_addition(admission, store, owner_side)
+  def relay_addition(admission, store, from_account)
     return :duplicate if admission.stored_message(payload.id)
-    return :handled if owner_side && admission.reserved_message(payload.id)
+    return :handled if from_account && admission.reserved_message(payload.id)
 
     target = admission.stored_message(payload.target_id)
     return :deferred if target.nil?

@@ -85,7 +85,7 @@ class V2::ReportBuilder
   end
 
   def inbox
-    @inbox ||= account.inboxes.find(params[:id])
+    @inbox ||= account.inboxes_with_system.find(params[:id])
   end
 
   def user

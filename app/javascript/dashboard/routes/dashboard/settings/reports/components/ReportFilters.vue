@@ -89,7 +89,7 @@ const appliedFilters = ref(
 const filterSource = computed(() => {
   const sources = {
     teams: store.getters['teams/getTeams'],
-    inboxes: store.getters['inboxes/getInboxes'],
+    inboxes: store.getters['inboxes/getInboxesWithSystem'],
     labels: store.getters['labels/getLabels'],
     agents: store.getters['agents/getAgents'],
   };

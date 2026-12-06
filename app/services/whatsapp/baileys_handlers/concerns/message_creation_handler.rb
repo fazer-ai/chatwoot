@@ -3,17 +3,17 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
 
   private
 
-  # The inbox a message is filed in: a group's owner while GroupRelayHandler files a message
-  # another member delivered, this one otherwise.
+  # The inbox a message is filed in: the account's system inbox while GroupRelayHandler files a
+  # group message, this one otherwise.
   def filing_inbox
-    @filing_admission&.owner_inbox || inbox
+    @filing_admission&.system_inbox || inbox
   end
 
   def relaying?
     @filing_admission.present?
   end
 
-  # A relayed message names the inbox that delivered it, which is where its file is fetched.
+  # A group message names the inbox that delivered it, which is where its file is fetched.
   def relay_content_attributes
     relaying? ? { Whatsapp::Groups::Admission::DELIVERED_BY => inbox.id } : {}
   end
@@ -28,7 +28,8 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
 
     @message.save!
 
-    inbox.channel.received_messages([@message], conversation) if incoming? && !relaying?
+    # Acknowledged through the number that delivered it, never the system inbox's.
+    inbox.channel.received_messages([@message], conversation) if incoming?
 
     @message
   end
@@ -42,7 +43,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
       source_id: raw_message_id,
       sender: incoming? ? sender : nil,
       message_type: incoming? ? :incoming : :outgoing,
-      content_attributes: build_message_content_attributes.merge(relay_content_attributes)
+      # The account's number that wrote a group message (GroupRelayHandler#relayed_participant).
+      sent_via_inbox_id: (@sent_via_number&.id unless incoming?),
+      content_attributes: build_message_content_attributes.merge(relay_content_attributes),
+      provider_ingested: true
     }
   end
 
@@ -58,20 +62,12 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   # meanwhile would otherwise reopen it or open a stray new one just to hold a message that is
   # already stored. The lookup spans every conversation the contact has in this inbox, since that
   # is where the sent message can be, and answers with the conversation actually holding it.
-  #
-  # `any_direction` is for a group: a reply sent as another member inbox (Whatsapp::Groups::SendAs)
-  # comes back to the owner as that member's incoming message, under the id the owner's thread
-  # reserved for it.
-  def confirm_reserved_outgoing_message(contact, any_direction: false)
-    return false if incoming? && !any_direction
+  def confirm_reserved_outgoing_message(contact)
+    return false if incoming?
 
     reserved = Message.where(conversation_id: contact.conversations.where(inbox_id: inbox.id).select(:id))
                       .where(message_type: :outgoing)
-    # A participant's message can only be the echo of a reply sent as that member. Held to those,
-    # the lookup reads the partial index on them (index_messages_on_sent_via_conversation), not
-    # the group's history, and an old row a retry reserved a fresh id on is still found.
-    reserved = reserved.where(account_id: inbox.account_id).where.not(sent_via_inbox_id: nil) if incoming?
-    reserved = reserved.where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' = ?", raw_message_id).first
+                      .where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' = ?", raw_message_id).first
     return false if reserved.nil?
 
     confirm_source_id(reserved) if reserved.source_id.blank?
@@ -103,7 +99,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   # in the contact bubble instead of as plain text.
   def build_and_save_contact_messages(conversation:, sender:)
     messages = baileys_contacts.filter_map { |contact| build_contact_message(conversation, sender, contact) }
-    inbox.channel.received_messages(messages, conversation) if incoming? && !relaying? && messages.any?
+    inbox.channel.received_messages(messages, conversation) if incoming? && messages.any?
     @message = messages.last
   end
 
@@ -171,8 +167,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
               else
                 # Multi-device: agent reacted via the connected phone, so the
                 # local row has no agent (sender_id IS NULL) and is outgoing.
-                base.where(sender_id: nil, sender_type: nil)
-                    .where(message_type: Message.message_types[:outgoing])
+                # In a group, the reaction of the number that removed it: every
+                # number of the account reacts on its own row (sent_via_inbox_id).
+                own = base.where(sender_id: nil, sender_type: nil).where(message_type: Message.message_types[:outgoing])
+                relaying? ? own.where(sent_via_inbox_id: @sent_via_number&.id) : own
               end
     # Active-only: when the only matches are already deleted, this returns nil
     # so the caller no-ops instead of re-deleting and bumping the conversation

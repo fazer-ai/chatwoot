@@ -100,6 +100,8 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
     # with it: this row is about to be sent again, and reusing the id of the
     # previous reaction would make WhatsApp see the resend as that same message.
     new_attrs.delete('pending_source_id')
+    # In a group the row is the number's reaction, and whoever changes it answers for the send.
+    new_attrs.merge!(Whatsapp::Groups::SendAs.queued_by(Current.user)) if group_thread? && Current.user.is_a?(User)
     existing.update!(content: new_content, content_attributes: new_attrs, source_id: nil)
   end
 
@@ -131,10 +133,18 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
     # reactions on them by the inbox channel's external capabilities.
     return if @target_message&.private?
 
-    channel = @conversation.inbox.channel
-    return if channel.respond_to?(:supports_reactions?) && channel.supports_reactions?
+    return if reacting_channel_supports_reactions?
 
     render json: { error: 'Reactions are not supported on this channel' }, status: :unprocessable_entity
+  end
+
+  # A group reaction with no number it may go out through is let past here and refused by the
+  # message's own rule (Message#group_outbound_allowed), with the reason the composer shows.
+  def reacting_channel_supports_reactions?
+    channel = group_thread? ? group_send_as_inbox&.channel : @conversation.inbox.channel
+    return true if group_thread? && channel.nil?
+
+    channel.respond_to?(:supports_reactions?) && channel.supports_reactions?
   end
 
   def fetch_target_message
@@ -188,11 +198,7 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
                              message_id: @target_message.id,
                              source_id: @target_message.source_id
                            )
-                           .where(
-                             '(sender_type = ? AND sender_id = ?) OR ' \
-                             '(message_type = ? AND sender_type IS NULL AND sender_id IS NULL)',
-                             'User', Current.user.id, Message.message_types[:outgoing]
-                           )
+    matches = own_reactions(matches)
     # Prefer the newest active row so a stale deleted echo can't hijack the
     # toggle target and either resurrect a removed reaction or leave the
     # active one untouched (creating a duplicate active state for the user).
@@ -201,6 +207,43 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
                     .reorder(created_at: :desc)
                     .first
     active || matches.reorder(created_at: :desc).first
+  end
+
+  # WhatsApp keeps one reaction per number. In a WhatsApp group every number of the account reacts
+  # as itself (the system inbox has none), so the reaction toggled is the picked number's, whoever
+  # wrote it, and never another number's.
+  def own_reactions(matches)
+    return matches.where(message_type: :outgoing, sent_via_inbox_id: group_send_as_inbox&.id) if group_thread?
+
+    matches.where(
+      '(sender_type = ? AND sender_id = ?) OR ' \
+      '(message_type = ? AND sender_type IS NULL AND sender_id IS NULL)',
+      'User', Current.user.id, Message.message_types[:outgoing]
+    )
+  end
+
+  def group_thread?
+    return @group_thread if defined?(@group_thread)
+
+    @group_thread = !@target_message&.private? && Whatsapp::Groups::SendAs.group_thread?(@conversation)
+  end
+
+  # The number the reaction goes out through: the one picked, else the agent's only one.
+  def group_send_as_inbox
+    return @group_send_as_inbox if defined?(@group_send_as_inbox)
+
+    attributes = Whatsapp::Groups::SendAs.attributes_for(user: Current.user, conversation: @conversation,
+                                                         inbox_id: params[:send_as_inbox_id], outgoing: true)
+    @group_send_as_inbox = attributes[:sent_via_inbox_id] && Current.account.inboxes.find_by(id: attributes[:sent_via_inbox_id])
+  rescue Whatsapp::Groups::SendAs::NotAllowed
+    @group_send_as_inbox = nil
+  end
+
+  # The number the reaction is sent as: the one picked, as picked, so a pick that no longer names an
+  # inbox the agent can use is refused by the message's own rule rather than read as no pick, which
+  # would send it as the agent's other number.
+  def reaction_send_as_id
+    params[:send_as_inbox_id].presence || group_send_as_inbox&.id
   end
 
   def build_reaction_message!(emoji)
@@ -214,6 +257,7 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
         # Inherits the target's privacy so SendOnChannelService short-circuits
         # in `message.private?` and the reaction never reaches the provider.
         private: @target_message.private?,
+        send_as_inbox_id: (reaction_send_as_id if group_thread?),
         content_attributes: {
           is_reaction: true,
           in_reply_to: @target_message.id
@@ -223,6 +267,6 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
   end
 
   def reaction_params
-    params.permit(:emoji, :echo_id)
+    params.permit(:emoji, :echo_id, :send_as_inbox_id)
   end
 end

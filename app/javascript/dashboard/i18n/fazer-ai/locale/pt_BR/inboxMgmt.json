@@ -274,34 +274,38 @@
     },
     "WHATSAPP_GROUPS": {
       "TITLE": "Grupos do WhatsApp",
-      "DESCRIPTION": "Os grupos de que este número participa. Um grupo fica oculto até que uma caixa seja definida como dona dele: a partir daí, as mensagens do grupo, vindas de qualquer número que esteja nele, vão para uma única conversa nessa caixa. Mensagens enviadas enquanto o grupo está oculto não são guardadas. Um número em Responde não recebe conversa, mas os agentes podem enviar no grupo por ele a partir da conversa da dona.",
+      "DESCRIPTION": "Cada caixa escolhe os grupos que mostra. Mensagens de um grupo desligado em todas as caixas não são guardadas.",
+      "AUTO_SHOW": {
+        "LABEL": "Mostrar grupos novos automaticamente",
+        "HELP": "Vale para os grupos que esta caixa ainda não lista. Os que já estão na lista não mudam.",
+        "ENABLED": "Grupos novos vão aparecer automaticamente nesta caixa.",
+        "DISABLED": "Grupos novos vão chegar desligados."
+      },
       "LOADING": "Carregando grupos…",
       "EMPTY": "Nenhum grupo teve atividade neste número ainda.",
       "LOAD_ERROR": "Não foi possível carregar os grupos desta caixa.",
-      "SAVE_ERROR": "Não foi possível alterar este grupo.",
+      "SAVE_ERROR": "Não foi possível salvar a alteração.",
       "MEMBERS": "{count} participantes",
       "LAST_ACTIVITY": "ativo {time}",
-      "MAKE_OWNER": "Exibir nesta caixa",
-      "HIDE": "Ocultar",
-      "OWNED": "A conversa do grupo agora fica nesta caixa.",
-      "HIDDEN": "O grupo foi ocultado.",
-      "STATUS": {
-        "OWNER": "exibido nesta caixa",
-        "OWNED_BY": "exibido em {inboxName}",
-        "HIDDEN": "oculto",
-        "OWNED_ELSEWHERE": "exibido em outra caixa",
-        "LEFT": "este número saiu do grupo",
-        "REPLY": "responde no grupo"
-      },
+      "SHOW_LABEL": "Mostrar no Chatwoot",
+      "SHOW_ARIA": "Mostrar {groupName} no Chatwoot",
+      "SHOWN": "O grupo agora aparece nesta caixa.",
+      "HIDDEN": "O grupo não aparece mais nesta caixa.",
+      "LEFT": "Este número saiu do grupo",
+      "BLOCKED": "Grupo bloqueado, mensagens não são guardadas",
       "LOAD_MORE": "Carregar mais grupos",
-      "ROLE_LABEL": "Papel em {groupName}",
-      "ROLES": {
-        "HIDDEN": "Oculto",
-        "OWNER": "Dona",
-        "REPLY": "Responde"
-      },
-      "REPLY_SET": "Este número agora pode enviar no grupo a partir da conversa dele.",
-      "REPLY_REMOVED": "Este número não envia mais no grupo."
+      "ALSO_IN": "também em {count} caixa | também em {count} caixas",
+      "ELSEWHERE": {
+        "TITLE": "{groupName} em outras caixas",
+        "DESCRIPTION": "Ligue ou desligue o grupo em cada caixa. A conversa é a mesma em todas.",
+        "NOT_VISIBLE": "Mais {count} caixa que você não acessa | Mais {count} caixas que você não acessa",
+        "DISABLE_ALL": "Desabilitar em todas",
+        "DISABLED_ALL": "O grupo foi desligado em todas as caixas.",
+        "CLOSE": "Fechar",
+        "TOGGLE_ARIA": "Mostrar {groupName} em {inboxName}",
+        "SHOWN_IN": "O grupo agora aparece em {inboxName}.",
+        "HIDDEN_IN": "O grupo não aparece mais em {inboxName}."
+      }
     }
   }
 }

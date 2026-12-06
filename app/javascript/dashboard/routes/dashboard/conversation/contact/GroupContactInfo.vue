@@ -19,16 +19,14 @@ import { copyTextToClipboard } from 'shared/helpers/clipboard';
 import ContactsAPI from 'dashboard/api/contacts';
 import GroupMembersAPI from 'dashboard/api/groupMembers';
 import { phonesMatch } from 'dashboard/helper/phoneHelper';
-import { useInbox } from 'dashboard/composables/useInbox';
-import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
+import { panelInboxId } from 'dashboard/helper/groupPerspective';
+import { CAPABILITIES, hasCapability } from 'dashboard/helper/whatsappSession';
 import Avatar from 'next/avatar/Avatar.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
 import DropdownMenu from 'dashboard/components-next/dropdown-menu/DropdownMenu.vue';
 import Accordion from 'dashboard/components-next/Accordion/Accordion.vue';
 import TeleportWithDirection from 'dashboard/components-next/TeleportWithDirection.vue';
 import BaileysGroupOptions from './BaileysGroupOptions.vue';
-import GroupInboxesSection from './GroupInboxesSection.vue';
-import { useAdmin } from 'dashboard/composables/useAdmin';
 
 const props = defineProps({
   contact: {
@@ -40,19 +38,20 @@ const props = defineProps({
 const store = useStore();
 const route = useRoute();
 const { t } = useI18n();
-const { hasInboxCapability } = useInbox();
 
 const currentChat = useMapGetter('getSelectedChat');
 const inboxGetter = useMapGetter('inboxes/getInboxById');
-const inbox = computed(
-  () => inboxGetter.value(currentChat.value?.inbox_id) || {}
+// Which WhatsApp number every action on this panel is performed as: the one the agent sends and
+// reads the group through, else one of the agent's that manages groups
+// (dashboard/helper/groupPerspective). The group's conversation is kept in a hidden inbox with no
+// number, so the panel decides what the agent may do from that number, and the server acts as
+// that one and not as whichever contact inbox came first.
+const inboxId = computed(() =>
+  panelInboxId(currentChat.value, id => inboxGetter.value(id))
 );
-// Which WhatsApp number every action on this panel is performed as. The same group can
-// belong to two inboxes of one account, and the panel decides what the agent may do from
-// the one they have open, so the server has to act as that one and not as whichever
-// contact inbox came first.
-const inboxId = computed(() => currentChat.value?.inbox_id);
-const { isAdmin } = useAdmin();
+const inbox = computed(() => inboxGetter.value(inboxId.value) || {});
+// Read off that number's provider, not off the conversation's hidden inbox.
+const hasInboxCapability = capability => hasCapability(inbox.value, capability);
 
 const contactProfileLink = computed(
   () => `/app/accounts/${route.params.accountId}/contacts/${props.contact.id}`
@@ -164,10 +163,8 @@ const {
   checkOverflow: checkDescOverflow,
 } = useExpandableContent({ maxLines: 3, useResizeObserverForCheck: true });
 
-// Read off the conversation, not off the contact: a group contact is account-scoped and
-// the same group can be open in two inboxes of one account, where only one of them may
-// have left. The server answers for this thread's own number.
-const isGroupLeft = computed(() => currentChat.value?.group_left === true);
+// None of the agent's numbers acts in the group: nothing on this panel can change it.
+const hasNoNumber = computed(() => inboxId.value === null);
 
 // The one predicate for "may this agent change the group". It carries the provider's
 // capability too, so the panel stays a readable shell rather than offering buttons that
@@ -180,7 +177,7 @@ const isGroupLeft = computed(() => currentChat.value?.group_left === true);
 const canEditGroup = computed(
   () =>
     isInboxAdmin.value &&
-    !isGroupLeft.value &&
+    !hasNoNumber.value &&
     hasInboxCapability(CAPABILITIES.GROUP_ADMIN)
 );
 
@@ -221,7 +218,7 @@ const supportsGroups = computed(() =>
 );
 
 const startEditName = () => {
-  if (isGroupLeft.value || !canEditGroup.value) return;
+  if (hasNoNumber.value || !canEditGroup.value) return;
   editNameValue.value = props.contact.name || '';
   isEditingName.value = true;
 };
@@ -259,7 +256,7 @@ const onNameKeydown = event => {
 };
 
 const startEditDescription = () => {
-  if (isGroupLeft.value || !canEditDescription.value) return;
+  if (hasNoNumber.value || !canEditDescription.value) return;
   editDescriptionValue.value = contactDescription.value;
   isEditingDescription.value = true;
 };
@@ -872,11 +869,11 @@ useEventListener(sidebarScrollRef, 'scroll', closeMemberMenu);
 
       <!-- Group left banner -->
       <div
-        v-if="isGroupLeft"
+        v-if="hasNoNumber"
         class="flex items-center gap-2 p-3 mt-3 text-sm font-medium border rounded-lg border-n-ruby-7 bg-n-ruby-3 text-n-ruby-11"
       >
         <span class="i-lucide-log-out size-4 shrink-0" />
-        {{ t('GROUP.SETTINGS.GROUP_LEFT_BANNER') }}
+        {{ t('GROUP.SETTINGS.GROUP_NO_NUMBER_BANNER') }}
       </div>
 
       <!-- Members section -->
@@ -898,7 +895,7 @@ useEventListener(sidebarScrollRef, 'scroll', closeMemberMenu);
         </div>
 
         <!-- Add member search input -->
-        <div v-if="showAddMember && !isGroupLeft" class="relative mb-3">
+        <div v-if="showAddMember && !hasNoNumber" class="relative mb-3">
           <input
             :value="addMemberInput"
             type="text"
@@ -1141,15 +1138,7 @@ useEventListener(sidebarScrollRef, 'scroll', closeMemberMenu);
       </div>
 
       <Accordion
-        v-if="supportsGroups"
-        :title="t('GROUP.OWNERSHIP.TITLE')"
-        class="mt-4"
-      >
-        <GroupInboxesSection :contact-id="contact.id" :is-admin="isAdmin" />
-      </Accordion>
-
-      <Accordion
-        v-if="supportsGroups && !isGroupLeft"
+        v-if="supportsGroups && !hasNoNumber"
         :title="t('GROUP.SETTINGS.ADVANCED_OPTIONS')"
         class="mt-4"
       >

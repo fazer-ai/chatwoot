@@ -1,28 +1,39 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useStore } from 'vuex';
+import { useMapGetter } from 'dashboard/composables/store';
 import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
 import Select from 'dashboard/components-next/select/Select.vue';
 import { isProviderOffline } from 'dashboard/helper/whatsapp';
-import { emitter } from 'shared/helpers/mitt';
-import { BUS_EVENTS } from 'shared/constants/busEvents';
+import { setGroupPerspective } from 'dashboard/helper/groupPerspective';
 
-// Which number a reply in a WhatsApp group goes out through. The conversation lives in the
-// group's owner inbox; a member inbox set to reply can also send there, and the message stays
-// in this conversation (Whatsapp::Groups::SendAs on the server). Only the inboxes the agent is
-// a member of are listed, which is what the server lists to them. With no reply inbox the
-// picker does not show, and the reply goes out through the owner as always.
+// Which number a message in a WhatsApp group goes out through. The group's conversation is kept
+// in a hidden inbox with no number (Whatsapp::Groups::SystemInbox on the server), so every message
+// names one: any inbox the group is on in, whose number is still in it, that the agent has access
+// to (Whatsapp::Groups::SendAs). With a single such inbox it is used with no picker, with more than
+// one the picker shows, the oldest first. With none the composer sends nothing and the server says
+// why. The pick is also the number the thread is read from (dashboard/helper/groupPerspective).
 const props = defineProps({
   contactId: { type: Number, default: null },
-  ownerInboxId: { type: Number, required: true },
+  conversationId: { type: Number, required: true },
+  // The inboxes the conversation is seen through, pushed with every change of where the group
+  // is on: the numbers it can be sent as are read again when they change.
+  audienceInboxIds: { type: Array, default: () => [] },
 });
 
+// Said once the agent's numbers in the group are known, so the composer can tell "none" from
+// "not read yet".
+const emit = defineEmits(['resolved']);
+// The inbox the message is sent as, null while the agent has none in the group.
 const modelValue = defineModel({ type: Number, default: null });
-
 const { t } = useI18n();
 const store = useStore();
 const memberships = ref([]);
+const globalConfig = useMapGetter('globalConfig/get');
+const groupsEnabled = computed(
+  () => !!globalConfig.value?.baileysWhatsappGroupsEnabled
+);
 
 const inboxOf = id => store.getters['inboxes/getInbox'](id) || {};
 // An inbox whose connection state is not known is not called offline.
@@ -31,94 +42,105 @@ const offline = id => {
   return !!connection?.connection && isProviderOffline(connection);
 };
 
-// Only the latest request's answer is applied: one for a group the composer moved away from,
-// or overtaken by a refresh of the same group, is dropped. A refresh that fails keeps what the
-// picker had, the pick included, since nothing showed that the picked inbox lost its role.
+// Only the latest request's answer is applied: one for a group the composer moved away from is
+// dropped.
 let latestRequest = 0;
-const fetchMemberships = async ({ refresh = false } = {}) => {
+// A refresh for the same group keeps the rows it has until the answer arrives, so the pick is not
+// dropped meanwhile.
+const fetchMemberships = async ({ clear = false } = {}) => {
   latestRequest += 1;
   const request = latestRequest;
-  const contactId = props.contactId;
-  if (!refresh) {
-    memberships.value = [];
-    modelValue.value = null;
+  if (clear) memberships.value = [];
+  if (!props.contactId) {
+    emit('resolved');
+    return;
   }
-  if (!contactId) return;
   try {
-    const { data } = await WhatsappGroupsAPI.groupInboxes(contactId);
+    const { data } = await WhatsappGroupsAPI.groupInboxes(props.contactId);
     if (request === latestRequest) memberships.value = data.payload;
   } catch {
-    if (request === latestRequest && !refresh) memberships.value = [];
+    if (request === latestRequest) memberships.value = [];
   }
+  if (request === latestRequest) emit('resolved');
 };
 
-const replyInboxes = computed(() =>
-  memberships.value.filter(
-    row =>
-      row.role === 'reply' &&
-      row.can_reply &&
-      !row.left &&
-      row.inbox_id !== props.ownerInboxId
-  )
+// The inboxes the group is on in that the agent sees, whose number is still in it and whose
+// provider sends in groups as a member.
+const sendable = computed(() =>
+  memberships.value.filter(row => row.shown && !row.left && row.can_send_as)
 );
 
-const labelOf = (id, name) =>
-  offline(id)
-    ? t('CONVERSATION.GROUP_SEND_AS.DISCONNECTED', { inboxName: name })
-    : name;
+const showPicker = computed(
+  () => groupsEnabled.value && sendable.value.length > 1
+);
 
-// The owner first and selected by default. A reply inbox that is offline is listed but cannot
-// be picked: its number would not send.
-const options = computed(() => [
-  {
-    value: '',
-    label: labelOf(props.ownerInboxId, inboxOf(props.ownerInboxId).name),
-  },
-  ...replyInboxes.value.map(row => ({
+const labelOf = row =>
+  offline(row.inbox_id)
+    ? t('CONVERSATION.GROUP_SEND_AS.DISCONNECTED', {
+        inboxName: row.inbox_name,
+      })
+    : row.inbox_name;
+
+// An inbox that is offline is listed but cannot be picked: its number would not send.
+const options = computed(() =>
+  sendable.value.map(row => ({
     value: String(row.inbox_id),
-    label: labelOf(row.inbox_id, row.inbox_name),
+    label: labelOf(row),
     disabled: offline(row.inbox_id),
-  })),
-]);
+  }))
+);
+
+// The number messages leave through: the pick while it is still offered, else the first one.
+const effectiveInboxId = computed(() => {
+  const ids = sendable.value.map(row => row.inbox_id);
+  if (modelValue.value && ids.includes(modelValue.value)) {
+    return modelValue.value;
+  }
+  return ids[0] ?? null;
+});
 
 const selected = computed({
-  get: () => (modelValue.value ? String(modelValue.value) : ''),
+  get: () =>
+    effectiveInboxId.value === null ? '' : String(effectiveInboxId.value),
   set: value => {
-    modelValue.value = value ? Number(value) : null;
+    modelValue.value = Number(value) || null;
   },
 });
 
-watch(replyInboxes, rows => {
-  if (
-    modelValue.value &&
-    !rows.some(row => row.inbox_id === modelValue.value)
-  ) {
-    modelValue.value = null;
-  }
-});
+// The composer always sends the number in effect, so a pick that is no longer offered gives way
+// to the first one, and an agent with a single number sends through it without picking.
+watch(
+  effectiveInboxId,
+  id => {
+    if (modelValue.value !== id) modelValue.value = id;
+  },
+  { immediate: true }
+);
 
-// A role changed in the group panel of this same group.
-const onRolesChanged = contactId => {
-  if (contactId === props.contactId) fetchMemberships({ refresh: true });
-};
+watch(effectiveInboxId, id => setGroupPerspective(props.conversationId, id), {
+  immediate: true,
+});
 
 watch(
   () => props.contactId,
-  () => fetchMemberships(),
+  () => {
+    modelValue.value = null;
+    fetchMemberships({ clear: true });
+  },
   { immediate: true }
 );
-onMounted(() =>
-  emitter.on(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, onRolesChanged)
-);
-onBeforeUnmount(() =>
-  emitter.off(BUS_EVENTS.GROUP_INBOX_ROLES_CHANGED, onRolesChanged)
+watch(
+  () => [...props.audienceInboxIds].sort().join(','),
+  (now, before) => {
+    if (now !== before) fetchMemberships();
+  }
 );
 </script>
 
 <!-- eslint-disable-next-line vue/no-root-v-if -->
 <template>
   <div
-    v-if="replyInboxes.length"
+    v-if="showPicker"
     class="flex items-center gap-2 px-4 pt-2"
     data-testid="group-send-as-picker"
   >

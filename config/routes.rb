@@ -216,7 +216,7 @@ Rails.application.routes.draw do
               resources :campaign_history, only: [:index] if ChatwootApp.enterprise?
               resources :messages, only: [:index, :create, :destroy, :update] do
                 post :auto_translate, on: :collection if ChatwootApp.enterprise?
-                # A reply sent as a group's reply inbox (Whatsapp::Groups::SendAs). Its own path so
+                # A reply sent as another member inbox of a group (Whatsapp::Groups::SendAs). Its own path so
                 # that a server without send-as answers 404 instead of sending it as the owner.
                 post :send_as, on: :collection, action: :create, defaults: { send_as_route: true }
                 member do
@@ -366,9 +366,7 @@ Rails.application.routes.draw do
               resource :group_admin, only: [:update], controller: 'group_admin' do
                 post :leave, on: :member
               end
-              resources :group_inboxes, only: [:index, :update] do
-                post :hide, on: :collection
-              end
+              resources :group_inboxes, only: [:index]
               resources :labels, only: [:create, :index]
               resources :notes
               get :attachments, to: 'attachments#index'
@@ -438,7 +436,9 @@ Rails.application.routes.draw do
             get :message_templates, on: :member
             post :set_agent_bot, on: :member
             resources :agent_bot_observers, only: [:index, :create, :destroy], module: :inboxes
-            resources :whatsapp_groups, only: [:index, :update], module: :inboxes
+            resources :whatsapp_groups, only: [:index, :update], module: :inboxes do
+              post :disable_everywhere, on: :member
+            end
             post :setup_channel_provider, on: :member
             post :request_pairing_code, on: :member
             post :import_whatsapp_session, on: :member

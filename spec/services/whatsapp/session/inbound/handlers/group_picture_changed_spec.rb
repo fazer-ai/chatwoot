@@ -7,7 +7,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::GroupPictureChanged do
     end
   end
 
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   let(:channel) do
     create(:channel_whatsapp, provider: 'native', phone_number: '+5541988887777',

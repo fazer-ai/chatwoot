@@ -1,7 +1,7 @@
 require 'rails_helper'
 
 describe Whatsapp::BaileysHandlers::MessagesUpsert do
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   let(:webhook_verify_token) { 'valid_token' }
   let!(:whatsapp_channel) do
@@ -13,6 +13,9 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
   end
   let(:inbox) { whatsapp_channel.inbox }
   let(:timestamp) { Time.current.to_i }
+
+  # A group's conversation and messages are kept in the account's system inbox, whichever inbox delivered them.
+  def group_inbox = Whatsapp::Groups::SystemInbox.for!(inbox.account)
 
   before do
     stub_request(:get, /profile-picture-url/)
@@ -763,10 +766,10 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
 
       expect do
         Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: params).perform
-      end.to change(inbox.messages, :count).by(1)
+      end.to change(group_inbox.messages, :count).by(1)
          .and change(Conversation, :count).by(1)
 
-      message = inbox.messages.last
+      message = group_inbox.messages.last
       conversation = message.conversation
       group_contact = conversation.contact
 
@@ -783,7 +786,7 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
 
       Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: params).perform
 
-      conversation = inbox.conversations.last
+      conversation = group_inbox.conversations.last
       group_contact = conversation.contact
       members = GroupMember.where(group_contact: group_contact).active
 
@@ -810,7 +813,7 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
                              ))
       ).perform
 
-      conversation = inbox.conversations.last
+      conversation = group_inbox.conversations.last
       messages = conversation.messages.order(:created_at)
 
       expect(messages.first.sender.phone_number).to eq("+#{sender_phone}")
@@ -835,7 +838,7 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
 
       Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: params).perform
 
-      sender = inbox.messages.find_by(source_id: 'grp_pn_001').sender
+      sender = group_inbox.messages.find_by(source_id: 'grp_pn_001').sender
       expect(sender.phone_number).to eq("+#{sender_phone}")
       expect(sender.identifier).to eq("#{sender_lid}@lid")
     end
@@ -858,9 +861,9 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
 
       expect do
         Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: params).perform
-      end.to change(inbox.messages, :count).by(1)
+      end.to change(group_inbox.messages, :count).by(1)
 
-      message = inbox.messages.last
+      message = group_inbox.messages.last
 
       expect(message.content).to eq('Group photo')
       expect(message.attachments.count).to eq(1)
@@ -873,7 +876,7 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
         params: build_params(build_group_raw_message(id: 'grp_target_001', text: 'Original group message'))
       ).perform
 
-      conversation = inbox.conversations.last
+      conversation = group_inbox.conversations.last
       target_message = conversation.messages.last
       conversation.update!(status: :resolved)
 
@@ -1098,10 +1101,10 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
 
       it 'creates an activity message indicating the user wants to join' do
         expect { perform_service(raw_message) }
-          .to change(inbox.messages, :count).by(1)
+          .to change(group_inbox.messages, :count).by(1)
           .and change(Conversation, :count).by(1)
 
-        message = inbox.messages.last
+        message = group_inbox.messages.last
 
         expect(message.message_type).to eq('activity')
         expect(message.content).to include('wants to join the group')
@@ -1113,9 +1116,9 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
 
       it 'creates an activity message indicating the user no longer wants to join' do
         expect { perform_service(raw_message) }
-          .to change(inbox.messages, :count).by(1)
+          .to change(group_inbox.messages, :count).by(1)
 
-        message = inbox.messages.last
+        message = group_inbox.messages.last
 
         expect(message.message_type).to eq('activity')
         expect(message.content).to include('no longer wants to join the group')
@@ -1146,10 +1149,10 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
 
     it 'creates an activity message about the icon change' do
       expect { perform_service(raw_message) }
-        .to change(inbox.messages, :count).by(1)
+        .to change(group_inbox.messages, :count).by(1)
         .and change(Conversation, :count).by(1)
 
-      message = inbox.messages.last
+      message = group_inbox.messages.last
 
       expect(message.message_type).to eq('activity')
       expect(message.content).to include('changed the group image')

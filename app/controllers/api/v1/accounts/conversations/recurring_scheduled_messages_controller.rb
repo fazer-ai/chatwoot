@@ -2,6 +2,12 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
   include Events::Types
 
   before_action :set_recurring_scheduled_message, only: [:update, :destroy]
+  before_action :ensure_group_editor, only: [:update]
+  before_action :ensure_group_canceller, only: [:destroy]
+
+  rescue_from Whatsapp::Groups::SendAs::NotAllowed do |e|
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
 
   MAX_LIMIT = 50
 
@@ -17,6 +23,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
     @recurring_scheduled_message = build_recurring_scheduled_message
     authorize @recurring_scheduled_message
     @recurring_scheduled_message.assign_attributes(recurring_scheduled_message_params)
+    assign_send_as(@recurring_scheduled_message)
 
     ActiveRecord::Base.transaction do
       @recurring_scheduled_message.save!
@@ -28,6 +35,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
 
   def update
     @recurring_scheduled_message.assign_attributes(recurring_scheduled_message_params)
+    assign_send_as(@recurring_scheduled_message)
 
     ActiveRecord::Base.transaction do
       @recurring_scheduled_message.save!
@@ -50,6 +58,22 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
 
   private
 
+  # Before anything changes, the attachment purged or the next occurrence moved included: in a
+  # WhatsApp group, whoever changes it needs access to the number it leaves through (#1050).
+  def ensure_group_editor
+    return if @recurring_scheduled_message.editable_by?(Current.user)
+
+    raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed')
+  end
+
+  # Removing it, before its attachment goes: whoever does needs access to the number it names, while
+  # the group is on or not (ScheduledGroupSendAs#cancellable_by?, #1064).
+  def ensure_group_canceller
+    return if @recurring_scheduled_message.cancellable_by?(Current.user)
+
+    raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.scheduled_messages.cancel_not_allowed')
+  end
+
   def set_recurring_scheduled_message
     @recurring_scheduled_message = @conversation.recurring_scheduled_messages.find(params[:id])
     authorize @recurring_scheduled_message
@@ -57,6 +81,16 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
 
   def build_recurring_scheduled_message
     @conversation.recurring_scheduled_messages.new(account: Current.account, inbox: @conversation.inbox, author: Current.user)
+  end
+
+  # The number the series leaves through in a WhatsApp group (#1050), as for a single scheduled
+  # message. Every occurrence copies it.
+  def assign_send_as(record)
+    return unless params.key?(:send_as_inbox_id) || record.sent_via_inbox_id.nil?
+
+    record.assign_attributes(
+      Whatsapp::Groups::SendAs.attributes_for(user: Current.user, conversation: @conversation, inbox_id: params[:send_as_inbox_id], outgoing: true)
+    )
   end
 
   def recurring_scheduled_message_params
@@ -99,6 +133,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
       scheduled_at: scheduled_at,
       status: :pending,
       hold_on_reply: @recurring_scheduled_message.hold_on_reply,
+      sent_via_inbox_id: @recurring_scheduled_message.sent_via_inbox_id,
       account: @recurring_scheduled_message.account,
       conversation: @recurring_scheduled_message.conversation,
       inbox: @recurring_scheduled_message.inbox,
@@ -119,6 +154,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
       scheduled_at: next_scheduled_at,
       status: :pending,
       hold_on_reply: @recurring_scheduled_message.hold_on_reply,
+      sent_via_inbox_id: @recurring_scheduled_message.sent_via_inbox_id,
       account: @recurring_scheduled_message.account,
       conversation: @recurring_scheduled_message.conversation,
       inbox: @recurring_scheduled_message.inbox,

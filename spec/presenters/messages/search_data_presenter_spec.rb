@@ -14,7 +14,7 @@ RSpec.describe Messages::SearchDataPresenter do
         content: message.content,
         id: message.id,
         account_id: message.account_id,
-        inbox_id: message.inbox_id,
+        inbox_id: [message.inbox_id],
         conversation_id: message.conversation_id,
         message_type: message.message_type,
         private: message.private,

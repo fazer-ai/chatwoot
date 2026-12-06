@@ -33,7 +33,8 @@
     "TAB_CONVERSATION": "Conversa",
     "TAB_GROUP": "Grupo",
     "FORM": {
-      "WHATSAPP_NUMBER_MISSING": "Este número não tem WhatsApp. As mensagens não serão entregues."
+      "WHATSAPP_NUMBER_MISSING": "Este número não tem WhatsApp. As mensagens não serão entregues.",
+      "FOLLOW_UP_FAILED": "A conversa foi criada, mas alguns anexos não foram enviados. Abra a conversa para enviá-los de novo."
     }
   },
   "CONTACT_PANEL": {
