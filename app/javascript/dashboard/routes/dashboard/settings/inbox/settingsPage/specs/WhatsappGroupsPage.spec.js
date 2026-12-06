@@ -190,6 +190,31 @@ describe('WhatsappGroupsPage', () => {
     ).toEqual(['+5511900000101', null]);
   });
 
+  it('ties each number to its own switch and keeps it left-to-right, with no description for an inbox without one', async () => {
+    const wrapper = await mountPage();
+
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    const [withNumber, withoutNumber] = wrapper.findAll(
+      '[data-testid="whatsapp-group-elsewhere-row"]'
+    );
+
+    const phone = withNumber.find(
+      '[data-testid="whatsapp-group-elsewhere-phone"]'
+    );
+    expect(phone.attributes('dir')).toBe('ltr');
+    expect(phone.attributes('id')).toBeTruthy();
+    expect(
+      withNumber.find('button[role="switch"]').attributes('aria-describedby')
+    ).toBe(phone.attributes('id'));
+    expect(withNumber.attributes('dir')).toBeUndefined();
+
+    expect(
+      withoutNumber.find('button[role="switch"]').attributes('aria-describedby')
+    ).toBeUndefined();
+  });
+
   it('reads the list again only after a change made in the modal is saved', async () => {
     const order = [];
     let save;
