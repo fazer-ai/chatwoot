@@ -287,4 +287,130 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
     expect { deliver(hd) }.not_to change(Message, :count)
     expect(stored_bytes(inbox.messages.find_by!(source_id: 'SD7'))).to eq(['standard SD7'])
   end
+
+  # The phone shows the pair as one message, and a reaction or a quote can name either copy.
+  # The copy that was not filed has no row, so it is looked up through the pair's note.
+  describe 'replies and reactions naming the copy that was not filed' do
+    def contact_reply(id, quoted_id)
+      { key: key(id, from_me: false), pushName: 'Contato', messageTimestamp: timestamp,
+        message: { extendedTextMessage: { text: 'essa foto?', contextInfo: { stanzaId: quoted_id } } } }
+    end
+
+    def contact_reaction(id, target_id, emoji: '👍')
+      { key: key(id, from_me: false), pushName: 'Contato', messageTimestamp: timestamp,
+        message: { reactionMessage: { key: key(target_id, from_me: true), text: emoji } } }
+    end
+
+    def file_hd_alone(hd_id, sd_id)
+      hd = hd_copy(hd_id, sd_id)
+      expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+      travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) { deliver(hd) }
+      deliver(standard_copy(sd_id))
+      inbox.messages.find_by!(source_id: hd_id)
+    end
+
+    it 'quotes the standard message when the reply names the merged HD copy' do
+      deliver(standard_copy('SD30'))
+      deliver(hd_copy('HD30', 'SD30'))
+      standard = inbox.messages.find_by!(source_id: 'SD30')
+
+      deliver(contact_reply('R30', 'HD30'))
+
+      reply = inbox.messages.find_by!(source_id: 'R30')
+      expect(reply.content_attributes['in_reply_to_external_id']).to eq('SD30')
+      expect(reply.content_attributes['in_reply_to']).to eq(standard.id)
+    end
+
+    it 'puts a reaction to the merged HD copy on the standard message' do
+      deliver(standard_copy('SD31'))
+      deliver(hd_copy('HD31', 'SD31'))
+
+      deliver(contact_reaction('X31', 'HD31'))
+
+      reaction = inbox.messages.find_by!(source_id: 'X31')
+      expect(reaction.content_attributes['in_reply_to_external_id']).to eq('SD31')
+      expect(reaction.content_attributes['in_reply_to']).to eq(inbox.messages.find_by!(source_id: 'SD31').id)
+    end
+
+    it 'does not open a new conversation for a reaction to the merged HD copy in a resolved thread' do
+      deliver(standard_copy('SD32'))
+      deliver(hd_copy('HD32', 'SD32'))
+      conversation = inbox.messages.find_by!(source_id: 'SD32').conversation
+      conversation.resolved!
+
+      expect { deliver(contact_reaction('X32', 'HD32')) }.not_to change(inbox.conversations, :count)
+      expect(inbox.messages.find_by!(source_id: 'X32').conversation).to eq(conversation)
+    end
+
+    it 'removes a reaction whose removal names the merged HD copy' do
+      deliver(standard_copy('SD33'))
+      deliver(hd_copy('HD33', 'SD33'))
+      deliver(contact_reaction('X33', 'HD33'))
+
+      expect { deliver(contact_reaction('X33B', 'HD33', emoji: '')) }.not_to change(Message, :count)
+
+      expect(inbox.messages.find_by!(source_id: 'X33').content_attributes['deleted']).to be(true)
+    end
+
+    it 'quotes and reacts to a lone HD message when the reply names its late standard copy' do
+      hd_message = file_hd_alone('HD35', 'SD35')
+
+      deliver(contact_reply('R35', 'SD35'))
+      deliver(contact_reaction('X35', 'SD35'))
+
+      expect(inbox.messages.find_by!(source_id: 'R35').content_attributes['in_reply_to']).to eq(hd_message.id)
+      expect(inbox.messages.find_by!(source_id: 'X35').content_attributes['in_reply_to']).to eq(hd_message.id)
+
+      deliver(contact_reaction('X35B', 'SD35', emoji: ''))
+      expect(inbox.messages.find_by!(source_id: 'X35').content_attributes['deleted']).to be(true)
+    end
+
+    it 'keeps a reply to a message that is not part of a pair as it is' do
+      deliver(standard_copy('SD36'))
+
+      deliver(contact_reply('R36', 'SD36'))
+
+      expect(inbox.messages.find_by!(source_id: 'R36').content_attributes['in_reply_to_external_id']).to eq('SD36')
+    end
+  end
+
+  # The lone HD copy leaves its note before downloading its own file, so a standard copy that
+  # turns up during a long download finds the note and no row yet.
+  describe 'a standard copy arriving while its lone HD copy is still being filed' do
+    let(:hd_marker) { format(Redis::RedisKeys::MESSAGE_SOURCE_KEY, id: "#{inbox.id}_HD40") }
+
+    before do
+      note = format(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::HD_COPY_FILED_ALONE_KEY, inbox_id: inbox.id, source_id: 'SD40')
+      Redis::Alfred.set(note, 'HD40', ex: 1.day)
+      Redis::Alfred.set(hd_marker, true, ex: 1.day)
+    end
+
+    it 'waits instead of filing a second message' do
+      expect { deliver(standard_copy('SD40')) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+      expect(inbox.messages.where(source_id: 'SD40')).to be_empty
+    end
+
+    it 'is folded into the lone HD message once that is stored' do
+      expect { deliver(standard_copy('SD40')) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+      Redis::Alfred.delete(hd_marker)
+      hd = hd_copy('HD40', 'SD40')
+      expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+      travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) do
+        deliver(hd)
+        expect { deliver(standard_copy('SD40')) }.not_to change(Message, :count)
+      end
+
+      expect(inbox.messages.where(source_id: 'SD40')).to be_empty
+      expect(inbox.messages.where(source_id: 'HD40').count).to eq(1)
+    end
+
+    # A worker killed mid-download leaves its marker for a day.
+    it 'files the standard copy after the bounded wait' do
+      expect { deliver(standard_copy('SD40')) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+
+      travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY_IN_PROGRESS + 1.second) do
+        expect { deliver(standard_copy('SD40')) }.to change(inbox.messages, :count).by(1)
+      end
+    end
+  end
 end

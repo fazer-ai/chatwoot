@@ -43,10 +43,12 @@ en:
         delay_out_of_range: Delay must be between 1 minute and 999 days
         content_attachment_or_template_required: Scheduled message must have content, attachment, or template
       interactive_list:
+        params_invalid: The interactive list action takes exactly one list
         body_required: The interactive list needs a message text
         body_too_long: The interactive list message can have at most 1024 characters
         button_text_required: The interactive list needs a button text
         button_text_too_long: The interactive list button text can have at most 20 characters
+        button_text_format: "The interactive list button text cannot have emoji or formatting such as *, _, ~ or `"
         items_count: The interactive list needs between 1 and 10 options
         items_invalid: Each interactive list option needs a title
         item_title_required: Each interactive list option needs a title

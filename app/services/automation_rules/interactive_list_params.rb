@@ -1,17 +1,24 @@
-# Checks the params of a `send_interactive_list` action against WhatsApp's limits for an interactive
-# list. A list WhatsApp would refuse is refused here, while the admin is still looking at it, rather than
-# failing on every contact it is sent to. `error` names the first problem found, as a key under
-# `errors.automation.interactive_list`, or nil when the list is valid.
+# Checks the `action_params` of a `send_interactive_list` action against WhatsApp's limits for an
+# interactive list. A list WhatsApp would refuse is refused here, while the admin is still looking at it,
+# rather than failing on every contact it is sent to. `error` names the first problem found, as a key
+# under `errors.automation.interactive_list`, or nil when the list is valid.
 class AutomationRules::InteractiveListParams
   LIMITS = AutomationRules::InteractiveListService
+  # WhatsApp refuses a list whose button label carries an emoji or Markdown. Keycaps and flags are
+  # emoji made of characters that are not pictographs on their own, hence the extra classes.
+  BUTTON_EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u{FE0F}\u{20E3}]/
+  BUTTON_MARKDOWN = /[*_~`]/
 
-  def initialize(params)
-    @params = params
+  def initialize(action_params)
+    @action_params = action_params
   end
 
+  # The runner sends the first entry alone, so the action takes exactly one list: anything else would
+  # either not be a list or be saved and never sent.
   def error
-    return 'body_required' unless @params.is_a?(Hash)
+    return 'params_invalid' unless @action_params.is_a?(Array) && @action_params.size == 1 && @action_params.first.is_a?(Hash)
 
+    @params = @action_params.first
     body_error || button_text_error || items_error
   end
 
@@ -30,7 +37,9 @@ class AutomationRules::InteractiveListParams
     button_text = @params['button_text']
     return 'button_text_required' unless button_text.is_a?(String) && button_text.present?
 
-    'button_text_too_long' if button_text.length > LIMITS::MAX_BUTTON_TEXT_LENGTH
+    return 'button_text_too_long' if button_text.length > LIMITS::MAX_BUTTON_TEXT_LENGTH
+
+    'button_text_format' if button_text.match?(BUTTON_EMOJI) || button_text.match?(BUTTON_MARKDOWN)
   end
 
   def items_error

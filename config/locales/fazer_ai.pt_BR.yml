@@ -43,10 +43,12 @@ pt_BR:
         delay_out_of_range: O atraso deve ser entre 1 minuto e 999 dias
         content_attachment_or_template_required: A mensagem agendada deve ter conteúdo, anexo ou template
       interactive_list:
+        params_invalid: A ação de lista interativa precisa de exatamente uma lista
         body_required: A lista interativa precisa de um texto de mensagem
         body_too_long: A mensagem da lista interativa pode ter no máximo 1024 caracteres
         button_text_required: A lista interativa precisa de um texto para o botão
         button_text_too_long: O texto do botão da lista interativa pode ter no máximo 20 caracteres
+        button_text_format: "O texto do botão da lista interativa não pode ter emoji nem formatação como *, _, ~ ou `"
         items_count: A lista interativa precisa ter de 1 a 10 opções
         items_invalid: Cada opção da lista interativa precisa de um título
         item_title_required: Cada opção da lista interativa precisa de um título

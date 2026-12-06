@@ -676,13 +676,20 @@ RSpec.describe 'Api::V1::Accounts::AutomationRulesController', type: :request do
         items: [{ title: 'Falar com vendas', description: 'Planos e preços' }, { title: 'Suporte' }] }
     end
 
-    def create_rule_with_list(action_params)
+    def create_rule_with_list(action_params, wrap: true)
       post "/api/v1/accounts/#{account.id}/automation_rules",
            headers: administrator.create_new_auth_token,
            params: { name: 'Menu de entrada', event_name: 'message_created',
                      conditions: [{ attribute_key: 'message_type', filter_operator: 'equal_to', values: ['incoming'], query_operator: nil }],
-                     actions: [{ action_name: 'send_interactive_list', action_params: [action_params] }] },
+                     actions: [{ action_name: 'send_interactive_list', action_params: wrap ? [action_params] : action_params }] },
            as: :json
+    end
+
+    it 'answers 422 to params that are not a list of one' do
+      expect { create_rule_with_list(7, wrap: false) }.not_to change(AutomationRule, :count)
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.body).to include(I18n.t('errors.automation.interactive_list.params_invalid'))
     end
 
     it 'stores the list as the editor sends it' do
@@ -692,6 +699,29 @@ RSpec.describe 'Api::V1::Accounts::AutomationRulesController', type: :request do
       expect(account.automation_rules.last.actions).to eq(
         [{ 'action_name' => 'send_interactive_list', 'action_params' => [list_params.deep_stringify_keys] }]
       )
+    end
+
+    # A client generated from the published schema reads action_params as declared there, so the schema
+    # has to admit the list object next to the plain values the other actions take.
+    it 'lists rule actions that match the published schema' do
+      create(:automation_rule, account: account, actions: [{ action_name: 'send_interactive_list', action_params: [list_params] }])
+      create(:automation_rule, account: account, actions: [{ action_name: 'add_label', action_params: %w[support] },
+                                                           { action_name: 'assign_team', action_params: [7] }])
+      swagger = JSON.parse(Rails.root.join('swagger/swagger.json').read)
+      resolve = lambda do |node|
+        case node
+        when Hash then node.key?('$ref') ? resolve.call(swagger.dig(*node['$ref'].delete_prefix('#/').split('/'))) : node.transform_values(&resolve)
+        when Array then node.map(&resolve)
+        else node
+        end
+      end
+      schema = JSONSchemer.schema(resolve.call(swagger.dig('components', 'schemas', 'automation_rule_item', 'properties', 'actions')))
+
+      get "/api/v1/accounts/#{account.id}/automation_rules", headers: administrator.create_new_auth_token, as: :json
+
+      rules = response.parsed_body['payload']
+      expect(rules.size).to eq(2)
+      rules.each { |rule| expect(schema.validate(rule['actions']).map { |error| error['data_pointer'] }).to eq([]) }
     end
 
     it 'refuses a list over the WhatsApp limits' do

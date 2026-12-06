@@ -1,0 +1,33 @@
+type: object
+description: The list a send_interactive_list action sends. WhatsApp Cloud and 360dialog inboxes get an interactive list, every other channel gets the options as numbered text.
+required:
+  - body
+  - button_text
+  - items
+properties:
+  body:
+    type: string
+    description: Message text, with Liquid variables such as {{contact.name}}. At most 1024 characters.
+    example: How can we help you today?
+  button_text:
+    type: string
+    description: Label of the button that opens the list. At most 20 characters, with no emoji and no formatting characters (*, _, ~, `).
+    example: Options
+  items:
+    type: array
+    description: The options, 1 to 10, with titles that differ from each other regardless of case. A tap on an option arrives as an incoming message whose content is its title.
+    minItems: 1
+    maxItems: 10
+    items:
+      type: object
+      required:
+        - title
+      properties:
+        title:
+          type: string
+          description: Option title, sent as typed. At most 24 characters.
+          example: Sales
+        description:
+          type: string
+          description: Optional line under the title. At most 72 characters.
+          example: Plans and pricing

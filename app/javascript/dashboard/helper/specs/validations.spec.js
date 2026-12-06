@@ -224,6 +224,26 @@ describe('validateAutomation with an interactive list', () => {
     );
   });
 
+  it.each([
+    ['an emoji', '📋 Opções'],
+    ['a flag', 'Opções 🇧🇷'],
+    ['a keycap', '1️⃣ Opções'],
+    ['bold Markdown', '*Opções*'],
+    ['italic Markdown', '_Opções_'],
+    ['strikethrough Markdown', '~Opções~'],
+    ['monospace Markdown', '`Opções`'],
+  ])('flags %s in the button text, which WhatsApp refuses', (_label, text) => {
+    expect(errorFor({ ...list, button_text: text })).toBe(
+      'INTERACTIVE_LIST_BUTTON_TEXT_FORMAT'
+    );
+  });
+
+  it('accepts an emoji and Markdown in the body', () => {
+    expect(
+      errorFor({ ...list, body: '📋 *Escolha* o _atendimento_:' })
+    ).toBeUndefined();
+  });
+
   it('flags titles that differ only in case', () => {
     expect(
       errorFor({
