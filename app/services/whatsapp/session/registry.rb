@@ -139,6 +139,11 @@ module Whatsapp::Session::Registry # rubocop:disable Metrics/ModuleLength
       descriptor(provider)&.session? || false
     end
 
+    # The providers of that family, for a query over channels.
+    def session_family_providers
+      descriptors.select(&:session?).map(&:key)
+    end
+
     # The class that turns this provider's webhook body into canonical events, or nil when
     # the provider does not deliver over HTTP (the connector publishes canonical events
     # already) or the inbox has left the session layer.
