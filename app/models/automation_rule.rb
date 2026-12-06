@@ -260,11 +260,15 @@ class AutomationRule < ApplicationRecord
     errors.add(:actions, I18n.t('errors.automation.scheduled_message.content_attachment_or_template_required'))
   end
 
+  # A list saved before a check existed stays as it is until the admin edits it, so the rule can still
+  # be turned off or have its other fields changed.
   def interactive_list_params
     return if actions.blank?
 
+    saved = new_record? ? [] : Array(actions_was)
     actions.each do |action|
       next unless action['action_name'] == 'send_interactive_list'
+      next if saved.include?(action)
 
       error = AutomationRules::InteractiveListParams.new(action['action_params']).error
       errors.add(:actions, I18n.t("errors.automation.interactive_list.#{error}")) if error

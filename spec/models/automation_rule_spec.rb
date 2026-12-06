@@ -258,6 +258,16 @@ RSpec.describe AutomationRule do
       end
     end
 
+    it 'still saves a rule whose list was stored before the check, as long as the list is unchanged' do
+      rule = create(:automation_rule, account: account, actions: [{ action_name: 'send_interactive_list', action_params: [valid_params] }])
+      stored = [{ 'action_name' => 'send_interactive_list', 'action_params' => [valid_params.merge('button_text' => '📋 Opções')] }]
+      rule.update_column(:actions, stored) # rubocop:disable Rails/SkipsModelValidations
+
+      expect(rule.reload.update(active: false)).to be(true)
+      expect(rule.update(actions: [{ 'action_name' => 'send_interactive_list',
+                                     'action_params' => [valid_params.merge('button_text' => '📋 Menu')] }])).to be(false)
+    end
+
     it 'accepts an emoji and Markdown in the body' do
       expect(rule_with_list(valid_params.merge('body' => '📋 *Escolha* o _atendimento_:'))).to be_valid
     end
