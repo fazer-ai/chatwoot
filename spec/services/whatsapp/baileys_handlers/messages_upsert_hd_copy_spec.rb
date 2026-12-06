@@ -98,6 +98,17 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
     expect(stored_bytes(inbox.messages.find_by!(source_id: 'HD5'))).to eq(['hd HD5'])
   end
 
+  # Two workers picking up a backlog run the two jobs together, and the HD one can win the lock.
+  it 'ends with the same single message when the HD copy is filed first' do
+    deliver(hd_copy('HD9', 'SD9'))
+    expect { deliver(standard_copy('SD9')) }.not_to change(Message, :count)
+
+    message = inbox.messages.find_by!(source_id: 'SD9')
+    expect(stored_bytes(message)).to eq(['hd HD9'])
+    expect(message.content_attributes['hd_source_id']).to eq('HD9')
+    expect(inbox.messages.where(source_id: 'HD9')).to be_empty
+  end
+
   it 'tells the dashboard the standard message changed' do
     deliver(standard_copy('SD6'))
     allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original

@@ -27,7 +27,7 @@ module Whatsapp::BaileysHandlers::Concerns::IndividualContactMessageHandler
     # 3. Webhook handler times out waiting for channel lock and proceeds
     # 4. By now, source_id should be set, so we can find the message
     return if find_message_by_source_id(raw_message_id)
-    return if merge_hd_copy_into_standard_message
+    return if settled_as_hd_copy_pair?
 
     set_contact
 
