@@ -1,6 +1,7 @@
 module Whatsapp::BaileysHandlers::Concerns::IndividualContactMessageHandler
   extend ActiveSupport::Concern
   include Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler
+  include Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
   include Events::Types
 
   private
@@ -43,6 +44,8 @@ module Whatsapp::BaileysHandlers::Concerns::IndividualContactMessageHandler
     return mark_existing_reaction_as_removed(sender: @contact) if reaction_removal?
 
     return if Whatsapp::BlockedSender.silenced?(@contact, from_me: !incoming?)
+    # After the sender checks: an HD copy of a message deliberately not filed has nothing to wait for.
+    return if settled_as_hd_copy_pair?
 
     set_first_touch_attribution
     set_conversation
