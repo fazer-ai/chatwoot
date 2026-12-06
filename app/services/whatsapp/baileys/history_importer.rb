@@ -162,8 +162,23 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   def writable?(raw)
     @raw_message = raw
     return false if raw[:messageStubType].present?
+    return false if hd_copy_of_a_filed_message?
 
     !(protocol_revoke? || ignore_message? || reaction_removal?)
+  end
+
+  # The HD copy of a photo or video (HdCopyHandler) whose standard copy is in this dump or
+  # already stored. History carries no file for either, so there is nothing to swap and the
+  # copy would only be a second empty bubble for the one message the phone shows.
+  def hd_copy_of_a_filed_message?
+    parent_id = dual_upload_parent_id
+    return false if parent_id.blank?
+
+    dump_ids.include?(parent_id) || inbox.messages.exists?(source_id: parent_id)
+  end
+
+  def dump_ids
+    @dump_ids ||= messages.filter_map { |raw| raw.dig(:key, :id) }.to_set
   end
 
   # Every id this chat can be addressed by, because WhatsApp names the same peer by phone
