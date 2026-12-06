@@ -15,8 +15,11 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
     with_contact_lock(group_jid) do
       group_contact_inbox = find_or_create_group_contact_inbox_by_jid(group_jid)
       conversation = group_event_conversation(group_contact_inbox)
+      # This inbox's own number coming back counts whoever keeps the group: another inbox keeping
+      # it files the roster below, and that path only ever sees the number leave.
+      track_own_group_return(action, participants, group_contact_inbox)
       # A hidden group files no participant: only whether this inbox's own number is still in it.
-      return track_own_group_membership(action, participants, group_contact_inbox) unless group_admission(group_contact_inbox).filed?
+      return track_own_group_departure(action, participants, group_contact_inbox) unless group_admission(group_contact_inbox).filed?
 
       group_contact = group_contact_inbox.contact
 
@@ -31,15 +34,19 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
     end
   end
 
-  def track_own_group_membership(action, participants, group_contact_inbox)
-    own = participants.any? do |participant|
+  def track_own_group_return(action, participants, group_contact_inbox)
+    group_contact_inbox.mark_group_rejoined! if action == 'add' && own_participant?(participants)
+  end
+
+  def track_own_group_departure(action, participants, group_contact_inbox)
+    group_contact_inbox.mark_group_left! if action == 'remove' && own_participant?(participants)
+  end
+
+  def own_participant?(participants)
+    participants.any? do |participant|
       Whatsapp::Session::Owner.owns_party?(inbox.channel, phone: extract_phone_from_participant(participant),
                                                           lid: extract_lid_from_participant(participant))
     end
-    return unless own
-
-    group_contact_inbox.mark_group_left! if action == 'remove'
-    group_contact_inbox.mark_group_rejoined! if action == 'add'
   end
 
   def valid_participant_update?(group_jid, action, participants)

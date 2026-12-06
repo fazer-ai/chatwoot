@@ -155,6 +155,14 @@ class Message < ApplicationRecord
   scope :not_forwarded, -> { where("(messages.content_attributes #>> '{}')::jsonb -> 'forwarded_message_id' IS NULL") }
   scope :voice_calls, -> { where(content_type: :voice_call) }
   # Imported messages whose file has not come yet (Whatsapp::Session::HistoryMedia).
+  # The messages whose history files an inbox's drain fetches: those kept in it, and the group
+  # files it delivered into the system inbox (Whatsapp::Session::HistoryMedia.consent_inbox).
+  scope :history_media_of, lambda { |inbox|
+    delivered = "(messages.content_attributes #>> '{}')::jsonb ->> ?"
+    groups = where(account_id: inbox.account_id, inbox_id: GroupAudience.system_inbox_ids)
+             .where("COALESCE(#{delivered}, #{delivered}) = ?", 'pending_media_inbox', Whatsapp::Groups::Admission::DELIVERED_BY, inbox.id.to_s)
+    where(inbox_id: inbox.id).or(groups)
+  }
   scope :history_media_pending, -> { where("(messages.content_attributes #>> '{}')::jsonb ->> 'history_media' = 'true'") }
   # Excludes reactions whose user-facing state is invisible (toggled off or
   # blank). Used when picking a "last meaningful message" for chat list

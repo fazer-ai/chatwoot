@@ -29,6 +29,9 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
     apply_subject
     apply_description
     apply_settings
+    # This inbox's own number coming back counts whoever keeps the group: another inbox keeping it
+    # files the roster, and that path only ever sees the number leave.
+    @group_contact_inbox.mark_group_rejoined! if own_number_in?('join')
     # Members are filed as contacts, which a hidden group must not do: only whether this
     # inbox's own number is still in it is recorded.
     @resolver.admission.filed? ? apply_participants : track_own_membership
@@ -77,7 +80,6 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
 
   def track_own_membership
     @group_contact_inbox.mark_group_left! if own_number_in?('leave')
-    @group_contact_inbox.mark_group_rejoined! if own_number_in?('join')
   end
 
   def own_number_in?(action)

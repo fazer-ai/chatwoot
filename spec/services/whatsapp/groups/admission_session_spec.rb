@@ -90,6 +90,22 @@ RSpec.describe Whatsapp::Groups::Admission do
       expect(described_class.new(inbox: inbox_x, group_contact_inbox: row)).to be_filed
     end
 
+    # X keeps the group, so the event takes the path that files participants: Y's own join still
+    # brings Y back.
+    it 'records the rejoin of a number while another inbox keeps the group' do
+      deliver_message(channel_x, inbound('3EB0KEEP1'))
+      deliver_message(channel_y, inbound('3EB0KEEP2'))
+      turn_on(inbox_x)
+      turn_on(inbox_y)
+      row = inbox_y.contact_inboxes.find_by(source_id: group.id)
+      row.mark_group_left!
+
+      deliver(channel_y, model::Events::GroupUpdated.new(group: group, actor: author,
+                                                         changes: model::Events::GroupUpdated::Changes.new(join: [number_y])))
+
+      expect(row.reload).not_to be_group_left
+    end
+
     it 'files nothing from the history either' do
       Whatsapp::Session::Inbound::HistoryImporter.new(channel: channel_y, messages: [inbound('3EB0HIST1')]).perform
 

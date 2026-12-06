@@ -190,18 +190,31 @@ class Whatsapp::Groups::Admission
   # account did. Every number of the account writes as the account: its messages are stored as sent,
   # with that number in `sent_via_inbox_id`, typed on the phone or not, never as a participant's.
   # `from_me` is a message the delivering inbox's own phone sent; otherwise the author is `sender`,
-  # looked up among the inboxes that are in the group.
+  # looked up among the inboxes that are in the group, then among the account's other numbers by
+  # phone: a number whose session has not recorded the group yet still writes as the account.
   def account_author(sender, from_me:)
     return inbox if from_me
     return if sender.blank?
 
-    member_inboxes.find { |member| Whatsapp::Session::Owner.owns?(member.channel, sender) }
+    member_inboxes.find { |member| Whatsapp::Session::Owner.owns?(member.channel, sender) } || unlisted_number(sender)
   end
 
   # Joined to the inboxes: a deleted inbox's rows outlive it until its async destroy runs.
   def member_inboxes
     @member_inboxes ||= ContactInbox.joins(:inbox).where(contact_id: group_contact.id).includes(inbox: :channel).map(&:inbox)
                                     .select { |member| member.channel.is_a?(Channel::Whatsapp) }
+  end
+
+  # By phone only, as one lookup: a LID says nothing until the number's session has seen it.
+  def unlisted_number(sender)
+    phones = Whatsapp::Session::PhoneMatch.variants(sender.phone_number)
+    return if phones.empty?
+
+    Inbox.where(account_id: group_contact.account_id, whatsapp_groups_system: false, channel_type: 'Channel::Whatsapp')
+         .where.not(id: member_inboxes.map(&:id))
+         .joins('INNER JOIN channel_whatsapp ON channel_whatsapp.id = inboxes.channel_id')
+         .where("REPLACE(channel_whatsapp.phone_number, '+', '') IN (?)", phones)
+         .order(:id).first
   end
 
   # Every member reports the same group event (someone joined, the subject changed), and only one

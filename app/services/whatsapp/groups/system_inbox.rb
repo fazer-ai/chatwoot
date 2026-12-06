@@ -25,13 +25,26 @@ module Whatsapp::Groups::SystemInbox
   end
 
   # The group's row in the system inbox, which holds its conversation. Created with the inbox.
+  # A row holding an id that addresses no group (taken before a member row had the group's id) is
+  # given the group's id the next time the group is turned on.
   def row_for!(group_contact)
     inbox = for!(group_contact.account)
-    ContactInbox.find_or_create_by!(contact_id: group_contact.id, inbox_id: inbox.id) do |row|
-      row.source_id = group_source_id(group_contact)
+    row = begin
+      ContactInbox.find_or_create_by!(contact_id: group_contact.id, inbox_id: inbox.id) do |created|
+        created.source_id = group_source_id(group_contact)
+      end
+    rescue ActiveRecord::RecordNotUnique
+      ContactInbox.find_by!(contact_id: group_contact.id, inbox_id: inbox.id)
     end
-  rescue ActiveRecord::RecordNotUnique
-    ContactInbox.find_by!(contact_id: group_contact.id, inbox_id: inbox.id)
+    readdress(row, group_contact)
+  end
+
+  def readdress(row, group_contact)
+    return row if row.source_id.to_s.split('@').first&.match?(Whatsapp::Groups::SendAs::GROUP_ID)
+
+    source_id = group_source_id(group_contact)
+    row.update!(source_id: source_id) if Whatsapp::Groups::SendAs.addresses_group?(group_contact, source_id)
+    row
   end
 
   # Nil for a group that was never turned on anywhere.
@@ -79,11 +92,12 @@ module Whatsapp::Groups::SystemInbox
     end
   end
 
-  # The group's id with no server, as every WhatsApp member's row holds it. Never another channel's
-  # row of the contact, whose source id addresses something else.
+  # The group's id with no server, as a WhatsApp member's row holds it. Never another channel's row
+  # of the contact, nor a member row whose source id addresses no group (a phone number).
   def group_source_id(group_contact)
     ContactInbox.joins(:inbox).where(contact_id: group_contact.id, inboxes: { channel_type: 'Channel::Whatsapp' })
-                .where.not(source_id: [nil, '']).order(:id).pick(:source_id) ||
+                .where.not(source_id: [nil, '']).order(:id).pluck(:source_id)
+                .find { |source_id| Whatsapp::Groups::SendAs.addresses_group?(group_contact, source_id) } ||
       group_contact.identifier.to_s.split('@').first
   end
 

@@ -87,6 +87,24 @@ describe Whatsapp::Groups::Admission do
       expect(inbox_y.contact_inboxes.find_by(source_id: group_source_id)).to be_group_left
     end
 
+    # X keeps the group, so the update takes the path that files participants: Y's own add still
+    # brings Y back.
+    it 'records the rejoin of a number while another inbox keeps the group' do
+      deliver(inbox_x, group_message('KEEP1'))
+      deliver(inbox_y, group_message('KEEP2'))
+      turn_on(inbox_x)
+      turn_on(inbox_y)
+      row = inbox_y.contact_inboxes.find_by(source_id: group_source_id)
+      row.mark_group_left!
+      update = { id: group_jid, action: 'add', author: nil,
+                 participants: [{ id: '22222222@lid', phoneNumber: "#{channel_y.phone_number.delete('+')}@s.whatsapp.net" }] }
+
+      Whatsapp::IncomingMessageBaileysService.new(inbox: inbox_y,
+                                                  params: { webhookVerifyToken: token, event: 'group-participants.update', data: update }).perform
+
+      expect(row.reload).not_to be_group_left
+    end
+
     it 'files no one from a join request' do
       deliver(inbox_y, group_message('HID4'))
       request = { key: { id: 'REQ1', remoteJid: group_jid, fromMe: false, participant: "#{author_lid}@lid" }, messageTimestamp: timestamp,

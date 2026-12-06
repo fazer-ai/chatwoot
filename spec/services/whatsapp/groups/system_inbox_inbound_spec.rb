@@ -49,6 +49,29 @@ describe 'WhatsApp group inbound into the system inbox' do # rubocop:disable RSp
     expect(message.sent_via_inbox_id).to eq(inbox_x.id)
   end
 
+  # Y's session has not recorded the group yet (no row of Y for it) when X delivers what Y's phone
+  # wrote. It is still the account's message, sent via Y, and Y's own copy arriving later is the same.
+  it '[D3] stores what Y wrote, delivered through X before Y knows the group, as sent via Y' do
+    group_on_in(inbox_x, seen_by: [inbox_x])
+    deliver(inbox_x, group_message('M5Y', author: ['22222@lid', "#{channel_y.phone_number.delete('+')}@s.whatsapp.net"]))
+    deliver(inbox_y, group_message('M5Y', from_me: true))
+
+    expect(Message.where(source_id: 'M5Y').count).to eq(1)
+    message = Message.find_by!(source_id: 'M5Y')
+    expect(message).to be_outgoing
+    expect(message.sent_via_inbox_id).to eq(inbox_y.id)
+  end
+
+  it '[D3] keeps a participant from outside the account as incoming while a number of the account is not in the group' do
+    group_on_in(inbox_x, seen_by: [inbox_x])
+    expect(inbox_y.contact_inboxes.where(contact: group_contact)).to be_empty
+    deliver(inbox_x, group_message('M5P'))
+
+    message = Message.find_by!(source_id: 'M5P')
+    expect(message).to be_incoming
+    expect(message.sent_via_inbox_id).to be_nil
+  end
+
   it '[D4] applies an edit Y receives to the message X delivered' do
     group_on_in(inbox_x)
     deliver(inbox_x, group_message('M6', text: 'antes'))

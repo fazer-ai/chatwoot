@@ -59,8 +59,8 @@ module Whatsapp::Session::HistoryMedia
   # Whether the inbox's standing consent covers this imported message: the switch and the
   # window.
   def wanted?(message)
-    channel = message.inbox.channel
-    enabled?(channel.provider_config) && message.created_at >= cutoff(channel)
+    channel = consent_inbox(message)&.channel
+    channel.present? && enabled?(channel.provider_config) && message.created_at >= cutoff(channel)
   end
 
   # Called by the importer for every message it writes. Only what the setting and the
@@ -68,8 +68,17 @@ module Whatsapp::Session::HistoryMedia
   def track(message)
     return unless pending?(message) && wanted?(message)
 
-    Redis::Alfred.zadd(queue_key(message.inbox), message.created_at.to_f, message.id)
-    Whatsapp::Session::HistoryMediaJob.kick(message.inbox)
+    Redis::Alfred.zadd(queue_key(inbox = consent_inbox(message)), message.created_at.to_f, message.id)
+    Whatsapp::Session::HistoryMediaJob.kick(inbox)
+  end
+
+  # The inbox whose setting covers the message and whose drain fetches it: the one it is kept in.
+  # A group's message is kept in the system inbox, which has no number and no setting, so it is
+  # the real inbox its file is fetched through (the one that delivered it).
+  def consent_inbox(message)
+    return message.inbox unless Whatsapp::Groups::SystemInbox.system?(message.inbox)
+
+    Inbox.find_by(id: pending_inbox_id(message))
   end
 
   # Where a media fetch goes, on every path that queues one (MessageWriter.fetch_media_for:
@@ -158,7 +167,7 @@ module Whatsapp::Session::HistoryMedia
   # Newest first and within the caller's time budget: on a large inbox it stops at the
   # deadline and returns the id to resume from (that message included), nil once done.
   def requeue(inbox, from: nil, deadline: nil)
-    scope = inbox.messages.history_media_pending.where.missing(:attachments).where(created_at: cutoff(inbox.channel)..)
+    scope = Message.history_media_of(inbox).history_media_pending.where.missing(:attachments).where(created_at: cutoff(inbox.channel)..)
     scope = scope.where(id: ..from) if from
     scope.find_each(order: :desc) do |message|
       return message.id if deadline && Time.current >= deadline
@@ -186,7 +195,7 @@ module Whatsapp::Session::HistoryMedia
   # A descriptor written before the inbox was kept with it is resolved now, alongside the
   # reference it pairs with, not when the job runs.
   def pending_inbox_id(message)
-    message.content_attributes['pending_media_inbox'] || Whatsapp::Groups::Admission.media_channel(message).inbox.id
+    message.content_attributes['pending_media_inbox'] || Whatsapp::Groups::Admission.media_channel(message)&.inbox&.id
   end
 
   def enqueue(message)

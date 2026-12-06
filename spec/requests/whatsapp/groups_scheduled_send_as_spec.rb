@@ -112,6 +112,21 @@ describe 'Scheduled messages in a WhatsApp group', type: :request do
       expect(scheduled.reload.attachment).to be_attached
     end
 
+    # The author passes the editor check, and the edit is then refused because the number it leaves
+    # through no longer sends. The file goes only with an edit that is saved.
+    it 'keeps the file when the author\'s edit that removes it is refused' do
+      schedule(agent_xy, send_as_inbox_id: inbox_y.id)
+      scheduled = ScheduledMessage.last
+      scheduled.attachment.attach(io: StringIO.new('conteúdo'), filename: 'nota.txt', content_type: 'text/plain')
+      row_in(inbox_y).mark_group_left!
+
+      patch "#{base}/scheduled_messages/#{scheduled.id}", params: { content: 'trocado', remove_attachment: true },
+                                                          headers: agent_xy.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(scheduled.reload.attachment).to be_attached
+      expect(scheduled.content).to eq('lembrete')
+    end
+
     it 'takes an edit by someone else who also has the number' do
       schedule(agent_x)
       scheduled = ScheduledMessage.last
