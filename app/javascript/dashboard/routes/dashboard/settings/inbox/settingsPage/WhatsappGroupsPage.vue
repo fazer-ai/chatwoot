@@ -375,7 +375,21 @@ onMounted(fetchGroups);
           class="flex items-center justify-between gap-3 py-2"
           data-testid="whatsapp-group-elsewhere-row"
         >
-          <span class="text-sm truncate text-n-slate-12">{{ row.name }}</span>
+          <div class="flex flex-col min-w-0">
+            <span
+              class="text-sm truncate text-n-slate-12"
+              data-testid="whatsapp-group-elsewhere-name"
+            >
+              {{ row.name }}
+            </span>
+            <span
+              v-if="row.phone_number"
+              class="text-xs truncate text-n-slate-11"
+              data-testid="whatsapp-group-elsewhere-phone"
+            >
+              {{ row.phone_number }}
+            </span>
+          </div>
           <Switch
             :model-value="row.shown"
             :disabled="!isAdmin || savingElsewhereId === row.id"

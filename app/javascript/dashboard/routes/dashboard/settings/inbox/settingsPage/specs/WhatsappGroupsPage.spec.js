@@ -36,8 +36,8 @@ const GROUPS = [
     shown: true,
     shown_elsewhere_count: 3,
     shown_elsewhere: [
-      { id: 9, name: 'Sales' },
-      { id: 10, name: 'Support' },
+      { id: 9, name: 'Sales', phone_number: '+5511900000101' },
+      { id: 10, name: 'Support', phone_number: null },
     ],
   },
   { contact_id: 5, name: 'Left', shown: false, left: true, ...none },
@@ -145,10 +145,11 @@ describe('WhatsappGroupsPage', () => {
       '[data-testid="whatsapp-group-elsewhere-row"]'
     );
 
-    expect(modalRows.map(r => r.find('span').text())).toEqual([
-      'Sales',
-      'Support',
-    ]);
+    expect(
+      modalRows.map(r =>
+        r.find('[data-testid="whatsapp-group-elsewhere-name"]').text()
+      )
+    ).toEqual(['Sales', 'Support']);
     expect(
       wrapper
         .find('[data-testid="whatsapp-group-elsewhere-hidden-count"]')
@@ -168,6 +169,25 @@ describe('WhatsappGroupsPage', () => {
         .findAll('[data-testid="whatsapp-group-elsewhere-row"] button')[1]
         .attributes('aria-checked')
     ).toBe('false');
+  });
+
+  it('shows each other inbox with its number under the name, and no number line when there is none', async () => {
+    const wrapper = await mountPage();
+
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    const modalRows = wrapper.findAll(
+      '[data-testid="whatsapp-group-elsewhere-row"]'
+    );
+
+    expect(
+      modalRows.map(r =>
+        r.find('[data-testid="whatsapp-group-elsewhere-phone"]').exists()
+          ? r.find('[data-testid="whatsapp-group-elsewhere-phone"]').text()
+          : null
+      )
+    ).toEqual(['+5511900000101', null]);
   });
 
   it('reads the list again only after a change made in the modal is saved', async () => {
