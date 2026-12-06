@@ -39,11 +39,10 @@ module Whatsapp::Session::Inbound::Coverage
   # channel, and a message filed after the fact is evidence of an import, not of an inbox
   # that was listening.
   #
-  # So are group messages another member inbox delivered into this one, the group's owner
-  # (Whatsapp::Groups::Admission): they say that inbox was listening, not this one, and an
-  # owner offline while a member relayed would otherwise read its own outage as covered.
-  # And replies agents sent through another member inbox (Whatsapp::Groups::SendAs), for the
-  # same reason: they went out while that number was connected, whatever the owner's state.
+  # Group messages are kept in the system inbox (Whatsapp::Groups::SystemInbox), so none counts
+  # here. The two filters below stay for what an inbox still holds with those marks: a message
+  # another inbox delivered says that inbox was listening, and one sent through another number
+  # (Whatsapp::Groups::SendAs) went out while that number was connected.
   def watermark(inbox)
     inbox.messages
          .where.not(source_id: nil)

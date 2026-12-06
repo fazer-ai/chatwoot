@@ -7,7 +7,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::GroupUpdated do
     end
   end
 
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   let(:channel) do
     create(:channel_whatsapp, provider: 'native', phone_number: '+5541988887777',
@@ -98,24 +98,25 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::GroupUpdated do
     end
   end
 
-  # A thread the snooze job would reopen for a group this inbox has left can no longer
-  # send anything, so leaving has to close that one too.
-  context 'when the session itself leaves and its thread is snoozed' do
+  # The session's number leaving only stops this inbox counting for the group: its conversation,
+  # kept in the system inbox, is not resolved, since another number may still answer it.
+  context 'when the session itself leaves and the group conversation is snoozed' do
     let(:changes) { model::Events::GroupUpdated::Changes.new(leave: [model::Party.new(phone: '5541988887777')]) }
     let(:group_contact) do
       create(:contact, account: channel.account, identifier: '120363041234567890@g.us', group_type: :group)
     end
     let!(:snoozed) do
-      contact_inbox = create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890')
-      create(:conversation, inbox: inbox, account: channel.account, contact: group_contact,
-                            contact_inbox: contact_inbox, group_type: :group, status: :snoozed,
-                            snoozed_until: 2.days.from_now)
+      create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890', group_enabled: true)
+      system_row = Whatsapp::Groups::SystemInbox.row_for!(group_contact)
+      create(:conversation, inbox: system_row.inbox, account: channel.account, contact: group_contact,
+                            contact_inbox: system_row, group_type: :group, status: :snoozed, snoozed_until: 2.days.from_now)
     end
 
-    it 'resolves it' do
+    it 'marks the number as gone and leaves the conversation as it is' do
       expect(dispatch).to eq(:handled)
 
-      expect(snoozed.reload.status).to eq('resolved')
+      expect(ContactInbox.find_by!(inbox: inbox, contact: group_contact)).to be_group_left
+      expect(snoozed.reload.status).to eq('snoozed')
     end
   end
 
@@ -262,12 +263,17 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::GroupUpdated do
       end
     end
 
-    it 'marks the group as left and resolves its threads' do
+    # A number leaving only stops counting: the group's conversation is never resolved. With no
+    # other number keeping the group, it stops being kept and is seen by administrators only.
+    it 'marks the group as left, and leaves its conversation open and no longer kept' do
       expect(dispatch).to eq(:handled)
 
       group_contact = inbox.contacts.find_by(identifier: '120363041234567890@g.us')
       expect(group_contact.group_left_in?(inbox.id)).to be(true)
-      expect(group_contact.conversations.where(status: %i[open pending])).to be_empty
+      conversation = group_contact.conversations.group_type_group.sole
+      expect(conversation).to be_open
+      expect(conversation.inbox).to eq(Whatsapp::Groups::SystemInbox.find(channel.account))
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { expect(conversation.group_disabled?).to be(true) }
     end
   end
 end

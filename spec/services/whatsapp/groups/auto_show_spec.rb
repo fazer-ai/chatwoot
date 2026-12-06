@@ -1,8 +1,9 @@
 require 'rails_helper'
 
-# An inbox set to show new groups on its own owns a group it lists for the first time, at the
-# group's first message, so the message lands in a conversation there (Whatsapp::Groups::Admission).
-# Groups the inbox already listed when the option was turned on stay as they were.
+# An inbox set to show new groups on its own turns on a group it lists for the first time, at the
+# group's first message, so the message is kept in the group's conversation in the account's system
+# inbox (Whatsapp::Groups::Admission). Groups the inbox already listed when the option was turned on
+# stay as they were.
 describe Whatsapp::Groups::AutoShow do
   let(:account) { create(:account) }
   let(:token) { 'valid_token' }
@@ -48,33 +49,35 @@ describe Whatsapp::Groups::AutoShow do
 
   def group_contact = Contact.find_by(account: account, identifier: group_jid)
   def row(inbox) = inbox.contact_inboxes.find_by!(source_id: group_source_id)
+  def system_inbox = Whatsapp::Groups::SystemInbox.find(account)
 
-  it 'is off for a new inbox, and a new group is listed hidden' do
+  it 'is off for a new inbox, and a new group is listed off' do
     expect(first_inbox.whatsapp_groups_auto_show).to be(false)
 
     deliver(first_inbox, 'NEW1')
 
-    expect(row(first_inbox)).to be_group_hidden
+    expect(row(first_inbox)).not_to be_group_enabled
     expect(Message.where(source_id: 'NEW1')).to be_empty
   end
 
-  it "files a new group's first message, sent a moment before it arrived, in a conversation of the inbox that owns it now" do
+  it "files a new group's first message, sent a moment before it arrived, in the group's conversation in the system inbox" do
     first_inbox.update!(whatsapp_groups_auto_show: true)
 
     deliver(first_inbox, 'NEW1', sent_at: 30.seconds.ago)
 
-    expect(row(first_inbox)).to be_group_owner
+    expect(row(first_inbox)).to be_group_enabled
     message = Message.find_by!(source_id: 'NEW1')
-    expect(message.conversation).to have_attributes(inbox_id: first_inbox.id, contact_id: group_contact.id)
+    expect(message.conversation).to have_attributes(inbox_id: system_inbox.id, contact_id: group_contact.id)
+    expect(first_inbox.conversations).to be_empty
   end
 
-  it 'leaves hidden a group the inbox already listed when the option was turned on' do
+  it 'leaves off a group the inbox already listed when the option was turned on' do
     deliver(first_inbox, 'OLD1')
     first_inbox.update!(whatsapp_groups_auto_show: true)
 
     deliver(first_inbox, 'OLD2')
 
-    expect(row(first_inbox)).to be_group_hidden
+    expect(row(first_inbox)).not_to be_group_enabled
     expect(Message.where(source_id: %w[OLD1 OLD2])).to be_empty
   end
 
@@ -87,7 +90,7 @@ describe Whatsapp::Groups::AutoShow do
 
     deliver(first_inbox, 'OFF2')
 
-    expect(row(first_inbox)).to be_group_hidden
+    expect(row(first_inbox)).not_to be_group_enabled
   end
 
   it 'turns a new group on in both inboxes that show new groups, with one conversation' do
@@ -97,10 +100,10 @@ describe Whatsapp::Groups::AutoShow do
     deliver(first_inbox, 'BOTH1')
     deliver(second_inbox, 'BOTH2')
 
-    expect(row(first_inbox)).to be_group_owner
-    expect(row(second_inbox)).to be_group_shown
-    expect(Conversation.where(contact_id: group_contact.id).pluck(:inbox_id).uniq).to eq([first_inbox.id])
-    expect(Message.find_by!(source_id: 'BOTH2').conversation.inbox_id).to eq(first_inbox.id)
+    expect(row(first_inbox)).to be_group_enabled
+    expect(row(second_inbox)).to be_group_enabled
+    expect(Conversation.where(contact_id: group_contact.id).pluck(:inbox_id)).to eq([system_inbox.id])
+    expect(Message.find_by!(source_id: 'BOTH2').conversation.inbox_id).to eq(system_inbox.id)
   end
 
   # The file is fetched before the lock the group is shown under, so the fetch has to know the
@@ -116,14 +119,14 @@ describe Whatsapp::Groups::AutoShow do
   end
 
   # The account knows the group through another inbox, and this one has not listed it yet.
-  it 'keeps the file of the first message a new member inbox gets from a group no inbox shows' do
+  it 'keeps the file of the first message an inbox gets from a group off in every inbox' do
     deliver(second_inbox, 'SEEN1')
     first_inbox.update!(whatsapp_groups_auto_show: true)
     media = stub_request(:get, first_channel.media_url('PIC2')).to_return(status: 200, body: 'jpeg')
 
     deliver(first_inbox, 'PIC2', content: { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } })
 
-    expect(row(first_inbox)).to be_group_owner
+    expect(row(first_inbox)).to be_group_enabled
     expect(media).to have_been_requested.once
     expect(Message.find_by!(source_id: 'PIC2').attachments.count).to eq(1)
   end
@@ -137,9 +140,9 @@ describe Whatsapp::Groups::AutoShow do
 
     deliver(first_inbox, 'JOIN1')
 
-    expect(row(first_inbox)).to be_group_owner
-    expect(row(second_inbox)).to be_group_hidden
-    expect(Message.find_by!(source_id: 'JOIN1').conversation.inbox_id).to eq(first_inbox.id)
+    expect(row(first_inbox)).to be_group_enabled
+    expect(row(second_inbox)).not_to be_group_enabled
+    expect(Message.find_by!(source_id: 'JOIN1').conversation.inbox_id).to eq(system_inbox.id)
   end
 
   it 'leaves off a group turned off by hand in this inbox' do
@@ -151,8 +154,8 @@ describe Whatsapp::Groups::AutoShow do
 
     deliver(second_inbox, 'MAN2')
 
-    expect(row(second_inbox)).to be_group_hidden
-    expect(row(first_inbox)).to be_group_owner
+    expect(row(second_inbox)).not_to be_group_enabled
+    expect(row(first_inbox)).to be_group_enabled
   end
 
   # Offline when the group was created, the inbox learns of it from the gap the import fills.
@@ -160,28 +163,28 @@ describe Whatsapp::Groups::AutoShow do
     first_inbox.update!(whatsapp_groups_auto_show: true)
 
     import(first_inbox, [raw('OLD1', sent_at: 5.days.ago)], watermark: 3.days.ago)
-    expect(row(first_inbox)).to be_group_hidden
+    expect(row(first_inbox)).not_to be_group_enabled
 
     second_inbox.update!(whatsapp_groups_auto_show: true)
     # Two frames of the same gap, the newer one imported first.
     import(second_inbox, [raw('GAP2', sent_at: 1.hour.ago)], watermark: 3.days.ago)
     import(second_inbox, [raw('GAP1', sent_at: 2.hours.ago), raw('OLD2', sent_at: 4.days.ago)], watermark: 3.days.ago)
 
-    expect(row(second_inbox)).to be_group_owner
+    expect(row(second_inbox)).to be_group_enabled
     gap = Message.where(source_id: %w[GAP1 GAP2])
     expect(gap.count).to eq(2)
     expect(gap.pluck(:conversation_id).uniq.size).to eq(1)
     expect(Message.where(source_id: 'OLD2')).to be_empty
   end
 
-  it 'leaves hidden a new group an administrator hid after it was shown' do
+  it 'leaves off a new group an administrator turned off after it was shown' do
     first_inbox.update!(whatsapp_groups_auto_show: true)
     deliver(first_inbox, 'HID1')
     Whatsapp::Groups::Disable.everywhere(group_contact)
 
     deliver(first_inbox, 'HID2')
 
-    expect(row(first_inbox)).to be_group_hidden
+    expect(row(first_inbox)).not_to be_group_enabled
     expect(Message.where(source_id: 'HID2')).to be_empty
   end
 end

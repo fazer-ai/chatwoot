@@ -1,3 +1,4 @@
+import { groupPerspective } from 'dashboard/helper/groupPerspective';
 import types from '../../mutation-types';
 import { rethrowWithResponse } from 'dashboard/store/utils/api';
 import ConversationApi from '../../../api/inbox/conversation';
@@ -689,7 +690,13 @@ const actions = {
     // findPendingMessageIndex in the ADD_MESSAGE mutation swaps the fake for
     // the real one. Returning the promise lets callers reconcile if the cable
     // echo is delayed/missing.
-    return MessageApi.toggleReaction(conversationId, messageId, emoji, echoId);
+    return MessageApi.toggleReaction(
+      conversationId,
+      messageId,
+      emoji,
+      echoId,
+      groupPerspective(conversationId)
+    );
   },
 
   editMessage: async function editMessage(

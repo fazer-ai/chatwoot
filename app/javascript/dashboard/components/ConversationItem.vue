@@ -77,8 +77,12 @@ const inbox = computed(() => {
   return inboxId ? store.getters['inboxes/getInbox'](inboxId) : {};
 });
 
+// A WhatsApp group's conversation is kept in a hidden inbox, which the card does not name.
 const showInboxName = computed(
-  () => !activeInbox.value && inboxesList.value.length > 1
+  () =>
+    !activeInbox.value &&
+    inboxesList.value.length > 1 &&
+    props.source.group_type !== 'group'
 );
 const isInboxView = computed(() => !!activeInbox.value);
 const showAssigneeForExpandedCard = computed(
@@ -265,6 +269,7 @@ const onTogglePin = () => {
     <ConversationContextMenu
       :status="source.status"
       :inbox-id="inbox.id"
+      :is-group="source.group_type === 'group'"
       :priority="source.priority"
       :chat-id="source.id"
       :has-unread-messages="source.unread_count > 0"

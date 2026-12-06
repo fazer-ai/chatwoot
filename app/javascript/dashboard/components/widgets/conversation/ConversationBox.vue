@@ -56,18 +56,28 @@ export default {
         })),
       ];
     },
+    assignableAgentsKey() {
+      const { inbox_id: inboxId, id, group_type: groupType } = this.currentChat;
+      return groupType === 'group' ? `${inboxId}:${id}` : `${inboxId}`;
+    },
     showContactPanel() {
       return this.isContactPanelOpen && this.currentChat.id;
     },
   },
   watch: {
-    'currentChat.inbox_id': {
+    // Every WhatsApp group's conversation is kept in the same hidden inbox, so a group is asked
+    // for again on a change of conversation too.
+    assignableAgentsKey: {
       immediate: true,
       handler() {
         if (this.currentChat.inbox_id && this.currentChat.id) {
+          // A WhatsApp group's conversation is assigned to the agents of the inboxes it is seen
+          // through, asked for by the conversation.
+          const isGroup = this.currentChat.group_type === 'group';
           this.$store.dispatch('inboxAssignableAgents/fetch', {
             inboxIds: [this.currentChat.inbox_id],
             includeAIAssignees: true,
+            conversationId: isGroup ? this.currentChat.id : null,
           });
         }
       },

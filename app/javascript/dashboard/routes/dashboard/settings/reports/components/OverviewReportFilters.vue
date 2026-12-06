@@ -47,7 +47,7 @@ const CROSS_FILTER_CONFIG = {
   inboxes: {
     urlKey: 'inbox_id',
     payloadKey: 'inboxId',
-    getterKey: 'inboxes/getInboxes',
+    getterKey: 'inboxes/getInboxesWithSystem',
     fetchKey: 'inboxes/get',
     allLabelKey: 'REPORT.CROSS_FILTER.ALL_INBOXES',
     placeholderKey: 'INBOX_REPORTS.FILTERS.INPUT_PLACEHOLDER.INBOXES',

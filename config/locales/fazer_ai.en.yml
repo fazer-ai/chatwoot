@@ -56,7 +56,6 @@ en:
       messaging_window_closed: Meta's reply window for this contact has closed. It reopens when the contact sends a new message.
       messaging_window_closed_for_automation: Meta only accepts automated replies within 24 hours of the contact's last message. Take over the conversation to reply as an agent.
     whatsapp:
-      group_not_shown_here: Not sent because this group is now answered in another inbox. Reply in the group's conversation there.
       group_address_unknown: Not sent because this conversation does not record which WhatsApp group it belongs to.
       group_provider_unsupported: Not sent because this inbox's WhatsApp connection does not send to groups.
       send_as_not_allowed: This inbox can't send in this group. Pick an inbox whose number is in the group and that you have access to.

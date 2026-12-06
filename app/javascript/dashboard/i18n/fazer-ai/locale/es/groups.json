@@ -113,7 +113,7 @@
       "JOIN_APPROVAL": "Aprobación del administrador para unirse",
       "JOIN_APPROVAL_DESCRIPTION": "Los administradores deben aprobar a los miembros nuevos",
       "ADVANCED_OPTIONS": "Opciones avanzadas",
-      "GROUP_LEFT_BANNER": "Ya no es miembro de este grupo",
+      "GROUP_NO_NUMBER_BANNER": "Ninguna de sus bandejas puede enviar en este grupo.",
       "LEAVE_GROUP": "Salir del grupo",
       "LEAVING": "Saliendo del grupo...",
       "LEAVE_CONFIRM": "¿Seguro que desea salir de este grupo?",

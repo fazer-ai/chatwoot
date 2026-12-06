@@ -32,8 +32,8 @@ module Whatsapp::BaileysHandlers::Helpers # rubocop:disable Metrics/ModuleLength
     @raw_message[:key][:id]
   end
 
-  # Read from the owner's side while a group message is relayed into its conversation
-  # (GroupRelayHandler), where the delivering phone's own message is a participant's.
+  # Read from the account's side while a group message is filed in its conversation
+  # (GroupRelayHandler): a message any number of the account wrote is outgoing, anyone else's incoming.
   def incoming?
     return @relayed_incoming unless @relayed_incoming.nil?
 

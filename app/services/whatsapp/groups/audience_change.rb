@@ -1,6 +1,6 @@
-# What follows a WhatsApp group being turned on or off in an inbox, or its conversation moving
-# (Whatsapp::Groups::Enable, Whatsapp::Groups::Disable): who sees the conversation changed
-# (GroupAudience), and what is kept per inbox has to follow. Runs after the write, outside the
+# What follows a change of who sees a WhatsApp group's conversation (GroupAudience): the group
+# turned on or off in an inbox (Whatsapp::Groups::Enable, Whatsapp::Groups::Disable), or a member
+# number leaving or rejoining it. What is kept per inbox has to follow. Runs after the write, outside the
 # silenced block, since neither the cached counts nor the search index are reached from inside it.
 #
 # - The sidebar's unread counts, cached per inbox, are recalculated for the group's
@@ -11,17 +11,15 @@
 class Whatsapp::Groups::AudienceChange
   include Events::Types
 
-  # `moves` are the conversations Whatsapp::Groups::Move moved, with what changed. `turned_off`
-  # are the inboxes the group was just turned off in.
-  def initialize(group_contact:, moves: [], turned_off: [])
+  # `turned_off` are the inboxes the group was just turned off in.
+  def initialize(group_contact:, turned_off: [])
     @group_contact = group_contact
-    @moves = moves.to_h
-    @turned_off = turned_off.compact
+    @turned_off = Array(turned_off).compact
   end
 
   def perform
     conversations.each do |conversation|
-      Conversations::UnreadCounts::Notifier.new(conversation, changed_attributes: @moves[conversation]).perform
+      Conversations::UnreadCounts::Notifier.new(conversation).perform
     end
     tell_inboxes_turned_off
     refresh_dashboards
@@ -31,7 +29,7 @@ class Whatsapp::Groups::AudienceChange
   private
 
   def conversations
-    @conversations ||= (@moves.keys + @group_contact.conversations.group_type_group.to_a).uniq(&:id)
+    @conversations ||= @group_contact.conversations.group_type_group.to_a
   end
 
   # The members of an inbox the group was turned off in no longer receive the conversation's
@@ -45,14 +43,11 @@ class Whatsapp::Groups::AudienceChange
     end
   end
 
-  # A conversation that did not move was not saved, and an open dashboard would keep the group's
-  # previous state (the notice in place of the composer, the numbers to send as) until a reload.
-  # Pushed to the dashboards only: no automation or webhook takes it for a change of the
-  # conversation.
+  # The conversation itself was not saved, and an open dashboard would keep the group's previous
+  # state (the notice in place of the composer, the numbers to send as) until a reload. Pushed to
+  # the dashboards only: no automation or webhook takes it for a change of the conversation.
   def refresh_dashboards
     conversations.each do |conversation|
-      next if @moves.key?(conversation)
-
       ActionCableListener.instance.conversation_updated(Events::Base.new(CONVERSATION_UPDATED, Time.zone.now, conversation: conversation.reload))
     end
   end

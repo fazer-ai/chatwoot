@@ -38,7 +38,8 @@ class RecurringScheduledMessagePolicy < ApplicationPolicy
   end
 
   def inbox_access?
-    user.inboxes.where(account_id: account&.id).exists?(id: conversation.inbox_id)
+    # GroupAudience: for a WhatsApp group, any inbox it is seen through.
+    user.inboxes.where(account_id: account&.id).exists?(id: conversation.audience_inbox_ids)
   end
 
   def team_access?

@@ -51,8 +51,7 @@ module Whatsapp::BaileysHandlers::MessagesUpsert
   # webhooks in order so this is rare and accepted; persisting pending revokes
   # would require updating this flagging logic.
   def handle_revoke
-    # The owner's copy first, for a group this inbox only delivers for: a copy it kept from
-    # before the group had an owner is retired history.
+    # A group message is filed once, in the group's conversation in the system inbox.
     return unless find_relayed_group_message(protocol_revoke_target_id) || find_message_by_source_id(protocol_revoke_target_id)
 
     @message.update!(deleted_by_contact: true)

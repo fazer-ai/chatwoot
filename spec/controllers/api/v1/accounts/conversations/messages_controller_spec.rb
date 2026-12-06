@@ -413,47 +413,70 @@ RSpec.describe 'Conversation Messages API', type: :request do
     end
   end
 
-  # Any other inbox the group is on in can send from the group's conversation, through its own number
-  # (Whatsapp::Groups::SendAs). Which number a message leaves through is decided here, by the
-  # server, from what the sender may use.
-  describe 'sending in a WhatsApp group as another member inbox' do
-    let(:owner_inbox) do
+  # A WhatsApp group's conversation is kept in the account's system inbox, which has no number:
+  # every outgoing message names the real inbox it leaves through (Whatsapp::Groups::SendAs).
+  # Which number that is is decided here, by the server, from what the sender may use.
+  describe 'sending in a WhatsApp group through a member inbox' do
+    let(:inbox_x) do
       create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
     end
-    let(:member_inbox) do
+    let(:inbox_y) do
       create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
     end
     let(:agent) { create(:user, account: account, role: :agent) }
+    let(:admin) { create(:user, account: account, role: :administrator) }
     let(:group_contact) { create(:contact, account: account, identifier: ['120363000000000012', 'g.us'].join('@'), group_type: :group) }
-    let(:owner_row) { create(:contact_inbox, contact: group_contact, inbox: owner_inbox, source_id: '120363000000000012', group_role: :owner) }
+    let(:system_row) { Whatsapp::Groups::SystemInbox.row_for!(group_contact) }
     let(:conversation) do
-      create(:conversation, account: account, inbox: owner_inbox, contact: group_contact, contact_inbox: owner_row, group_type: :group)
+      create(:conversation, account: account, inbox: system_row.inbox, contact: group_contact, contact_inbox: system_row, group_type: :group)
     end
     let(:url) { "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}/messages" }
 
     around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
     before do
-      create(:contact_inbox, contact: group_contact, inbox: member_inbox, source_id: '120363000000000012', group_role: :shown)
-      create(:inbox_member, user: agent, inbox: owner_inbox)
+      [inbox_x, inbox_y].each do |inbox|
+        create(:contact_inbox, contact: group_contact, inbox: inbox, source_id: '120363000000000012', group_enabled: true)
+      end
+      create(:inbox_member, user: agent, inbox: inbox_x)
     end
 
-    it 'records the member inbox for an agent of it' do
-      create(:inbox_member, user: agent, inbox: member_inbox)
+    def sent_through(inbox, **attrs)
+      create(:message, { conversation: conversation, inbox: conversation.inbox, account: account, message_type: :outgoing,
+                         content: 'oi', sender: admin, sent_via_inbox_id: inbox.id }.merge(attrs))
+    end
 
-      post url, params: { content: 'oi', send_as_inbox_id: member_inbox.id }, headers: agent.create_new_auth_token, as: :json
+    it 'records the inbox picked by an agent of it' do
+      create(:inbox_member, user: agent, inbox: inbox_y)
+
+      post url, params: { content: 'oi', send_as_inbox_id: inbox_y.id }, headers: agent.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:success)
-      expect(conversation.messages.last.sent_via_inbox_id).to eq(member_inbox.id)
-      expect(response.parsed_body['sent_via_inbox_id']).to eq(member_inbox.id)
+      expect(conversation.messages.last.sent_via_inbox_id).to eq(inbox_y.id)
+      expect(response.parsed_body['sent_via_inbox_id']).to eq(inbox_y.id)
       # Its own job class: a worker that ignores the sender cannot take it.
       expect(Whatsapp::Groups::SendAsReplyJob).to have_been_enqueued.with(conversation.messages.last.id)
     end
 
+    it 'sends through the one number an agent has, with no pick' do
+      post url, params: { content: 'oi' }, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:success)
+      expect(conversation.messages.last.sent_via_inbox_id).to eq(inbox_x.id)
+    end
+
+    it 'refuses a sender with two numbers and no pick, storing nothing' do
+      create(:inbox_member, user: agent, inbox: inbox_y)
+
+      post url, params: { content: 'oi' }, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(conversation.messages.count).to eq(0)
+    end
+
     # The delete revokes through that number.
     it 'refuses a delete of a reply sent through an inbox the agent is not a member of' do
-      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
-                              content: 'oi', source_id: 'SENTAS5', sent_via_inbox_id: member_inbox.id)
+      sent = sent_through(inbox_y, source_id: 'SENTAS5')
 
       delete "#{url}/#{sent.id}", headers: agent.create_new_auth_token, as: :json
 
@@ -461,27 +484,25 @@ RSpec.describe 'Conversation Messages API', type: :request do
       expect(sent.reload.content).to eq('oi')
     end
 
-    # Its own path, so a server without send-as refuses it instead of sending as the owner.
     it 'takes the pick on the send_as path too' do
-      create(:inbox_member, user: agent, inbox: member_inbox)
+      create(:inbox_member, user: agent, inbox: inbox_y)
 
-      post "#{url}/send_as", params: { content: 'oi', send_as_inbox_id: member_inbox.id }, headers: agent.create_new_auth_token, as: :json
+      post "#{url}/send_as", params: { content: 'oi', send_as_inbox_id: inbox_y.id }, headers: agent.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:success)
-      expect(conversation.messages.last.sent_via_inbox_id).to eq(member_inbox.id)
+      expect(conversation.messages.last.sent_via_inbox_id).to eq(inbox_y.id)
     end
 
-    it 'refuses the send_as path without a pick, creating nothing' do
-      post "#{url}/send_as", params: { content: 'oi' }, headers: agent.create_new_auth_token, as: :json
+    it 'refuses the send_as path for a pick the agent lacks, creating nothing' do
+      post "#{url}/send_as", params: { content: 'oi', send_as_inbox_id: inbox_y.id }, headers: agent.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:unprocessable_entity)
       expect(conversation.messages.count).to eq(0)
     end
 
-    it 'retries a send-as reply on its own path' do
-      create(:inbox_member, user: agent, inbox: member_inbox)
-      failed = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
-                                content: 'oi', status: :failed, sent_via_inbox_id: member_inbox.id)
+    it 'retries a group reply on its own path' do
+      create(:inbox_member, user: agent, inbox: inbox_y)
+      failed = sent_through(inbox_y, status: :failed)
       clear_enqueued_jobs
 
       post "#{url}/#{failed.id}/retry_send_as", headers: agent.create_new_auth_token, as: :json
@@ -490,18 +511,17 @@ RSpec.describe 'Conversation Messages API', type: :request do
       expect(Whatsapp::Groups::SendAsReplyJob).to have_been_enqueued.with(failed.id)
     end
 
-    it 'revokes a deleted send-as reply through its own job class, on its own path' do
-      create(:inbox_member, user: agent, inbox: member_inbox)
-      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
-                              content: 'oi', source_id: 'SENTAS6', sent_via_inbox_id: member_inbox.id)
+    it 'revokes a deleted group reply through its own job class, on its own path' do
+      create(:inbox_member, user: agent, inbox: inbox_y)
+      sent = sent_through(inbox_y, source_id: 'SENTAS6')
 
       delete "#{url}/#{sent.id}/send_as", headers: agent.create_new_auth_token, as: :json
 
       expect(Whatsapp::Groups::SendAsDeleteJob).to have_been_enqueued.with(sent.id)
     end
 
-    it 'refuses a member inbox the agent has no access to, and stores nothing' do
-      post url, params: { content: 'oi', send_as_inbox_id: member_inbox.id, sent_via_inbox_id: member_inbox.id },
+    it 'refuses an inbox the agent has no access to, and stores nothing' do
+      post url, params: { content: 'oi', send_as_inbox_id: inbox_y.id, sent_via_inbox_id: inbox_y.id },
                 headers: agent.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:unprocessable_entity)
@@ -509,9 +529,8 @@ RSpec.describe 'Conversation Messages API', type: :request do
     end
 
     # A retry sends through that number again, so it takes the access the first send took.
-    it 'refuses a retry through the member inbox by an agent who has no access to it' do
-      failed = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
-                                content: 'oi', status: :failed, sent_via_inbox_id: member_inbox.id)
+    it 'refuses a retry through an inbox by an agent who has no access to it' do
+      failed = sent_through(inbox_y, status: :failed)
       allow(SendReplyJob).to receive(:perform_later)
 
       post "#{url}/#{failed.id}/retry", headers: agent.create_new_auth_token, as: :json
@@ -523,8 +542,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
 
     # The edit goes out through that number too, so it takes the same access.
     it 'refuses an edit of a reply sent through an inbox the agent is not a member of, keeping the text' do
-      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
-                              content: 'oi', source_id: 'SENTAS3', sent_via_inbox_id: member_inbox.id)
+      sent = sent_through(inbox_y, source_id: 'SENTAS3')
 
       patch "#{url}/#{sent.id}/edit_content", params: { content: 'ola' }, headers: agent.create_new_auth_token, as: :json
 
@@ -534,9 +552,8 @@ RSpec.describe 'Conversation Messages API', type: :request do
 
     # A membership an API request made before only the provider could, under a phone.
     it 'refuses an edit and a delete in a group its membership names no id for, keeping the message' do
-      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
-                              content: 'oi', source_id: 'SENTAS11')
-      owner_row.update_columns(source_id: '5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      sent = sent_through(inbox_x, source_id: 'SENTAS11')
+      system_row.update_columns(source_id: '5511977776666') # rubocop:disable Rails/SkipsModelValidations
 
       patch "#{url}/#{sent.id}/edit_content", params: { content: 'ola' }, headers: agent.create_new_auth_token, as: :json
 
@@ -566,9 +583,9 @@ RSpec.describe 'Conversation Messages API', type: :request do
     end
 
     it 'refuses an edit once the inbox it was sent through is gone' do
-      create(:inbox_member, user: agent, inbox: member_inbox)
-      sent = create(:message, conversation: conversation, inbox: owner_inbox, account: account, message_type: :outgoing,
-                              content: 'oi', source_id: 'SENTAS4', sent_via_inbox_id: member_inbox.id + 1000)
+      create(:inbox_member, user: agent, inbox: inbox_y)
+      sent = sent_through(inbox_y, source_id: 'SENTAS4')
+      sent.update_columns(sent_via_inbox_id: inbox_y.id + 1000) # rubocop:disable Rails/SkipsModelValidations
 
       patch "#{url}/#{sent.id}/edit_content", params: { content: 'ola' }, headers: agent.create_new_auth_token, as: :json
 
@@ -577,11 +594,9 @@ RSpec.describe 'Conversation Messages API', type: :request do
     end
 
     it 'ignores a client that writes the column directly' do
-      create(:inbox_member, user: agent, inbox: member_inbox)
+      post url, params: { content: 'oi', sent_via_inbox_id: inbox_y.id }, headers: agent.create_new_auth_token, as: :json
 
-      post url, params: { content: 'oi', sent_via_inbox_id: member_inbox.id }, headers: agent.create_new_auth_token, as: :json
-
-      expect(conversation.messages.last.sent_via_inbox_id).to eq(conversation.inbox_id)
+      expect(conversation.messages.last.sent_via_inbox_id).to eq(inbox_x.id)
     end
   end
 

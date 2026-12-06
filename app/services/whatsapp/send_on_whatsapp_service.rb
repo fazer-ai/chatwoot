@@ -1,16 +1,35 @@
 class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   include BaileysHelper
 
+  # A message of a group's conversation, kept in the system inbox, whose number is gone (the inbox
+  # was deleted, or groups were switched off) fails here rather than raising: it has nothing to
+  # leave through, and the system inbox's own channel is never one.
+  def perform
+    return fail_send_as if Whatsapp::Groups::SystemInbox.system?(conversation.inbox) && !channel.is_a?(channel_class) && outgoing_message?
+
+    super
+  end
+
   private
 
   def channel_class
     Channel::Whatsapp
   end
 
-  # The number the message leaves through: its own inbox's, or the group member inbox it was sent
-  # as (Whatsapp::Groups::SendAs). The conversation stays the owner's either way.
+  # The number the message leaves through: its own inbox's or, in a WhatsApp group, the number it
+  # names (Whatsapp::Groups::SendAs), never the system inbox the group's conversation is kept in.
   def channel
-    @channel ||= Whatsapp::Groups::SendAs.sending_inbox(message)&.channel
+    @channel ||= Whatsapp::Groups::SendAs.sending_channel(message)
+  end
+
+  # The inbox of the number it leaves through. Base::SendOnChannelService reads the conversation's,
+  # which for a group is the system inbox, an API channel with no number.
+  def inbox
+    channel&.inbox || conversation.inbox
+  end
+
+  def validate_target_channel
+    raise 'Invalid channel service was called' if channel.class != channel_class
   end
 
   def perform_reply
@@ -29,64 +48,38 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.group_address_unknown'))
   end
 
-  # In an inbox whose provider takes no part in groups, queued before the group's owner changed,
-  # written in a thread the change closed, or sent as an inbox that can no longer send in the
-  # group. The reason goes on the message.
+  # A group message whose number can no longer send in the group: it left the group, the group was
+  # turned off there, or the person who wrote it lost access, while the send was queued. The reason
+  # goes on the message.
   def group_send_refused?
-    if group_unaddressable?
-      fail_group_unaddressable
+    if group_outside_system_inbox?
+      Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.group_provider_unsupported'))
       return true
     end
-    unless Whatsapp::Groups::Admission.replies_through?(message.conversation)
-      fail_outside_group
-      return true
-    end
-    return false if Whatsapp::Groups::SendAs.still_allowed?(message)
+    return false if send_as_allowed_now?
 
     fail_send_as
     true
   end
 
-  # Whether the group was turned off everywhere, moved to another inbox, or blocked while the
-  # send waited (Whatsapp::Groups::Move). Uncached, and with the conversation and the group
-  # contact read again: the same queries ran before the wait, and a change another worker
-  # committed meanwhile clears neither this job's query cache nor the rows it already loaded.
-  def replies_through_after_wait?
-    conversation = message.conversation
-    ActiveRecord::Base.uncached do
-      conversation.reload
-      conversation.contact&.reload
-      Whatsapp::Groups::Admission.replies_through?(conversation)
-    end
+  # A group contact's conversation in a real inbox (an API-created one, or a provider that takes no
+  # part in groups) would go out to whatever its contact inbox holds, which is never the group. A
+  # group is only ever answered from its conversation in the system inbox.
+  def group_outside_system_inbox?
+    message.conversation.contact&.group_type_group? && !Whatsapp::Groups::SendAs.group_thread?(message.conversation)
   end
 
-  # The same question for the inbox the message was sent as: its number may have left the group
-  # while the send waited.
-  def send_as_allowed_after_wait?
+  # Uncached: the same queries ran before the job waited (in the queue, or on the channel lock), and
+  # a change another worker committed meanwhile does not clear this job's query cache.
+  def send_as_allowed_now?
+    return true unless Whatsapp::Groups::SendAs.group_thread?(message.conversation)
+
     ActiveRecord::Base.uncached { Whatsapp::Groups::SendAs.still_allowed?(message) }
   end
 
   def send_template_reply
     tag_contact_info_template_request
     send_template_message
-  end
-
-  # A group conversation in an inbox whose provider takes no part in groups (the Cloud API,
-  # Z-API) would go out to whatever its contact inbox holds, which is never the group itself.
-  # The same rule the composer offers inboxes by (Contacts::ContactableInboxesService). An inbox
-  # sent as that is gone is left to the send-as check below.
-  def group_unaddressable?
-    return false if channel.nil?
-
-    message.conversation.contact&.group_type_group? && !Whatsapp::Groups::Admission.handles_groups?(channel.inbox)
-  end
-
-  def fail_group_unaddressable
-    message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.group_provider_unsupported'))
-  end
-
-  def fail_outside_group
-    message.update_under_lock!(status: :failed, external_error: I18n.t('errors.whatsapp.group_not_shown_here'))
   end
 
   # Through the send side's failure writer: an echo may have confirmed an earlier attempt while
@@ -143,8 +136,7 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
       # Waiting on the channel lock can take minutes when the inbox is busy, so re-check right before
       # hitting the provider: the agent may have deleted the message while this job was queued.
       next if deleted_in_database?
-      next fail_outside_group unless replies_through_after_wait?
-      next fail_send_as unless send_as_allowed_after_wait?
+      next fail_send_as unless send_as_allowed_now?
 
       send_session_message
     end

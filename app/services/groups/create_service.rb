@@ -13,7 +13,7 @@ class Groups::CreateService
   private
 
   # A group the agent created is on in the inbox it was created from, unlike one the number
-  # was added to, which stays off until an admin turns it on. Its conversation
+  # was added to, which stays off until an admin turns it on. Its conversation in the system inbox
   # is opened here, since the agent asked for it and the dashboard waits for it to open the
   # thread, while a group an admin shows waits for its next message.
   def show_here(group_jid)
@@ -22,19 +22,17 @@ class Groups::CreateService
       contact_attributes: { name: subject, identifier: group_jid, group_type: :group }
     ).perform
     Whatsapp::Groups::Enable.new(contact_inbox: row).perform
-    open_owner_conversation(row.reload)
+    open_group_conversation(row.reload)
   rescue Whatsapp::Groups::Enable::NotAMember
     nil
   end
 
-  # Under the owner's chat lock, which a join event handled at the same moment and turning the
-  # group off take too, so the thread is opened once and only while the group is still on here. A chat
-  # too busy to wait on is left to the group's next message.
-  def open_owner_conversation(row)
-    Whatsapp::Groups::Admission.with_owner_lock(row, row.contact) do
-      admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: row.reload)
-      admission.owner_conversation if admission.filed? && admission.owner.id == row.id
-    end
+  # Under the group's lock, which a delivery handled at the same moment and turning the group off
+  # take too, so the thread is opened once and only while the group is still kept. A group too busy
+  # to wait on is left to its next message.
+  def open_group_conversation(row)
+    admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: row)
+    admission.with_lock { admission.group_conversation }
   rescue Whatsapp::Session::Inbound::Locks::Busy
     nil
   end

@@ -18,7 +18,7 @@ vi.mock('dashboard/api/whatsappGroups', () => ({
 }));
 
 const INBOXES = {
-  1: { id: 1, name: 'Owner', provider_connection: { connection: 'open' } },
+  1: { id: 1, name: 'Support', provider_connection: { connection: 'open' } },
   2: { id: 2, name: 'Sales', provider_connection: { connection: 'open' } },
   3: { id: 3, name: 'Support', provider_connection: { connection: 'close' } },
 };
@@ -55,7 +55,6 @@ const mountPicker = (props = {}) => {
     props: {
       contactId: 7,
       conversationId,
-      ownerInboxId: 1,
       modelValue: null,
       ...props,
     },
@@ -75,11 +74,11 @@ describe('GroupSendAsPicker', () => {
     mounted = [];
   });
 
-  it("lists the inboxes the group is on in after the conversation's own, and an offline one cannot be picked", async () => {
+  it('[C20] lists the inboxes the group is on in, oldest first, with no owner, and an offline one cannot be picked', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
       memberships([
+        row(1, 'Support'),
         row(2, 'Sales'),
-        row(1, 'Owner'),
         row(3, 'Support'),
         row(4, 'Off here', { shown: false }),
         row(5, 'Gone', { left: true }),
@@ -93,7 +92,7 @@ describe('GroupSendAsPicker', () => {
     const options = wrapper.findAll('option');
 
     expect(options.map(option => option.text())).toEqual([
-      'Owner',
+      'Support',
       'Sales',
       'CONVERSATION.GROUP_SEND_AS.DISCONNECTED:Support',
     ]);
@@ -102,9 +101,9 @@ describe('GroupSendAsPicker', () => {
     expect(options[1].attributes('disabled')).toBeUndefined();
   });
 
-  it('emits the picked inbox id, and null back on the own inbox', async () => {
+  it('[M5] always emits the number in effect: the first one, then the pick', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
-      memberships([row(1, 'Owner'), row(2, 'Sales')])
+      memberships([row(1, 'Support'), row(2, 'Sales')])
     );
 
     const wrapper = mountPicker();
@@ -113,12 +112,26 @@ describe('GroupSendAsPicker', () => {
     await wrapper.find('select').setValue('1');
 
     const updates = wrapper.emitted('update:modelValue').map(([v]) => v);
-    expect(updates.slice(-2)).toEqual([2, null]);
+    expect(updates).toContain(1);
+    expect(updates.slice(-2)).toEqual([2, 1]);
+    expect(updates).not.toContain(undefined);
+  });
+
+  it('[M5] emits null and says it is resolved when the agent has no number in the group', async () => {
+    WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
+      memberships([row(1, 'Support', { shown: false })])
+    );
+
+    const wrapper = mountPicker({ modelValue: 9 });
+    await flushPromises();
+
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([null]);
+    expect(wrapper.emitted('resolved')).toBeTruthy();
   });
 
   it('does not show with a single inbox to send through', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
-      memberships([row(1, 'Owner'), row(2, 'Sales', { shown: false })])
+      memberships([row(1, 'Support'), row(2, 'Sales', { shown: false })])
     );
 
     const wrapper = mountPicker();
@@ -129,7 +142,7 @@ describe('GroupSendAsPicker', () => {
     );
   });
 
-  it("sends through the agent's only inbox when the conversation's own is not one of theirs, with no picker", async () => {
+  it("sends through the agent's only inbox, with no picker", async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
       memberships([row(2, 'Sales')])
     );
@@ -145,8 +158,8 @@ describe('GroupSendAsPicker', () => {
 
   it('reads the numbers again when the inboxes the group is on in change', async () => {
     WhatsappGroupsAPI.groupInboxes
-      .mockResolvedValueOnce(memberships([row(1, 'Owner')]))
-      .mockResolvedValueOnce(memberships([row(1, 'Owner'), row(2, 'Sales')]));
+      .mockResolvedValueOnce(memberships([row(1, 'Support')]))
+      .mockResolvedValueOnce(memberships([row(1, 'Support'), row(2, 'Sales')]));
 
     const wrapper = mountPicker({ audienceInboxIds: [1] });
     await flushPromises();
@@ -165,7 +178,7 @@ describe('GroupSendAsPicker', () => {
   it('does not show while groups are off', async () => {
     config.baileysWhatsappGroupsEnabled = false;
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
-      memberships([row(1, 'Owner'), row(2, 'Sales')])
+      memberships([row(1, 'Support'), row(2, 'Sales')])
     );
 
     const wrapper = mountPicker();
@@ -178,7 +191,7 @@ describe('GroupSendAsPicker', () => {
 
   it('reads the thread from the picked number', async () => {
     WhatsappGroupsAPI.groupInboxes.mockResolvedValueOnce(
-      memberships([row(1, 'Owner'), row(2, 'Sales')])
+      memberships([row(1, 'Support'), row(2, 'Sales')])
     );
 
     const wrapper = mountPicker();
@@ -200,7 +213,7 @@ describe('GroupSendAsPicker', () => {
             answerFirst = resolve;
           })
       )
-      .mockResolvedValueOnce(memberships([row(1, 'Owner'), row(2, 'Sales')]));
+      .mockResolvedValueOnce(memberships([row(1, 'Support'), row(2, 'Sales')]));
 
     const wrapper = mountPicker();
     await wrapper.setProps({ contactId: 8 });

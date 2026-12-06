@@ -25,6 +25,17 @@ class Inboxes extends CacheEnabledApiClient {
     return response?.data?.cache_key ?? null;
   }
 
+  // The account's hidden WhatsApp groups inbox, which the server sends only to an administrator
+  // who asks for it. Null for anyone else, or before any group was turned on.
+  async getSystemInbox() {
+    const { data } = await axios.get(this.url, {
+      params: { include_system: true },
+    });
+    return (
+      (data.payload || []).find(inbox => inbox.whatsapp_groups_system) || null
+    );
+  }
+
   // Keeps the locally cached inbox fresh on connection-status changes without bumping
   // the cache key (so it never triggers a full refetch). Silent if IDB is unavailable.
   async updateCachedProviderConnection(id, providerConnection) {

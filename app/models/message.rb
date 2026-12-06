@@ -71,7 +71,6 @@ class Message < ApplicationRecord
   before_validation :prevent_message_flooding
   before_save :ensure_processed_message_content
   before_save :ensure_in_reply_to
-  before_create :name_group_sending_number
 
   validates :account_id, presence: true
   validates :inbox_id, presence: true
@@ -84,6 +83,7 @@ class Message < ApplicationRecord
   validates :content_type, presence: true
   validates :content, length: { maximum: 150_000 }
   validates :processed_message_content, length: { maximum: 150_000 }
+  validate :group_outbound_allowed, if: :group_outbound?
 
   # when you have a temperory id in your frontend and want it echoed back via action cable
   attr_accessor :echo_id
@@ -683,15 +683,34 @@ class Message < ApplicationRecord
     attachments.blank? ? job.perform_later(id) : job.set(wait: 2.seconds).perform_later(id)
   end
 
-  # Every public message one of the account's numbers sends in a WhatsApp group names that number
-  # (#1050), the conversation's own included: the conversation can move to another inbox later,
-  # and what it sent must still read as sent from where it was. Whatsapp::Groups::SendAs and the
-  # group relay name another number; anything else that sends here sends as the conversation's.
-  def name_group_sending_number
-    return if sent_via_inbox_id.present? || !outgoing? || private?
-    return unless conversation&.group_type_group?
+  # A WhatsApp group's outgoing message names the account's number it leaves through, and only a
+  # person allowed to act through that number may write or change it (Whatsapp::Groups::SendAs.allowed?):
+  # the one rule every outgoing path in a group is held to, whichever endpoint, job or service
+  # writes the row. Checked when the message is created to be sent (a row the provider reported,
+  # which carries its WhatsApp id from the start, is not a send) and whenever a person changes it
+  # afterwards: a retry, an edit, a revoke, a reaction swapped or taken back.
+  def group_outbound?
+    return false unless (outgoing? || template?) && !private?
+    return false unless Whatsapp::Groups::SendAs.group_thread?(conversation)
 
-    self.sent_via_inbox_id = inbox_id
+    return source_id.blank? if new_record?
+
+    Current.user.present? && group_resend_change?
+  end
+
+  # What a person changes to act through the number again: the body (an edit, a revoke, a reaction
+  # swapped or taken back) or the status (a retry). Not a translation, which stays on this side.
+  def group_resend_change?
+    will_save_change_to_content? || will_save_change_to_status? || will_save_change_to_sent_via_inbox_id?
+  end
+
+  def group_outbound_allowed
+    return errors.add(:sent_via_inbox_id, :readonly) if persisted? && will_save_change_to_sent_via_inbox_id?
+
+    actor = Current.user || (sender if sender.is_a?(User))
+    return if Whatsapp::Groups::SendAs.allowed?(actor: actor, conversation: conversation, inbox: sent_via_inbox)
+
+    errors.add(:sent_via_inbox_id, I18n.t('errors.whatsapp.send_as_not_allowed'))
   end
 
   def reopen_conversation

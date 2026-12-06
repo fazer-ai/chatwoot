@@ -2,6 +2,8 @@ class ConversationBuilder
   pattr_initialize [:params!, :contact_inbox!]
 
   def perform
+    return group_conversation if whatsapp_group? && GroupAudience.groups_enabled?
+
     reusable = conversation_to_continue
     return apply_requested_attributes(reusable) if reusable
 
@@ -17,19 +19,34 @@ class ConversationBuilder
   # A WhatsApp group's thread is its membership's: another row of the contact in the inbox may
   # address something else (Whatsapp::Groups::SendAs.group_id).
   def look_up_exising_conversation
-    return group_thread if whatsapp_group? && GroupAudience.groups_enabled?
     return unless @contact_inbox.inbox.lock_to_single_conversation?
     return @contact_inbox.conversations.last if whatsapp_group?
 
     @contact_inbox.inbox.conversations.where(contact_id: @contact_inbox.contact_id).last
   end
 
-  # With groups on, a WhatsApp group has one conversation in the account, whichever inbox it is
-  # kept in (GroupAudience): starting one for the group lands in it, as an inbound message does
-  # (Whatsapp::Session::Inbound::ConversationFinder), when the caller may open it.
-  def group_thread
-    thread = @contact_inbox.contact.conversations.group_type_group.last
-    thread if thread.present? && caller_may_act_on?(thread)
+  # With groups on, a WhatsApp group has one conversation in the account, kept in the system inbox
+  # (Whatsapp::Groups::SystemInbox) whichever number is named: starting one lands in it, as an
+  # inbound message does. Only through a number the group is on in and still has, which is what the
+  # first message is then sent through. Never a second conversation beside it.
+  def group_conversation
+    raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless group_open_here?
+
+    row = Whatsapp::Groups::SystemInbox.row_for!(@contact_inbox.contact)
+    thread = row.conversations.last
+    return create_conversation_for(row) if thread.nil?
+    raise Pundit::NotAuthorizedError unless caller_may_act_on?(thread)
+
+    apply_requested_attributes(thread)
+  end
+
+  def group_open_here?
+    row = @contact_inbox
+    row.group_enabled? && !row.group_left? && Whatsapp::Groups::Admission.handles_groups?(row.inbox)
+  end
+
+  def create_conversation_for(row)
+    ::Conversation.create!(conversation_params.merge(inbox_id: row.inbox_id, contact_inbox_id: row.id))
   end
 
   # An email inbox set to continue the contact's open case answers here, for conversations created

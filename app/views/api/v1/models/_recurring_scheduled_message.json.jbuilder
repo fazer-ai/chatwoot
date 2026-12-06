@@ -10,6 +10,7 @@ json.recurrence_description recurring_scheduled_message.recurrence_description
 json.occurrences_sent recurring_scheduled_message.occurrences_sent
 json.author_id recurring_scheduled_message.author_id
 json.author_type recurring_scheduled_message.author_type
+json.sent_via_inbox_id recurring_scheduled_message.sent_via_inbox_id
 json.created_at recurring_scheduled_message.created_at.to_i
 json.updated_at recurring_scheduled_message.updated_at.to_i
 

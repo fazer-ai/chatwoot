@@ -27,7 +27,7 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
       create_participant_activity(conversation, action, contacts, author)
       dispatch_group_synced_event(group_contact)
 
-      resolve_conversations_if_inbox_left(action, author, contacts, group_contact_inbox)
+      track_inbox_left(action, author, contacts, group_contact_inbox)
     end
   end
 
@@ -106,7 +106,10 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
     end
   end
 
-  def resolve_conversations_if_inbox_left(action, author_jid, contacts, group_contact_inbox)
+  # This inbox's number left or was removed. That only stops this inbox counting for the group
+  # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
+  # it is, since another number may still answer it.
+  def track_inbox_left(action, author_jid, contacts, group_contact_inbox)
     return unless action == 'remove'
     return unless inbox_phone_in_participants?(contacts)
 
@@ -114,10 +117,6 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
     return unless effective_action.in?(%w[leave remove])
 
     group_contact_inbox.mark_group_left!
-
-    group_contact_inbox.conversations.where(status: %i[open pending]).find_each do |conversation|
-      conversation.update!(status: :resolved)
-    end
   end
 
   def inbox_phone_in_participants?(contacts)

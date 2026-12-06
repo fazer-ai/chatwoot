@@ -1,0 +1,102 @@
+# The hidden inbox each account keeps its WhatsApp group conversations in (#1050). A group has one
+# conversation in the account, kept here for as long as the group exists, whatever happens to the
+# real inboxes whose numbers are in it: turning the group on or off in one of them, deleting one,
+# converting one to another provider or its number leaving the group only changes who sees the
+# conversation (GroupAudience) and which numbers it is answered through (Whatsapp::Groups::SendAs).
+#
+# It has no number, no agents, no bot, no working hours, no assignment and no automatic messages,
+# so nothing configured on a real inbox reaches a group's conversation. It is built on the API
+# channel, which talks to no provider, and Account#inboxes leaves it out, so no listing, settings
+# page, channel picker or inbox filter shows it. Reports do, through Account#inboxes_with_system.
+module Whatsapp::Groups::SystemInbox
+  NAME = 'Grupos do WhatsApp'.freeze
+
+  module_function
+
+  # The account's system inbox, created the first time a group is turned on. Written past the
+  # inbox callbacks: it is not an inbox anyone added, so it neither counts against the plan's limit
+  # nor announces itself as a new inbox.
+  def for!(account)
+    find(account) || create(account)
+  end
+
+  def find(account)
+    Inbox.find_by(account_id: account.id, whatsapp_groups_system: true)
+  end
+
+  # The group's row in the system inbox, which holds its conversation. Created with the inbox.
+  def row_for!(group_contact)
+    inbox = for!(group_contact.account)
+    ContactInbox.find_or_create_by!(contact_id: group_contact.id, inbox_id: inbox.id) do |row|
+      row.source_id = group_source_id(group_contact)
+    end
+  rescue ActiveRecord::RecordNotUnique
+    ContactInbox.find_by!(contact_id: group_contact.id, inbox_id: inbox.id)
+  end
+
+  # Nil for a group that was never turned on anywhere.
+  def row_for(group_contact)
+    inbox = find(group_contact.account)
+    return if inbox.nil?
+
+    ContactInbox.find_by(contact_id: group_contact.id, inbox_id: inbox.id)
+  end
+
+  def system?(inbox) = inbox.present? && inbox.whatsapp_groups_system?
+
+  # Serializes everything that decides whether the group's messages are kept and what is filed in
+  # its conversation: every delivery, through whichever member number, and every change of where
+  # the group is on. Nothing to serialize for a group never turned on: it files nothing. Reentrant,
+  # since a change of membership can run inside a delivery that already holds it.
+  def under_group_lock(group_contact, ttl: Whatsapp::Session::Inbound::Locks::CHAT_LOCK_TTL, &)
+    row = row_for(group_contact)
+    return yield if row.nil?
+
+    key = [row.inbox_id, row.source_id]
+    held = (Thread.current[:whatsapp_group_locks] ||= Set.new)
+    return yield if held.include?(key)
+
+    Whatsapp::Session::Inbound::Locks.with_chat_lock(row.inbox, row.source_id, wait: Whatsapp::Groups::Admission::LOCK_WAIT, ttl: ttl) do
+      held << key
+      yield
+    ensure
+      held.delete(key)
+    end
+  end
+
+  # Runs a change that may make the group kept again (turned on where it was off everywhere, or a
+  # number coming back to a group no other number kept) and, when it does, moves the boundary to
+  # `since`: what the group sent while nothing kept it is not kept, whether a live delivery that
+  # was queued or a history import brings it. Called under the group's lock.
+  def resume_filing!(group_contact, since: Time.current)
+    was_filed = Whatsapp::Groups::Admission.kept?(group_contact)
+    result = yield
+    row_for!(group_contact).update!(group_filed_since: since) if !was_filed && Whatsapp::Groups::Admission.kept?(group_contact)
+    result
+  end
+
+  # The group's id with no server, as every member's row holds it.
+  def group_source_id(group_contact)
+    ContactInbox.where(contact_id: group_contact.id).where.not(source_id: [nil, '']).pick(:source_id) ||
+      group_contact.identifier.to_s.split('@').first
+  end
+
+  def create(account)
+    Inbox.transaction(requires_new: true) do
+      channel = Channel::Api.create!(account: account)
+      now = Time.current
+      # rubocop:disable Rails/SkipsModelValidations
+      id = Inbox.insert!(
+        { account_id: account.id, name: NAME, channel_type: channel.class.name, channel_id: channel.id,
+          whatsapp_groups_system: true, enable_auto_assignment: false, greeting_enabled: false,
+          csat_survey_enabled: false, working_hours_enabled: false, enable_email_collect: false,
+          lock_to_single_conversation: true, allow_messages_after_resolved: true, created_at: now, updated_at: now },
+        returning: :id
+      ).first['id']
+      # rubocop:enable Rails/SkipsModelValidations
+      Inbox.find(id)
+    end
+  rescue ActiveRecord::RecordNotUnique
+    find(account)
+  end
+end

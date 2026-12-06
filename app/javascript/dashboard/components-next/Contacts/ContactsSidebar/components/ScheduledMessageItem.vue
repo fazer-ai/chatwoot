@@ -381,6 +381,16 @@ watch(previewContent, () => {
       <span>{{ t('SCHEDULED_MESSAGES.ITEM.HELD_REASON') }}</span>
     </div>
 
+    <div
+      v-if="
+        scheduledMessage.status === 'failed' && scheduledMessage.failure_reason
+      "
+      class="flex items-start gap-1.5 rounded-lg bg-n-ruby-2 px-3 py-2 text-xs text-n-ruby-11"
+    >
+      <Icon icon="i-lucide-circle-alert" class="size-3 shrink-0 mt-0.5" />
+      <span>{{ scheduledMessage.failure_reason }}</span>
+    </div>
+
     <div v-if="hasPreviewContent && collapsible && showToggle">
       <Button
         variant="faded"

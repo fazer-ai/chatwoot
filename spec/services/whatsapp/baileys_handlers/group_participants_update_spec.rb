@@ -1,7 +1,7 @@
 require 'rails_helper'
 
 describe Whatsapp::BaileysHandlers::GroupParticipantsUpdate do
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   let(:webhook_verify_token) { 'valid_token' }
   let!(:whatsapp_channel) do
@@ -22,9 +22,11 @@ describe Whatsapp::BaileysHandlers::GroupParticipantsUpdate do
 
   def create_group_conversation
     contact = create(:contact, account: inbox.account, identifier: group_jid, group_type: :group)
-    contact_inbox = create(:contact_inbox, inbox: inbox, contact: contact, source_id: group_source_id)
-    conversation = create(:conversation, account: inbox.account, inbox: inbox, contact: contact,
-                                         contact_inbox: contact_inbox, group_type: :group, status: :open)
+    create(:contact_inbox, inbox: inbox, contact: contact, source_id: group_source_id, group_enabled: true)
+    # The group's conversation is kept in the account's system inbox, not in the inbox that delivers.
+    system_row = Whatsapp::Groups::SystemInbox.row_for!(contact)
+    conversation = create(:conversation, account: inbox.account, inbox: system_row.inbox, contact: contact,
+                                         contact_inbox: system_row, group_type: :group, status: :open)
     [conversation, contact]
   end
 

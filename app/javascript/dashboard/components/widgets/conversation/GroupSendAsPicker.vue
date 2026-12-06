@@ -8,23 +8,25 @@ import Select from 'dashboard/components-next/select/Select.vue';
 import { isProviderOffline } from 'dashboard/helper/whatsapp';
 import { setGroupPerspective } from 'dashboard/helper/groupPerspective';
 
-// Which number a reply in a WhatsApp group goes out through: any inbox the group is on in that
-// the agent has access to (Whatsapp::Groups::SendAs on the server), the message staying in the
-// one conversation. With a single such inbox it is used with no picker; with more than one the
-// picker shows, the conversation's own inbox first. The pick is also the number the thread is
-// read from (dashboard/helper/groupPerspective).
+// Which number a message in a WhatsApp group goes out through. The group's conversation is kept
+// in a hidden inbox with no number (Whatsapp::Groups::SystemInbox on the server), so every message
+// names one: any inbox the group is on in, whose number is still in it, that the agent has access
+// to (Whatsapp::Groups::SendAs). With a single such inbox it is used with no picker, with more than
+// one the picker shows, the oldest first. With none the composer sends nothing and the server says
+// why. The pick is also the number the thread is read from (dashboard/helper/groupPerspective).
 const props = defineProps({
   contactId: { type: Number, default: null },
   conversationId: { type: Number, required: true },
-  ownerInboxId: { type: Number, required: true },
   // The inboxes the conversation is seen through, pushed with every change of where the group
   // is on: the numbers it can be sent as are read again when they change.
   audienceInboxIds: { type: Array, default: () => [] },
 });
 
-// The inbox the reply is sent as, null for the conversation's own number.
+// Said once the agent's numbers in the group are known, so the composer can tell "none" from
+// "not read yet".
+const emit = defineEmits(['resolved']);
+// The inbox the message is sent as, null while the agent has none in the group.
 const modelValue = defineModel({ type: Number, default: null });
-
 const { t } = useI18n();
 const store = useStore();
 const memberships = ref([]);
@@ -43,35 +45,29 @@ const offline = id => {
 // Only the latest request's answer is applied: one for a group the composer moved away from is
 // dropped.
 let latestRequest = 0;
-const fetchMemberships = async () => {
+// A refresh for the same group keeps the rows it has until the answer arrives, so the pick is not
+// dropped meanwhile.
+const fetchMemberships = async ({ clear = false } = {}) => {
   latestRequest += 1;
   const request = latestRequest;
-  memberships.value = [];
-  if (!props.contactId) return;
+  if (clear) memberships.value = [];
+  if (!props.contactId) {
+    emit('resolved');
+    return;
+  }
   try {
     const { data } = await WhatsappGroupsAPI.groupInboxes(props.contactId);
     if (request === latestRequest) memberships.value = data.payload;
   } catch {
     if (request === latestRequest) memberships.value = [];
   }
+  if (request === latestRequest) emit('resolved');
 };
 
-// The inboxes the group is on in that the agent sees, whose number is still in it. Another
-// number is offered only when its provider sends under the reserved id; the conversation's own
-// always sends.
-const sendable = computed(() => {
-  const rows = memberships.value.filter(
-    row =>
-      row.shown &&
-      !row.left &&
-      (row.inbox_id === props.ownerInboxId || row.can_send_as)
-  );
-  const own = rows.filter(row => row.inbox_id === props.ownerInboxId);
-  return [...own, ...rows.filter(row => row.inbox_id !== props.ownerInboxId)];
-});
-
-const ownSendable = computed(() =>
-  sendable.value.some(row => row.inbox_id === props.ownerInboxId)
+// The inboxes the group is on in that the agent sees, whose number is still in it and whose
+// provider sends in groups as a member.
+const sendable = computed(() =>
+  memberships.value.filter(row => row.shown && !row.left && row.can_send_as)
 );
 
 const showPicker = computed(
@@ -94,35 +90,32 @@ const options = computed(() =>
   }))
 );
 
-// The number replies leave through: the pick, else the conversation's own when the agent has
-// it, else the first the agent has. The conversation's own number is sent as no pick.
+// The number messages leave through: the pick while it is still offered, else the first one.
 const effectiveInboxId = computed(() => {
-  if (modelValue.value) return modelValue.value;
-  if (ownSendable.value || !sendable.value.length) return props.ownerInboxId;
-  return sendable.value[0].inbox_id;
+  const ids = sendable.value.map(row => row.inbox_id);
+  if (modelValue.value && ids.includes(modelValue.value)) {
+    return modelValue.value;
+  }
+  return ids[0] ?? null;
 });
 
 const selected = computed({
-  get: () => String(effectiveInboxId.value),
+  get: () =>
+    effectiveInboxId.value === null ? '' : String(effectiveInboxId.value),
   set: value => {
-    const id = Number(value);
-    modelValue.value = id === props.ownerInboxId ? null : id;
+    modelValue.value = Number(value) || null;
   },
 });
 
-// A pick that is no longer offered falls back to the default, and an agent without the
-// conversation's own number sends as their first one without having to pick it.
-watch(sendable, rows => {
-  if (
-    modelValue.value &&
-    !rows.some(row => row.inbox_id === modelValue.value)
-  ) {
-    modelValue.value = null;
-  }
-  if (!modelValue.value && !ownSendable.value && rows.length) {
-    modelValue.value = rows[0].inbox_id;
-  }
-});
+// The composer always sends the number in effect, so a pick that is no longer offered gives way
+// to the first one, and an agent with a single number sends through it without picking.
+watch(
+  effectiveInboxId,
+  id => {
+    if (modelValue.value !== id) modelValue.value = id;
+  },
+  { immediate: true }
+);
 
 watch(effectiveInboxId, id => setGroupPerspective(props.conversationId, id), {
   immediate: true,
@@ -132,7 +125,7 @@ watch(
   () => props.contactId,
   () => {
     modelValue.value = null;
-    fetchMemberships();
+    fetchMemberships({ clear: true });
   },
   { immediate: true }
 );

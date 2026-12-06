@@ -220,18 +220,18 @@ const isCaptainMessage = computed(() => {
 });
 
 // In a group, what another of the account's numbers sent is read like a participant's message:
-// on the left, named by its inbox. Which number is "this one" is the number the agent replies as
-// (dashboard/helper/groupPerspective), the conversation's own until the composer says otherwise.
+// on the left, named by its inbox. Which number is "this one" is the number the agent sends as
+// (dashboard/helper/groupPerspective). Every outgoing group message names the number it went out
+// through, and with no number of the agent's in the group they all read as another's.
 const isOtherAccountNumber = computed(() => {
   if (!props.isGroupConversation || props.private) return false;
   if (props.messageType !== MESSAGE_TYPES.OUTGOING) return false;
-  const perspective = groupPerspective(props.conversationId) ?? props.inboxId;
-  return (props.sentViaInboxId ?? props.inboxId) !== perspective;
+  return props.sentViaInboxId !== groupPerspective(props.conversationId);
 });
 
 const otherNumberLabel = computed(() => {
   if (!isOtherAccountNumber.value) return '';
-  const viaInbox = inboxGetter.value(props.sentViaInboxId ?? props.inboxId);
+  const viaInbox = inboxGetter.value(props.sentViaInboxId);
   const viaName =
     viaInbox?.name || (props.sentViaInboxId ? props.sentViaInboxName : null);
   const senderType = props.sender?.type ?? props.senderType;

@@ -179,7 +179,8 @@ class Conversation < ApplicationRecord
   delegate :auto_resolve_after, to: :account
 
   def can_reply?
-    return false unless Whatsapp::Groups::Admission.replies_through?(self)
+    group_reply = Whatsapp::Groups::SendAs.reply_open(self)
+    return group_reply unless group_reply.nil?
 
     Conversations::MessageWindowService.new(self).can_reply?
   end

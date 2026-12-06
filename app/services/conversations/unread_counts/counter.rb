@@ -180,9 +180,11 @@ class Conversations::UnreadCounts::Counter
     @account_user ||= account.account_users.find_by(user_id: user.id)
   end
 
+  # An administrator sees every conversation, a WhatsApp group off everywhere included, which is
+  # counted only in the hidden system inbox it is kept in (#1050).
   def visible_inbox_ids
     @visible_inbox_ids ||= if account_user&.administrator?
-                             account.inboxes.pluck(:id)
+                             account.inboxes_with_system.pluck(:id)
                            else
                              user.inboxes.where(account_id: account.id).pluck(:id)
                            end

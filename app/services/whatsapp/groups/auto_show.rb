@@ -4,7 +4,7 @@
 # turned on: a group it already listed then, or one an administrator turned off here, stays as it
 # was. A group arriving through several such inboxes is turned on in each of them.
 #
-# The boundary is the message's own time when this makes the group filed, so the message that
+# The boundary is the message's own time when this makes the group kept again, so the message that
 # showed the group is kept while what the group sent before it, which an import may bring later,
 # is not.
 class Whatsapp::Groups::AutoShow
@@ -17,7 +17,7 @@ class Whatsapp::Groups::AutoShow
     @group_contact = admission.group_contact
   end
 
-  # True when this made the group filed, in this inbox.
+  # True when this turned the group on in this inbox.
   def perform(sent_at: nil)
     return false unless expected?
 
@@ -34,12 +34,6 @@ class Whatsapp::Groups::AutoShow
     return false if @row.group_enabled? || @row.group_left?
 
     !@group_contact.blocked? && Whatsapp::Groups::Admission.handles_groups?(@inbox)
-  end
-
-  # Whether this message's group is filed once it turns on here: the media prefetch downloads for
-  # a group this message is about to show, and a group already filed elsewhere downloads anyway.
-  def files?
-    expected? && Whatsapp::Groups::Admission.filing_owner(@group_contact).nil?
   end
 
   private

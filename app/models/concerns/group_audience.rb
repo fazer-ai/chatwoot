@@ -1,13 +1,14 @@
-# Who can see a conversation, said in one place. A conversation is seen through its own inbox,
-# and a WhatsApp group's conversation also through every inbox the group is on in
-# (ContactInbox#group_enabled?): one conversation per group in the account, visible to anyone who
-# accesses any of them. Everything that decides who sees a conversation goes through here: the
-# permission filter (lists, filters, counts, search), the conversation policy (opening it, the
-# API), the cable broadcasts and the notifications.
+# Who can see a conversation, said in one place. A conversation is seen through its own inbox, and
+# a WhatsApp group's conversation, kept in the account's hidden system inbox
+# (Whatsapp::Groups::SystemInbox), through every real inbox the group is on in whose number is still
+# in the group and whose provider handles groups: one conversation per group in the account,
+# visible to anyone who accesses any of them. Everything that decides who sees a conversation goes
+# through here: the permission filter (lists, filters, counts, search), the conversation policy
+# (opening it, the API), the cable broadcasts and the notifications.
 #
-# The conversation's own inbox always counts, so a group turned off everywhere stays visible to
-# whoever accesses the inbox it was kept in. With groups switched off for the installation only
-# the conversation's own inbox counts, as before groups existed.
+# The system inbox has no members, so a group that is off everywhere is seen by administrators
+# only, who see every conversation. With groups switched off for the installation only the
+# conversation's own inbox counts, as before groups existed.
 module GroupAudience
   extend ActiveSupport::Concern
 
@@ -30,25 +31,41 @@ module GroupAudience
     own = "(conversations.inbox_id + 0) IN (#{inbox_ids_sql})"
     return own unless groups_enabled?
 
-    group_rows = ContactInbox.group_enabled.where("contact_inboxes.inbox_id IN (#{inbox_ids_sql})").select(:contact_id).to_sql
+    group_rows = visible_rows.where("contact_inboxes.inbox_id IN (#{inbox_ids_sql})").select(:contact_id).to_sql
     group_thread = "conversations.group_type = #{Conversation.group_types[:group]}"
     "(#{own} OR (#{group_thread} AND conversations.contact_id IN (#{group_rows})))"
   end
 
   # The group contacts that are on in any of these inboxes.
   def self.group_contacts_on(inbox_ids)
-    ContactInbox.group_enabled.where(inbox_id: inbox_ids).select(:contact_id)
+    visible_rows.where(inbox_id: inbox_ids).select(:contact_id)
+  end
+
+  # The rows a group is seen through: on, the number still in the group, and a provider that
+  # handles groups (an inbox converted to another provider keeps its rows and stops counting).
+  def self.visible_rows
+    ContactInbox.group_enabled.where(group_left_at: nil)
+                .where(inbox_id: Inbox.where(channel_type: 'Channel::Whatsapp',
+                                             channel_id: Channel::Whatsapp.where(provider: group_providers).select(:id)).select(:id))
+  end
+
+  # The WhatsApp providers that take part in groups (Whatsapp::Groups::Admission.handles_groups?).
+  def self.group_providers
+    Whatsapp::Session::Registry.descriptors.map(&:key).select do |provider|
+      Whatsapp::Groups::Admission.handles_groups?(Inbox.new(channel: Channel::Whatsapp.new(provider: provider)))
+    end
   end
 
   def self.groups_enabled?
     Whatsapp::Session::Registry.groups_enabled?
   end
 
-  # The inboxes this conversation is seen through.
+  # The inboxes this conversation is seen through: its own, which for a group is the system inbox
+  # and has no members, and the real inboxes the group is on in.
   def audience_inbox_ids
     return [inbox_id] unless group_audience?
 
-    [inbox_id] | ContactInbox.group_enabled.where(contact_id: contact_id).pluck(:inbox_id)
+    [inbox_id] | GroupAudience.visible_rows.where(contact_id: contact_id).pluck(:inbox_id)
   end
 
   # Every inbox whose number is in the group, the group on there or not: where a change of who
@@ -63,16 +80,24 @@ module GroupAudience
     group_type_group? && contact_id.present? && GroupAudience.groups_enabled?
   end
 
-  # A WhatsApp group's conversation once the group is off in every inbox: it stays where it was
-  # kept, with a notice in place of the composer, and the group's messages are not kept until it
-  # is turned on again (Whatsapp::Groups::Disable). A conversation always lives in the inbox the
-  # group is on in when it is on anywhere, so its own membership answers.
+  # A WhatsApp group's conversation once no number keeps the group (off everywhere, or every number
+  # it is on through gone from it): it stays where it is, seen by administrators only, with a
+  # notice in place of the composer, and the group's messages are not kept until it is turned on
+  # again (Whatsapp::Groups::Admission.kept?).
   def group_disabled?
-    group_type_group? && GroupAudience.groups_enabled? && contact_inbox.present? && !contact_inbox.group_enabled?
+    group_audience? && Whatsapp::Groups::SystemInbox.system?(inbox) && !Whatsapp::Groups::Admission.kept?(contact)
   end
 
-  # The agents of those inboxes. An administrator who is a member of none of them is not here,
-  # as with an ordinary conversation and its inbox's members.
+  # Who it can be assigned to or joined by: the agents of the inboxes it is seen through, and the
+  # administrators, as an ordinary conversation and its inbox (Inbox#assignable_agents).
+  def assignable_agents
+    return inbox.assignable_agents unless group_audience?
+
+    (account.users.where(id: audience_members.select(:id)) + account.administrators).uniq
+  end
+
+  # The agents of the real inboxes it is seen through. An administrator who is a member of none of
+  # them is not here, as with an ordinary conversation and its inbox's members.
   def audience_members
     ids = audience_inbox_ids
     return inbox.members if ids == [inbox_id]

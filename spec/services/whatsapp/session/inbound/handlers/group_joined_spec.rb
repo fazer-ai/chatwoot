@@ -7,7 +7,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::GroupJoined do
     end
   end
 
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   let(:channel) do
     create(:channel_whatsapp, provider: 'native', phone_number: '+5541988887777',
@@ -74,20 +74,19 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::GroupJoined do
     expect(group_contact.conversations).to be_present
   end
 
-  # This event creates no message, so nothing else moves the thread off resolved: an
-  # inbox that locks to a single conversation handed back the resolved thread of the
-  # group it was in before, and the rejoined group sat there looking closed.
+  # This event creates no message, so nothing else moves the thread off resolved: the system
+  # inbox locks to a single conversation and handed back the resolved thread of the group, and
+  # the rejoined group sat there looking closed.
   context 'when the group was left and its only thread was resolved' do
     let(:group_contact) do
       create(:contact, account: channel.account, identifier: '120363041234567890@g.us', group_type: :group)
     end
     let!(:resolved) do
-      contact_inbox = create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890')
-      create(:conversation, inbox: inbox, account: channel.account, contact: group_contact,
-                            contact_inbox: contact_inbox, group_type: :group, status: :resolved)
+      create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890', group_enabled: true)
+      system_row = Whatsapp::Groups::SystemInbox.row_for!(group_contact)
+      create(:conversation, inbox: system_row.inbox, account: channel.account, contact: group_contact,
+                            contact_inbox: system_row, group_type: :group, status: :resolved)
     end
-
-    before { inbox.update!(lock_to_single_conversation: true) }
 
     it 'reopens it instead of reusing it resolved' do
       expect(dispatch).to eq(:handled)

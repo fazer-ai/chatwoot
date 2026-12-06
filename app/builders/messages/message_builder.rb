@@ -175,7 +175,9 @@ class Messages::MessageBuilder
     # somebody recorded, and nothing here will send it.
     return true if @message_type == 'incoming' || @params[:source_id].present?
 
-    channel = @conversation.inbox.channel
+    # A WhatsApp group's conversation is kept in the system inbox, an API channel that sends
+    # nothing: the number the message names is what sends it.
+    channel = Whatsapp::Groups::SendAs.group_thread?(@conversation) ? send_as_channel : @conversation.inbox.channel
     return true if channel.is_a?(Channel::Api)
 
     channel.is_a?(Channel::Whatsapp) && channel.provider == 'native'
@@ -335,9 +337,7 @@ class Messages::MessageBuilder
   def message_type
     raise StandardError, 'Message type is not supported' unless Message.message_types.key?(@message_type)
 
-    if @conversation.inbox.channel_type != 'Channel::Api' && @message_type == 'incoming'
-      raise StandardError, 'Incoming messages are only allowed in Api inboxes'
-    end
+    raise StandardError, 'Incoming messages are only allowed in Api inboxes' if !@conversation.inbox.api? && @message_type == 'incoming'
 
     @message_type
   end
@@ -417,12 +417,17 @@ class Messages::MessageBuilder
       .deep_merge(template_params).merge(zapi_args).deep_merge(scheduled_message_metadata).merge(send_as)
   end
 
-  # The number of a WhatsApp group's member inbox to send through, checked by the server
-  # (Whatsapp::Groups::SendAs).
+  # The number a message in a WhatsApp group goes out through, which every outgoing message there
+  # names: the one picked, else the sender's only one. Message#group_outbound_allowed checks it.
   def send_as
-    Whatsapp::Groups::SendAs.attributes_for(
-      user: @user, conversation: @conversation, inbox_id: @params[:send_as_inbox_id], outgoing: @message_type == 'outgoing' && !@private
+    @send_as ||= Whatsapp::Groups::SendAs.attributes_for(
+      user: @user, conversation: @conversation, inbox_id: @params[:send_as_inbox_id],
+      outgoing: %w[outgoing template].include?(@message_type) && !@private
     )
+  end
+
+  def send_as_channel
+    @account.inboxes.find_by(id: send_as[:sent_via_inbox_id])&.channel if send_as[:sent_via_inbox_id]
   end
 
   def email_inbox?

@@ -1,22 +1,23 @@
 require 'rails_helper'
 
-# A WhatsApp group's one conversation is seen through every inbox the group is on in, and only
-# through those and the inbox it is kept in. Each surface that lists, opens, searches, counts or
-# pushes a conversation is asked here, for an agent of an inbox the group is on in and for one
-# with no such inbox.
+# A WhatsApp group's one conversation, kept in the account's hidden system inbox, is seen through
+# every real inbox the group is on in, and only through those: the system inbox has no members, so
+# a group off everywhere is seen by administrators only. Each surface that lists, opens, searches,
+# counts or pushes a conversation is asked here, for an agent of an inbox the group is on in and
+# for one with no such inbox.
 describe GroupAudience, type: :request do
   let(:account) { create(:account) }
-  let(:inbox_x) { create(:inbox, account: account, name: 'X') }
-  let(:inbox_y) { create(:inbox, account: account, name: 'Y') }
-  let(:inbox_z) { create(:inbox, account: account, name: 'Z') }
+  let(:inbox_x) { baileys_inbox('X') }
+  let(:inbox_y) { baileys_inbox('Y') }
+  let(:inbox_z) { baileys_inbox('Z') }
   let(:agent_x) { create(:user, account: account, role: :agent) }
   let(:agent_y) { create(:user, account: account, role: :agent) }
   let(:agent_z) { create(:user, account: account, role: :agent) }
   let(:group) { create(:contact, account: account, group_type: :group, name: 'Grupo Secreto', identifier: '120363000000000077@g.us') }
-  let!(:row_x) { create(:contact_inbox, inbox: inbox_x, contact: group, source_id: '120363000000000077', group_role: :owner) }
-  let!(:row_y) { create(:contact_inbox, inbox: inbox_y, contact: group, source_id: '120363000000000077', group_role: :shown) }
+  let!(:row_x) { create(:contact_inbox, inbox: inbox_x, contact: group, source_id: '120363000000000077', group_enabled: true) }
+  let!(:row_y) { create(:contact_inbox, inbox: inbox_y, contact: group, source_id: '120363000000000077', group_enabled: true) }
   let!(:conversation) do
-    create(:conversation, account: account, inbox: inbox_x, contact: group, contact_inbox: row_x, group_type: :group)
+    create(:conversation, account: account, inbox: system_row.inbox, contact: group, contact_inbox: system_row, group_type: :group)
   end
 
   around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
@@ -26,12 +27,21 @@ describe GroupAudience, type: :request do
     create(:inbox_member, inbox: inbox_y, user: agent_y)
     create(:inbox_member, inbox: inbox_z, user: agent_z)
     # Z is in the group too, with the group off there.
-    create(:contact_inbox, inbox: inbox_z, contact: group, source_id: '120363000000000077', group_role: :hidden)
-    create(:message, account: account, inbox: inbox_x, conversation: conversation, message_type: :incoming, content: 'palavra-chave sigilosa')
+    create(:contact_inbox, inbox: inbox_z, contact: group, source_id: '120363000000000077', group_enabled: false)
+    create(:message, account: account, inbox: conversation.inbox, conversation: conversation, message_type: :incoming,
+                     content: 'palavra-chave sigilosa')
     Current.account = account
   end
 
   after { Current.reset }
+
+  def baileys_inbox(name)
+    channel = create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false)
+    channel.inbox.tap { |inbox| inbox.update!(name: name) }
+  end
+
+  def system_row = Whatsapp::Groups::SystemInbox.row_for!(group)
+  def admin = @admin ||= create(:user, account: account, role: :administrator)
 
   def finder(user, params = {})
     ConversationFinder.new(user, params.merge(status: 'open')).perform
@@ -54,24 +64,34 @@ describe GroupAudience, type: :request do
     end
 
     it 'stops showing it through an inbox it is turned off in' do
-      row_y.update!(group_role: :hidden)
+      row_y.update!(group_enabled: false)
 
       expect(visible(agent_y)).not_to include(conversation)
       expect(visible(agent_x)).to include(conversation)
     end
 
-    it 'keeps it visible through the inbox it is kept in when it is off everywhere' do
-      row_y.update!(group_role: :hidden)
-      row_x.update!(group_role: :hidden)
+    it 'shows it to administrators only when it is off everywhere' do
+      row_y.update!(group_enabled: false)
+      row_x.update!(group_enabled: false)
 
-      expect(visible(agent_x)).to include(conversation)
+      expect(visible(agent_x)).not_to include(conversation)
       expect(visible(agent_y)).not_to include(conversation)
+      expect(visible(admin)).to include(conversation)
     end
 
-    it 'shows it only through its own inbox with groups switched off' do
+    it 'stops showing it through an inbox whose number left the group, or whose provider takes no part in groups' do
+      row_y.mark_group_left!
+      inbox_x.channel.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+
+      expect(visible(agent_y)).not_to include(conversation)
+      expect(visible(agent_x)).not_to include(conversation)
+    end
+
+    it 'shows it to administrators only with groups switched off' do
       with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
-        expect(visible(agent_x)).to include(conversation)
+        expect(visible(agent_x)).not_to include(conversation)
         expect(visible(agent_y)).not_to include(conversation)
+        expect(visible(admin)).to include(conversation)
       end
     end
 
@@ -83,7 +103,7 @@ describe GroupAudience, type: :request do
   end
 
   # A group contact can have an ordinary conversation too, in an inbox that is not WhatsApp's: it
-  # is seen through that inbox only, and a move of the group's thread leaves it where it is.
+  # is seen through that inbox only, and nothing done to the group moves it.
   describe 'an ordinary conversation of the group contact' do
     let(:api_inbox) { create(:inbox, account: account, name: 'API') }
     let(:api_row) { create(:contact_inbox, inbox: api_inbox, contact: group, source_id: 'api-thread-1') }
@@ -105,12 +125,10 @@ describe GroupAudience, type: :request do
       expect(messages.map(&:conversation_id)).not_to include(ordinary.id)
     end
 
-    it 'stays in its inbox when the group thread moves' do
-      allow(Whatsapp::Groups::Admission).to receive(:handles_groups?).and_return(true)
-
+    it 'stays in its inbox when the group is turned off' do
       Whatsapp::Groups::Disable.new(contact_inbox: row_x).perform
 
-      expect(conversation.reload.inbox).to eq(inbox_y)
+      expect(conversation.reload.inbox).to eq(system_row.inbox)
       expect(ordinary.reload.inbox).to eq(api_inbox)
       expect(ordinary.messages.pluck(:inbox_id).uniq).to eq([api_inbox.id])
     end
@@ -197,7 +215,7 @@ describe GroupAudience, type: :request do
       end
 
       expect(hits.call(agent_y)).to eq([message])
-      row_y.update!(group_role: :hidden)
+      row_y.update!(group_enabled: false)
       expect(hits.call(agent_y)).to be_empty
       expect(hits.call(agent_x)).to eq([message])
     end
@@ -221,7 +239,7 @@ describe GroupAudience, type: :request do
     it 'indexes a group message with every inbox the group is on in, and an individual one with its own' do
       other = create(:message, account: account, inbox: inbox_x, conversation: create(:conversation, account: account, inbox: inbox_x))
 
-      expect(message.search_data[:inbox_id]).to contain_exactly(inbox_x.id, inbox_y.id)
+      expect(message.search_data[:inbox_id]).to contain_exactly(conversation.inbox_id, inbox_x.id, inbox_y.id)
       expect(other.search_data[:inbox_id]).to eq([inbox_x.id])
     end
 
@@ -242,7 +260,6 @@ describe GroupAudience, type: :request do
       expect(found_by(agent_y)).not_to include(message.id)
 
       row_z = ContactInbox.find_by!(inbox: inbox_z, contact: group)
-      allow(Whatsapp::Groups::Admission).to receive(:handles_groups?).and_return(true)
       perform_enqueued_jobs { Whatsapp::Groups::Enable.new(contact_inbox: row_z).perform }
       expect(found_by(agent_z)).to include(message.id)
     end
@@ -347,7 +364,7 @@ describe GroupAudience, type: :request do
 
     it 'takes the agents who see it as mentionable, and no other' do
       content = "[@y](mention://user/#{agent_y.id}/y) [@z](mention://user/#{agent_z.id}/z)"
-      message = build(:message, account: account, inbox: inbox_x, conversation: conversation, message_type: :outgoing, private: true,
+      message = build(:message, account: account, inbox: conversation.inbox, conversation: conversation, message_type: :outgoing, private: true,
                                 content: content, sender: agent_x)
 
       expect(Messages::MentionService.new(message: message).send(:filter_mentioned_ids_by_inbox)).to eq([agent_y.id.to_s])

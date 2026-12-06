@@ -1,8 +1,8 @@
 require 'rails_helper'
 
 # A WhatsApp group's one conversation is counted in the sidebar under every inbox the group is on
-# in, and under no other (GroupAudience). Turning the group on or off in an inbox, or moving its
-# conversation, recalculates the cached counts.
+# in, and under no other (GroupAudience). The conversation is kept in the account's system inbox,
+# which has no members. Turning the group on or off in an inbox recalculates the cached counts.
 RSpec.describe 'Unread counts of a WhatsApp group' do # rubocop:disable RSpec/DescribeClass
   include_context 'with a group in two inboxes'
 
@@ -13,7 +13,7 @@ RSpec.describe 'Unread counts of a WhatsApp group' do # rubocop:disable RSpec/De
   let(:third_agent) { create(:user, account: account, role: :agent) }
   let(:admin) { create(:user, account: account, role: :administrator) }
   let(:store) { Conversations::UnreadCounts::Store }
-  let(:conversation) { thread_in(first_row) }
+  let(:conversation) { system_thread }
 
   before do
     account.enable_features!('conversation_unread_counts')
@@ -21,10 +21,11 @@ RSpec.describe 'Unread counts of a WhatsApp group' do # rubocop:disable RSpec/De
     create(:inbox_member, user: second_agent, inbox: second_inbox)
     create(:inbox_member, user: third_agent, inbox: third_inbox)
     third_row
-    first_row.update!(group_role: :owner, group_filed_since: 1.day.ago)
-    second_row.update!(group_role: :shown)
+    first_row.update!(group_enabled: true)
+    second_row.update!(group_enabled: true)
+    system_row.update!(group_filed_since: 1.day.ago)
     conversation.update!(agent_last_seen_at: 1.hour.ago)
-    create(:message, account: account, inbox: first_inbox, conversation: conversation, message_type: :incoming, created_at: 5.minutes.ago)
+    create(:message, account: account, inbox: conversation.inbox, conversation: conversation, message_type: :incoming, created_at: 5.minutes.ago)
   end
 
   after { store.clear_account!(account.id) }
@@ -47,10 +48,19 @@ RSpec.describe 'Unread counts of a WhatsApp group' do # rubocop:disable RSpec/De
       expect(result[:all_count]).to eq(1)
     end
 
-    it 'counts it only under its own inbox with groups switched off' do
+    it 'counts it for administrators only once it is off everywhere, since they still see it' do
+      first_row.update!(group_enabled: false)
+      second_row.update!(group_enabled: false)
+
+      expect(counts(admin)[:all_count]).to eq(1)
+      expect(counts(first_agent)[:all_count]).to eq(0)
+      expect(counts(second_agent)[:all_count]).to eq(0)
+    end
+
+    it 'counts it for no agent with groups switched off, since the system inbox has no members' do
       with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
         expect(counts(second_agent)[:all_count]).to eq(0)
-        expect(counts(first_agent)[:all_count]).to eq(1)
+        expect(counts(first_agent)[:all_count]).to eq(0)
       end
     end
   end
@@ -65,7 +75,7 @@ RSpec.describe 'Unread counts of a WhatsApp group' do # rubocop:disable RSpec/De
     # The counts listener runs on the async dispatcher.
     def receive_message
       perform_enqueued_jobs do
-        create(:message, account: account, inbox: first_inbox, conversation: conversation, message_type: :incoming)
+        create(:message, account: account, inbox: conversation.inbox, conversation: conversation, message_type: :incoming)
       end
     end
 
@@ -93,12 +103,12 @@ RSpec.describe 'Unread counts of a WhatsApp group' do # rubocop:disable RSpec/De
       expect(counts(third_agent)[:inboxes]).to eq(third_inbox.id.to_s => 1)
     end
 
-    it 'follows the conversation when the inbox that kept it turns it off' do
+    it 'keeps counting it under the other inbox, with nothing moved, when one inbox turns it off' do
       receive_message
 
       disable(first_row)
 
-      expect(conversation.reload.inbox_id).to eq(second_inbox.id)
+      expect(conversation.reload.inbox_id).to eq(system_row.inbox_id)
       expect(counts(first_agent)[:all_count]).to eq(0)
       expect(counts(second_agent)[:inboxes]).to eq(second_inbox.id.to_s => 1)
       expect(counts(admin)[:all_count]).to eq(1)

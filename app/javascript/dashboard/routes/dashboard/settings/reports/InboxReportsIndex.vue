@@ -27,7 +27,7 @@ const onDownloadClick = () => {
   <SummaryReports
     ref="summarReportsRef"
     action-key="summaryReports/fetchInboxSummaryReports"
-    getter-key="inboxes/getInboxes"
+    getter-key="inboxes/getInboxesWithSystem"
     fetch-items-key="inboxes/get"
     summary-key="summaryReports/getInboxSummaryReports"
     type="inbox"

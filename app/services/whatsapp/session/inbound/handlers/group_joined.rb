@@ -12,20 +12,16 @@ class Whatsapp::Session::Inbound::Handlers::GroupJoined < Whatsapp::Session::Inb
 
   private
 
-  def owned_here?(admission) = admission.filed? && !admission.relayed?
-
   def sync
     resolver = inbound::GroupResolver.new(inbox: inbox, group: payload.info.group, subject: payload.info.subject)
     result = resolver.perform
-    # Recorded before anything is decided: being in the group is what makes an inbox
-    # eligible to own it, and an owner that had left files again from here on.
+    # Recorded before anything is decided: a number that had left counts again from here on.
     result.group_contact_inbox.mark_group_rejoined!
+    resolver.admission.refresh!
     conversation = resolver.event_conversation
-    # The roster files every member as a contact, which a hidden group must not do: it is
-    # synced once an inbox owns it (Whatsapp::Groups::Enable). And only the owner
-    # applies it, under its own chat lock, which hiding the group and moving its owner take:
-    # a member's snapshot of the same group would be written outside it.
-    return :handled unless owned_here?(resolver.admission)
+    # The roster files every member as a contact, which a group that is off must not do: it is
+    # synced once the group is turned on (Whatsapp::Groups::Enable).
+    return :handled unless resolver.admission.filed?
 
     # Opened right away so the group shows up in the chat list with its history, the
     # same as a group whose first message just arrived. Reopened explicitly, because this
@@ -34,9 +30,16 @@ class Whatsapp::Session::Inbound::Handlers::GroupJoined < Whatsapp::Session::Inb
     # off resolved until somebody happens to write there.
     reopen(conversation) if conversation
 
-    Whatsapp::Session::Groups::Syncer.new(channel: channel, group_contact: result.group_contact, info: payload.info).perform
-    broadcast_roster(result.group_contact)
+    apply_roster(resolver.admission, result.group_contact)
     :handled
+  end
+
+  # Under the group's lock, which every member's delivery and roster takes.
+  def apply_roster(admission, group_contact)
+    admission.with_lock(ttl: inbound::Locks::GROUP_SYNC_LOCK_TTL) do
+      Whatsapp::Session::Groups::Syncer.new(channel: channel, group_contact: group_contact, info: payload.info).perform
+    end
+    broadcast_roster(group_contact)
   end
 
   # Snoozed counts as closed here: this event creates no message, so nothing triggers the

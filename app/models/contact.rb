@@ -148,8 +148,11 @@ class Contact < ApplicationRecord # rubocop:disable Metrics/ClassLength
     contact_inboxes.find_by!(inbox_id: inbox_id).source_id
   end
 
+  # The channel of a number still in this WhatsApp group, never the account's system inbox that
+  # keeps the group's conversation (Whatsapp::Groups::SystemInbox), which has no number.
   def group_channel
-    contact_inboxes.first&.inbox&.channel
+    row = Whatsapp::Groups::Admission.active_rows(self).first if group_type_group?
+    (row || contact_inboxes.joins(:inbox).find_by(inboxes: { whatsapp_groups_system: false }))&.inbox&.channel
   end
 
   # Whether the number behind one inbox has left the WhatsApp group this contact is.
@@ -223,9 +226,9 @@ class Contact < ApplicationRecord # rubocop:disable Metrics/ClassLength
   private
 
   # A blocked group files nothing, and what it sent meanwhile must not come back through a
-  # history import or a late delivery once it is unblocked: its owner files again from now.
+  # history import or a late delivery once it is unblocked: it is kept again from now.
   def restart_group_filing
-    contact_inboxes.where(group_role: :owner).update_all(group_filed_since: Time.current) # rubocop:disable Rails/SkipsModelValidations
+    Whatsapp::Groups::SystemInbox.row_for(self)&.update_columns(group_filed_since: Time.current) # rubocop:disable Rails/SkipsModelValidations
   end
 
   def ip_lookup

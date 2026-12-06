@@ -40,13 +40,13 @@ class Conversations::UnreadCounts::GroupedCounts
     end
   end
 
-  # The account's group conversations whose group is on in more than one inbox: the only ones
-  # that sit in more than one inbox's set. None with groups switched off.
+  # The account's group conversations seen through at least one real inbox: kept in the system
+  # inbox, they sit in its set and in each of those inboxes' (GroupAudience#audience_inbox_ids), the
+  # only ones in more than one inbox's set. None with groups switched off.
   def shared_conversation_ids
     return [] if @account.nil? || !GroupAudience.groups_enabled?
 
-    shared_groups = ContactInbox.group_enabled.joins(:inbox).where(inboxes: { account_id: @account.id })
-                                .group(:contact_id).having('COUNT(*) > 1').select(:contact_id)
+    shared_groups = GroupAudience.visible_rows.joins(:inbox).where(inboxes: { account_id: @account.id }).select(:contact_id)
     @account.conversations.group_type_group.where(contact_id: shared_groups).pluck(:id).map(&:to_s)
   end
 

@@ -33,7 +33,7 @@ class AutomationRules::ActionService < ActionService
   private
 
   def send_attachment(blob_ids)
-    return if conversation_a_tweet?
+    return if conversation_a_tweet? || group_thread?
 
     blobs = @rule.files.blobs.where(id: blob_ids)
 
@@ -43,13 +43,19 @@ class AutomationRules::ActionService < ActionService
     Messages::MessageBuilder.new(nil, @conversation, params).perform
   end
 
+  # A WhatsApp group's message names the number it leaves through and is sent by a person who has
+  # it (Whatsapp::Groups::SendAs). A rule is neither, so it sends nothing in a group.
+  def group_thread?
+    Whatsapp::Groups::SendAs.group_thread?(@conversation)
+  end
+
   def send_webhook_event(webhook_url)
     payload = @conversation.webhook_data.merge(event: "automation_event.#{@rule.event_name}")
     WebhookJob.perform_later(webhook_url[0], payload)
   end
 
   def send_message(message)
-    return if conversation_a_tweet?
+    return if conversation_a_tweet? || group_thread?
 
     params = { content: message[0], private: false, content_attributes: { automation_rule_id: @rule.id } }
     Messages::MessageBuilder.new(nil, @conversation, params).perform

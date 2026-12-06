@@ -9,7 +9,7 @@ class Whatsapp::Session::Inbound::Handlers::GroupPictureChanged < Whatsapp::Sess
       conversation = resolver.event_conversation
       result = resolver.perform
 
-      inbound::GroupActivityWriter.new(conversation: conversation, actor: payload.actor).write('icon_changed')
+      inbound::GroupActivityWriter.new(conversation: conversation, actor: payload.actor, delivered_by: inbox).write('icon_changed')
       refresh_avatar(result.group_contact)
       :handled
     end

@@ -29,7 +29,7 @@ describe('#ConversationAPI', () => {
       window.axios = originalAxios;
     });
 
-    // A server without send-as answers 404 on this path instead of sending as the owner.
+    // A server that does not know this path answers 404 rather than sending through another number.
     it('#create posts a send-as reply to its own path', () => {
       const request = vi.fn(() => Promise.resolve());
       window.axios = Object.assign(request, axiosMock);
@@ -63,6 +63,19 @@ describe('#ConversationAPI', () => {
         '/api/v1/conversations/12/messages/5/send_as',
         '/api/v1/conversations/12/messages/6',
       ]);
+    });
+
+    it('[A29] #toggleReaction names the number a group reaction goes out through', () => {
+      messageAPI.toggleReaction(12, 5, '👍', 'echo-1', 9);
+      expect(axiosMock.post).toHaveBeenCalledWith(
+        '/api/v1/conversations/12/messages/5/reactions',
+        { emoji: '👍', echo_id: 'echo-1', send_as_inbox_id: 9 }
+      );
+      messageAPI.toggleReaction(12, 5, '👍', 'echo-2');
+      expect(axiosMock.post).toHaveBeenLastCalledWith(
+        '/api/v1/conversations/12/messages/5/reactions',
+        { emoji: '👍', echo_id: 'echo-2' }
+      );
     });
 
     it('#getPreviousMessages', () => {

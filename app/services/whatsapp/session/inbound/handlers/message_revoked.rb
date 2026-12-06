@@ -22,19 +22,28 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
 
   def revoke(target) = by_self?(target) ? revoke_by_self(target) : revoke_by_contact(target)
 
-  # Who deleted it, as the thread's inbox sees it. For a row in the owner of a group this
-  # inbox only delivers for, that is the owner only when the owner's number sent the
-  # deletion: this phone deleting is a participant deleting, and so is an admin deleting
-  # somebody else's message, the owner's included.
+  # Who deleted it, as the thread sees it. For a group's row, kept in the account's system inbox,
+  # that is the account only when the number that sent the row deleted it: another of the
+  # account's numbers deleting it is an admin deleting somebody else's message, as is a
+  # participant.
   def by_self?(target)
-    return payload.by_self? unless relayed?(target)
-    return false if payload.by_self?
+    return payload.by_self? unless group_row?(target)
+    return target.sent_via_inbox_id == inbox.id if payload.by_self?
 
     deleter = payload.sender
-    deleter.present? && Whatsapp::Session::Owner.owns_party?(target.inbox.channel, phone: deleter.phone, lid: deleter.lid)
+    author = author_channel(target)
+    deleter.present? && author.present? && Whatsapp::Session::Owner.owns_party?(author, phone: deleter.phone, lid: deleter.lid)
   end
 
-  def relayed?(target) = target.inbox_id != inbox.id
+  def group_row?(target) = Whatsapp::Groups::SystemInbox.system?(target.inbox)
+
+  # The channel of the account's number that sent a group row, nil for a participant's row or a
+  # number whose inbox is gone.
+  def author_channel(target)
+    return if target.sent_via_inbox_id.blank?
+
+    Inbox.find_by(id: target.sent_via_inbox_id, account_id: target.account_id)&.channel
+  end
 
   # WhatsApp addresses a message by `(id, participant)`, not by id alone, so a deletion's
   # key names an author and the phones apply nothing when that name is wrong. Any member
@@ -142,11 +151,10 @@ class Whatsapp::Session::Inbound::Handlers::MessageRevoked < Whatsapp::Session::
   # The pairing keys are what this session knows about itself. Compared on either, because
   # WhatsApp names the same account by phone in one event and by LID in the next.
   #
-  # For a row in the owner of a group this inbox only delivers for, the account is the
-  # owner's: that is whose message the row is.
+  # For a group's row the account is the number that sent it: that is whose message the row is.
   def claims_the_connected_account?(target)
     claimed = payload.message_author
-    paired = (relayed?(target) ? target.inbox.channel : channel).try(:provider_connection).to_h
+    paired = (group_row?(target) ? author_channel(target) : channel).try(:provider_connection).to_h
     return true if claimed.lid.present? && claimed.lid.to_s == paired['lid'].to_s
 
     numbers = Whatsapp::Session::PhoneMatch.variants(claimed.phone)

@@ -43,6 +43,7 @@
 #
 class ScheduledMessage < ApplicationRecord
   include Rails.application.routes.url_helpers
+  include ScheduledGroupSendAs
 
   belongs_to :account
   belongs_to :inbox
@@ -92,7 +93,7 @@ class ScheduledMessage < ApplicationRecord
       status: status, scheduled_at: scheduled_at&.to_i,
       template_params: template_params, author_id: author_id,
       author_type: author_type, message_id: message_id,
-      hold_on_reply: hold_on_reply,
+      hold_on_reply: hold_on_reply, sent_via_inbox_id: sent_via_inbox_id, failure_reason: failure_reason,
       created_at: created_at.to_i, updated_at: updated_at.to_i
     }
   end
@@ -130,6 +131,8 @@ class ScheduledMessage < ApplicationRecord
   def only_status_changed?
     changed_attributes.keys == ['status']
   end
+
+  def scheduled_to_send? = pending?
 
   def scheduled_at_must_be_in_future
     return if scheduled_at.blank?

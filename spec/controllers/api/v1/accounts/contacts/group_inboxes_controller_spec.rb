@@ -10,7 +10,7 @@ RSpec.describe 'Contact Group Inboxes API', type: :request do
   let(:admin) { create(:user, account: account, role: :administrator) }
   let(:agent) { create(:user, account: account, role: :agent) }
   let(:group_contact) { create(:contact, account: account, identifier: ['120363000000000011', 'g.us'].join('@'), group_type: :group) }
-  let!(:first_row) { create(:contact_inbox, contact: group_contact, inbox: first_inbox, source_id: '120363000000000011', group_role: :owner) }
+  let!(:first_row) { create(:contact_inbox, contact: group_contact, inbox: first_inbox, source_id: '120363000000000011', group_enabled: true) }
 
   before { create(:contact_inbox, contact: group_contact, inbox: second_inbox, source_id: '120363000000000011') }
 
@@ -45,7 +45,7 @@ RSpec.describe 'Contact Group Inboxes API', type: :request do
 
     post "#{base_url}/hide", headers: admin.create_new_auth_token, as: :json
     expect(response).to have_http_status(:not_found)
-    expect(first_row.reload).to be_group_owner
+    expect(first_row.reload).to be_group_enabled
   end
 
   it 'answers not found for a contact that is not a group' do

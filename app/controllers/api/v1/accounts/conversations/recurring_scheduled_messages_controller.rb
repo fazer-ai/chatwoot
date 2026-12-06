@@ -3,6 +3,10 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
 
   before_action :set_recurring_scheduled_message, only: [:update, :destroy]
 
+  rescue_from Whatsapp::Groups::SendAs::NotAllowed do |e|
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
+
   MAX_LIMIT = 50
 
   def index
@@ -17,6 +21,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
     @recurring_scheduled_message = build_recurring_scheduled_message
     authorize @recurring_scheduled_message
     @recurring_scheduled_message.assign_attributes(recurring_scheduled_message_params)
+    assign_send_as(@recurring_scheduled_message)
 
     ActiveRecord::Base.transaction do
       @recurring_scheduled_message.save!
@@ -28,6 +33,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
 
   def update
     @recurring_scheduled_message.assign_attributes(recurring_scheduled_message_params)
+    assign_send_as(@recurring_scheduled_message)
 
     ActiveRecord::Base.transaction do
       @recurring_scheduled_message.save!
@@ -57,6 +63,16 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
 
   def build_recurring_scheduled_message
     @conversation.recurring_scheduled_messages.new(account: Current.account, inbox: @conversation.inbox, author: Current.user)
+  end
+
+  # The number the series leaves through in a WhatsApp group (#1050), as for a single scheduled
+  # message. Every occurrence copies it.
+  def assign_send_as(record)
+    return unless params.key?(:send_as_inbox_id) || record.sent_via_inbox_id.nil?
+
+    record.assign_attributes(
+      Whatsapp::Groups::SendAs.attributes_for(user: Current.user, conversation: @conversation, inbox_id: params[:send_as_inbox_id], outgoing: true)
+    )
   end
 
   def recurring_scheduled_message_params
@@ -99,6 +115,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
       scheduled_at: scheduled_at,
       status: :pending,
       hold_on_reply: @recurring_scheduled_message.hold_on_reply,
+      sent_via_inbox_id: @recurring_scheduled_message.sent_via_inbox_id,
       account: @recurring_scheduled_message.account,
       conversation: @recurring_scheduled_message.conversation,
       inbox: @recurring_scheduled_message.inbox,
@@ -119,6 +136,7 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
       scheduled_at: next_scheduled_at,
       status: :pending,
       hold_on_reply: @recurring_scheduled_message.hold_on_reply,
+      sent_via_inbox_id: @recurring_scheduled_message.sent_via_inbox_id,
       account: @recurring_scheduled_message.account,
       conversation: @recurring_scheduled_message.conversation,
       inbox: @recurring_scheduled_message.inbox,

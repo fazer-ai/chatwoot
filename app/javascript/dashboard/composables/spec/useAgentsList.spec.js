@@ -50,6 +50,17 @@ describe('useAgentsList', () => {
     mockUseMapGetter();
   });
 
+  it('[B3] reads a WhatsApp group by its conversation, not by the hidden inbox that keeps it', () => {
+    mockUseMapGetter({
+      getSelectedChat: ref({ id: 42, inbox_id: 99, group_type: 'group' }),
+    });
+    const { assignableAgents } = useAgentsList();
+    expect(assignableAgents.value).toEqual(allAgentsData);
+    expect(
+      useMapGetter('inboxAssignableAgents/getAssignableAgents').value
+    ).toHaveBeenCalledWith('conversation:42', { includeAIAssignees: false });
+  });
+
   it('returns agentsList and assignableAgents', () => {
     const { agentsList, assignableAgents } = useAgentsList();
 

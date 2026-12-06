@@ -208,7 +208,11 @@ class SearchService # rubocop:disable Metrics/ClassLength
     account_user.administrator? || user_has_access_to_all_inboxes?
   end
 
+  # Not while the account keeps WhatsApp groups: the system inbox has no members, and a group that
+  # is off everywhere is seen by administrators only (GroupAudience).
   def user_has_access_to_all_inboxes?
+    return false if Whatsapp::Groups::SystemInbox.find(current_account)
+
     accessable_inbox_ids.sort == current_account.inboxes.pluck(:id).sort
   end
 

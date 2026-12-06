@@ -1,6 +1,7 @@
 import ScheduledMessagesAPI, {
   buildScheduledMessagePayload,
 } from '../scheduledMessages';
+import { buildRecurringScheduledMessagePayload } from '../recurringScheduledMessages';
 
 describe('#ScheduledMessagesAPI', () => {
   describe('#buildScheduledMessagePayload', () => {
@@ -28,6 +29,39 @@ describe('#ScheduledMessagesAPI', () => {
 
       expect(formPayload).toBeInstanceOf(FormData);
       expect(formPayload.get('content')).toEqual('Hello');
+    });
+
+    it('carries the number picked in a WhatsApp group, in both formats', () => {
+      expect(
+        buildScheduledMessagePayload({ content: 'Hi', sendAsInboxId: 7 })
+          .send_as_inbox_id
+      ).toBe(7);
+      expect(
+        buildScheduledMessagePayload({ content: 'Hi' }).send_as_inbox_id
+      ).toBeUndefined();
+
+      const formPayload = buildScheduledMessagePayload({
+        content: 'Hi',
+        sendAsInboxId: 7,
+        attachment: new Blob(['test'], { type: 'text/plain' }),
+      });
+      expect(formPayload.get('send_as_inbox_id')).toBe('7');
+    });
+
+    it('carries the number picked for a recurring series, in both formats', () => {
+      expect(
+        buildRecurringScheduledMessagePayload({
+          content: 'Hi',
+          sendAsInboxId: 7,
+        }).send_as_inbox_id
+      ).toBe(7);
+
+      const formPayload = buildRecurringScheduledMessagePayload({
+        content: 'Hi',
+        sendAsInboxId: 7,
+        attachment: new Blob(['test'], { type: 'text/plain' }),
+      });
+      expect(formPayload.get('send_as_inbox_id')).toBe('7');
     });
   });
 

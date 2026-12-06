@@ -31,48 +31,12 @@ module Whatsapp::BaileysHandlers::Concerns::GroupContactMessageHandler # rubocop
     clear_message_source_id_from_redis if @lock_acquired
   end
 
+  # Every group message is filed in the group's one conversation in the account's system inbox,
+  # whichever member number delivered it (GroupRelayHandler), and nothing is filed for a group that
+  # is off everywhere.
   def process_group_message
     @group_contact_inbox, @group_contact = find_or_create_group_contact
-
-    return if group_message_diverted?
-
-    # The echo of a message Chatwoot sent under a reserved id is already stored; confirming it
-    # before the conversation is picked keeps it from reopening (or opening) a group thread for it.
-    # A participant's message is looked up there too: it may be the echo of a reply sent as that
-    # member (Whatsapp::Groups::SendAs).
-    return if confirm_reserved_outgoing_message(@group_contact, any_direction: true)
-
-    resolve_group_sender_contact
-    read_owner_delivery_author
-
-    # Reaction removals don't produce a new Message row; handle them before
-    # find_or_create_group_conversation so a blank webhook can't create a
-    # stray group thread.
-    return remove_group_reaction(@sender_contact) if reaction_removal?
-
-    # A reaction must land in the conversation holding the target message, not
-    # follow the reopen policy: reacting to a message in a resolved group thread
-    # would otherwise spawn a stray blank group conversation.
-    @conversation = conversation_for_reaction || find_or_create_group_conversation(@group_contact_inbox)
-    add_group_member(@group_contact, @sender_contact) if @sender_contact
-
-    build_and_save_message(
-      conversation: @conversation,
-      sender: @sender_contact,
-      attach_media: should_attach_media?
-    )
-  end
-
-  # On the owner's own delivery, a participant that is another of the account's numbers wrote
-  # as the account too: stored as sent, through that number.
-  def read_owner_delivery_author
-    return if raw_from_me? || @group_admission.nil?
-
-    author = @group_admission.account_author(@sender_contact, from_me: false)
-    return if author.nil?
-
-    @relayed_incoming = false
-    @sent_via_number = @group_admission.sent_via_for(author)
+    file_group_message
   end
 
   def raw_from_me? = @raw_message.dig(:key, :fromMe).present?

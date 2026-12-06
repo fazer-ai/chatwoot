@@ -56,6 +56,7 @@ class RecurringScheduledMessages::CreateNextOccurrenceService
       scheduled_at: next_date,
       status: :pending,
       hold_on_reply: @recurring.hold_on_reply,
+      sent_via_inbox_id: @recurring.sent_via_inbox_id,
       account: @recurring.account,
       conversation: @recurring.conversation,
       inbox: @recurring.inbox,

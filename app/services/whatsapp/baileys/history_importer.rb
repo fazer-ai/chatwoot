@@ -237,68 +237,74 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   end
 
   # A group is the one chat whose author changes from message to message, so its sender is
-  # resolved per message while the group contact and its threads are resolved once.
+  # resolved per message while the group contact and its thread are resolved once.
   #
-  # Only for a group this inbox owns (Whatsapp::Groups::Admission). A hidden group's history
-  # is not filed anywhere, and another member's history of a group someone else owns is the
-  # owner's to import: merging two phones' archives of the same thread would interleave two
-  # partial copies of it.
-  # The gap is what the inbox missed while offline, so it can show a new group as a live
-  # message would (Whatsapp::Groups::Admission#record_message!). Kept from the coverage
-  # boundary on, not from this run's first message: the frames of one gap are separate jobs
-  # and may run newest first, and the boundary admits every one of them and no archive.
+  # Filed in the group's one conversation in the account's system inbox (Whatsapp::Groups::Admission),
+  # whichever member's phone the history comes from, each message once. Only from the group's
+  # boundary on: what it sent while no number kept it is not kept, so an archive files nothing and
+  # a gap files what the inbox missed while offline.
+  #
+  # The gap can show a new group as a live message would (Whatsapp::Groups::Admission#record_message!).
+  # Kept from the coverage boundary on, not from this run's first message: the frames of one gap are
+  # separate jobs and may run newest first, and the boundary admits every one of them and no archive.
   # The archive only records that the inbox is in the group.
   def record_group_run(admission, run, archived)
     last = sent_at_of(run.last) || Time.current
-    return admission.record_activity!(at: last) if archived
-
-    admission.record_message!(sent_at: watermark, at: last)
+    archived ? admission.record_activity!(at: last) : admission.record_message!(sent_at: watermark, at: last)
   end
 
   def import_group_run(run, archived)
     @group_contact_inbox, @group_contact = find_or_create_group_contact
     admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
     record_group_run(admission, run, archived)
-    return [] unless admission.filed?
-    return [] if admission.relayed?
-
-    run = admitted(admission, run)
-    return [] if run.empty?
-
-    @group_admission = admission
-    file_slices(@group_contact_inbox, run, archived) do |conversation, raw|
-      @raw_message = raw
-      @relayed_incoming = @sent_via_number = nil
-      resolve_group_sender_contact
-      # Another of the account's numbers wrote as the account (GroupRelayHandler).
-      read_owner_delivery_author
-      add_group_member(@group_contact, @sender_contact) if @sender_contact
-      write(conversation, @sender_contact, raw)
-    end
+    # Nothing when the group is not kept (Admission#with_lock).
+    admission.with_lock(ttl: inbound::Locks::IMPORT_CHAT_LOCK_TTL) { file_group_run(admission, admitted(admission, run), archived) } || []
   ensure
-    @group_admission = @relayed_incoming = @sent_via_number = nil
+    @filing_admission = @relayed_incoming = @sent_via_number = nil
   end
 
-  # What the group sent while it was hidden is not kept, whenever an import brings it, and
-  # neither is what a previous owner already filed in the thread a change of owner closed.
+  def file_group_run(admission, run, archived)
+    return [] if run.empty?
+
+    @filing_admission = admission
+    file_slices(admission.system_row, run, archived, inbox: admission.system_inbox) do |conversation, raw|
+      @raw_message = raw
+      sender = group_history_author(admission)
+      add_group_member(@group_contact, sender) if sender
+      write(conversation, sender, raw)
+    end
+  end
+
+  # Read as the account sees it, as on the live path (GroupRelayHandler#relayed_participant): the
+  # participant who wrote it, nil when one of the account's numbers did (`@sent_via_number`).
+  def group_history_author(admission)
+    from_me = @raw_message.dig(:key, :fromMe) == true
+    resolve_group_sender_contact unless from_me
+    @sent_via_number = admission.account_author(from_me ? nil : @sender_contact, from_me: from_me)
+    @relayed_incoming = @sent_via_number.nil?
+    @sender_contact if @relayed_incoming
+  end
+
+  # What the group sent before its boundary is not kept, whenever an import brings it, and what
+  # another member already filed is not filed twice.
   def admitted(admission, run)
     run = run.select { |raw| admission.admits_history_at?(sent_at_of(raw)) }
-    retired = admission.retired_source_ids(run.filter_map { |raw| raw.dig(:key, :id) }).to_set
-    run.reject { |raw| retired.include?(raw.dig(:key, :id)) }
+    stored = admission.group_messages.where(source_id: run.filter_map { |raw| raw.dig(:key, :id) }).pluck(:source_id).to_set
+    run.reject { |raw| stored.include?(raw.dig(:key, :id)) }
   end
 
   # Hands each message of the run to the block with the thread it is filed in. A gap is
   # one thread, the one the reopen policy picks; an archive is filed by date and can span
   # several (see ConversationFinder.archive_slices).
-  def file_slices(contact_inbox, run, archived)
+  def file_slices(contact_inbox, run, archived, inbox: self.inbox)
     slices = if archived
                inbound::ConversationFinder.archive_slices(inbox: inbox, contact_inbox: contact_inbox, messages: run) { |raw| sent_at_of(raw) }
              else
-               [[conversation_for(contact_inbox, run.first, archived), run]]
+               [[conversation_for(contact_inbox, run.first, archived, inbox: inbox), run]]
              end
     slices.flat_map do |conversation, slice|
       track(conversation)
-      slice.filter_map { |raw| yield(reaction_thread(raw) || conversation, raw) }
+      slice.filter_map { |raw| yield(reaction_thread(raw, inbox) || conversation, raw) }
     end
   end
 
@@ -306,12 +312,12 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   # the live path (ConversationFinder#conversation_for_reaction). Filed by its own date it
   # can land in another thread, where the reply lookup cannot find its target and the
   # thread never shows it. The run is oldest first, so a target in the same run is stored.
-  def reaction_thread(raw)
+  def reaction_thread(raw, inbox)
     target = unwrap_message_content(raw[:message])&.dig(:reactionMessage, :key, :id)
     inbox.messages.find_by(source_id: target)&.conversation if target.present?
   end
 
-  def conversation_for(contact_inbox, raw, archived)
+  def conversation_for(contact_inbox, raw, archived, inbox: self.inbox)
     inbound::ConversationFinder.new(
       inbox: inbox, contact: contact_inbox.contact, contact_inbox: contact_inbox,
       archived: archived, occurred_at: sent_at_of(raw)
@@ -349,7 +355,7 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
     return message if sent_at.blank?
 
     if message_type == 'contact'
-      inbox.messages.where(source_id: raw_message_id).update_all(created_at: sent_at) # rubocop:disable Rails/SkipsModelValidations
+      filing_inbox.messages.where(source_id: raw_message_id).update_all(created_at: sent_at) # rubocop:disable Rails/SkipsModelValidations
       message.reload
     else
       message.update_column(:created_at, sent_at) # rubocop:disable Rails/SkipsModelValidations

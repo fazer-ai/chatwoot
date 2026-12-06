@@ -20,7 +20,7 @@ class V2::Reports::InboxLabelMatrixBuilder
 
   def filtered_inboxes
     @filtered_inboxes ||= begin
-      inboxes = account.inboxes
+      inboxes = account.inboxes_with_system
       inboxes = inboxes.where(id: params[:inbox_ids]) if params[:inbox_ids].present?
       inboxes.order(:name).to_a
     end

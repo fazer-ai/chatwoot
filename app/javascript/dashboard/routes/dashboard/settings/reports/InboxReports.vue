@@ -6,7 +6,7 @@ import WootReports from './components/WootReports.vue';
   <WootReports
     key="inbox-reports"
     type="inbox"
-    getter-key="inboxes/getInboxes"
+    getter-key="inboxes/getInboxesWithSystem"
     action-key="inboxes/get"
     :download-button-label="$t('INBOX_REPORTS.DOWNLOAD_INBOX_REPORTS')"
     :report-title="$t('INBOX_REPORTS.HEADER')"

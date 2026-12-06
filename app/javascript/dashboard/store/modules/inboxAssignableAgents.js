@@ -7,6 +7,11 @@ const state = {
   },
 };
 
+// The key a WhatsApp group's conversation keeps its assignable agents under: every group shares the
+// hidden inbox that keeps them, and each is assigned to its own inboxes' agents.
+export const groupAssignableKey = conversationId =>
+  `conversation:${conversationId}`;
+
 const recordKey = (inboxId, { includeAIAssignees = false } = {}) =>
   includeAIAssignees ? `${inboxId}:with_ai_assignees` : inboxId;
 
@@ -41,21 +46,29 @@ export const actions = {
       : actionPayload.inboxIds;
     const includeAIAssignees =
       !Array.isArray(actionPayload) && actionPayload.includeAIAssignees;
+    // A WhatsApp group's conversation, stored under its own key (groupAssignableKey).
+    const conversationId = Array.isArray(actionPayload)
+      ? null
+      : actionPayload.conversationId;
     commit(types.SET_INBOX_ASSIGNABLE_AGENTS_UI_FLAG, { isFetching: true });
     try {
       const {
         data: { payload },
       } = await AssignableAgentsAPI.get(inboxIds, {
         includeAIAssignees,
+        conversationId,
       });
+      const key = conversationId
+        ? groupAssignableKey(conversationId)
+        : inboxIds.join(',');
       if (includeAIAssignees) {
         commit(types.SET_INBOX_ASSIGNABLE_AGENTS, {
-          inboxId: inboxIds.join(','),
+          inboxId: key,
           members: payload,
         });
       }
       commit(types.SET_INBOX_ASSIGNABLE_AGENTS, {
-        inboxId: recordKey(inboxIds.join(','), {
+        inboxId: recordKey(key, {
           includeAIAssignees,
         }),
         members: payload,

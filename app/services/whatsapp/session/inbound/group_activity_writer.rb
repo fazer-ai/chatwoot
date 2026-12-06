@@ -5,9 +5,12 @@
 class Whatsapp::Session::Inbound::GroupActivityWriter
   attr_reader :conversation, :actor
 
-  def initialize(conversation:, actor: nil)
+  # `delivered_by` is the inbox whose session reported the event. A group's conversation is kept in
+  # the system inbox, where no participant is filed, so the author is looked up in that inbox.
+  def initialize(conversation:, actor: nil, delivered_by: nil)
     @conversation = conversation
     @actor = actor
+    @delivered_by = delivered_by
   end
 
   # A nil conversation is a group this inbox writes no activity for (GroupResolver#event_conversation).
@@ -45,7 +48,7 @@ class Whatsapp::Session::Inbound::GroupActivityWriter
 
   private
 
-  def inbox = conversation.inbox
+  def inbox = @delivered_by || conversation.inbox
 
   # A group event names its author by whichever key WhatsApp felt like using, which is
   # often not the one the contact_inbox is filed under: an exact match prints the raw

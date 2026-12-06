@@ -17,7 +17,7 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
   describe 'GET index' do
     it "lists the inbox's groups, whether each is on here, and the other inboxes it is on in" do
-      create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
+      create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_enabled: true)
       create(:contact_inbox, contact: create(:contact, account: account), inbox: inbox)
       create(:inbox_member, user: agent, inbox: inbox)
 
@@ -36,8 +36,8 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
     end
 
     it 'counts only the inboxes the group is on in' do
-      create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :hidden)
-      row.update!(group_role: :owner)
+      create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_enabled: false)
+      row.update!(group_enabled: true)
 
       get base_url, headers: admin.create_new_auth_token, as: :json
 
@@ -45,7 +45,7 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
     end
 
     it 'lists a blocked group as blocked, with its switch as it was left' do
-      row.update!(group_role: :owner)
+      row.update!(group_enabled: true)
       group_contact.update!(blocked: true)
 
       get base_url, headers: admin.create_new_auth_token, as: :json
@@ -54,13 +54,13 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
     end
 
     it 'turns off a blocked group in the inbox it is on in' do
-      row.update!(group_role: :owner)
+      row.update!(group_enabled: true)
       group_contact.update!(blocked: true)
 
       patch "#{base_url}/#{group_contact.id}", params: { shown: false }, headers: admin.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:ok)
-      expect(row.reload).to be_group_hidden
+      expect(row.reload).not_to be_group_enabled
     end
 
     it 'lists a group this number left as left' do
@@ -94,23 +94,23 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
   describe 'POST disable_everywhere' do
     it 'turns the group off in every inbox it is on in, this one included' do
-      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
-      row.update!(group_role: :shown)
+      other = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_enabled: true)
+      row.update!(group_enabled: true)
 
       post "#{base_url}/#{group_contact.id}/disable_everywhere", headers: admin.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:ok)
-      expect([row.reload, owner.reload]).to all(be_group_hidden)
+      expect([row.reload, other.reload].map(&:group_enabled?)).to all(be(false))
     end
 
     it 'refuses an agent' do
       create(:inbox_member, user: agent, inbox: inbox)
-      row.update!(group_role: :owner)
+      row.update!(group_enabled: true)
 
       post "#{base_url}/#{group_contact.id}/disable_everywhere", headers: agent.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:unauthorized)
-      expect(row.reload).to be_group_owner
+      expect(row.reload).to be_group_enabled
     end
   end
 
@@ -123,32 +123,32 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       show(true)
 
       expect(response).to have_http_status(:ok)
-      expect(row.reload).to be_group_owner
+      expect(row.reload).to be_group_enabled
 
       show(false)
 
       expect(response).to have_http_status(:ok)
-      expect(row.reload).to be_group_hidden
+      expect(row.reload).not_to be_group_enabled
     end
 
     it 'turns the group on here without touching the inbox that keeps its conversation' do
-      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
+      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_enabled: true)
 
       show(true)
 
-      expect(row.reload).to be_group_shown
-      expect(owner.reload).to be_group_owner
+      expect(row.reload).to be_group_enabled
+      expect(owner.reload).to be_group_enabled
     end
 
     it 'turns the group off here and leaves it on in the other inbox' do
-      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_role: :owner)
-      row.update!(group_role: :shown)
+      owner = create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_enabled: true)
+      row.update!(group_enabled: true)
 
       show(false)
 
       expect(response).to have_http_status(:ok)
-      expect(row.reload).to be_group_hidden
-      expect(owner.reload).to be_group_owner
+      expect(row.reload).not_to be_group_enabled
+      expect(owner.reload).to be_group_enabled
     end
 
     it 'refuses to show a group whose number left it' do
@@ -157,7 +157,7 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       show(true)
 
       expect(response).to have_http_status(:unprocessable_entity)
-      expect(row.reload).to be_group_hidden
+      expect(row.reload).not_to be_group_enabled
     end
 
     it 'refuses an agent' do
@@ -166,7 +166,7 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       show(true, user: agent)
 
       expect(response).to have_http_status(:unauthorized)
-      expect(row.reload).to be_group_hidden
+      expect(row.reload).not_to be_group_enabled
     end
 
     it 'refuses anything but a JSON boolean, and the roles it used to take' do
@@ -180,7 +180,7 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
         expect(response).to have_http_status(:unprocessable_entity), "accepted role #{role}"
       end
-      expect(row.reload).to be_group_hidden
+      expect(row.reload).not_to be_group_enabled
     end
   end
 end

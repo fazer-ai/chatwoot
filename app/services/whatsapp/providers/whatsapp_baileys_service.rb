@@ -397,33 +397,36 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     raise ProviderUnavailableError unless process_response(response)
   end
 
+  # Synced through this channel's number, whatever inbox the group's conversation is kept in (the
+  # account's system inbox, Whatsapp::Groups::SystemInbox).
   def sync_group(conversation, soft: false)
     group_contact = conversation.contact
-    inbox = conversation.inbox
+    inbox = whatsapp_channel.inbox
 
-    return false unless syncs_here?(conversation, group_contact, inbox)
+    return false unless syncs_here?(group_contact, inbox)
 
     metadata = group_metadata(group_contact.identifier)
     raise ProviderUnavailableError, 'Could not fetch group metadata' if metadata.blank?
 
     # Everything the provider is asked for is asked first, and only the writes run under the
-    # owner's chat lock, which hiding the group and moving its owner take too, and only while
-    # this inbox still files the group: the roster files every member as a contact, which a
-    # hidden group must not do (Whatsapp::Groups::Admission). False when it was skipped.
+    # group's lock, which turning it on or off takes too, and only while the group is kept: the
+    # roster files every member as a contact, which a group that is off must not do
+    # (Whatsapp::Groups::Admission). False when it was skipped.
     remote = fetch_group_extras(group_contact, soft)
-    participants = apply_as_owner(group_contact, inbox) { apply_group_metadata(group_contact, inbox, metadata, remote) }
+    participants = apply_while_kept(group_contact, inbox) { apply_group_metadata(group_contact, inbox, metadata, remote) }
     return false if participants.nil?
 
     participants.each { |entry| try_update_participant_avatar(entry[:contact]) } unless soft
     true
   end
 
-  # Nothing is fetched or applied otherwise, and the caller announces nothing: this inbox left
-  # the group, or is not where it is filed (checked again under the lock before any write).
-  def syncs_here?(conversation, group_contact, inbox)
-    return false if conversation.contact_inbox&.group_left?
+  # Nothing is fetched or applied otherwise, and the caller announces nothing: this number left
+  # the group, or the group is not kept (checked again under the lock before any write).
+  def syncs_here?(group_contact, inbox)
+    row = group_contact.contact_inboxes.find_by(inbox_id: inbox.id)
+    return false if row.nil? || row.group_left?
 
-    Whatsapp::Groups::Admission.filing_owner(group_contact)&.inbox_id == inbox.id
+    Whatsapp::Groups::Admission.kept?(group_contact)
   end
 
   def fetch_group_extras(group_contact, soft)
@@ -442,17 +445,13 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     nil
   end
 
-  # Answers the participants it filed, or nil when the group stopped being this inbox's to
-  # file. The writes run under the group contact's row lock, which moving the owner, hiding
-  # the group and blocking it all take to commit, so none of them lands halfway through a
-  # roster however long it takes: the owner and the block state are read under it.
-  def apply_as_owner(group_contact, inbox)
-    owner = Whatsapp::Groups::Admission.filing_owner(group_contact.reload)
-    return unless owner&.inbox_id == inbox.id
-
-    Whatsapp::Groups::Admission.with_owner_lock(owner, group_contact, ttl: Whatsapp::Session::Inbound::Locks::GROUP_SYNC_LOCK_TTL) do
+  # Answers the participants it filed, or nil when the group stopped being kept. The writes run
+  # under the group's lock and the group contact's row lock, which turning the group off and
+  # blocking it take to commit, so neither lands halfway through a roster however long it takes.
+  def apply_while_kept(group_contact, inbox)
+    Whatsapp::Groups::SystemInbox.under_group_lock(group_contact.reload, ttl: Whatsapp::Session::Inbound::Locks::GROUP_SYNC_LOCK_TTL) do
       group_contact.with_lock do
-        next unless Whatsapp::Groups::Admission.filing_owner(group_contact)&.id == owner.id
+        next unless syncs_here?(group_contact, inbox)
 
         yield
       end

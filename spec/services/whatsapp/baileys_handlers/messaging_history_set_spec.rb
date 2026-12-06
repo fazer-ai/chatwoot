@@ -1,7 +1,7 @@
 require 'rails_helper'
 
 describe Whatsapp::BaileysHandlers::MessagingHistorySet do
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   let(:webhook_verify_token) { 'valid_token' }
   let!(:whatsapp_channel) do
@@ -79,7 +79,8 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
                 groupNames: { group_jid => 'Obra da casa' } })
     end
 
-    expect(inbox.messages.find_by(source_id: 'A').conversation.contact.name).to eq('Obra da casa')
+    # Filed in the account's system inbox, where a group's conversation is kept.
+    expect(Message.where(account_id: inbox.account_id).find_by(source_id: 'A').conversation.contact.name).to eq('Obra da casa')
   end
 
   # One job per chat, so a chat locked by live traffic retries alone instead of holding up

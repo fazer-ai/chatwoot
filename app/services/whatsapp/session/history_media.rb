@@ -99,8 +99,8 @@ module Whatsapp::Session::HistoryMedia
   # Under the lock it looks again, since a download may have landed or given up, or an
   # agent deleted the message, since the caller looked: marking any of them pending would
   # hide the file, ask for one that is gone, or put a deleted message's caption back.
-  # The inbox the reference came from is kept with it: the row can move to another inbox
-  # (Whatsapp::Groups::Move) before the drain asks for the file.
+  # The inbox the reference came from is kept with it: a group's message is kept in the system
+  # inbox, which has no number, so the drain asks the inbox that delivered the file.
   def defer(message, inbound, inbox: nil)
     media = Whatsapp::Session::Inbound::MessageWriter.media_in(inbound)
     return if media&.ref.blank?

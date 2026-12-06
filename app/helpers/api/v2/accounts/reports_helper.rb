@@ -20,7 +20,7 @@ module Api::V2::Accounts::ReportsHelper
       params: build_params(type: :inbox, user_id: params[:user_id].presence)
     ).build
 
-    Current.account.inboxes.filter_map do |inbox|
+    Current.account.inboxes_with_system.filter_map do |inbox|
       report = reports.find { |r| r[:id] == inbox.id }
       # The builder drops inboxes the filtered agent never touched.
       next if report.blank?

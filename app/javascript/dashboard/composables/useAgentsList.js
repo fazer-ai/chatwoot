@@ -4,6 +4,7 @@ import {
   getSortedAgentsByAvailability,
 } from 'dashboard/helper/agentHelper';
 import { computed } from 'vue';
+import { groupAssignableKey } from 'dashboard/store/modules/inboxAssignableAgents';
 import { useI18n } from 'vue-i18n';
 
 /**
@@ -24,7 +25,12 @@ export function useAgentsList(
   const currentAccountId = useMapGetter('getCurrentAccountId');
   const assignable = useMapGetter('inboxAssignableAgents/getAssignableAgents');
 
-  const inboxId = computed(() => currentChat.value?.inbox_id);
+  // A WhatsApp group's conversation keeps its own list (groupAssignableKey).
+  const inboxId = computed(() =>
+    currentChat.value?.group_type === 'group'
+      ? groupAssignableKey(currentChat.value.id)
+      : currentChat.value?.inbox_id
+  );
   const isAgentSelected = computed(() => currentChat.value?.meta?.assignee);
 
   /**

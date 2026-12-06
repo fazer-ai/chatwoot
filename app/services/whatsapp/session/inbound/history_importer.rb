@@ -191,32 +191,30 @@ class Whatsapp::Session::Inbound::HistoryImporter
   # A group is the one chat whose author changes from message to message, so its sender
   # is resolved per message. Its own contact and thread are looked up each time too, which
   # is a query a group batch pays and a 1:1 batch does not.
+  #
+  # Filed in the group's one conversation in the account's system inbox
+  # (Whatsapp::Groups::Admission), whichever member's phone the history comes from, each message
+  # once, and only from the group's boundary on: what it sent while no number kept it is not kept.
   def import_group(message, archived)
     resolver = inbound::GroupResolver.new(inbox: inbox, group: message.chat, sender: message.sender, subject: subject_for(message.chat))
-    # Only a group this inbox owns (Whatsapp::Groups::Admission). A hidden group's history
-    # is not filed anywhere, and another member's history of a group someone else owns is
-    # the owner's to import: two phones' archives of one thread would interleave.
     admission = resolver.admission
     record_group_message(admission, message.sent_at, archived)
-    return unless admission.filed?
-    return if admission.relayed?
-    # What the group sent while it was hidden is not kept, whenever an import brings it.
-    return unless admission.admits_history_at?(message.sent_at)
-    return if admission.filed_in_retired_thread?(message.id)
+    return unless admission.filed? && admission.admits_history_at?(message.sent_at)
 
-    group = resolver.perform
-    conversation = track(resolver.conversation_for(group.group_contact_inbox, archived: archived, occurred_at: message.sent_at))
+    admission.with_lock(sent_at: message.sent_at, ttl: inbound::Locks::IMPORT_CHAT_LOCK_TTL) do
+      next if admission.stored_message(message.id)
 
-    write(conversation, group.sender_contact, message, relay: other_number(admission, group.sender_contact, message))
+      import_group_message(resolver, admission, message, archived)
+    end
   end
 
-  # A participant that is another of the account's numbers wrote as the account: stored as sent,
-  # through that number (Whatsapp::Groups::Admission#account_author).
-  def other_number(admission, sender, message)
-    return unless message.incoming?
-
-    author = admission.account_author(sender, from_me: false)
-    Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: false, sent_via: admission.sent_via_for(author)) if author
+  def import_group_message(resolver, admission, message, archived)
+    group = resolver.perform
+    sender = group.sender_contact if message.incoming?
+    author = admission.account_author(sender, from_me: !message.incoming?)
+    relay = Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: author.nil?, sent_via: author)
+    conversation = track(admission.group_conversation(archived: archived, occurred_at: message.sent_at))
+    write(conversation, (sender if author.nil?), message, relay: relay)
   end
 
   # The gap is what the inbox missed while offline, so it can show a new group as a live

@@ -3,7 +3,7 @@ require 'rails_helper'
 RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
   subject(:dispatch) { Whatsapp::Session::Inbound::Dispatcher.dispatch(channel, event) }
 
-  include_context 'with groups owned by the inbox that sees them first'
+  include_context 'with groups kept by the inbox that sees them first'
 
   let(:channel) { create(:channel_whatsapp, provider: 'native', validate_provider_config: false, sync_templates: false) }
   let(:inbox) { channel.inbox }
@@ -437,28 +437,27 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
     let(:group_contact) do
       create(:contact, account: channel.account, identifier: '120363041234567890@g.us', group_type: :group)
     end
-    let(:group_contact_inbox) do
-      create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890')
+    # The group is on in this inbox and its one conversation is kept in the system inbox.
+    let(:system_row) do
+      create(:contact_inbox, inbox: inbox, contact: group_contact, source_id: '120363041234567890', group_enabled: true)
+      Whatsapp::Groups::SystemInbox.row_for!(group_contact)
     end
     let!(:existing) do
-      create(:conversation, inbox: inbox, account: channel.account, contact: group_contact,
-                            contact_inbox: group_contact_inbox, group_type: :group, status: :snoozed)
+      create(:conversation, inbox: system_row.inbox, account: channel.account, contact: group_contact,
+                            contact_inbox: system_row, group_type: :group, status: :snoozed)
     end
 
     it 'reuses the snoozed thread instead of opening a second one' do
-      expect { group_dispatch }.not_to change(inbox.conversations, :count)
+      expect { group_dispatch }.not_to change(Conversation, :count)
 
-      expect(inbox.messages.last.conversation_id).to eq(existing.id)
+      expect(Message.find_by!(source_id: '3EB0AAAA0002').conversation_id).to eq(existing.id)
     end
 
-    context 'when the thread was resolved and the inbox locks to a single conversation' do
-      before do
-        existing.update!(status: :resolved)
-        inbox.update!(lock_to_single_conversation: true)
-      end
+    context 'when the thread was resolved' do
+      before { existing.update!(status: :resolved) }
 
-      it 'reuses it too' do
-        expect { group_dispatch }.not_to change(inbox.conversations, :count)
+      it 'reuses it too, since the system inbox locks to a single conversation' do
+        expect { group_dispatch }.not_to change(Conversation, :count)
       end
     end
   end

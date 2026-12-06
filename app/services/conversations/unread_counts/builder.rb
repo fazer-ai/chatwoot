@@ -64,15 +64,15 @@ class Conversations::UnreadCounts::Builder
     end
   end
 
-  # The inboxes each WhatsApp group of the batch is on in.
+  # The real inboxes each WhatsApp group of the batch is seen through (GroupAudience.visible_rows).
   def group_inboxes_for(rows)
     return {} unless GroupAudience.groups_enabled?
 
     contact_ids = rows.select { |row| row[:group_type] == 'group' }.pluck(:contact_id)
     return {} if contact_ids.empty?
 
-    ContactInbox.group_enabled.where(contact_id: contact_ids).pluck(:contact_id, :inbox_id)
-                .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
+    GroupAudience.visible_rows.where(contact_id: contact_ids).pluck(:contact_id, :inbox_id)
+                 .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
   end
 
   def label_ids_for(cached_label_list)

@@ -3,6 +3,10 @@ class Api::V1::Accounts::Conversations::ScheduledMessagesController < Api::V1::A
 
   before_action :scheduled_message, only: [:update, :destroy]
 
+  rescue_from Whatsapp::Groups::SendAs::NotAllowed do |e|
+    render json: { error: e.message }, status: :unprocessable_entity
+  end
+
   MAX_LIMIT = 100
 
   def index
@@ -17,12 +21,14 @@ class Api::V1::Accounts::Conversations::ScheduledMessagesController < Api::V1::A
     @scheduled_message = build_scheduled_message
     authorize @scheduled_message
     @scheduled_message.assign_attributes(scheduled_message_params)
+    assign_send_as(@scheduled_message)
     @scheduled_message.save!
     dispatch_event(SCHEDULED_MESSAGE_CREATED, scheduled_message: @scheduled_message)
   end
 
   def update
     @scheduled_message.assign_attributes(scheduled_message_params)
+    assign_send_as(@scheduled_message)
     @scheduled_message.attachment.purge if params[:remove_attachment].present? && @scheduled_message.attachment.attached?
     @scheduled_message.save!
     dispatch_event(SCHEDULED_MESSAGE_UPDATED, scheduled_message: @scheduled_message)
@@ -47,6 +53,17 @@ class Api::V1::Accounts::Conversations::ScheduledMessagesController < Api::V1::A
 
   def build_scheduled_message
     @conversation.scheduled_messages.new(account: Current.account, inbox: @conversation.inbox, author: Current.user)
+  end
+
+  # The number a message scheduled in a WhatsApp group leaves through, picked in the composer as
+  # for a message sent now (#1050), or the author's one possible number. Kept on an edit that names
+  # none, once it has one.
+  def assign_send_as(record)
+    return unless params.key?(:send_as_inbox_id) || record.sent_via_inbox_id.nil?
+
+    record.assign_attributes(
+      Whatsapp::Groups::SendAs.attributes_for(user: Current.user, conversation: @conversation, inbox_id: params[:send_as_inbox_id], outgoing: true)
+    )
   end
 
   def scheduled_message_params

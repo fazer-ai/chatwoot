@@ -57,8 +57,8 @@ class Contacts::ContactableInboxesService
 
   # A group is reached only through a number the provider recorded in it, under the group's own
   # id (ContactInboxBuilder makes no membership from a request), never through its phone. And
-  # only through the one its conversation lives in (Whatsapp::Groups::Admission.replies_through?):
-  # another member's thread could not send.
+  # only through one the group is on in, which is what a message there can be sent through
+  # (Whatsapp::Groups::SendAs). The conversation itself is kept in the system inbox.
   def whatsapp_group_inbox(inbox)
     membership = group_memberships[inbox.id]
     return if membership.nil? || !Whatsapp::Groups::Admission.handles_groups?(inbox)
@@ -74,8 +74,7 @@ class Contacts::ContactableInboxesService
     rows = group_rows_in_group
     return rows unless Whatsapp::Session::Registry.groups_enabled?
 
-    owner = Whatsapp::Groups::Admission.filing_owner(@contact)
-    rows.select { |row| row.id == owner&.id }
+    rows.select(&:group_enabled?)
   end
 
   # Only rows that name the group, the oldest first: an older row an API call wrote under a phone

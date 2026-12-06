@@ -1,7 +1,7 @@
 {
   "CONVERSATION": {
     "ANNOUNCEMENT_MODE_BANNER": "Apenas administradores têm permissão para enviar mensagens neste grupo",
-    "GROUP_LEFT_BANNER": "Você não faz mais parte deste grupo e não pode enviar mensagens nele",
+    "GROUP_NO_NUMBER_BANNER": "Nenhuma das suas caixas pode enviar neste grupo.",
     "GROUPS_DISABLED_BANNER": "As mensagens de grupo estão desativadas. Ative o suporte completo a grupos (gratuito) para ver e enviar mensagens.",
     "GROUPS_DISABLED_BANNER_NON_ADMIN": "As mensagens de grupo estão desativadas. Entre em contato com o administrador para ativar o suporte completo a grupos.",
     "GROUPS_DISABLED_CTA": "Saiba como ativar (gratuito)",
@@ -11,7 +11,7 @@
       "SIGNATURE_LABEL_BOTTOM": "↑ Assinatura",
       "SIGNATURE_LABEL_BOTTOM_TOOLTIP": "A assinatura será enviada no final da mensagem",
       "ANNOUNCEMENT_MODE_RESTRICTED": "Apenas administradores têm permissão para enviar mensagens neste grupo",
-      "GROUP_LEFT_RESTRICTED": "Você não faz mais parte deste grupo e não pode enviar mensagens nele",
+      "GROUP_NO_NUMBER_RESTRICTED": "Nenhuma das suas caixas pode enviar neste grupo.",
       "GROUPS_DISABLED_RESTRICTED": "As mensagens de grupo estão desativadas — ative gratuitamente",
       "GROUP_DISABLED_RESTRICTED": "Grupo desabilitado. Ligue o grupo numa caixa para responder."
     },
