@@ -9,9 +9,8 @@
 # The two copies are two webhooks, and their jobs can run in either order (two workers picking
 # up a backlog start them together). An HD copy that finds no standard message waits for it the
 # way a job waits for a busy chat, by retrying, and only after WAIT_FOR_STANDARD_COPY without
-# one is it filed as a message of its own. Even then it is filed under the standard copy's id,
-# the one replies, reactions and receipts point at, so a standard copy that turns up later
-# still finds its message and is not filed a second time.
+# one is it filed as a message of its own, leaving a note under the standard copy's id so a
+# standard copy that turns up even later is recognized and not filed beside it.
 module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
   extend ActiveSupport::Concern
 
@@ -29,39 +28,40 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler
   # Receipts keep coming under the HD copy's own id, which has no row of its own once merged.
   HD_COPY_MERGED_KEY = 'BAILEYS_HD_COPY_MERGED::%<inbox_id>s::%<source_id>s'.freeze
   HD_COPY_MERGED_TTL = 30.days
+  HD_COPY_FILED_ALONE_KEY = 'BAILEYS_HD_COPY_FILED_ALONE::%<inbox_id>s::%<source_id>s'.freeze
 
   private
 
-  # True when this message is the HD copy of a stored message and the pair now lives in that
-  # row, so there is nothing left to file. Raises Locks::Busy, which retries the job, while
-  # the standard copy may still be on its way.
+  # True when this message is one copy of an HD pair whose other copy already holds the
+  # message, so there is nothing left to file. Raises Locks::Busy, which retries the job, while
+  # the standard copy of an HD copy may still be on its way.
   def settled_as_hd_copy_pair?
     parent_id = dual_upload_parent_id
-    return false if parent_id.blank?
+    return standard_copy_of_hd_copy_filed_alone? if parent_id.blank?
 
     standard = inbox.messages.find_by(source_id: parent_id)
     return merge_into_standard_message(standard) if standard
 
     raise Whatsapp::Session::Inbound::Locks::Busy, "HD copy #{raw_message_id} waits for #{parent_id}" if waiting_for_standard_copy?
 
-    @hd_copy_filed_alone = { hd_id: raw_message_id, standard_id: parent_id }
-    mark_hd_copy_merged
+    Redis::Alfred.set(hd_copy_filed_alone_key(parent_id), raw_message_id, ex: HD_COPY_MERGED_TTL)
     false
   end
 
-  # The id the message being filed is stored under: the standard copy's for an HD copy filed
-  # on its own (settled_as_hd_copy_pair?), its own for everything else. Keyed by the HD id, so
-  # nothing else in the same webhook batch can pick it up.
-  def filed_source_id
-    hd_copy_filed_alone? ? @hd_copy_filed_alone[:standard_id] : raw_message_id
+  # A standard copy arriving after its HD copy gave up waiting and was filed: the HD row is
+  # the message, and the standard copy's receipts are acknowledged like a merged copy's.
+  def standard_copy_of_hd_copy_filed_alone?
+    return false unless should_attach_media?
+
+    hd_copy_id = Redis::Alfred.get(hd_copy_filed_alone_key(raw_message_id))
+    return false if hd_copy_id.blank? || !inbox.messages.exists?(source_id: hd_copy_id)
+
+    mark_hd_copy_merged
+    true
   end
 
-  def hd_copy_content_attributes
-    hd_copy_filed_alone? ? { HD_SOURCE_ID => raw_message_id } : {}
-  end
-
-  def hd_copy_filed_alone?
-    @hd_copy_filed_alone.present? && @hd_copy_filed_alone[:hd_id] == raw_message_id
+  def hd_copy_filed_alone_key(standard_id)
+    format(HD_COPY_FILED_ALONE_KEY, inbox_id: inbox.id, source_id: standard_id)
   end
 
   def mark_hd_copy_merged

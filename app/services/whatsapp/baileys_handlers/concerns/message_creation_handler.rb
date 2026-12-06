@@ -39,10 +39,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
     {
       account_id: filing_inbox.account_id,
       inbox_id: filing_inbox.id,
-      source_id: filed_source_id,
+      source_id: raw_message_id,
       sender: incoming? ? sender : nil,
       message_type: incoming? ? :incoming : :outgoing,
-      content_attributes: build_message_content_attributes.merge(relay_content_attributes).merge(hd_copy_content_attributes)
+      content_attributes: build_message_content_attributes.merge(relay_content_attributes)
     }
   end
 

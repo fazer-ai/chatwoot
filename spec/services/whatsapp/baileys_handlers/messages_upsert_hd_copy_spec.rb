@@ -92,32 +92,37 @@ describe Whatsapp::BaileysHandlers::MessagesUpsert do
     expect(stored_bytes(inbox.messages.find_by!(source_id: 'SD4'))).to eq(['hd HD4'])
   end
 
-  it 'retries an HD copy whose standard one is not stored yet, then stores it under the standard id' do
+  it 'retries an HD copy whose standard one is not stored yet, then stores it as its own message' do
     hd = hd_copy('HD5', 'SD5')
     expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
     expect(inbox.messages.where(source_id: %w[HD5 SD5])).to be_empty
 
     travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) do
       expect { deliver(hd) }.to change(inbox.messages, :count).by(1)
-      # A standard copy held up even longer finds its message already there.
-      expect { deliver(standard_copy('SD5')) }.not_to change(Message, :count)
     end
 
-    message = inbox.messages.find_by!(source_id: 'SD5')
-    expect(stored_bytes(message)).to eq(['hd HD5'])
-    expect(message.content_attributes['hd_source_id']).to eq('HD5')
+    expect(stored_bytes(inbox.messages.find_by!(source_id: 'HD5'))).to eq(['hd HD5'])
   end
 
-  it 'keeps the id of the next message in the same webhook after an HD copy filed alone' do
+  it 'does not file a standard copy that arrives after its HD copy was stored on its own' do
     hd = hd_copy('HD14', 'SD14')
     expect { deliver(hd) }.to raise_error(Whatsapp::Session::Inbound::Locks::Busy)
+    travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) { deliver(hd) }
 
-    travel(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::WAIT_FOR_STANDARD_COPY + 1.second) do
-      deliver(hd, standard_copy('OTHER14'))
-    end
+    expect { deliver(standard_copy('SD14')) }.not_to change(Message, :count)
+    expect(inbox.messages.where(source_id: 'SD14')).to be_empty
 
-    expect(inbox.messages.where(source_id: 'SD14').count).to eq(1)
-    expect(stored_bytes(inbox.messages.find_by!(source_id: 'OTHER14'))).to eq(['standard OTHER14'])
+    params = { webhookVerifyToken: webhook_verify_token, event: 'messages.update',
+               data: [{ key: key('SD14', from_me: true), update: { status: 3 } }] }
+    expect { Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: params).perform }.not_to raise_error
+  end
+
+  # The note is left before the HD copy is filed, and filing can still stop short of a row.
+  it 'files the standard copy when the HD copy that left a note was never stored' do
+    key = format(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::HD_COPY_FILED_ALONE_KEY, inbox_id: inbox.id, source_id: 'SD16')
+    Redis::Alfred.set(key, 'HD16', ex: 1.day)
+
+    expect { deliver(standard_copy('SD16')) }.to change(inbox.messages, :count).by(1)
   end
 
   it 'drops an HD copy from a blocked contact without waiting for its standard copy' do
