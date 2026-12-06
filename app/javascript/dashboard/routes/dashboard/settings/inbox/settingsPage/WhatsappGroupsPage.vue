@@ -135,6 +135,8 @@ const toggleShown = (group, shown) =>
       : t('INBOX_MGMT.WHATSAPP_GROUPS.HIDDEN')
   );
 
+const elsewherePhoneId = row => `whatsapp-group-elsewhere-phone-${row.id}`;
+
 const openElsewhere = group => {
   elsewhereGroup.value = group;
   elsewhereRows.value = group.shown_elsewhere.map(inbox => ({
@@ -382,17 +384,24 @@ onMounted(fetchGroups);
             >
               {{ row.name }}
             </span>
+            <!-- A number reads left-to-right whatever the dashboard direction is, and sits at the start of the row. -->
             <span
               v-if="row.phone_number"
-              class="text-xs truncate text-n-slate-11"
+              :id="elsewherePhoneId(row)"
+              dir="ltr"
+              class="self-start max-w-full text-xs truncate text-n-slate-11"
               data-testid="whatsapp-group-elsewhere-phone"
             >
               {{ row.phone_number }}
             </span>
           </div>
+          <!-- Two inboxes can share a name: the number is what a screen reader tells them apart by. -->
           <Switch
             :model-value="row.shown"
             :disabled="!isAdmin || savingElsewhereId === row.id"
+            :aria-describedby="
+              row.phone_number ? elsewherePhoneId(row) : undefined
+            "
             :aria-label="
               t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.TOGGLE_ARIA', {
                 groupName: elsewhereGroup?.name || '',
