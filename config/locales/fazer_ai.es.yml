@@ -57,6 +57,7 @@ es:
         item_titles_not_unique: Los títulos de las opciones de la lista interactiva deben ser distintos entre sí
     scheduled_messages:
       cannot_delete_processed: No se puede eliminar un mensaje programado que ya se envió o que falló
+      cancel_not_allowed: Solo su autor, un administrador o quien tenga acceso a la bandeja por la que sale puede eliminar este mensaje programado.
     conversations:
       already_assigned: "%{agent_name} ya está atendiendo esta conversación."
       outside_working_hours: "Esta bandeja está fuera de su horario de atención, así que sus conversaciones no se pueden asignar ahora."

@@ -188,7 +188,10 @@ const confirmDelete = async () => {
     });
     closeDeleteConfirm();
   } catch (error) {
-    useAlert(t('SCHEDULED_MESSAGES.ERRORS.DELETE_FAILED'));
+    useAlert(
+      error?.response?.data?.error ||
+        t('SCHEDULED_MESSAGES.ERRORS.DELETE_FAILED')
+    );
   }
 };
 
@@ -199,7 +202,10 @@ const stopRecurring = async recurringMessage => {
       recurringScheduledMessageId: recurringMessage.id,
     });
   } catch (error) {
-    useAlert(t('SCHEDULED_MESSAGES.ERRORS.DELETE_FAILED'));
+    useAlert(
+      error?.response?.data?.error ||
+        t('SCHEDULED_MESSAGES.ERRORS.DELETE_FAILED')
+    );
   }
 };
 

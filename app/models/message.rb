@@ -84,6 +84,13 @@ class Message < ApplicationRecord
   validates :content, length: { maximum: 150_000 }
   validates :processed_message_content, length: { maximum: 150_000 }
   validate :group_outbound_allowed, if: :group_outbound?
+  validate :sent_via_inbox_in_account, if: -> { sent_via_inbox_id.present? && will_save_change_to_sent_via_inbox_id? }
+
+  # Set by the WhatsApp writers that store what a provider reported (an echo of a message sent from
+  # the phone, a history import, a reaction): the number that wrote it is a fact the provider gave,
+  # not a pick someone made, so the send rule does not apply to it. Never set from a request: a
+  # provider id sent through the API is held to the rule like any other message (#1064).
+  attr_accessor :provider_ingested
 
   # when you have a temperory id in your frontend and want it echoed back via action cable
   attr_accessor :echo_id
@@ -694,16 +701,23 @@ class Message < ApplicationRecord
   # A WhatsApp group's outgoing message names the account's number it leaves through, and only a
   # person allowed to act through that number may write or change it (Whatsapp::Groups::SendAs.allowed?):
   # the one rule every outgoing path in a group is held to, whichever endpoint, job or service
-  # writes the row. Checked when the message is created to be sent (a row the provider reported,
-  # which carries its WhatsApp id from the start, is not a send) and whenever a person changes it
+  # writes the row. Checked when the message is created to be sent (a row a WhatsApp writer stores
+  # as the provider reported it, `provider_ingested`, is not a send) and whenever a person changes it
   # afterwards: a retry, an edit, a revoke, a reaction swapped or taken back.
   def group_outbound?
     return false unless (outgoing? || template?) && !private?
     return false unless Whatsapp::Groups::SendAs.group_thread?(conversation)
 
-    return source_id.blank? if new_record?
+    return !provider_ingested if new_record?
 
     Current.user.present? && group_resend_change?
+  end
+
+  # The number a message names is always one of its own account's, whoever writes it.
+  def sent_via_inbox_in_account
+    return if Inbox.exists?(id: sent_via_inbox_id, account_id: account_id)
+
+    errors.add(:sent_via_inbox_id, I18n.t('errors.whatsapp.send_as_not_allowed'))
   end
 
   # What a person changes to act through the number again: the body (an edit, a revoke, a reaction

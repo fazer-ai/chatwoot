@@ -57,6 +57,7 @@ en:
         item_titles_not_unique: The interactive list option titles must be different from each other
     scheduled_messages:
       cannot_delete_processed: Cannot delete a scheduled message that has already been sent or failed
+      cancel_not_allowed: Only its author, an administrator or someone with access to the inbox it goes out through can remove this scheduled message.
     conversations:
       already_assigned: "%{agent_name} is already handling this conversation."
       outside_working_hours: "This inbox is outside its business hours, so its conversations cannot be assigned right now."

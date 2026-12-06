@@ -67,7 +67,7 @@ class Whatsapp::Session::Inbound::ReactionStore
                                   sender: reaction.from_me ? nil : sender,
                                   message_type: reaction.from_me ? :outgoing : :incoming,
                                   sent_via_inbox_id: (sent_via&.id if reaction.from_me),
-                                  content: reaction.emoji, content_attributes: new_content_attributes)
+                                  content: reaction.emoji, content_attributes: new_content_attributes, provider_ingested: true)
   end
 
   def new_content_attributes

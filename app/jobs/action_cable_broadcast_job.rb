@@ -62,13 +62,18 @@ class ActionCableBroadcastJob < ApplicationJob
     conversation.widget_push_event_data.merge(account_id: data[:account_id])
   end
 
+  # A WhatsApp group's conversation names to each member only the inboxes that member sees
+  # (Conversations::AudienceNarrowing, #1064).
   def broadcast_to_members(members, event_name, broadcast_data)
+    if Conversations::AudienceNarrowing.carries_audience?(broadcast_data)
+      audience = Conversations::AudienceNarrowing.new(account_id: broadcast_data[:account_id] || broadcast_data['account_id'], tokens: members)
+    end
     members.each do |member|
       ActionCable.server.broadcast(
         member,
         {
           event: event_name,
-          data: broadcast_data
+          data: audience ? audience.data_for(member, broadcast_data) : broadcast_data
         }
       )
     end

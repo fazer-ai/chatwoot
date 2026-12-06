@@ -99,6 +99,8 @@ export const actions = {
     commit(types.SET_RECURRING_SCHEDULED_MESSAGES_UI_FLAG, {
       isDeleting: true,
     });
+    // No catch: the request error goes up whole, with the reason a group schedule may not be
+    // removed in its response.
     try {
       const normalizedConversationId = Number(conversationId);
       const response = await RecurringScheduledMessagesAPI.delete(
@@ -109,8 +111,6 @@ export const actions = {
         conversationId: normalizedConversationId,
         data: response.data,
       });
-    } catch (error) {
-      throw new Error(error);
     } finally {
       commit(types.SET_RECURRING_SCHEDULED_MESSAGES_UI_FLAG, {
         isDeleting: false,
