@@ -5,11 +5,24 @@
       "ATTACHMENT_ADD": "Adicionar anexo",
       "TEMPLATE_SELECT": "Usar template",
       "TEMPLATE_SELECTED": "Modelo: {name}",
-      "TEMPLATE_USE": "Usar este template"
+      "TEMPLATE_USE": "Usar este template",
+      "INTERACTIVE_LIST": {
+        "BODY_LABEL": "Mensagem",
+        "BODY_PLACEHOLDER": "Olá {'{{'}contact.name{'}}'}, como podemos ajudar hoje?",
+        "BUTTON_LABEL": "Texto do botão",
+        "BUTTON_PLACEHOLDER": "Opções",
+        "ITEMS_LABEL": "Opções",
+        "ITEM_TITLE_PLACEHOLDER": "Título",
+        "ITEM_DESCRIPTION_PLACEHOLDER": "Descrição (opcional)",
+        "ADD_ITEM": "Adicionar opção",
+        "HELP": "Nas caixas de entrada do WhatsApp Cloud e do 360dialog, o contato vê uma lista que abre pelo botão, e a escolha chega com o título da opção, então use \"Conteúdo da mensagem igual a <título>\" para reagir a ela. Nos outros canais, as opções chegam como texto numerado e o contato digita a resposta, em geral o número: inclua esses valores na mesma condição.",
+        "REMOVE_ITEM": "Remover opção {position}"
+      }
     },
     "ACTIONS": {
       "CREATE_SCHEDULED_MESSAGE": "Criar Mensagem Agendada",
-      "REMOVE_CUSTOM_ATTRIBUTE": "Remover atributo personalizado"
+      "REMOVE_CUSTOM_ATTRIBUTE": "Remover atributo personalizado",
+      "SEND_INTERACTIVE_LIST": "Enviar lista interativa"
     },
     "ATTRIBUTES": {
       "SENDER": "Remetente",
@@ -36,6 +49,11 @@
           "INBOX_ERROR": "Escolha pelo menos uma caixa de entrada para essa espera."
         }
       }
+    },
+    "ERRORS": {
+      "INTERACTIVE_LIST_INCOMPLETE": "Preencha a mensagem, o texto do botão e o título de cada opção",
+      "INTERACTIVE_LIST_TOO_LONG": "A lista passa dos limites do WhatsApp: mensagem com 1024 caracteres, botão com 20, título com 24, descrição com 72, até 10 opções",
+      "INTERACTIVE_LIST_DUPLICATE_TITLES": "Cada opção precisa de um título diferente"
     }
   }
 }

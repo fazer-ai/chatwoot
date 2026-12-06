@@ -441,6 +441,27 @@ describe Whatsapp::Providers::WhatsappCloudService do
         expect(service.send_message('+123456789', message)).to eq 'message_id'
       end
 
+      it 'sends a list with the message button text even with few options and no descriptions' do
+        items = [{ title: 'Falar com vendas', value: 'Falar com vendas' }, { title: 'Suporte', value: 'Suporte' }]
+        message = create(:message, message_type: :outgoing, content: 'Escolha:', inbox: whatsapp_channel.inbox,
+                                   content_type: 'input_select', content_attributes: { items: items, button_text: 'Ver opções' })
+
+        expected_action = {
+          button: 'Ver opções',
+          sections: [{ rows: items.map { |item| { id: item[:value], title: item[:title] } } }]
+        }.to_json
+
+        stub_request(:post, 'https://graph.facebook.com/v13.0/123456789/messages')
+          .with(
+            body: {
+              messaging_product: 'whatsapp', to: '+123456789',
+              interactive: { type: 'list', body: { text: 'Escolha:' }, action: expected_action },
+              type: 'interactive'
+            }.to_json
+          ).to_return(status: 200, body: whatsapp_response.to_json, headers: response_headers)
+        expect(service.send_message('+123456789', message)).to eq 'message_id'
+      end
+
       it 'calls message endpoints with list payload when number of items is greater than 3' do
         items = [
           { title: 'Burito', value: 'Burito', description: 'A tortilla wrap with fillings' },

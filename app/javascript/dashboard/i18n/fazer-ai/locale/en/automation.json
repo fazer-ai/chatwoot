@@ -5,11 +5,24 @@
       "ATTACHMENT_ADD": "Add attachment",
       "TEMPLATE_SELECT": "Use template",
       "TEMPLATE_SELECTED": "Template: {name}",
-      "TEMPLATE_USE": "Use this template"
+      "TEMPLATE_USE": "Use this template",
+      "INTERACTIVE_LIST": {
+        "BODY_LABEL": "Message",
+        "BODY_PLACEHOLDER": "Hi {'{{'}contact.name{'}}'}, how can we help you today?",
+        "BUTTON_LABEL": "Button text",
+        "BUTTON_PLACEHOLDER": "Options",
+        "ITEMS_LABEL": "Options",
+        "ITEM_TITLE_PLACEHOLDER": "Title",
+        "ITEM_DESCRIPTION_PLACEHOLDER": "Description (optional)",
+        "ADD_ITEM": "Add option",
+        "HELP": "WhatsApp Cloud and 360dialog inboxes show a list that opens from the button, and a contact who picks an option replies with its title, so use \"Message content equal to <title>\" to react to it. Other channels receive the options as numbered text, where the contact types the reply, usually the number: add those values to the same condition.",
+        "REMOVE_ITEM": "Remove option {position}"
+      }
     },
     "ACTIONS": {
       "CREATE_SCHEDULED_MESSAGE": "Create Scheduled Message",
-      "REMOVE_CUSTOM_ATTRIBUTE": "Remove custom attribute"
+      "REMOVE_CUSTOM_ATTRIBUTE": "Remove custom attribute",
+      "SEND_INTERACTIVE_LIST": "Send interactive list"
     },
     "ATTRIBUTES": {
       "SENDER": "Sender",
@@ -36,6 +49,11 @@
           "INBOX_ERROR": "Choose at least one inbox for this wait."
         }
       }
+    },
+    "ERRORS": {
+      "INTERACTIVE_LIST_INCOMPLETE": "Fill in the message, the button text and a title for every option",
+      "INTERACTIVE_LIST_TOO_LONG": "The list is over the WhatsApp limits: message 1024 characters, button 20, title 24, description 72, up to 10 options",
+      "INTERACTIVE_LIST_DUPLICATE_TITLES": "Each option needs a different title"
     }
   }
 }

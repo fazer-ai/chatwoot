@@ -98,6 +98,7 @@ const ACTION_ICONS = {
   send_email_to_team: 'i-lucide-send',
   send_email_transcript: 'i-lucide-mail',
   send_message: 'i-lucide-message-square',
+  send_interactive_list: 'i-lucide-list',
   add_private_note: 'i-lucide-sticky-note',
   send_attachment: 'i-lucide-paperclip',
   send_webhook_event: 'i-lucide-webhook',
@@ -454,7 +455,8 @@ export const showActionInput = (automationActionTypes, action) => {
   if (
     action === 'send_email_to_team' ||
     action === 'send_message' ||
-    action === 'create_scheduled_message'
+    action === 'create_scheduled_message' ||
+    action === 'send_interactive_list'
   )
     return false;
   const type = automationActionTypes.find(i => i.key === action)?.inputType;

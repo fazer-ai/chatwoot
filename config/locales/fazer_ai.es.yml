@@ -42,6 +42,17 @@ es:
       scheduled_message:
         delay_out_of_range: El retraso debe estar entre 1 minuto y 999 días
         content_attachment_or_template_required: El mensaje programado debe tener contenido, un archivo adjunto o una plantilla
+      interactive_list:
+        body_required: La lista interactiva necesita un texto de mensaje
+        body_too_long: El mensaje de la lista interactiva puede tener como máximo 1024 caracteres
+        button_text_required: La lista interactiva necesita un texto para el botón
+        button_text_too_long: El texto del botón de la lista interactiva puede tener como máximo 20 caracteres
+        items_count: La lista interactiva necesita entre 1 y 10 opciones
+        items_invalid: Cada opción de la lista interactiva necesita un título
+        item_title_required: Cada opción de la lista interactiva necesita un título
+        item_title_too_long: El título de una opción de la lista interactiva puede tener como máximo 24 caracteres
+        item_description_too_long: La descripción de una opción de la lista interactiva puede tener como máximo 72 caracteres
+        item_titles_not_unique: Los títulos de las opciones de la lista interactiva deben ser distintos entre sí
     scheduled_messages:
       cannot_delete_processed: No se puede eliminar un mensaje programado que ya se envió o que falló
     conversations:

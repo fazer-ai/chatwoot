@@ -695,6 +695,23 @@ describe Whatsapp::IncomingMessageService do
       end
     end
 
+    context 'when a contact picks an option from an interactive list' do
+      it 'stores the option title as the message content, which content conditions compare against' do
+        params = {
+          'contacts' => [{ 'profile' => { 'name' => 'Contato Teste' }, 'wa_id' => '2423423243' }],
+          'messages' => [{ 'from' => '2423423243', 'id' => 'wamid.list-reply',
+                           :interactive => {
+                             'type' => 'list_reply',
+                             'list_reply' => { 'id' => 'row-vendas', 'title' => 'Falar com vendas', 'description' => 'Planos e preços' }
+                           },
+                           'timestamp' => '1633034394', 'type' => 'interactive' }]
+        }.with_indifferent_access
+        described_class.new(inbox: whatsapp_channel.inbox, params: params).perform
+
+        expect(whatsapp_channel.inbox.messages.last.content).to eq('Falar com vendas')
+      end
+    end
+
     # ref: https://github.com/chatwoot/chatwoot/issues/3795#issuecomment-1018057318
     context 'when valid template button message params' do
       it 'creates appropriate conversations, message and contacts' do
