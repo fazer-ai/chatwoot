@@ -42,6 +42,17 @@ pt_BR:
       scheduled_message:
         delay_out_of_range: O atraso deve ser entre 1 minuto e 999 dias
         content_attachment_or_template_required: A mensagem agendada deve ter conteúdo, anexo ou template
+      interactive_list:
+        body_required: A lista interativa precisa de um texto de mensagem
+        body_too_long: A mensagem da lista interativa pode ter no máximo 1024 caracteres
+        button_text_required: A lista interativa precisa de um texto para o botão
+        button_text_too_long: O texto do botão da lista interativa pode ter no máximo 20 caracteres
+        items_count: A lista interativa precisa ter de 1 a 10 opções
+        items_invalid: Cada opção da lista interativa precisa de um título
+        item_title_required: Cada opção da lista interativa precisa de um título
+        item_title_too_long: O título de uma opção da lista interativa pode ter no máximo 24 caracteres
+        item_description_too_long: A descrição de uma opção da lista interativa pode ter no máximo 72 caracteres
+        item_titles_not_unique: Os títulos das opções da lista interativa precisam ser diferentes entre si
     scheduled_messages:
       cannot_delete_processed: Não é possível excluir uma mensagem agendada que já foi enviada ou falhou
     conversations:

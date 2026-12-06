@@ -61,6 +61,12 @@ class AutomationRules::ActionService < ActionService
     Messages::MessageBuilder.new(nil, @conversation, params).perform
   end
 
+  def send_interactive_list(params)
+    return if conversation_a_tweet?
+
+    AutomationRules::InteractiveListService.new(rule: @rule, conversation: @conversation, params: params[0]).perform
+  end
+
   def add_private_note(message)
     return if conversation_a_tweet?
 

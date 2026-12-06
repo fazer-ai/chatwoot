@@ -52,7 +52,8 @@ module Whatsapp::BaileysHandlers::MessagesUpsert
   # would require updating this flagging logic.
   def handle_revoke
     # A group message is filed once, in the group's conversation in the system inbox.
-    return unless find_relayed_group_message(protocol_revoke_target_id) || find_message_by_source_id(protocol_revoke_target_id)
+    return unless find_relayed_group_message(protocol_revoke_target_id) || find_message_by_source_id(protocol_revoke_target_id) ||
+                  find_hd_pair_message(protocol_revoke_target_id)
 
     @message.update!(deleted_by_contact: true)
   end

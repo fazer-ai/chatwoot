@@ -149,6 +149,10 @@ export const AUTOMATIONS = {
         name: 'CREATE_SCHEDULED_MESSAGE',
       },
       {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
+      },
+      {
         key: 'send_email_transcript',
         name: 'SEND_EMAIL_TRANSCRIPT',
       },
@@ -290,6 +294,10 @@ export const AUTOMATIONS = {
       {
         key: 'create_scheduled_message',
         name: 'CREATE_SCHEDULED_MESSAGE',
+      },
+      {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
       },
       {
         key: 'send_email_transcript',
@@ -443,6 +451,10 @@ export const AUTOMATIONS = {
         name: 'CREATE_SCHEDULED_MESSAGE',
       },
       {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
+      },
+      {
         key: 'send_email_transcript',
         name: 'SEND_EMAIL_TRANSCRIPT',
       },
@@ -588,6 +600,10 @@ export const AUTOMATIONS = {
         name: 'CREATE_SCHEDULED_MESSAGE',
       },
       {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
+      },
+      {
         key: 'send_email_transcript',
         name: 'SEND_EMAIL_TRANSCRIPT',
       },
@@ -717,6 +733,10 @@ export const AUTOMATIONS = {
       {
         key: 'create_scheduled_message',
         name: 'CREATE_SCHEDULED_MESSAGE',
+      },
+      {
+        key: 'send_interactive_list',
+        name: 'SEND_INTERACTIVE_LIST',
       },
       {
         key: 'send_email_transcript',
@@ -872,6 +892,11 @@ export const AUTOMATION_ACTION_TYPES = [
     inputType: 'scheduled_message',
   },
   {
+    key: 'send_interactive_list',
+    label: 'SEND_INTERACTIVE_LIST',
+    inputType: 'interactive_list',
+  },
+  {
     key: 'add_private_note',
     label: 'ADD_PRIVATE_NOTE',
     inputType: 'textarea',
@@ -892,6 +917,15 @@ export const AUTOMATION_ACTION_TYPES = [
     inputType: 'multi_select',
   },
 ];
+
+// WhatsApp's limits for an interactive list message, mirrored by AutomationRules::InteractiveListService.
+export const INTERACTIVE_LIST_LIMITS = {
+  MAX_ITEMS: 10,
+  MAX_TITLE_LENGTH: 24,
+  MAX_DESCRIPTION_LENGTH: 72,
+  MAX_BUTTON_TEXT_LENGTH: 20,
+  MAX_BODY_LENGTH: 1024,
+};
 
 // Default delay for scheduled messages (24 hours in minutes)
 export const DEFAULT_SCHEDULED_MESSAGE_DELAY_MINUTES = 24 * 60;

@@ -49,6 +49,7 @@ class AutomationRule < ApplicationRecord
   validate :query_operator_presence
   validate :query_operator_value
   validate :scheduled_message_params
+  validate :interactive_list_params
   validates :account_id, presence: true
   validates :execution_delay, numericality: { only_integer: true, in: EXECUTION_DELAY_RANGE }, allow_nil: true
   validates :execution_delay_trigger, inclusion: { in: EXECUTION_DELAY_TRIGGERS }, allow_nil: true
@@ -71,7 +72,7 @@ class AutomationRule < ApplicationRecord
     %w[send_message add_label remove_label send_email_to_team assign_team assign_agent remove_assigned_agent
        remove_assigned_team send_webhook_event mute_conversation send_attachment change_status resolve_conversation
        open_conversation pending_conversation snooze_conversation change_priority send_email_transcript
-       add_private_note create_scheduled_message remove_custom_attribute].freeze
+       add_private_note create_scheduled_message remove_custom_attribute send_interactive_list].freeze
   end
 
   # The wait is measured from the conversation's last activity instead of from a status change.
@@ -257,6 +258,17 @@ class AutomationRule < ApplicationRecord
     return if has_content || has_attachment || has_template
 
     errors.add(:actions, I18n.t('errors.automation.scheduled_message.content_attachment_or_template_required'))
+  end
+
+  def interactive_list_params
+    return if actions.blank?
+
+    actions.each do |action|
+      next unless action['action_name'] == 'send_interactive_list'
+
+      error = AutomationRules::InteractiveListParams.new(action['action_params']&.first).error
+      errors.add(:actions, I18n.t("errors.automation.interactive_list.#{error}")) if error
+    end
   end
 end
 

@@ -22,7 +22,8 @@ module Whatsapp::BaileysHandlers::MessagesUpdate
   end
 
   def handle_update
-    return handle_relayed_group_update unless find_message_by_source_id(raw_message_id) || find_sent_as_message(raw_message_id)
+    return handle_relayed_group_update unless find_message_by_source_id(raw_message_id) || find_sent_as_message(raw_message_id) ||
+                                              find_hd_pair_message(raw_message_id)
 
     # Delivery and read ticks are about this phone, so they land only on what this number sent. An
     # edit of a group message lands on the copy filed in the group's conversation.
