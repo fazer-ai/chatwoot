@@ -25,7 +25,7 @@ class ScheduledMessages::SendScheduledMessageJob < ApplicationJob
   def send_if_ready(scheduled_message)
     return unless scheduled_message.pending?
     return unless scheduled_message.due_for_sending?
-    return fail_send_as(scheduled_message) if scheduled_message.group_thread? && !scheduled_message.group_send_as_allowed_now?
+    return fail_send_as(scheduled_message) if scheduled_message.system_inbox_thread? && !scheduled_message.group_send_as_allowed_now?
 
     message = send_message(scheduled_message)
     update_scheduled_message_status(scheduled_message, message)

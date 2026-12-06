@@ -143,9 +143,12 @@ class SendReplyJob < ApplicationJob
   # The channel a message is sent through: its conversation's, except in a WhatsApp group, whose
   # conversation is kept in the account's system inbox (Whatsapp::Groups::SystemInbox) and leaves
   # through the number the message names (Whatsapp::Groups::SendAs.sending_channel), nil when it
-  # names none it can use. The system inbox's own channel is never one.
+  # names none it can use. The system inbox's own channel is never one, groups switched off for the
+  # installation included: a message queued in a group then reaches no channel at all.
   def self.routing_channel(message)
-    return message.conversation.inbox.channel unless Whatsapp::Groups::SendAs.group_thread?(message.conversation)
+    inbox = message.conversation.inbox
+    return inbox.channel unless Whatsapp::Groups::SystemInbox.system?(inbox)
+    return unless Whatsapp::Groups::SendAs.group_thread?(message.conversation)
 
     Whatsapp::Groups::SendAs.sending_channel(message)
   end

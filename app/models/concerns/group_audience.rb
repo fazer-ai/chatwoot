@@ -21,9 +21,18 @@ module GroupAudience
       where(inbox_id: inbox_ids).or(group_threads_on(inbox_ids))
     }
 
-    # The group threads of the groups that are on in any of these inboxes.
-    scope :group_threads_on, ->(inbox_ids) { group_type_group.where(contact_id: GroupAudience.group_contacts_on(inbox_ids)) }
+    # The group threads of the groups that are on in any of these inboxes: only the one kept in the
+    # system inbox. A conversation of the group contact anywhere else is its own inbox's.
+    scope :group_threads_on, lambda { |inbox_ids|
+      group_type_group.where(inbox_id: GroupAudience.system_inbox_ids, contact_id: GroupAudience.group_contacts_on(inbox_ids))
+    }
+
+    # What a team reaches: never a group's conversation in the system inbox, which is seen through the
+    # inboxes the group is on in and, off everywhere, by administrators only.
+    scope :reached_by_teams, ->(team_ids) { where(team_id: team_ids).where.not(inbox_id: GroupAudience.system_inbox_ids) }
   end
+
+  def self.system_inbox_ids = Inbox.where(whatsapp_groups_system: true).select(:id)
 
   # The same rule as a SQL fragment, for a query that builds its own conditions
   # (Conversations::PermissionFilterService's planner hint). `inbox_ids_sql` selects inbox ids.
@@ -32,7 +41,8 @@ module GroupAudience
     return own unless groups_enabled?
 
     group_rows = visible_rows.where("contact_inboxes.inbox_id IN (#{inbox_ids_sql})").select(:contact_id).to_sql
-    group_thread = "conversations.group_type = #{Conversation.group_types[:group]}"
+    group_thread = "conversations.group_type = #{Conversation.group_types[:group]} AND " \
+                   "conversations.inbox_id IN (#{system_inbox_ids.to_sql})"
     "(#{own} OR (#{group_thread} AND conversations.contact_id IN (#{group_rows})))"
   end
 
@@ -76,8 +86,10 @@ module GroupAudience
     [inbox_id] | ContactInbox.where(contact_id: contact_id).pluck(:inbox_id)
   end
 
+  # A group's conversation kept in the system inbox, with groups on. A conversation of the group
+  # contact in any other inbox is seen through that inbox only.
   def group_audience?
-    group_type_group? && contact_id.present? && GroupAudience.groups_enabled?
+    group_type_group? && contact_id.present? && GroupAudience.groups_enabled? && Whatsapp::Groups::SystemInbox.system?(inbox)
   end
 
   # A WhatsApp group's conversation once no number keeps the group (off everywhere, or every number

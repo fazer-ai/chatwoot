@@ -125,14 +125,41 @@ class Whatsapp::Groups::SendAs
     sending_inbox(message)&.channel
   end
 
+  # Whether `message` was written by the number of `inbox`, which is acting on it (quoting it,
+  # reacting to it, editing it): in a group, every number of the account writes as the account
+  # (`outgoing`), so it is that number's own only when it names it. Elsewhere, any outgoing message.
+  def self.written_by?(message, inbox)
+    return message.outgoing? unless message.outgoing? && message.sent_via_inbox_id.present? && group_thread?(message.conversation)
+
+    message.sent_via_inbox_id == inbox&.id
+  end
+
+  # The address of the account's number that wrote an outgoing group message, as the group knows it:
+  # its roster row, else its phone. Nil when that inbox is gone.
+  def self.author_address(message)
+    author = Inbox.find_by(id: message.sent_via_inbox_id, account_id: message.account_id)
+    return if author.nil?
+
+    member = Whatsapp::Session::Owner.group_member(author.channel, message.conversation.contact)
+    return Whatsapp::Session::Model::Address.for_contact(member.contact) if member
+
+    Whatsapp::Session::Model::Address.phone(author.channel.try(:phone_number).to_s.delete('^0-9').presence)
+  end
+
   # Whether the number a group message names can still send it: read again at send time, since
-  # the number may have left the group, or the group may have been turned off there, while the
-  # send was queued. With groups switched off nothing more goes out in a group.
+  # while the send was queued the number may have left the group, the group may have been turned
+  # off there or blocked, or the agent who wrote it may have lost access to the number. With groups
+  # switched off nothing more goes out in a group.
   def self.still_allowed?(message)
-    return true unless group_thread?(message.conversation)
+    conversation = message.conversation
+    return true unless group_thread?(conversation)
+    return false if Contact.exists?(id: conversation.contact_id, blocked: true)
 
     inbox = sending_inbox(message)
-    inbox.present? && member_membership(message.conversation.contact_id, inbox).present?
+    return false if inbox.nil?
+    return allowed?(actor: message.sender, conversation: conversation, inbox: inbox) if message.sender.is_a?(User)
+
+    member_membership(conversation.contact_id, inbox).present?
   end
 
   # The group a group conversation is addressed to: the id its membership (contact inbox) was

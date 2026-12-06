@@ -33,11 +33,16 @@ class ConversationBuilder
     raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless group_open_here?
 
     row = Whatsapp::Groups::SystemInbox.row_for!(@contact_inbox.contact)
-    thread = row.conversations.last
-    return create_conversation_for(row) if thread.nil?
-    raise Pundit::NotAuthorizedError unless caller_may_act_on?(thread)
+    # Looked up and created under the group row's lock, held to the end of the transaction, as a
+    # delivery does (Whatsapp::Groups::Admission#group_conversation): neither can open a second one.
+    ContactInbox.transaction do
+      row.lock!
+      thread = row.conversations.last
+      next create_conversation_for(row) if thread.nil?
+      raise Pundit::NotAuthorizedError unless caller_may_act_on?(thread)
 
-    apply_requested_attributes(thread)
+      apply_requested_attributes(thread)
+    end
   end
 
   def group_open_here?
@@ -46,7 +51,7 @@ class ConversationBuilder
   end
 
   def create_conversation_for(row)
-    ::Conversation.create!(conversation_params.merge(inbox_id: row.inbox_id, contact_inbox_id: row.id))
+    ::Conversation.create!(conversation_params.merge(inbox_id: row.inbox_id, contact_inbox_id: row.id, group_type: :group))
   end
 
   # An email inbox set to continue the contact's open case answers here, for conversations created

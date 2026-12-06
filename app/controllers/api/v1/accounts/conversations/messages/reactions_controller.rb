@@ -237,6 +237,13 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
     @group_send_as_inbox = nil
   end
 
+  # The number the reaction is sent as: the one picked, as picked, so a pick that no longer names an
+  # inbox the agent can use is refused by the message's own rule rather than read as no pick, which
+  # would send it as the agent's other number.
+  def reaction_send_as_id
+    params[:send_as_inbox_id].presence || group_send_as_inbox&.id
+  end
+
   def build_reaction_message!(emoji)
     Messages::MessageBuilder.new(
       Current.user,
@@ -248,7 +255,7 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
         # Inherits the target's privacy so SendOnChannelService short-circuits
         # in `message.private?` and the reaction never reaches the provider.
         private: @target_message.private?,
-        send_as_inbox_id: (group_send_as_inbox&.id if group_thread?),
+        send_as_inbox_id: (reaction_send_as_id if group_thread?),
         content_attributes: {
           is_reaction: true,
           in_reply_to: @target_message.id

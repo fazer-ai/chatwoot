@@ -56,10 +56,13 @@ class ContactInbox < ApplicationRecord
   after_update_commit :broadcast_whatsapp_missing_change, if: :saved_change_to_whatsapp_missing_checked_at?
 
   # contact_inboxes that are not associated with any conversation
+  # A WhatsApp group's rows are not stale for holding no conversation: the group's conversation is
+  # kept in the system inbox, and the rows of the real inboxes say where the group is on (#1050).
   scope :stale_without_conversations, lambda { |time_period|
     left_joins(:conversations)
       .where('contact_inboxes.created_at < ?', time_period)
       .where(conversations: { contact_id: nil })
+      .where.not(contact_id: Contact.where(group_type: :group).select(:id))
   }
 
   def webhook_data

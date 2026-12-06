@@ -19,9 +19,8 @@ import { copyTextToClipboard } from 'shared/helpers/clipboard';
 import ContactsAPI from 'dashboard/api/contacts';
 import GroupMembersAPI from 'dashboard/api/groupMembers';
 import { phonesMatch } from 'dashboard/helper/phoneHelper';
-import { chatInboxId } from 'dashboard/helper/groupPerspective';
-import { useInbox } from 'dashboard/composables/useInbox';
-import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
+import { panelInboxId } from 'dashboard/helper/groupPerspective';
+import { CAPABILITIES, hasCapability } from 'dashboard/helper/whatsappSession';
 import Avatar from 'next/avatar/Avatar.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
 import DropdownMenu from 'dashboard/components-next/dropdown-menu/DropdownMenu.vue';
@@ -39,16 +38,20 @@ const props = defineProps({
 const store = useStore();
 const route = useRoute();
 const { t } = useI18n();
-const { hasInboxCapability } = useInbox();
 
 const currentChat = useMapGetter('getSelectedChat');
 const inboxGetter = useMapGetter('inboxes/getInboxById');
 // Which WhatsApp number every action on this panel is performed as: the one the agent sends and
-// reads the group through (dashboard/helper/groupPerspective). The group's conversation is kept in
-// a hidden inbox with no number, so the panel decides what the agent may do from that number, and
-// the server acts as that one and not as whichever contact inbox came first.
-const inboxId = computed(() => chatInboxId(currentChat.value));
+// reads the group through, else one of the agent's that manages groups
+// (dashboard/helper/groupPerspective). The group's conversation is kept in a hidden inbox with no
+// number, so the panel decides what the agent may do from that number, and the server acts as
+// that one and not as whichever contact inbox came first.
+const inboxId = computed(() =>
+  panelInboxId(currentChat.value, id => inboxGetter.value(id))
+);
 const inbox = computed(() => inboxGetter.value(inboxId.value) || {});
+// Read off that number's provider, not off the conversation's hidden inbox.
+const hasInboxCapability = capability => hasCapability(inbox.value, capability);
 
 const contactProfileLink = computed(
   () => `/app/accounts/${route.params.accountId}/contacts/${props.contact.id}`

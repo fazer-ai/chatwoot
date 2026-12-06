@@ -69,15 +69,21 @@ module Whatsapp::Groups::SystemInbox
   # `since`: what the group sent while nothing kept it is not kept, whether a live delivery that
   # was queued or a history import brings it. Called under the group's lock.
   def resume_filing!(group_contact, since: Time.current)
-    was_filed = Whatsapp::Groups::Admission.kept?(group_contact)
-    result = yield
-    row_for!(group_contact).update!(group_filed_since: since) if !was_filed && Whatsapp::Groups::Admission.kept?(group_contact)
-    result
+    # One transaction: a change that is kept without its boundary would let an import file what the
+    # group sent while it was off.
+    ContactInbox.transaction do
+      was_filed = Whatsapp::Groups::Admission.kept?(group_contact)
+      result = yield
+      row_for!(group_contact).update!(group_filed_since: since) if !was_filed && Whatsapp::Groups::Admission.kept?(group_contact)
+      result
+    end
   end
 
-  # The group's id with no server, as every member's row holds it.
+  # The group's id with no server, as every WhatsApp member's row holds it. Never another channel's
+  # row of the contact, whose source id addresses something else.
   def group_source_id(group_contact)
-    ContactInbox.where(contact_id: group_contact.id).where.not(source_id: [nil, '']).pick(:source_id) ||
+    ContactInbox.joins(:inbox).where(contact_id: group_contact.id, inboxes: { channel_type: 'Channel::Whatsapp' })
+                .where.not(source_id: [nil, '']).order(:id).pick(:source_id) ||
       group_contact.identifier.to_s.split('@').first
   end
 

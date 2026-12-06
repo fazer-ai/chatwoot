@@ -175,10 +175,15 @@ class Whatsapp::Groups::Admission
   end
 
   # The group's conversation, under the same rules as any conversation of an inbox locked to one.
+  # Looked up and created under the group row's database lock, held to the end of the transaction,
+  # which every path that opens it takes (ConversationBuilder too), so two of them never open two.
   def group_conversation(archived: false, occurred_at: nil)
-    Whatsapp::Session::Inbound::ConversationFinder.new(
-      inbox: system_inbox, contact: group_contact, contact_inbox: system_row, archived: archived, occurred_at: occurred_at
-    ).perform
+    ContactInbox.transaction do
+      system_row.lock!
+      Whatsapp::Session::Inbound::ConversationFinder.new(
+        inbox: system_inbox, contact: group_contact, contact_inbox: system_row, archived: archived, occurred_at: occurred_at
+      ).perform
+    end
   end
 
   # The account's inbox whose number wrote a group message, nil when a participant from outside the

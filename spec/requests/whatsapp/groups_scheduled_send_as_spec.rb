@@ -90,6 +90,25 @@ describe 'Scheduled messages in a WhatsApp group', type: :request do
       expect(response).to have_http_status(:success)
       expect(scheduled.reload.sent_via_inbox_id).to eq(inbox_y.id)
     end
+
+    it 'refuses an edit by someone without access to the number it leaves through' do
+      schedule(agent_x)
+      scheduled = ScheduledMessage.last
+      agent_y = agent_of(inbox_y)
+
+      patch "#{base}/scheduled_messages/#{scheduled.id}", params: { content: 'trocado' }, headers: agent_y.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(scheduled.reload.content).to eq('lembrete')
+    end
+
+    it 'takes an edit by someone else who also has the number' do
+      schedule(agent_x)
+      scheduled = ScheduledMessage.last
+
+      patch "#{base}/scheduled_messages/#{scheduled.id}", params: { content: 'ajustado' }, headers: agent_xy.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:success)
+      expect(scheduled.reload.content).to eq('ajustado')
+    end
   end
 
   describe 'sending when due' do
@@ -173,6 +192,17 @@ describe 'Scheduled messages in a WhatsApp group', type: :request do
       expect(response).to have_http_status(:unprocessable_entity)
     end
 
+    it 'refuses an edit of the series by someone without access to its number' do
+      schedule_series(agent_x)
+      series = RecurringScheduledMessage.last
+      agent_y = agent_of(inbox_y)
+
+      patch "#{base}/recurring_scheduled_messages/#{series.id}", params: { content: 'trocado' }, headers: agent_y.create_new_auth_token,
+                                                                 as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(series.reload.content).to eq('diário')
+    end
+
     it 'fails an occurrence whose number left, with the reason, and schedules the next one' do
       schedule_series(agent_xy, send_as_inbox_id: inbox_y.id)
       series = RecurringScheduledMessage.last
@@ -185,6 +215,19 @@ describe 'Scheduled messages in a WhatsApp group', type: :request do
       expect(series.scheduled_messages.pending.sole.sent_via_inbox_id).to eq(inbox_y.id)
       expect(a_request(:post, /send-message/)).not_to have_been_made
     end
+  end
+
+  it 'fails a due message with the reason when groups were switched off, and sends it nowhere' do
+    schedule(agent_x)
+    scheduled = ScheduledMessage.last
+
+    with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
+      perform_enqueued_jobs(except: [WebhookJob]) { run_due(scheduled) }
+    end
+
+    expect(scheduled).to be_failed
+    expect(scheduled.failure_reason).to eq(I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
+    expect(group_conversation.messages.where(content: 'lembrete')).to be_empty
   end
 
   it 'an automation schedules nothing in a group' do

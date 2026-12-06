@@ -1,7 +1,7 @@
 # A message scheduled in a WhatsApp group's conversation names, when it is scheduled, the number it
 # will leave through (`sent_via_inbox_id`), the way the composer's pick does for a message sent now
 # (#1050). It is held to the same rule (Whatsapp::Groups::SendAs.allowed?) for its author when it is
-# scheduled, and again when it is sent (ScheduledMessages::SendScheduledMessageJob), since the
+# scheduled or changed, for whoever else changes it, and again when it is sent (ScheduledMessages::SendScheduledMessageJob), since the
 # number may have left the group, or the author lost access to it, in between.
 #
 # A record a recurrence creates on its own is not checked here: its series was, and the send checks
@@ -16,6 +16,10 @@ module ScheduledGroupSendAs
 
   def group_thread? = Whatsapp::Groups::SendAs.group_thread?(conversation)
 
+  # A conversation kept in the system inbox, whether groups are switched on or not: with them off,
+  # nothing scheduled there goes out (Whatsapp::Groups::SendAs.allowed? refuses it).
+  def system_inbox_thread? = Whatsapp::Groups::SystemInbox.system?(conversation&.inbox)
+
   # Whether the number it names can still send it for its author, read now.
   def group_send_as_allowed_now?
     actor = author if author.is_a?(User)
@@ -29,16 +33,28 @@ module ScheduledGroupSendAs
     return false unless scheduled_to_send? && group_thread?
     return false if created_by_recurrence?
 
-    new_record? || will_save_change_to_sent_via_inbox_id? || will_save_change_to_status?
+    new_record? || will_save_change_to_sent_via_inbox_id? || will_save_change_to_status? || edited_by_user?
   end
+
+  def edited_by_user? = Current.user.is_a?(User) && changed?
 
   def created_by_recurrence?
     new_record? && respond_to?(:recurring_scheduled_message_id) && recurring_scheduled_message_id.present?
   end
 
   def group_send_as_allowed
-    return if group_send_as_allowed_now?
+    return if group_send_as_allowed_now? && editor_allowed?
 
     errors.add(:base, I18n.t('errors.whatsapp.send_as_not_allowed'))
+  end
+
+  # Whoever changes a scheduled message decides what goes out through its number, so an edit by
+  # someone other than its author is held to their own access to that number too.
+  def editor_allowed?
+    editor = Current.user
+    return true if new_record? || !editor.is_a?(User) || editor == author
+
+    inbox = Inbox.find_by(id: sent_via_inbox_id, account_id: account_id, whatsapp_groups_system: false) if sent_via_inbox_id.present?
+    Whatsapp::Groups::SendAs.allowed?(actor: editor, conversation: conversation, inbox: inbox)
   end
 end

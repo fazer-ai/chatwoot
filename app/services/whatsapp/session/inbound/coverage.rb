@@ -39,17 +39,34 @@ module Whatsapp::Session::Inbound::Coverage
   # channel, and a message filed after the fact is evidence of an import, not of an inbox
   # that was listening.
   #
-  # Group messages are kept in the system inbox (Whatsapp::Groups::SystemInbox), so none counts
-  # here. The two filters below stay for what an inbox still holds with those marks: a message
-  # another inbox delivered says that inbox was listening, and one sent through another number
-  # (Whatsapp::Groups::SendAs) went out while that number was connected.
+  # Group messages are kept in the system inbox (Whatsapp::Groups::SystemInbox), and those this
+  # inbox delivered live, or sent, count for it there: a number whose live traffic is only a group
+  # was listening all the same. A message another inbox delivered says that inbox was listening,
+  # and one sent through another number (Whatsapp::Groups::SendAs) went out while that number was
+  # connected, so neither counts for this one.
   def watermark(inbox)
+    [own_watermark(inbox), group_watermark(inbox)].compact.max
+  end
+
+  def own_watermark(inbox)
     inbox.messages
          .where.not(source_id: nil)
          .where.not(Import::IMPORTED_SQL)
          .where(delivered_by_another_inbox.eq(nil))
          .where(sent_via_inbox_id: [nil, inbox.id])
          .maximum(:created_at)
+  end
+
+  def group_watermark(inbox)
+    system_inbox = Whatsapp::Groups::SystemInbox.find(inbox.account)
+    return if system_inbox.nil?
+
+    delivered = delivered_by_another_inbox
+    Message.where(inbox_id: system_inbox.id)
+           .where.not(source_id: nil)
+           .where.not(Import::IMPORTED_SQL)
+           .where(delivered.eq(inbox.id.to_s).or(delivered.eq(nil).and(Message.arel_table[:sent_via_inbox_id].eq(inbox.id))))
+           .maximum(:created_at)
   end
 
   # The relay marker, read off the column the way `store` keeps it (an encoded JSON string).
