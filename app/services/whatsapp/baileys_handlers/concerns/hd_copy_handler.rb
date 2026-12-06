@@ -63,11 +63,23 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler # rubocop:disable Metr
     return false if hd_copy_id.blank?
 
     hd_copy = inbox.messages.find_by(source_id: hd_copy_id)
-    return false if hd_copy.nil?
+    return waiting_for_lone_hd_copy(hd_copy_id) if hd_copy.nil?
 
     mark_hd_copy_merged(hd_copy)
     give_missing_file(hd_copy)
     true
+  end
+
+  # The lone HD copy leaves its note before downloading its own file, so during a long video
+  # download the note is there and the row is not. Its job holds the processing marker meanwhile,
+  # and the standard copy waits on it the way the HD copy waits on the standard one, for as long.
+  # Without the marker the HD copy stopped short of a row, and the standard copy is filed.
+  def waiting_for_lone_hd_copy(hd_copy_id)
+    if message_in_progress?(hd_copy_id) && seconds_since_first_seen < WAIT_FOR_STANDARD_COPY_IN_PROGRESS.to_i
+      raise Whatsapp::Session::Inbound::Locks::Busy, "standard copy #{raw_message_id} waits for HD copy #{hd_copy_id}"
+    end
+
+    false
   end
 
   def give_missing_file(message)
@@ -132,21 +144,26 @@ module Whatsapp::BaileysHandlers::Concerns::HdCopyHandler # rubocop:disable Metr
     type.to_s.match?(DUAL_UPLOAD_ASSOCIATION)
   end
 
-  # Counted from the first time this HD copy was seen, which a retry of the same job, or a
-  # redelivery of the same webhook, finds already written.
+  # Whether an HD copy still waits for its standard copy.
   def waiting_for_standard_copy?(standard_id)
+    waited = seconds_since_first_seen
+    return true if waited < WAIT_FOR_STANDARD_COPY.to_i
+
+    waited < WAIT_FOR_STANDARD_COPY_IN_PROGRESS.to_i && message_in_progress?(standard_id)
+  end
+
+  # Counted from the first time this copy was seen, which a retry of the same job, or a
+  # redelivery of the same webhook, finds already written.
+  def seconds_since_first_seen
     key = format(HD_COPY_FIRST_SEEN_KEY, inbox_id: inbox.id, source_id: raw_message_id)
     now = Time.current.to_i
     Redis::Alfred.set(key, now, nx: true, ex: 1.day)
-    waited = now - Redis::Alfred.get(key).to_i
-    return true if waited < WAIT_FOR_STANDARD_COPY.to_i
-
-    waited < WAIT_FOR_STANDARD_COPY_IN_PROGRESS.to_i && standard_copy_in_progress?(standard_id)
+    now - Redis::Alfred.get(key).to_i
   end
 
-  # The marker the standard copy's own job holds while it downloads and files it.
-  def standard_copy_in_progress?(standard_id)
-    Redis::Alfred.exists?(format(Redis::RedisKeys::MESSAGE_SOURCE_KEY, id: "#{inbox.id}_#{standard_id}"))
+  # The marker the other copy's own job holds while it downloads and files it.
+  def message_in_progress?(source_id)
+    Redis::Alfred.exists?(format(Redis::RedisKeys::MESSAGE_SOURCE_KEY, id: "#{inbox.id}_#{source_id}"))
   end
 
   # Always answers true: the HD copy belongs to this row whether or not its file made it in.

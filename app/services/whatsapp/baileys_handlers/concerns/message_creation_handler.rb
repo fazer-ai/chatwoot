@@ -140,10 +140,11 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   # flow could have picked (or created) a different one. Find the row first,
   # then operate on its real `existing.conversation`.
   def mark_existing_reaction_as_removed(sender:)
-    target_external_id = unwrap_message_content(@raw_message[:message]).dig(:reactionMessage, :key, :id)
+    target_external_id = reaction_target_external_id
     return if target_external_id.blank?
 
-    existing = find_existing_reaction(sender, target_external_id)
+    # A reaction stored before HD pairs were resolved holds the id the reaction named.
+    existing = find_existing_reaction(sender, [target_external_id, raw_reaction_target_external_id].uniq)
     return if existing.nil?
 
     new_attrs = existing.content_attributes.merge('deleted' => true)
@@ -158,14 +159,14 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
     existing
   end
 
-  def find_existing_reaction(sender, target_external_id)
+  def find_existing_reaction(sender, target_external_ids)
     json_path = "(content_attributes#>>'{}')::jsonb"
     # Scope by inbox: the senderless outgoing branch would otherwise match any
     # reaction with the same provider message id, and two inboxes that ever
     # receive colliding WhatsApp ids would step on each other's rows.
     base = Message.where(inbox_id: filing_inbox.id)
                   .where("#{json_path}->>'is_reaction' = 'true'")
-                  .where("#{json_path}->>'in_reply_to_external_id' = ?", target_external_id)
+                  .where("#{json_path}->>'in_reply_to_external_id' IN (?)", target_external_ids)
     matches = if incoming?
                 base.where(sender: sender)
               else
@@ -190,10 +191,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
     content_attributes[:external_sender_name] = 'WhatsApp' unless incoming?
 
     if type == 'reaction'
-      content_attributes[:in_reply_to_external_id] = msg.dig(:reactionMessage, :key, :id)
+      content_attributes[:in_reply_to_external_id] = reaction_target_external_id
       content_attributes[:is_reaction] = true
-    elsif reply_to_message_id
-      content_attributes[:in_reply_to_external_id] = reply_to_message_id
+    elsif (quoted_id = reply_to_message_id)
+      content_attributes[:in_reply_to_external_id] = quoted_id
     elsif type.in?(%w[unsupported masked view_once])
       add_contentless_attributes(content_attributes, type)
     end
