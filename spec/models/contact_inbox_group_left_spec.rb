@@ -59,17 +59,6 @@ RSpec.describe 'the inbox a WhatsApp group was left from' do # rubocop:disable R
     expect(first.reload.group_left_at).to be_nil
   end
 
-  # A late copy of a message sent before the departure is no evidence of a return.
-  it 'brings an inbox back only on evidence newer than its departure' do
-    first.mark_group_left!
-
-    first.mark_group_rejoined!(at: 1.minute.ago)
-    expect(first.reload.group_left?).to be(true)
-
-    first.mark_group_rejoined!(at: 1.second.from_now)
-    expect(first.reload.group_left?).to be(false)
-  end
-
   # A group never turned on has no system row, so no group lock: the row itself is locked while
   # it is read and written, or two inboxes hearing the same event both mark it.
   it 'locks the row while it checks and marks it, in a group never turned on' do

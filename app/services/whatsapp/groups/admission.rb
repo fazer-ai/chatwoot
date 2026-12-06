@@ -231,16 +231,6 @@ class Whatsapp::Groups::Admission
     staying.first&.inbox_id == inbox.id
   end
 
-  # A message the group delivers through this inbox's own connection says its number is in the group
-  # when the message was sent, so a row marked left comes back for a message sent after the departure
-  # recorded: a session that was down when its number was added back gets the group again with the
-  # first message it receives. A late copy of a message from before the departure changes nothing.
-  def confirm_membership!(sent_at:)
-    return if sent_at.blank? || group_contact_inbox.group_left_at.blank?
-
-    group_contact_inbox.mark_group_rejoined!(at: sent_at)
-  end
-
   # Where a filed message's file is fetched from: the inbox that delivered it, which is connected by
   # definition, else the number it was sent through, else any number still in the group. Never the
   # system inbox, which has no number.

@@ -254,17 +254,15 @@ class ContactInbox < ApplicationRecord
 
   # A number that comes back counts again from now on. When the group was kept by no number while
   # it was out, what the group sent meanwhile is not kept (Whatsapp::Groups::SystemInbox.resume_filing!).
-  # Read again under the same locks as #mark_group_left!. `at`, when given, is when the evidence of
-  # the return was produced (a message the group delivered through this inbox): it brings the row
-  # back only when newer than the departure recorded, so a late copy of an older one is no return.
-  def mark_group_rejoined!(at: nil)
+  # Read again under the same locks as #mark_group_left!.
+  def mark_group_rejoined!
     convert_legacy_group_left!
     return if group_left_at.nil?
 
     marked = false
     Whatsapp::Groups::SystemInbox.under_group_lock(contact) do
       with_lock do
-        next if group_left_at.nil? || (at.present? && at <= group_left_at)
+        next if group_left_at.nil?
 
         marked = true
         Whatsapp::Groups::SystemInbox.resume_filing!(contact) { update!(group_left_at: nil) }

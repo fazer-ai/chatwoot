@@ -8,12 +8,11 @@
 # the row once (ContactInbox#mark_group_left!). A departure only ever takes access away.
 #
 # A return gives access back, so only the number's own connection is taken at its word: its own add
-# event, or a group message it delivers (Whatsapp::Groups::Admission#confirm_membership!). Another
-# inbox hearing the add changes nothing.
+# event. Another inbox hearing the add changes nothing.
 #
-# The delivering inbox's own row is matched as it always was (Whatsapp::Session::Owner), since its
-# own session is describing itself. Another inbox's row is matched only by a number that cannot be
-# a different subscriber: the exact digits, or a form the country normalizer declares safe
+# A participant an event names is not necessarily the number that heard it, so every row, the
+# delivering inbox's own included, is matched only by a number that cannot be a different
+# subscriber: the exact digits, or a form the country normalizer declares safe
 # (`contact_candidates`), never the Argentine landline a mobile 9 strips down to. A participant the
 # event names by LID alone is matched through the LID the channel paired under, or through the phone
 # the account already filed for that LID, without filing anything new. A phone the event names is
@@ -22,12 +21,12 @@ module Whatsapp::Groups::AccountNumbers
   module_function
 
   # `parties` are [phone, lid] pairs, as an event names them.
-  def rows_for_parties(group_contact, parties, hearing_inbox:)
+  def rows_for_parties(group_contact, parties)
     parties = Array(parties).reject { |phone, lid| phone.blank? && lid.blank? }
     return [] if group_contact.blank? || parties.empty?
 
     parties = with_known_phones(group_contact.account_id, parties)
-    rows_owned(group_contact) { |channel| parties.any? { |phone, lid| owns?(channel, phone, lid, hearing_inbox) } }
+    rows_owned(group_contact) { |channel| parties.any? { |phone, lid| owns?(channel, phone, lid) } }
   end
 
   # One lookup for every party named by LID alone.
@@ -54,9 +53,8 @@ module Whatsapp::Groups::AccountNumbers
     end
   end
 
-  def owns?(channel, phone, lid, hearing_inbox)
+  def owns?(channel, phone, lid)
     lid = lid_from(lid)
-    return Whatsapp::Session::Owner.owns_party?(channel, phone: phone, lid: lid) if channel.inbox&.id == hearing_inbox&.id
     return true if lid.present? && Whatsapp::Session::Owner.owns_party?(channel, lid: lid)
 
     same_subscriber?(phone, channel.phone_number)

@@ -90,7 +90,7 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
 
   def account_rows_named(action)
     parties = Array(changes.public_send(action)).map { |party| [party.try(:phone), party.try(:lid)] }
-    Whatsapp::Groups::AccountNumbers.rows_for_parties(@group_contact, parties, hearing_inbox: inbox)
+    Whatsapp::Groups::AccountNumbers.rows_for_parties(@group_contact, parties)
   end
 
   def resolve_participant(party)
