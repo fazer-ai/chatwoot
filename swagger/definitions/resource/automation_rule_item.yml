@@ -54,8 +54,12 @@ properties:
           type: string
         action_params:
           type: array
+          description: The action's parameters. Most actions take plain values, such as label names or ids. send_interactive_list takes a single list object.
           items:
-            type: string
+            anyOf:
+              - type: string
+              - type: integer
+              - $ref: ./automation_rule_interactive_list.yml
       example:
         action_name: add_label
         action_params:

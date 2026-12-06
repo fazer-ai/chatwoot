@@ -239,11 +239,55 @@ RSpec.describe AutomationRule do
       end
     end
 
-    it 'refuses an action without params' do
-      rule = build(:automation_rule, account: account, actions: [{ action_name: 'send_interactive_list', action_params: [] }])
+    # WhatsApp refuses a list whose button label carries an emoji or Markdown, on every contact the rule
+    # reaches, so the label is refused while the admin is still editing it. The body has no such limit.
+    {
+      'an emoji in the button text' => '📋 Opções',
+      'a flag in the button text' => 'Opções 🇧🇷',
+      'a keycap in the button text' => '1️⃣ Opções',
+      'bold Markdown in the button text' => '*Opções*',
+      'italic Markdown in the button text' => '_Opções_',
+      'strikethrough Markdown in the button text' => '~Opções~',
+      'monospace Markdown in the button text' => '`Opções`'
+    }.each do |label, button_text|
+      it "refuses #{label}, which WhatsApp does not accept" do
+        rule = rule_with_list(valid_params.merge('button_text' => button_text))
 
-      expect(rule).not_to be_valid
-      expect(rule.errors[:actions]).to eq([list_error('body_required')])
+        expect(rule).not_to be_valid
+        expect(rule.errors[:actions]).to eq([list_error('button_text_format')])
+      end
+    end
+
+    it 'still saves a rule whose list was stored before the check, as long as the list is unchanged' do
+      rule = create(:automation_rule, account: account, actions: [{ action_name: 'send_interactive_list', action_params: [valid_params] }])
+      stored = [{ 'action_name' => 'send_interactive_list', 'action_params' => [valid_params.merge('button_text' => '📋 Opções')] }]
+      rule.update_column(:actions, stored) # rubocop:disable Rails/SkipsModelValidations
+
+      expect(rule.reload.update(active: false)).to be(true)
+      expect(rule.update(actions: [{ 'action_name' => 'send_interactive_list',
+                                     'action_params' => [valid_params.merge('button_text' => '📋 Menu')] }])).to be(false)
+    end
+
+    it 'accepts an emoji and Markdown in the body' do
+      expect(rule_with_list(valid_params.merge('body' => '📋 *Escolha* o _atendimento_:'))).to be_valid
+    end
+
+    # The runner sends the first entry of action_params, so anything but one list would either break the
+    # validation itself or be saved and never sent.
+    {
+      'no params' => ->(_list) { [] },
+      'params that are a number' => ->(_list) { 7 },
+      'params that are a bare object' => ->(list) { list },
+      'params that hold text' => ->(_list) { ['Escolha'] },
+      'params that hold a second entry' => ->(list) { [list, { 'body' => 'outra' }] }
+    }.each do |label, action_params|
+      it "refuses an action with #{label}" do
+        rule = build(:automation_rule, account: account,
+                                       actions: [{ action_name: 'send_interactive_list', action_params: action_params.call(valid_params) }])
+
+        expect(rule).not_to be_valid
+        expect(rule.errors[:actions]).to eq([list_error('params_invalid')])
+      end
     end
   end
 

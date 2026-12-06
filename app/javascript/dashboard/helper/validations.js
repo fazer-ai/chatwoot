@@ -12,6 +12,13 @@ export const INTERACTIVE_LIST_INCOMPLETE = 'INTERACTIVE_LIST_INCOMPLETE';
 export const INTERACTIVE_LIST_TOO_LONG = 'INTERACTIVE_LIST_TOO_LONG';
 export const INTERACTIVE_LIST_DUPLICATE_TITLES =
   'INTERACTIVE_LIST_DUPLICATE_TITLES';
+export const INTERACTIVE_LIST_BUTTON_TEXT_FORMAT =
+  'INTERACTIVE_LIST_BUTTON_TEXT_FORMAT';
+
+// WhatsApp refuses a list whose button label carries an emoji or Markdown, the same rule the API
+// enforces. Keycaps and flags are emoji made of characters that are not pictographs on their own.
+const BUTTON_TEXT_FORBIDDEN =
+  /[\p{Extended_Pictographic}\p{Regional_Indicator}\u{FE0F}\u{20E3}*_~`]/u;
 
 export const isEmptyValue = value => {
   if (value === null || value === undefined || value === '') {
@@ -195,6 +202,10 @@ const validateInteractiveList = params => {
         INTERACTIVE_LIST_LIMITS.MAX_DESCRIPTION_LENGTH
     );
   if (tooLong) return INTERACTIVE_LIST_TOO_LONG;
+
+  if (BUTTON_TEXT_FORBIDDEN.test(buttonText)) {
+    return INTERACTIVE_LIST_BUTTON_TEXT_FORMAT;
+  }
 
   // The reply comes back as the option title, compared without case.
   const lowered = titles.map(title => title.toLowerCase());

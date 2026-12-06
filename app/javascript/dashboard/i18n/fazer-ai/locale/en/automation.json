@@ -53,7 +53,8 @@
     "ERRORS": {
       "INTERACTIVE_LIST_INCOMPLETE": "Fill in the message, the button text and a title for every option",
       "INTERACTIVE_LIST_TOO_LONG": "The list is over the WhatsApp limits: message 1024 characters, button 20, title 24, description 72, up to 10 options",
-      "INTERACTIVE_LIST_DUPLICATE_TITLES": "Each option needs a different title"
+      "INTERACTIVE_LIST_DUPLICATE_TITLES": "Each option needs a different title",
+      "INTERACTIVE_LIST_BUTTON_TEXT_FORMAT": "The button text cannot have emoji or formatting such as *, _, ~ or `"
     }
   }
 }
