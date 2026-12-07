@@ -71,7 +71,7 @@ RSpec.describe Whatsapp::Groups::Admission do
                                                          changes: model::Events::GroupUpdated::Changes.new(leave: [number_y])))
       expect(row.reload).to be_group_left
 
-      deliver(channel_y, model::Events::GroupUpdated.new(group: group, actor: author,
+      deliver(channel_y, model::Events::GroupUpdated.new(group: group, actor: author, timestamp: (1.minute.from_now.to_f * 1000).to_i,
                                                          changes: model::Events::GroupUpdated::Changes.new(join: [number_y])))
       expect(row.reload).not_to be_group_left
       expect(GroupMember.count).to eq(0)
@@ -100,7 +100,7 @@ RSpec.describe Whatsapp::Groups::Admission do
       row = inbox_y.contact_inboxes.find_by(source_id: group.id)
       row.mark_group_left!
 
-      deliver(channel_y, model::Events::GroupUpdated.new(group: group, actor: author,
+      deliver(channel_y, model::Events::GroupUpdated.new(group: group, actor: author, timestamp: (1.minute.from_now.to_f * 1000).to_i,
                                                          changes: model::Events::GroupUpdated::Changes.new(join: [number_y])))
 
       expect(row.reload).not_to be_group_left

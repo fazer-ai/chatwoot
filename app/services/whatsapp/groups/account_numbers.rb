@@ -10,13 +10,16 @@
 # A return gives access back, so it is taken only on evidence that it is current and that it names
 # this number, and the evidence comes from the number's own connection:
 #
-# - its own join, when the provider says when it happened (the session) and that is after the
-#   latest membership event of the row (ContactInbox#group_membership_at);
+# - its own join, when the provider says when it happened (the session) and that is strictly after
+#   the latest membership event of the row (ContactInbox#group_membership_at);
 # - a group message delivered through it, sent after that (`return_by_message`);
 # - otherwise, a read of the group's participants through its own connection that lists it
-#   (Whatsapp::Groups::ConfirmReturnJob): another inbox hearing the add, its own Baileys add, which
-#   carries no time and may be a late copy, or its own timed join when the departure it would undo
-#   carried no time and was heard after it, so the two cannot be ordered.
+#   (Whatsapp::Groups::ConfirmReturnJob): another inbox hearing the add, its own add with no time
+#   (Baileys never says), which may be a late copy, or its own join no later than the latest
+#   departure heard.
+#
+# A departure is never discarded (ContactInbox#mark_group_left!): one delivered late only takes
+# access away until the next of these gives it back.
 #
 # A participant an event names is not necessarily the number that heard it, so every row, the
 # delivering inbox's own included, is matched only by a number that cannot be a different
@@ -54,23 +57,20 @@ module Whatsapp::Groups::AccountNumbers
     rows.each { |row| row.mark_group_left!(at: at) }
   end
 
-  # The delivering inbox's own timed join is taken at its word. Anything else (another inbox's
-  # join, a join with no time, or one that cannot be ordered against an untimed departure) is
-  # confirmed through the returning number's own connection.
+  # The delivering inbox's own join, timed strictly after the row's latest membership event, is taken
+  # at its word, and the group counts from it. Anything else (another inbox's join, a join with no
+  # time, or one no later than the latest departure) is confirmed through the returning number's own
+  # connection.
   def mark_returned(rows, hearing_inbox:, at: nil)
     rows.each do |row|
-      unordered = row.group_left? && row.unordered_group_evidence?(at)
-      next row.mark_group_rejoined!(at: at) if own_timed?(row, hearing_inbox, at) && !unordered
-      next unless unordered || confirmable?(row, at)
+      next row.mark_group_rejoined!(at: at, since: at) if own_timed?(row, hearing_inbox, at) && !row.stale_group_evidence?(at)
+      next unless row.group_left?
 
       Whatsapp::Groups::ConfirmReturnJob.request(row, since: row.group_return_since(at))
     end
   end
 
   def own_timed?(row, hearing_inbox, at) = at.present? && row.inbox_id == hearing_inbox.id
-
-  # A row out of the group that the evidence is not too old to bring back.
-  def confirmable?(row, at) = row.group_left? && !row.stale_group_evidence?(at)
 
   # A group message delivered through a number's own connection says it is in the group when the
   # message was sent. Sent after the row's latest membership event, it brings the row back, and the

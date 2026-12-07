@@ -315,6 +315,17 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
       expect(media).not_to have_been_requested
     end
 
+    it 'asks for the read again when the queue refused the first request' do
+      roster(channel_a, a_listed)
+      allow(Whatsapp::Groups::ConfirmReturnJob).to receive(:perform_later).and_raise(StandardError, 'queue down')
+
+      expect { deliver_participants(inbox_b, 'add', phone_a) }.to raise_error(StandardError, 'queue down')
+      allow(Whatsapp::Groups::ConfirmReturnJob).to receive(:perform_later).and_call_original
+      deliver_participants(inbox_b, 'add', phone_a)
+
+      expect(enqueued_jobs.count { |job| job['job_class'] == 'Whatsapp::Groups::ConfirmReturnJob' }).to eq(1)
+    end
+
     it 'reads nothing through an inbox converted to a provider that reads no group' do
       own_read = roster(channel_a, a_listed)
       channel_a.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
@@ -390,13 +401,51 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
       backend
     end
 
-    it 'ignores a departure older than its own return, delivered late by another inbox' do
+    # A departure is never discarded: a late one only takes access away, and the next evidence of a
+    # return newer than everything heard gives it back.
+    it 'takes access away on a departure delivered late, until a newer return gives it back' do
       deliver_change(channel_a, at: t0, leave: [number_a])
       deliver_change(channel_a, at: t0 + 1.minute, join: [number_a])
 
       deliver_change(channel_b, at: t0, leave: [number_a])
+      expect(row_of(inbox_a).reload).to be_group_left
 
+      deliver_change(channel_a, at: t0 + 2.minutes, join: [number_a])
       expect(row_of(inbox_a).reload).not_to be_group_left
+    end
+
+    it 'marks the row on a removal in the same provider second as the read that confirmed the return' do
+      own_roster(true)
+      deliver_change(channel_a, at: t0, leave: [number_a])
+      read_at = (t0 + 2.minutes).floor + 0.2.seconds
+      travel_to(read_at, with_usec: true) { perform_enqueued_jobs { deliver_change(channel_b, at: t0 + 1.minute, join: [number_a]) } }
+      expect(row_of(inbox_a).reload).not_to be_group_left
+
+      deliver_change(channel_b, at: read_at.floor, leave: [number_a])
+
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+
+    it 'confirms through a read its own join that carries no time' do
+      backend = own_roster(true)
+      deliver_change(channel_a, at: t0, leave: [number_a])
+
+      deliver(channel_a, model::Events::GroupUpdated.new(group: group, actor: author,
+                                                         changes: model::Events::GroupUpdated::Changes.new(join: [number_a])))
+      expect(row_of(inbox_a).reload).to be_group_left
+      perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
+
+      expect(backend).to have_received(:read_group).once
+      expect(row_of(inbox_a).reload).not_to be_group_left
+    end
+
+    it 'counts the group from its own timed join, not from when the join was processed' do
+      deliver_change(channel_a, at: t0, leave: [number_a])
+      joined_at = t0 + 1.minute
+
+      travel_to(t0 + 5.minutes) { deliver_change(channel_a, at: joined_at, join: [number_a]) }
+
+      expect(Whatsapp::Groups::SystemInbox.row_for(row_of(inbox_a).contact).group_filed_since).to eq(Time.zone.at(Rational(millis(joined_at), 1000)))
     end
 
     it 'ignores a late copy of a join that came between two departures' do
@@ -507,6 +556,19 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
       expect(Whatsapp::Groups::SystemInbox.row_for(row_of(inbox_a).contact).group_filed_since).to eq(Time.zone.at(Rational(millis(joined_at), 1000)))
     end
 
+    it 'retries a read the provider rate limited, within the same bounded attempts' do
+      backend = instance_double(Whatsapp::Session::Backend)
+      allow(backend).to receive(:read_group).and_raise(Whatsapp::Session::Errors::RateLimited, 'slow down')
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).and_call_original
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).with(having_attributes(id: channel_a.id)).and_return(backend)
+      deliver_change(channel_a, at: t0, leave: [number_a])
+
+      perform_enqueued_jobs { deliver_change(channel_b, at: t0 + 1.minute, join: [number_a]) }
+
+      expect(backend).to have_received(:read_group).exactly(Whatsapp::Groups::ConfirmReturnJob::ATTEMPTS).times
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+
     it 'leaves the row out, with no retry, on a provider that cannot read one group by its id' do
       backend = instance_double(Whatsapp::Session::Backend)
       allow(backend).to receive(:read_group).and_raise(Whatsapp::Session::Errors::NotSupported, 'no /group/info')
@@ -530,14 +592,6 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
 
       expect(row.stale_group_evidence?(instant + Rational(4, 10_000_000))).to be(true)
       expect(row.stale_group_evidence?(instant + Rational(1, 1_000_000))).to be(false)
-    end
-
-    it 'counts a timed departure once when its copy carries the same time below the microsecond' do
-      at = instant + Rational(4, 10_000_000)
-
-      2.times { row.reload.mark_group_left!(at: at) }
-
-      expect(row.reload.group_departures).to eq(1)
     end
   end
 end

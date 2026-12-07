@@ -89,11 +89,13 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
     Whatsapp::Groups::AccountNumbers.mark_left(account_rows_named('leave'), at: occurred_at)
   end
 
-  # When the provider says the change happened, which orders it against the number's other
-  # membership events (ContactInbox#group_membership_at). The session always says; an event that
-  # does not is taken as happening now.
+  # When the provider says the change happened, which orders a join after the number's latest
+  # departure (ContactInbox#group_membership_at). Nil when the event does not say: a join with no
+  # time is then confirmed by reading the group (Whatsapp::Groups::AccountNumbers).
   def occurred_at
-    @occurred_at ||= payload.timestamp.present? ? Time.zone.at(Rational(payload.timestamp.to_i, 1000)) : Time.current
+    return @occurred_at if defined?(@occurred_at)
+
+    @occurred_at = Time.zone.at(Rational(payload.timestamp.to_i, 1000)) if payload.timestamp.present?
   end
 
   def account_rows_named(action)

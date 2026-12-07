@@ -52,7 +52,18 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
         transaction.expire(key, PENDING_TTL.to_i)
       end
     end
-    perform_later(row.id, departures, since) if count == 1
+    enqueue(key, row.id, departures, since) if count == 1
+  end
+
+  # An add that took the counter from zero and could not be queued gives the counter back, so the
+  # next add, or the same webhook delivered again, asks for the read.
+  def self.enqueue(key, *)
+    job = perform_later(*)
+    Redis::Alfred.delete(key) unless job && job.successfully_enqueued? != false
+    job
+  rescue StandardError
+    Redis::Alfred.delete(key)
+    raise
   end
 
   def self.pending_key(row_id, departures) = "WHATSAPP::GROUPS::CONFIRM_RETURN::#{row_id}::#{departures}"
@@ -73,7 +84,7 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
     left = Redis::Alfred.with { |conn| conn.decrby(key, [answered, 1].max) }
     return Redis::Alfred.delete(key) unless left.positive? && pending_row(contact_inbox_id, departures_seen)
 
-    self.class.perform_later(contact_inbox_id, departures_seen)
+    self.class.enqueue(key, contact_inbox_id, departures_seen)
   end
 
   def confirm(contact_inbox_id, departures_seen, since)
@@ -133,7 +144,8 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
          Whatsapp::Session::Errors::SessionNotFound => e
     Rails.logger.info("[WHATSAPP GROUPS] #{jid} not read through channel #{channel.id}: #{e.message}")
     nil
-  rescue Whatsapp::Session::Errors::ProviderUnavailable, Timeout::Error, EOFError, Errno::ECONNREFUSED, Errno::ECONNRESET, SocketError => e
+  rescue Whatsapp::Session::Errors::ProviderUnavailable, Whatsapp::Session::Errors::RateLimited, Timeout::Error, EOFError, Errno::ECONNREFUSED,
+         Errno::ECONNRESET, SocketError => e
     raise ReadUnavailable, e.message if !e.respond_to?(:retryable?) || e.retryable?
 
     Rails.logger.warn("[WHATSAPP GROUPS] cannot read #{jid} through channel #{channel.id}: #{e.message}")
