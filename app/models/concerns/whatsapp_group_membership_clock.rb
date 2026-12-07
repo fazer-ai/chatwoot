@@ -11,8 +11,10 @@ module WhatsappGroupMembershipClock
   # matches): it may have listed the number before it left again. Otherwise the read is when the
   # number was last known in, which is what the clock then says.
   #
-  # The group counts again from `since`, when the return was first heard, not from the read: a
-  # message sent once the number was back and processed after the read is kept.
+  # The group counts again from `since` when the join that asked for the read carried a provider
+  # time ordered after the departure, so a message sent after that join and processed after the read
+  # is kept. Otherwise it counts from the read: an add with no time may be a late copy, and the read
+  # proves only that the number is in now.
   def confirm_group_return!(departures_seen:, read_at:, since: nil)
     marked = false
     Whatsapp::Groups::SystemInbox.under_group_lock(contact) do
@@ -41,9 +43,11 @@ module WhatsappGroupMembershipClock
     at.present? && group_left_at.present? && group_membership_at.nil? && stale_group_evidence?(at)
   end
 
-  # Where a return counts from: when it was heard, never before the departure it undoes.
+  # Where a confirmed return counts from: the provider's time of a join ordered after the latest
+  # departure. Nil otherwise (an add with no time, or one that cannot be ordered), and the return then
+  # counts from the read that confirms it, which is the only evidence of when the number was in.
   def group_return_since(at)
-    [at || Time.current, group_membership_at || group_left_at].compact.max
+    at.floor(6) if at.present? && !stale_group_evidence?(at)
   end
 
   private
@@ -56,8 +60,13 @@ module WhatsappGroupMembershipClock
   end
 
   # Older than the latest membership event, or the copy of a departure already counted (the same
-  # provider time, heard by a second inbox).
+  # provider time, heard by a second inbox). On a row out since a departure that carried no time,
+  # a timed departure from no later than when that one was heard changes nothing either: the row is
+  # already out, and taking its time as the clock would let a join between the two look newer than
+  # the latest departure.
   def stale_departure?(at)
-    group_membership_at.present? && (at < group_membership_at || (group_left_at.present? && at == group_membership_at))
+    return group_left_at.present? && at <= group_left_at if group_membership_at.nil?
+
+    at < group_membership_at || (group_left_at.present? && at == group_membership_at)
   end
 end

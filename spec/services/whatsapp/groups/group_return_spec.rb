@@ -276,28 +276,32 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
       expect(row_of(inbox_a).reload).not_to be_group_left
     end
 
-    it 'files a message sent after the add was heard and processed after the read confirmed it' do
+    # An add with no time may be a late copy, and the read proves only that the number is in now: the
+    # group counts from the read, so nothing sent before it is filed through this return.
+    it 'counts the group from the read that confirmed an add with no time' do
       roster(channel_a, a_listed)
       heard_at = Time.current
       deliver_participants(inbox_b, 'add', phone_a)
 
       travel_to(heard_at + 30.seconds) { perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob) }
-      travel_to(heard_at + 31.seconds) { deliver_message(inbox_a, 'AFTER-ADD', sent_at: heard_at + 5.seconds) }
 
       expect(row_of(inbox_a).reload).not_to be_group_left
-      expect(Message.find_by(source_id: 'AFTER-ADD')).to be_present
+      expect(Whatsapp::Groups::SystemInbox.row_for(row_of(inbox_a).contact).group_filed_since).to be >= (heard_at + 30.seconds).floor
+      travel_to(heard_at + 31.seconds) { deliver_message(inbox_a, 'BEFORE-READ', sent_at: heard_at + 5.seconds) }
+      expect(Message.find_by(source_id: 'BEFORE-READ')).to be_nil
     end
 
-    it 'makes the number an active participant again once its return is confirmed' do
+    it 'makes the number an active participant again once its return is confirmed, with the role the roster gives it' do
       member_contact = Contact.find_by(account: account, phone_number: phone_a) || create(:contact, account: account, phone_number: phone_a)
       member = GroupMember.find_or_create_by!(group_contact: row_of(inbox_a).contact, contact: member_contact)
-      member.update!(is_active: false)
+      member.update!(is_active: false, role: :admin)
       own_read = roster(channel_a, a_listed)
 
       deliver_participants(inbox_b, 'add', phone_a)
       perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
 
       expect(member.reload).to be_is_active
+      expect(member).to be_member
       expect(own_read).to have_been_requested.once
     end
 
@@ -309,6 +313,17 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
                                              message: { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } })
 
       expect(media).not_to have_been_requested
+    end
+
+    it 'reads nothing through an inbox converted to a provider that reads no group' do
+      own_read = roster(channel_a, a_listed)
+      channel_a.update_columns(provider: 'whatsapp_cloud') # rubocop:disable Rails/SkipsModelValidations
+
+      deliver_participants(inbox_b, 'add', phone_a)
+      perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
+
+      expect(own_read).not_to have_been_requested
+      expect(row_of(inbox_a).reload).to be_group_left
     end
 
     it 'downloads no file for a photo sent before the latest departure' do
@@ -467,6 +482,29 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
       perform_enqueued_jobs { deliver_change(channel_a, at: t0 + 1.minute, join: [number_a]) }
 
       expect(row_of(inbox_a).reload).to be_group_left
+    end
+
+    it 'keeps the number out on an older leave and join delivered after a departure with no time' do
+      backend = own_roster(false)
+      travel_to(t0 + 3.minutes) { row_of(inbox_a).mark_group_left! }
+
+      deliver_change(channel_a, at: t0, leave: [number_a])
+      perform_enqueued_jobs { deliver_change(channel_a, at: t0 + 1.minute, join: [number_a]) }
+
+      expect(backend).to have_received(:read_group).once
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+
+    it 'counts the group from the join another inbox heard, once the read confirms it' do
+      own_roster(true)
+      deliver_change(channel_a, at: t0, leave: [number_a])
+      joined_at = t0 + 1.minute
+
+      deliver_change(channel_b, at: joined_at, join: [number_a])
+      travel_to(t0 + 5.minutes) { perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob) }
+
+      expect(row_of(inbox_a).reload).not_to be_group_left
+      expect(Whatsapp::Groups::SystemInbox.row_for(row_of(inbox_a).contact).group_filed_since).to eq(Time.zone.at(Rational(millis(joined_at), 1000)))
     end
 
     it 'leaves the row out, with no retry, on a provider that cannot read one group by its id' do

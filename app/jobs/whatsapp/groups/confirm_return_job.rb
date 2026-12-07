@@ -6,10 +6,11 @@
 # reads, and the contact fields an agent can edit, say nothing about this number: only its own
 # connection listing its own identity does.
 #
-# - One read at a time per row and departure: every member inbox hears the same add, and the first
-#   to ask holds the slot (`request`). An add heard while the slot is held is remembered, and when
-#   the read does not give the row back, one more read is made for it. A departure counted later
-#   opens a new slot.
+# - One read at a time per row and departure: every member inbox hears the same add, and each add
+#   is counted on one Redis counter. Only the add that takes it from zero asks for a read
+#   (`request`). When a read does not give the row back, the adds it already answered are taken off
+#   the counter in the same atomic step that tells whether more arrived meanwhile, and those get one
+#   more read. A departure counted later opens a new counter.
 # - The group is read by the id its membership was created under (Whatsapp::Groups::SendAs), never
 #   by the contact's editable identifier, and only where the provider reads one group by its id:
 #   Baileys, and a session provider that serves the single-group read. Never the call that lists
@@ -28,48 +29,52 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
   queue_as :default
 
   ATTEMPTS = 5
-  # Covers the retries, so a burst of adds heard while one read is still being retried asks nothing.
-  SLOT_TTL = 15.minutes
+  # Outlives the retries, so a burst of adds heard while one read is still being retried asks nothing.
+  PENDING_TTL = 15.minutes
 
   class ReadUnavailable < StandardError; end
 
   retry_on ReadUnavailable, wait: :polynomially_longer, attempts: ATTEMPTS do |job, error|
     Rails.logger.warn("[WHATSAPP GROUPS] could not confirm the return of contact inbox #{job.arguments.first}: #{error.message}")
-    settle(job.arguments.first, job.arguments.second, confirmed: false)
+    Redis::Alfred.delete(pending_key(job.arguments.first, job.arguments.second))
   end
 
-  # `since` is when the return was heard, which the group counts from once it is confirmed.
+  # `since` is the provider's time of a join ordered after the departure, which the group counts
+  # from once the return is confirmed. Without it, the group counts from the read.
   def self.request(row, since: nil)
     return if row.nil?
 
-    since ||= Time.current
     departures = row.group_departures
-    return perform_later(row.id, departures, since) if Redis::Alfred.set(slot_key(row.id, departures), '1', nx: true, ex: SLOT_TTL.to_i)
-
-    Redis::Alfred.set(again_key(row.id, departures), since.utc.iso8601(6), nx: true, ex: SLOT_TTL.to_i)
+    key = pending_key(row.id, departures)
+    count, = Redis::Alfred.with do |conn|
+      conn.multi do |transaction|
+        transaction.incr(key)
+        transaction.expire(key, PENDING_TTL.to_i)
+      end
+    end
+    perform_later(row.id, departures, since) if count == 1
   end
 
-  def self.slot_key(row_id, departures) = "WHATSAPP::GROUPS::CONFIRM_RETURN::#{row_id}::#{departures}"
-  def self.again_key(row_id, departures) = "WHATSAPP::GROUPS::CONFIRM_RETURN_AGAIN::#{row_id}::#{departures}"
-
-  # Frees the slot once a read is over. When it did not give the row back and another add was heard
-  # meanwhile, that add gets a read of its own.
-  def self.settle(row_id, departures, confirmed:)
-    again = Redis::Alfred.get(again_key(row_id, departures))
-    Redis::Alfred.delete(again_key(row_id, departures))
-    Redis::Alfred.delete(slot_key(row_id, departures))
-    return if confirmed || again.blank?
-
-    row = ContactInbox.find_by(id: row_id)
-    request(row, since: Time.zone.parse(again)) if row&.group_left? && row.group_departures == departures
-  end
+  def self.pending_key(row_id, departures) = "WHATSAPP::GROUPS::CONFIRM_RETURN::#{row_id}::#{departures}"
 
   def perform(contact_inbox_id, departures_seen, since = nil)
-    confirmed = confirm(contact_inbox_id, departures_seen, since)
-    self.class.settle(contact_inbox_id, departures_seen, confirmed: confirmed)
+    key = self.class.pending_key(contact_inbox_id, departures_seen)
+    answered = Redis::Alfred.get(key).to_i
+    return Redis::Alfred.delete(key) if confirm(contact_inbox_id, departures_seen, since)
+
+    read_again(contact_inbox_id, departures_seen, key, answered)
   end
 
   private
+
+  # The adds this read answered come off the counter. Any left arrived while it read, and get one
+  # more read, through the same job, while the counter keeps every other add from asking.
+  def read_again(contact_inbox_id, departures_seen, key, answered)
+    left = Redis::Alfred.with { |conn| conn.decrby(key, [answered, 1].max) }
+    return Redis::Alfred.delete(key) unless left.positive? && pending_row(contact_inbox_id, departures_seen)
+
+    self.class.perform_later(contact_inbox_id, departures_seen)
+  end
 
   def confirm(contact_inbox_id, departures_seen, since)
     row = pending_row(contact_inbox_id, departures_seen)
@@ -86,7 +91,7 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
 
   # The entry of the group's roster, read through `channel`, that is `channel`'s own number.
   def own_party(channel, jid)
-    Array(roster(channel, jid)).find { |phone, lid| Whatsapp::Groups::AccountNumbers.owns?(channel, phone, lid) }
+    Array(roster(channel, jid)).find { |phone, lid, _admin| Whatsapp::Groups::AccountNumbers.owns?(channel, phone, lid) }
   end
 
   def readable?(channel) = single_group_read?(channel) && !disconnected?(channel)
@@ -120,7 +125,7 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
     state.present? && state != 'open'
   end
 
-  # The group's participants as [phone, lid] pairs, read through `channel`. A provider that cannot
+  # The group's participants as [phone, lid, admin] entries, read through `channel`. A provider that cannot
   # read one group by its id answers nothing, and the number comes back by a message instead.
   def roster(channel, jid)
     channel.session_provider? ? session_roster(channel, jid) : baileys_roster(channel, jid)
@@ -141,7 +146,7 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
     )
     raise ReadUnavailable, 'no group info' if info.nil?
 
-    Array(info.participants).map { |participant| [participant.party&.phone, participant.party&.lid] }
+    Array(info.participants).map { |participant| [participant.party&.phone, participant.party&.lid, participant.admin?] }
   end
 
   def baileys_roster(channel, jid)
@@ -157,19 +162,20 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
     user, server = participant[:id].to_s.split('@')
     phone = participant[:phoneNumber].to_s.split('@').first.presence || (user if server == 's.whatsapp.net')
     lid = (user if server == 'lid') || participant[:lid].to_s.split('@').first.presence
-    [phone, lid]
+    [phone, lid, participant[:admin].in?(%w[admin superadmin])]
   end
 
-  # The membership the departure marked inactive, back to active. Only a participant the group's
-  # roster already had: nothing new is filed here, and nothing at all while the group is not kept.
+  # The membership the departure marked inactive, back to active, with the role the roster gives it
+  # now. Only a participant the group's roster already had: nothing new is filed here, and nothing at
+  # all while the group is not kept.
   def reactivate_member(row, party)
-    phone, lid = party
+    phone, lid, admin = party
     group_contact = row.contact
     Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) do
       next unless Whatsapp::Groups::Admission.kept?(group_contact.reload)
 
       GroupMember.where(group_contact: group_contact, contact_id: participant_ids(group_contact.account_id, phone, lid), is_active: false)
-                 .find_each { |member| member.update!(is_active: true) }
+                 .find_each { |member| member.update!(is_active: true, role: admin ? :admin : :member) }
     end
   end
 
