@@ -306,9 +306,13 @@ describe('useAutomation', () => {
   it('offers the edit trigger the same conditions as the creation trigger, without sharing an object', () => {
     const { automationTypes } = useAutomation();
 
-    expect(automationTypes.message_edited).toEqual(
-      automationTypes.message_created
-    );
+    // Except the group type condition, which is offered on the creation trigger only (#1049).
+    expect(automationTypes.message_edited).toEqual({
+      ...automationTypes.message_created,
+      conditions: automationTypes.message_created.conditions.filter(
+        ({ key }) => key !== 'group_type'
+      ),
+    });
     expect(automationTypes.message_edited).not.toBe(
       automationTypes.message_created
     );

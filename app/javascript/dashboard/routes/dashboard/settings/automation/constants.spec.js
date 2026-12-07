@@ -19,4 +19,11 @@ describe('automation conditions', () => {
       GROUP_TYPE_CONDITION.filterOperators.map(({ value }) => value)
     ).toEqual(['equal_to', 'not_equal_to']);
   });
+
+  it('does not offer it on the triggers derived from those events', () => {
+    ['message_edited', 'monitor_matched'].forEach(event => {
+      const keys = AUTOMATIONS[event].conditions.map(({ key }) => key);
+      expect(keys).not.toContain('group_type');
+    });
+  });
 });

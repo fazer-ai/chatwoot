@@ -264,7 +264,9 @@ const filterTypes = computed(() => {
   // renders, but it cannot be picked again.
   const isUnavailable = attr =>
     (attr.key === CAPTAIN_CONDITION.key && !allowsCaptainConditions.value) ||
-    (attr.key === GROUP_TYPE_CONDITION.key && !groupsEnabled.value);
+    (attr.key === GROUP_TYPE_CONDITION.key &&
+      !attr.customAttributeType &&
+      !groupsEnabled.value);
   const attributes = getTranslatedAttributes(
     props.automationTypes,
     event

@@ -334,6 +334,35 @@ describe('AutomationRuleForm', () => {
     expect(keys).toEqual(['status']);
   });
 
+  it('keeps offering an account attribute named group_type with groups turned off', () => {
+    groupsState.enabled = false;
+    const types = {
+      ...automationTypes,
+      conversation_created: {
+        conditions: [
+          {
+            key: 'group_type',
+            name: 'Group type (account)',
+            inputType: 'plain_text',
+            customAttributeType: 'conversation_attribute',
+            filterOperators: [{ value: 'equal_to', label: 'Equal to' }],
+          },
+        ],
+      },
+    };
+    const wrapper = mountComponent({
+      mode: 'create',
+      automation: buildAutomation(),
+      types,
+    });
+
+    const keys = wrapper
+      .findComponent(AutomationInstantTrigger)
+      .props('filterTypes')
+      .map(filter => filter.attributeKey);
+    expect(keys).toEqual(['group_type']);
+  });
+
   it('keeps a saved group type condition renderable with groups turned off', () => {
     groupsState.enabled = false;
     const automation = buildAutomation();

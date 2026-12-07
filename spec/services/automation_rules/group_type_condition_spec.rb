@@ -41,6 +41,33 @@ RSpec.describe 'Automation group_type condition' do # rubocop:disable RSpec/Desc
     expect(rule).not_to be_valid
   end
 
+  it 'refuses an operator the condition does not take' do
+    rule = build(:automation_rule, account: account, event_name: 'conversation_created',
+                                   conditions: [{ 'attribute_key' => 'group_type', 'filter_operator' => 'contains', 'values' => ['group'],
+                                                  'query_operator' => nil }])
+
+    expect(rule).not_to be_valid
+  end
+
+  it 'refuses values that are not a list' do
+    rule = build(:automation_rule, account: account, event_name: 'conversation_created',
+                                   conditions: [{ 'attribute_key' => 'group_type', 'filter_operator' => 'equal_to', 'values' => 'group',
+                                                  'query_operator' => nil }])
+
+    expect(rule).not_to be_valid
+  end
+
+  # An account attribute that happens to be called group_type keeps its own values.
+  it 'leaves alone a condition on an account attribute named group_type' do
+    create(:custom_attribute_definition, account: account, attribute_key: 'group_type', attribute_model: 'conversation_attribute',
+                                         attribute_display_type: 'text')
+    rule = build(:automation_rule, account: account, event_name: 'conversation_created',
+                                   conditions: [{ 'attribute_key' => 'group_type', 'filter_operator' => 'equal_to', 'values' => ['vip'],
+                                                  'custom_attribute_type' => 'conversation_attribute', 'query_operator' => nil }])
+
+    expect(rule).to be_valid
+  end
+
   it 'matches individual conversations with equal_to individual' do
     rule = rule_with('equal_to', ['individual'])
 
