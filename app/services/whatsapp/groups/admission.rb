@@ -219,8 +219,16 @@ class Whatsapp::Groups::Admission
 
   # Every member reports the same group event (someone joined, the subject changed), and only one
   # writes its line in the conversation: the oldest membership whose number is still in the group.
-  def reports_events?
-    self.class.active_rows(group_contact).first&.inbox_id == inbox.id
+  # An event that takes numbers of the account out (`departing`, their rows) is reported by the
+  # oldest membership that stays: whichever member hears it first marks those rows left, and the
+  # members that hear it later must still elect the same reporter. When no membership that stays has
+  # the group on, the departure stops the group being kept: the first member to hear it writes the
+  # line, and the ones after it find the group no longer kept.
+  def reports_events?(departing: [])
+    staying = self.class.active_rows(group_contact).reject { |row| departing.include?(row) }
+    return true if departing.any? && staying.none?(&:group_enabled?)
+
+    staying.first&.inbox_id == inbox.id
   end
 
   # Where a filed message's file is fetched from: the inbox that delivered it, which is connected by

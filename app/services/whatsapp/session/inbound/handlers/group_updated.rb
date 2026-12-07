@@ -23,18 +23,16 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
     result = @resolver.perform
     @group_contact = result.group_contact
     @group_contact_inbox = result.group_contact_inbox
-    @conversation = @resolver.event_conversation
+    @conversation = @resolver.event_conversation(departing: account_rows_named('leave'))
     @activity = inbound::GroupActivityWriter.new(conversation: @conversation, actor: payload.actor, delivered_by: inbox)
 
     apply_subject
     apply_description
     apply_settings
-    # This inbox's own number coming back counts whoever keeps the group: another inbox keeping it
-    # files the roster, and that path only ever sees the number leave.
-    @group_contact_inbox.mark_group_rejoined! if own_number_in?('join')
-    # Members are filed as contacts, which a hidden group must not do: only whether this
-    # inbox's own number is still in it is recorded.
-    @resolver.admission.filed? ? apply_participants : track_own_membership
+    track_account_numbers_return
+    # Members are filed as contacts, which a hidden group must not do: only whether the account's
+    # numbers are still in it is recorded.
+    @resolver.admission.filed? ? apply_participants : track_account_numbers_left
     dispatch_group_synced
   end
 
@@ -74,18 +72,25 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
 
       contacts.each { |contact| apply_membership(action, contact) }
       @activity.write_participants(activity_action(action, parties), contacts)
-      track_own_leave(action, contacts)
+      track_account_numbers_left if action == 'leave'
     end
   end
 
-  def track_own_membership
-    @group_contact_inbox.mark_group_left! if own_number_in?('leave')
+  # This inbox's own number coming back counts whoever keeps the group (Whatsapp::Groups::AccountNumbers).
+  def track_account_numbers_return
+    Whatsapp::Groups::AccountNumbers.mark_returned(account_rows_named('join'), hearing_inbox: inbox)
   end
 
-  def own_number_in?(action)
-    Array(changes.public_send(action)).any? do |party|
-      Whatsapp::Session::Owner.owns_party?(channel, phone: party.try(:phone), lid: party.try(:lid))
-    end
+  # A number of the account left or was removed. That only stops its inbox counting for the group
+  # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
+  # it is, since another number may still answer it.
+  def track_account_numbers_left
+    Whatsapp::Groups::AccountNumbers.mark_left(account_rows_named('leave'))
+  end
+
+  def account_rows_named(action)
+    parties = Array(changes.public_send(action)).map { |party| [party.try(:phone), party.try(:lid)] }
+    Whatsapp::Groups::AccountNumbers.rows_for_parties(@group_contact, parties, hearing_inbox: inbox)
   end
 
   def resolve_participant(party)
@@ -122,22 +127,6 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
 
     parties.any? { |party| party.source_id == payload.actor.source_id }
   end
-
-  # The session's own number left the group. That only stops this inbox counting for the group
-  # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
-  # it is, since another number may still answer it.
-  def track_own_leave(action, contacts)
-    return unless action == 'leave'
-    return unless contacts.any? { |contact| session_owner?(contact) }
-
-    @group_contact_inbox.mark_group_left!
-  end
-
-  # WhatsApp may describe the session's own participant by LID alone, in which case the
-  # resolved contact has no phone at all and comparing numbers can only answer no. The
-  # LID the session paired under is on the connection record, so both identities are
-  # checked.
-  def session_owner?(contact) = Whatsapp::Session::Owner.owns?(channel, contact)
 
   def merge_attributes(attributes)
     merged = (@group_contact.additional_attributes || {}).merge(attributes)
