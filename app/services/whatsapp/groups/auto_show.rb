@@ -9,6 +9,10 @@
 # (Whatsapp::Session::Inbound::Coverage.gap_boundary): the message that showed the group is kept,
 # and so is what the group sent while the inbox was offline, whether the live message or the import
 # runs first. Never before a boundary the group already had (Whatsapp::Groups::SystemInbox.resume_filing!).
+#
+# A group turned off by hand everywhere after that boundary (Whatsapp::Groups::Disable) is not brought
+# back with what it sent while it was off: it is kept from the live message that shows it, or from
+# now when the gap shows it, so neither order keeps the gap.
 class Whatsapp::Groups::AutoShow
   # How long the roster sync waits, so it runs after the message opened the conversation.
   SYNC_DELAY = 5.seconds
@@ -19,11 +23,12 @@ class Whatsapp::Groups::AutoShow
     @group_contact = admission.group_contact
   end
 
-  # True when this turned the group on in this inbox.
-  def perform(sent_at: nil)
+  # True when this turned the group on in this inbox. `gap` when the message comes from the import of
+  # what the inbox missed while offline, `sent_at` then being the gap's boundary.
+  def perform(sent_at: nil, gap: false)
     return false unless expected?
 
-    Whatsapp::Groups::Enable.new(contact_inbox: @row, filed_since: filed_since(sent_at), sync_wait: SYNC_DELAY).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: @row, filed_since: filed_since(sent_at, gap), sync_wait: SYNC_DELAY).perform
   rescue Whatsapp::Groups::Enable::NotAMember
     false
   end
@@ -40,8 +45,12 @@ class Whatsapp::Groups::AutoShow
 
   private
 
-  def filed_since(sent_at)
-    [sent_at, Whatsapp::Session::Inbound::Coverage.gap_boundary(@inbox), Time.current].compact.min
+  def filed_since(sent_at, gap)
+    since = [sent_at, Whatsapp::Session::Inbound::Coverage.gap_boundary(@inbox), Time.current].compact.min
+    turned_off = Whatsapp::Groups::SystemInbox.row_for(@group_contact)&.group_hidden_at
+    return since if turned_off.nil? || since >= turned_off
+
+    gap ? Time.current : [sent_at, Time.current].compact.min
   end
 
   # Listed after the option was turned on, and never turned off here by hand since

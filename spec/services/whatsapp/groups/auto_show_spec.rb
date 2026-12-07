@@ -229,6 +229,53 @@ describe Whatsapp::Groups::AutoShow do
       expect(Message.where(source_id: %w[GAP1 GAP2 LIVE]).count).to eq(3)
     end
 
+    # A second reconnect inside the first one's window keeps its own boundary once the first expires.
+    it 'keeps the gap of a second reconnect after the first one is forgotten' do
+      history_frame(first_inbox, [raw('GAP0', sent_at: 2.hours.ago)])
+      travel_to(5.hours.from_now) do
+        listening_until(first_inbox, 1.hour.ago, source_id: 'BETWEEN')
+        history_frame(first_inbox, [raw('GAP1', sent_at: 30.minutes.ago)])
+      end
+      travel_to(7.hours.from_now) do
+        deliver(first_inbox, 'LIVE', sent_at: 1.minute.ago)
+        perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob)
+      end
+
+      expect(Message.where(source_id: %w[GAP1 LIVE]).count).to eq(2)
+    end
+
+    # Turned off everywhere while this inbox was offline, the group is not brought back with what it
+    # sent while it was off, whichever of the live message and the import comes first.
+    context 'when the group was turned off everywhere during the gap' do
+      before do
+        travel_to(4.hours.ago) do
+          deliver(second_inbox, 'SEEN')
+          Whatsapp::Groups::Enable.new(contact_inbox: row(second_inbox)).perform
+        end
+        travel_to(90.minutes.ago) { Whatsapp::Groups::Disable.everywhere(group_contact) }
+      end
+
+      it 'keeps nothing from the time it was off when the live message comes first' do
+        history_frame(first_inbox, [raw('OFF1', sent_at: 1.hour.ago)])
+        deliver(first_inbox, 'LIVE', sent_at: 1.minute.ago)
+        perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob)
+
+        expect(row(first_inbox)).to be_group_enabled
+        expect(Message.where(source_id: 'LIVE')).to exist
+        expect(Message.where(source_id: 'OFF1')).to be_empty
+      end
+
+      it 'keeps nothing from the time it was off when the import comes first' do
+        history_frame(first_inbox, [raw('OFF1', sent_at: 1.hour.ago)])
+        perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob)
+        deliver(first_inbox, 'LIVE', sent_at: Time.current)
+
+        expect(row(first_inbox)).to be_group_enabled
+        expect(Message.where(source_id: 'LIVE')).to exist
+        expect(Message.where(source_id: 'OFF1')).to be_empty
+      end
+    end
+
     it 'does not reach back past a request for older messages' do
       history_frame(first_inbox, [raw('GAP1', sent_at: 2.hours.ago)])
       # Live traffic of another chat after the reconnect, which the request's own boundary counts.
@@ -265,7 +312,7 @@ describe Whatsapp::Groups::AutoShow do
 
   # The boundary only moves forward: a gap showing the group after an unblock that already moved it
   # does not bring it back to before the unblock.
-  it 'keeps the unblock boundary when a gap shows a group turned off after it' do
+  it 'keeps the unblock boundary when a gap shows a group no number kept after it' do
     first_inbox.update!(whatsapp_groups_auto_show: true)
     travel_to(5.hours.ago) do
       deliver(second_inbox, 'SEEN')
@@ -274,7 +321,7 @@ describe Whatsapp::Groups::AutoShow do
     end
     travel_to(3.hours.ago) do
       group_contact.update!(blocked: false)
-      Whatsapp::Groups::Disable.new(contact_inbox: row(second_inbox)).perform
+      row(second_inbox).mark_group_left!
     end
 
     import(first_inbox, [raw('BLOCKED', sent_at: 4.hours.ago), raw('AFTER', sent_at: 1.hour.ago)], watermark: 6.hours.ago)

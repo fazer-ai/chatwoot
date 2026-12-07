@@ -17,7 +17,7 @@ module Whatsapp::Baileys::GroupHistoryFiling
   # The archive only records that the inbox is in the group.
   def record_group_run(admission, run, archived)
     last = sent_at_of(run.last) || Time.current
-    archived ? admission.record_activity!(at: last) : admission.record_message!(sent_at: watermark, at: last)
+    archived ? admission.record_activity!(at: last) : admission.record_message!(sent_at: watermark, at: last, gap: true)
   end
 
   def import_group_run(run, archived)
