@@ -67,15 +67,49 @@ RSpec.describe 'Automation group_type condition' do # rubocop:disable RSpec/Desc
     end
   end
 
+  it 'reserves the key for new account attributes' do
+    %w[conversation_attribute contact_attribute].each do |model|
+      definition = build(:custom_attribute_definition, account: account, attribute_key: 'group_type', attribute_model: model,
+                                                       attribute_display_type: 'text')
+
+      expect(definition).not_to be_valid, model
+    end
+  end
+
+  it 'refuses the built-in condition in an account whose attribute already took the key' do
+    definition = build(:custom_attribute_definition, account: account, attribute_key: 'group_type', attribute_model: 'conversation_attribute',
+                                                     attribute_display_type: 'text')
+    definition.save!(validate: false)
+
+    expect(build(:automation_rule, account: account, event_name: 'conversation_updated',
+                                   conditions: [{ 'attribute_key' => 'group_type', 'filter_operator' => 'equal_to', 'values' => ['group'],
+                                                  'query_operator' => nil }])).not_to be_valid
+  end
+
+  it 'refuses a condition on an account attribute named group_type the account does not have' do
+    rule = build(:automation_rule, account: account, event_name: 'conversation_created',
+                                   conditions: [{ 'attribute_key' => 'group_type', 'filter_operator' => 'equal_to', 'values' => ['vip'],
+                                                  'custom_attribute_type' => 'conversation_attribute', 'query_operator' => nil }])
+
+    expect(rule).not_to be_valid
+  end
+
   # An account attribute that happens to be called group_type keeps its own values.
   it 'leaves alone a condition on an account attribute named group_type' do
-    create(:custom_attribute_definition, account: account, attribute_key: 'group_type', attribute_model: 'conversation_attribute',
-                                         attribute_display_type: 'text')
+    build(:custom_attribute_definition, account: account, attribute_key: 'group_type', attribute_model: 'conversation_attribute',
+                                        attribute_display_type: 'text').save!(validate: false)
     rule = build(:automation_rule, account: account, event_name: 'conversation_created',
                                    conditions: [{ 'attribute_key' => 'group_type', 'filter_operator' => 'equal_to', 'values' => ['vip'],
                                                   'custom_attribute_type' => 'conversation_attribute', 'query_operator' => nil }])
 
     expect(rule).to be_valid
+  end
+
+  it 'matches either type when the condition lists both' do
+    rule = rule_with('equal_to', %w[individual group])
+
+    expect(matches?(rule, individual)).to be(true)
+    expect(matches?(rule, group)).to be(true)
   end
 
   it 'matches individual conversations with equal_to individual' do
@@ -110,6 +144,14 @@ RSpec.describe 'Automation group_type condition' do # rubocop:disable RSpec/Desc
 
     it 'keeps a saved rule valid' do
       expect(rule_with('equal_to', ['group'])).to be_valid
+    end
+
+    it 'combines with the other conditions of the rule' do
+      condition = { 'attribute_key' => 'group_type', 'filter_operator' => 'equal_to', 'values' => ['group'], 'query_operator' => 'OR' }
+      status = { 'attribute_key' => 'status', 'filter_operator' => 'equal_to', 'values' => ['open'], 'query_operator' => nil }
+      rule = create(:automation_rule, account: account, event_name: 'conversation_updated', conditions: [condition, status])
+
+      expect(matches?(rule, group)).to be(true)
     end
 
     it 'counts every conversation as individual' do

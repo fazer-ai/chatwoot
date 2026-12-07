@@ -30,7 +30,7 @@ class CustomAttributeDefinition < ApplicationRecord
   }.freeze
 
   # Keys automation rules use for conditions that are not backed by an attribute.
-  AUTOMATION_ATTRIBUTES = [Captain::AutomationConditionService::ATTRIBUTE_KEY].freeze
+  AUTOMATION_ATTRIBUTES = [Captain::AutomationConditionService::ATTRIBUTE_KEY, 'group_type'].freeze
 
   scope :with_attribute_model, ->(attribute_model) { attribute_model.presence && where(attribute_model: attribute_model) }
   validates :attribute_display_name, presence: true

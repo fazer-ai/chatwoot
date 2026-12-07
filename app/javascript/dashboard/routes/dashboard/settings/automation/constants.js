@@ -20,7 +20,7 @@ export const CAPTAIN_CONDITION = {
 export const GROUP_TYPE_CONDITION = {
   key: 'group_type',
   name: 'GROUP_TYPE',
-  inputType: 'search_select',
+  inputType: 'multi_select',
   filterOperators: OPERATOR_TYPES_1,
 };
 

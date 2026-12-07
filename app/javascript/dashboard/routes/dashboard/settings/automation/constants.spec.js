@@ -18,6 +18,8 @@ describe('automation conditions', () => {
     expect(
       GROUP_TYPE_CONDITION.filterOperators.map(({ value }) => value)
     ).toEqual(['equal_to', 'not_equal_to']);
+    // A rule can list both types, and the editor shows every saved one.
+    expect(GROUP_TYPE_CONDITION.inputType).toBe('multi_select');
   });
 
   it('does not offer it on the triggers derived from those events', () => {

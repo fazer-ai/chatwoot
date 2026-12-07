@@ -195,8 +195,9 @@ class AutomationRules::ConditionsFilterService < FilterService
 
     return " #{tag_filter_query(query_hash, current_index)} " if attribute_key == 'labels'
 
+    return group_type_off_query_string(query_hash, current_index) if AutomationRules::GroupTypeCondition.off?(attribute_key)
+
     filter_operator_value = filter_operation(query_hash, current_index)
-    return " #{group_type_operand(table_name)} #{filter_operator_value} #{query_operator} " if attribute_key == 'group_type'
 
     case current_filter['attribute_type']
     when 'additional_attributes'
@@ -208,12 +209,10 @@ class AutomationRules::ConditionsFilterService < FilterService
 
   private
 
-  # With groups turned off, every conversation counts as individual (#1049): a rule saved with the
-  # condition keeps working, and a group's conversation left from before is not told apart.
-  def group_type_operand(table_name)
-    return "#{table_name}.group_type" if Whatsapp::Session::Registry.groups_enabled?
-
-    Conversation.group_types[:individual].to_s
+  # Groups turned off (#1049): bound as a boolean, like Captain's answer (AutomationRules::GroupTypeCondition).
+  def group_type_off_query_string(query_hash, current_index)
+    @filter_values["value_#{current_index}"] = AutomationRules::GroupTypeCondition.individual_matches?(query_hash)
+    " :value_#{current_index} #{query_hash['query_operator']} "
   end
 
   def captain_indexes
