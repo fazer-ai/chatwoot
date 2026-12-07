@@ -136,16 +136,51 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
       expect(row_of(inbox_a).reload).to be_group_left
     end
 
-    it 'reads the group once when every other member inbox hears the same add' do
-      channel_c = baileys_channel('+5511900000003')
-      deliver_message(channel_c.inbox, 'SEEN-C')
+    it 'asks for one read when 37 other member inboxes hear the same add' do
+      hearing = Array.new(37) { |index| baileys_channel(format('+55119100%05d', index)).inbox }
+      hearing.each_with_index { |inbox, index| deliver_message(inbox, "SEEN-#{index}") }
       own_read = roster(channel_a, a_listed)
 
+      hearing.each { |inbox| deliver_participants(inbox, 'add', phone_a) }
+
+      expect(enqueued_jobs.count { |job| job['job_class'] == 'Whatsapp::Groups::ConfirmReturnJob' }).to eq(1)
+      perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
+      expect(own_read).to have_been_requested.once
+      expect(row_of(inbox_a).reload).not_to be_group_left
+    end
+
+    it 'reads nothing when the number came back by another way before the read ran' do
+      own_read = roster(channel_a, a_listed)
       deliver_participants(inbox_b, 'add', phone_a)
-      deliver_participants(channel_c.inbox, 'add', phone_a)
+      deliver_message(inbox_a, 'BACK-FIRST', sent_at: 2.minutes.from_now)
+
       perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
 
-      expect(own_read).to have_been_requested.once
+      expect(own_read).not_to have_been_requested
+      expect(row_of(inbox_a).reload).not_to be_group_left
+    end
+
+    it 'gives up without reading or touching the connection when the number is disconnected' do
+      channel_a.update!(provider_connection: { 'connection' => 'close' })
+      own_read = roster(channel_a, a_listed)
+      deliver_participants(inbox_b, 'add', phone_a)
+
+      perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
+
+      expect(own_read).not_to have_been_requested
+      expect(enqueued_jobs.count { |job| job['job_class'] == 'Whatsapp::Groups::ConfirmReturnJob' }).to eq(0)
+      expect(channel_a.reload.provider_connection).to eq('connection' => 'close')
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+
+    it 'retries a read whose connection was dropped without an answer' do
+      own_read = stub_request(:get, metadata_of(channel_a)).to_raise(EOFError).then
+                                                           .to_return(status: 200, body: { subject: 'Equipe', participants: a_listed }.to_json)
+      deliver_participants(inbox_b, 'add', phone_a)
+
+      2.times { perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob) }
+
+      expect(own_read).to have_been_requested.twice
       expect(row_of(inbox_a).reload).not_to be_group_left
     end
 
@@ -184,6 +219,16 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
 
       expect(media).to have_been_requested.once
       expect(Message.find_by(source_id: 'BACKPIC').attachments.first.file.download).to eq('jpeg-bytes')
+    end
+
+    it 'compares a message with the departure of a row marked left before the clock existed' do
+      row_of(inbox_a).update_columns(group_left_at: 1.minute.ago, group_membership_at: nil) # rubocop:disable Rails/SkipsModelValidations
+
+      deliver_message(inbox_a, 'LEGACY-OLD', sent_at: 2.minutes.ago)
+      expect(row_of(inbox_a).reload).to be_group_left
+
+      deliver_message(inbox_a, 'LEGACY-NEW', sent_at: 1.minute.from_now)
+      expect(row_of(inbox_a).reload).not_to be_group_left
     end
 
     it 'keeps the number out on a message sent before its latest departure' do
@@ -264,6 +309,29 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
       perform_enqueued_jobs { deliver_change(channel_b, at: t0 + 1.minute, join: [number_a]) }
       perform_enqueued_jobs { deliver_change(channel_a, at: t0 + 1.minute, join: [number_a]) }
 
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+
+    it 'keeps the number out on a join from the same instant as its departure' do
+      deliver_change(channel_a, at: t0, leave: [number_a])
+
+      deliver_change(channel_a, at: t0, join: [number_a])
+
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+
+    it 'gives up without retrying when the number has no connected session' do
+      backend = instance_double(Whatsapp::Session::Backend)
+      allow(backend).to receive(:group_info).and_raise(Whatsapp::Session::Errors::NotConnected, 'offline')
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).and_call_original
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).with(having_attributes(id: channel_a.id)).and_return(backend)
+      deliver_change(channel_b, at: t0, leave: [number_a])
+
+      deliver_change(channel_b, at: t0 + 1.minute, join: [number_a])
+      perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
+
+      expect(backend).to have_received(:group_info).once
+      expect(enqueued_jobs.count { |job| job['job_class'] == 'Whatsapp::Groups::ConfirmReturnJob' }).to eq(0)
       expect(row_of(inbox_a).reload).to be_group_left
     end
 

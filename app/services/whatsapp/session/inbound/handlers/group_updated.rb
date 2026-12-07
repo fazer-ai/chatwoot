@@ -93,7 +93,7 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
   # membership events (ContactInbox#group_membership_at). The session always says; an event that
   # does not is taken as happening now.
   def occurred_at
-    @occurred_at ||= payload.timestamp.present? ? Time.zone.at(payload.timestamp / 1000.0) : Time.current
+    @occurred_at ||= payload.timestamp.present? ? Time.zone.at(Rational(payload.timestamp.to_i, 1000)) : Time.current
   end
 
   def account_rows_named(action)

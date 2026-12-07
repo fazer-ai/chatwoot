@@ -24,9 +24,11 @@ module WhatsappGroupMembershipClock
     marked
   end
 
-  # Evidence of a return (a join, a message) from no later than the latest membership event.
+  # Evidence of a return (a join, a message) from no later than the latest membership event, or, on
+  # a row marked left before the clock existed, than its departure.
   def stale_group_evidence?(at)
-    at.present? && group_membership_at.present? && at <= group_membership_at
+    cutoff = group_membership_at || group_left_at
+    at.present? && cutoff.present? && at.floor(6) <= cutoff
   end
 
   private

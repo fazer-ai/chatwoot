@@ -39,7 +39,7 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
   def perform(contact_inbox_id, departures_seen)
     row = pending_row(contact_inbox_id, departures_seen)
     channel = row&.inbox&.channel
-    return unless channel.is_a?(Channel::Whatsapp)
+    return unless channel.is_a?(Channel::Whatsapp) && !disconnected?(channel)
 
     read_at = Time.current
     parties = roster(channel, row.contact.identifier)
@@ -58,10 +58,21 @@ class Whatsapp::Groups::ConfirmReturnJob < ApplicationJob
     row if row&.group_left? && row.group_departures == departures_seen
   end
 
+  # A number whose connection is known to be down cannot read the group: nothing to retry until it
+  # is back, and then a group message delivered through it says whether it is in. Its connection
+  # state is the provider's to report, so nothing here touches it.
+  def disconnected?(channel)
+    state = channel.provider_connection.to_h['connection']
+    state.present? && state != 'open'
+  end
+
   # The group's participants as [phone, lid] pairs, read through `channel`.
   def roster(channel, jid)
     channel.try(:session_provider?) ? session_roster(channel, jid) : baileys_roster(channel, jid)
-  rescue Whatsapp::Session::Errors::ProviderUnavailable, Timeout::Error, Errno::ECONNREFUSED, Errno::ECONNRESET, SocketError => e
+  rescue Whatsapp::Session::Errors::NotConnected, Whatsapp::Session::Errors::NotPaired => e
+    Rails.logger.info("[WHATSAPP GROUPS] #{jid} not read through channel #{channel.id}, not connected: #{e.message}")
+    nil
+  rescue Whatsapp::Session::Errors::ProviderUnavailable, Timeout::Error, EOFError, Errno::ECONNREFUSED, Errno::ECONNRESET, SocketError => e
     raise ReadUnavailable, e.message if !e.respond_to?(:retryable?) || e.retryable?
 
     Rails.logger.warn("[WHATSAPP GROUPS] cannot read #{jid} through channel #{channel.id}: #{e.message}")

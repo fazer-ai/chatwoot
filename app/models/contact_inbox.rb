@@ -246,7 +246,7 @@ class ContactInbox < ApplicationRecord
   # return confirmed by reading the group checks it did not miss (#confirm_group_return!).
   def mark_group_left!(at: nil)
     convert_legacy_group_left!
-    at ||= Time.current
+    at = (at || Time.current).floor(6)
 
     marked = false
     left = Whatsapp::Groups::Disable.run(contact) do
@@ -269,10 +269,13 @@ class ContactInbox < ApplicationRecord
   #
   # `at` is the provider time of the evidence. Evidence no newer than the membership clock is stale
   # (a copy of a join, or a message sent, before the latest departure) and changes nothing. A newer
-  # one moves the clock even when the row was not marked left.
+  # one moves the clock even when the row was not marked left. Times are compared to the
+  # microsecond, which is what the column keeps.
   def mark_group_rejoined!(at: nil, since: nil)
     convert_legacy_group_left!
     return if group_left_at.nil? && at.nil?
+
+    at = at&.floor(6)
 
     marked = false
     Whatsapp::Groups::SystemInbox.under_group_lock(contact) do

@@ -81,10 +81,7 @@ module Whatsapp::Groups::AccountNumbers
   end
 
   def returns_by_message?(row, sent_at:)
-    return false if row.nil? || sent_at.nil? || !row.persisted? || !row.group_left?
-
-    cutoff = row.group_membership_at || row.group_left_at
-    cutoff.nil? || sent_at > cutoff
+    row.present? && sent_at.present? && row.persisted? && row.group_left? && !row.stale_group_evidence?(sent_at)
   end
 
   # Whether a roster the provider returned for a group, read through `channel`, lists `channel`'s
