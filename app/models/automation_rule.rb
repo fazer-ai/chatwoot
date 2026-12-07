@@ -42,6 +42,7 @@ class AutomationRule < ApplicationRecord
   has_many_attached :files
 
   validate :json_conditions_format
+  validate :group_type_condition_values
   validate :captain_conditions_feature
   validate :captain_conditions_operator
   validate :captain_conditions_description
@@ -65,7 +66,7 @@ class AutomationRule < ApplicationRecord
 
   def conditions_attributes
     %w[content email country_code status message_type browser_language assignee_id team_id referer city company_name inbox_id
-       mail_subject phone_number priority conversation_language labels private_note sender_id sender_type captain_condition]
+       mail_subject phone_number priority conversation_language labels private_note sender_id sender_type captain_condition group_type]
   end
 
   def actions_attributes
@@ -153,6 +154,12 @@ class AutomationRule < ApplicationRecord
     actions = attributes - actions_attributes
 
     errors.add(:actions, "Automation actions #{actions.join(',')} not supported.") if actions.any?
+  end
+
+  def group_type_condition_values
+    return if AutomationRules::GroupTypeCondition.valid?(conditions, event_name, account)
+
+    errors.add(:conditions, AutomationRules::GroupTypeCondition::ERROR)
   end
 
   def query_operator_presence

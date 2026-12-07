@@ -31,6 +31,16 @@ vi.mock('dashboard/composables/useAccount', () => ({
   }),
 }));
 
+const groupsState = vi.hoisted(() => ({ enabled: true }));
+
+vi.mock('dashboard/composables/store', async () => {
+  const { computed } = await import('vue');
+  return {
+    useMapGetter: () =>
+      computed(() => ({ baileysWhatsappGroupsEnabled: groupsState.enabled })),
+  };
+});
+
 vi.mock('dashboard/composables/useConfig', () => ({
   useConfig: () => ({ isEnterprise: false }),
 }));
@@ -64,6 +74,29 @@ const captainAutomationTypes = {
         placeholder: 'CAPTAIN',
         maxLength: 500,
         filterOperators: [{ value: 'detects', label: 'Detects' }],
+      },
+      {
+        key: 'status',
+        name: 'STATUS',
+        inputType: 'multi_select',
+        filterOperators: [{ value: 'equal_to', label: 'Equal to' }],
+      },
+    ],
+  },
+};
+
+const groupTypeAutomationTypes = {
+  ...automationTypes,
+  conversation_created: {
+    conditions: [
+      {
+        key: 'group_type',
+        name: 'GROUP_TYPE',
+        inputType: 'search_select',
+        filterOperators: [
+          { value: 'equal_to', label: 'Equal to' },
+          { value: 'not_equal_to', label: 'Not equal to' },
+        ],
       },
       {
         key: 'status',
@@ -188,6 +221,7 @@ describe('AutomationRuleForm', () => {
       'captain_classifier',
     ]);
     featureState.cloud.value = true;
+    groupsState.enabled = true;
     MonitorsAPI.get.mockResolvedValue({
       data: { payload: [{ id: 7, name: 'Refunds' }], meta: { total_count: 1 } },
     });
@@ -265,6 +299,93 @@ describe('AutomationRuleForm', () => {
     expect(captain.filterOperators.map(operator => operator.value)).toEqual([
       'detects',
     ]);
+  });
+
+  it('offers the group type condition while groups are turned on', () => {
+    const wrapper = mountComponent({
+      mode: 'create',
+      automation: buildAutomation(),
+      types: groupTypeAutomationTypes,
+    });
+
+    const groupType = wrapper
+      .findComponent(AutomationInstantTrigger)
+      .props('filterTypes')
+      .find(filter => filter.attributeKey === 'group_type');
+    expect(groupType.disabled).toBe(false);
+    expect(groupType.filterOperators.map(operator => operator.value)).toEqual([
+      'equal_to',
+      'not_equal_to',
+    ]);
+  });
+
+  it('hides the group type condition with groups turned off', () => {
+    groupsState.enabled = false;
+    const wrapper = mountComponent({
+      mode: 'create',
+      automation: buildAutomation(),
+      types: groupTypeAutomationTypes,
+    });
+
+    const keys = wrapper
+      .findComponent(AutomationInstantTrigger)
+      .props('filterTypes')
+      .map(filter => filter.attributeKey);
+    expect(keys).toEqual(['status']);
+  });
+
+  it('keeps offering an account attribute named group_type with groups turned off', () => {
+    groupsState.enabled = false;
+    const types = {
+      ...automationTypes,
+      conversation_created: {
+        conditions: [
+          {
+            key: 'group_type',
+            name: 'Group type (account)',
+            inputType: 'plain_text',
+            customAttributeType: 'conversation_attribute',
+            filterOperators: [{ value: 'equal_to', label: 'Equal to' }],
+          },
+        ],
+      },
+    };
+    const wrapper = mountComponent({
+      mode: 'create',
+      automation: buildAutomation(),
+      types,
+    });
+
+    const keys = wrapper
+      .findComponent(AutomationInstantTrigger)
+      .props('filterTypes')
+      .map(filter => filter.attributeKey);
+    expect(keys).toEqual(['group_type']);
+  });
+
+  it('keeps a saved group type condition renderable with groups turned off', () => {
+    groupsState.enabled = false;
+    const automation = buildAutomation();
+    automation.conditions = [
+      {
+        attribute_key: 'group_type',
+        filter_operator: 'equal_to',
+        values: [{ id: 'individual', name: 'Individual' }],
+        query_operator: 'and',
+        custom_attribute_type: '',
+      },
+    ];
+    const wrapper = mountComponent({
+      mode: 'edit',
+      automation,
+      types: groupTypeAutomationTypes,
+    });
+
+    const groupType = wrapper
+      .findComponent(AutomationInstantTrigger)
+      .props('filterTypes')
+      .find(filter => filter.attributeKey === 'group_type');
+    expect(groupType.disabled).toBe(true);
   });
 
   it('restores unsaved wait conditions after switching a new rule to instant and back', async () => {

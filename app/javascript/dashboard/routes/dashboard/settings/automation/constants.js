@@ -16,10 +16,19 @@ export const CAPTAIN_CONDITION = {
   filterOperators: CAPTAIN_OPERATOR_TYPES,
 };
 
+// WhatsApp group or individual conversation, offered while groups are turned on (#1049).
+export const GROUP_TYPE_CONDITION = {
+  key: 'group_type',
+  name: 'GROUP_TYPE',
+  inputType: 'multi_select',
+  filterOperators: OPERATOR_TYPES_1,
+};
+
 export const AUTOMATIONS = {
   message_created: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'message_type',
         name: 'MESSAGE_TYPE',
@@ -189,6 +198,7 @@ export const AUTOMATIONS = {
   conversation_created: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'status',
         name: 'STATUS',
@@ -332,6 +342,7 @@ export const AUTOMATIONS = {
   conversation_updated: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'status',
         name: 'STATUS',
@@ -487,6 +498,7 @@ export const AUTOMATIONS = {
   conversation_opened: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'browser_language',
         name: 'BROWSER_LANGUAGE',
@@ -632,6 +644,7 @@ export const AUTOMATIONS = {
   conversation_resolved: {
     conditions: [
       CAPTAIN_CONDITION,
+      GROUP_TYPE_CONDITION,
       {
         key: 'browser_language',
         name: 'BROWSER_LANGUAGE',
@@ -765,12 +778,22 @@ export const AUTOMATIONS = {
 // is exactly what a test did, and how the frontend suite went red. The pass now names both triggers
 // through `CUSTOM_ATTRIBUTE_EVENTS`, so the coupling is written down instead of being carried by a
 // reference. #667
+// The group type condition is offered on the five conversation and message events only (#1049), so
+// the triggers cloned from them leave it out.
+const withoutGroupType = conditions =>
+  conditions.filter(({ key }) => key !== GROUP_TYPE_CONDITION.key);
+
 AUTOMATIONS.message_edited = structuredClone(AUTOMATIONS.message_created);
+AUTOMATIONS.message_edited.conditions = withoutGroupType(
+  AUTOMATIONS.message_edited.conditions
+);
 
 // A monitor match is a conversation event. Additional conditions filter the
 // conversation at delivery time; the monitor itself supplies the trigger.
 AUTOMATIONS.monitor_matched = {
-  conditions: structuredClone(AUTOMATIONS.conversation_updated.conditions),
+  conditions: withoutGroupType(
+    structuredClone(AUTOMATIONS.conversation_updated.conditions)
+  ),
   actions: structuredClone(AUTOMATIONS.conversation_updated.actions),
 };
 

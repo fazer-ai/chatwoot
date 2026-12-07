@@ -92,6 +92,13 @@ export default function useAutomationValues() {
     }))
   );
 
+  const groupTypeOptions = computed(() =>
+    ['individual', 'group'].map(id => ({
+      id,
+      name: t(`GROUP.FILTER.${id.toUpperCase()}`),
+    }))
+  );
+
   /**
    * Adds a translated "None" option to the beginning of a list
    * @param {Array} list - The list to add "None" to
@@ -116,13 +123,22 @@ export default function useAutomationValues() {
       booleanFilterOptions: booleanFilterOptions.value,
       campaigns: campaigns.value,
       contacts: contacts.value,
-      customAttributes: getters['attributes/getAttributes'].value,
+      // Automations offer conversation and contact attributes only, so a company attribute sharing
+      // a condition's key does not lend it its values.
+      customAttributes: (
+        getters['attributes/getAttributes'].value || []
+      ).filter(attr =>
+        ['conversation_attribute', 'contact_attribute'].includes(
+          attr.attribute_model
+        )
+      ),
       inboxes: conditionInboxes.value,
       labels: labels.value,
       statusFilterOptions: statusFilterOptions.value,
       priorityOptions: priorityOptions.value,
       messageTypeOptions: messageTypeOptions.value,
       senderTypeOptions: senderTypeOptions.value,
+      groupTypeOptions: groupTypeOptions.value,
       teams: teams.value,
       languages,
       countries,

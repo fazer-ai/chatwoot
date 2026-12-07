@@ -3,6 +3,7 @@ import { ref, computed, h, shallowRef, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAccount } from 'dashboard/composables/useAccount';
 import { useConfig } from 'dashboard/composables/useConfig';
+import { useMapGetter } from 'dashboard/composables/store';
 import { useOperators } from 'dashboard/components-next/filter/operators';
 import NextButton from 'dashboard/components-next/button/Button.vue';
 import SidePanel from 'dashboard/components-next/side-panel/SidePanel.vue';
@@ -22,6 +23,7 @@ import {
   AUTOMATION_RULE_EVENTS,
   AUTOMATION_ACTION_TYPES,
   CAPTAIN_CONDITION,
+  GROUP_TYPE_CONDITION,
   DEFAULT_DELAY_MINUTES,
 } from './constants';
 import AutomationRunTypeSelector from './components/AutomationRunTypeSelector.vue';
@@ -120,6 +122,10 @@ const allowsMonitorEvents = computed(
 );
 const allowsCaptainConditions = computed(() =>
   isCloudFeatureEnabled(FEATURE_FLAGS.CAPTAIN_CLASSIFIER)
+);
+const globalConfig = useMapGetter('globalConfig/get');
+const groupsEnabled = computed(
+  () => !!globalConfig.value?.baileysWhatsappGroupsEnabled
 );
 
 // The wait lives here rather than in the wait section so that switching between the two run
@@ -245,11 +251,10 @@ const getTranslatedAttributes = (type, event) => {
 };
 
 const eventName = computed(() => automation.value?.event_name);
-const usesCaptainCondition = computed(() =>
+const usesCondition = key =>
   automation.value.conditions.some(
-    condition => condition.attribute_key === CAPTAIN_CONDITION.key
-  )
-);
+    condition => condition.attribute_key === key
+  );
 
 const filterTypes = computed(() => {
   const event = eventName.value;
@@ -258,11 +263,14 @@ const filterTypes = computed(() => {
   // A type the account can no longer use stays while the rule still has it, so the saved row
   // renders, but it cannot be picked again.
   const isUnavailable = attr =>
-    attr.key === CAPTAIN_CONDITION.key && !allowsCaptainConditions.value;
+    (attr.key === CAPTAIN_CONDITION.key && !allowsCaptainConditions.value) ||
+    (attr.key === GROUP_TYPE_CONDITION.key &&
+      !attr.customAttributeType &&
+      !groupsEnabled.value);
   const attributes = getTranslatedAttributes(
     props.automationTypes,
     event
-  ).filter(attr => !isUnavailable(attr) || usesCaptainCondition.value);
+  ).filter(attr => !isUnavailable(attr) || usesCondition(attr.key));
 
   return attributes.map(attr => {
     if (attr.disabled) {

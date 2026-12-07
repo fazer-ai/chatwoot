@@ -26,7 +26,8 @@
     },
     "ATTRIBUTES": {
       "SENDER": "Sender",
-      "SENDER_TYPE": "Sender Type"
+      "SENDER_TYPE": "Sender Type",
+      "GROUP_TYPE": "Group type"
     },
     "SENDER_TYPES": {
       "CONTACT": "Contact",

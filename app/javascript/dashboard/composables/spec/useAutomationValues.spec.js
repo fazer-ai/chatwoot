@@ -30,4 +30,23 @@ describe('useAutomationValues', () => {
     ]);
     expect(inboxes.value).toEqual([REAL]);
   });
+
+  // Automations offer conversation and contact attributes only (#1049).
+  it('offers the built-in group type values even when a company attribute has the key', () => {
+    useStoreGetters.mockReturnValue({
+      'attributes/getAttributes': ref([
+        {
+          attribute_key: 'group_type',
+          attribute_model: 'company_attribute',
+          attribute_display_type: 'list',
+          attribute_values: ['a', 'b'],
+        },
+      ]),
+    });
+    const { getConditionDropdownValues } = useAutomationValues();
+
+    expect(
+      getConditionDropdownValues('group_type').map(({ id }) => id)
+    ).toEqual(['individual', 'group']);
+  });
 });
