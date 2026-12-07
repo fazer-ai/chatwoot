@@ -24,6 +24,12 @@ module Whatsapp::Session::Backends::Uazapi::Backend::Groups
     find_in_listing(command.group)
   end
 
+  # The single-group read alone: a build without `/group/info` refuses (NotSupported) rather than
+  # listing every group of the connection.
+  def read_group(command)
+    group_info_from(client.post('/group/info', { groupjid: command.group.to_jid, getInviteLink: false }))
+  end
+
   def list_groups(_command)
     groups_in(client.get('/group/list', { force: true })).map { |group| group_info_from(group) }
   end

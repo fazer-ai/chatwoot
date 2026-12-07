@@ -80,12 +80,15 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
         expect(row_of(inbox_b).reload).not_to be_group_left
       end
 
+      # The second copy carries no time either, so it dates the departure again (when it was heard),
+      # but the row was already out: who sees the group changes once.
       it 'marks the row once whichever inbox hears the removal first' do
+        allow(Whatsapp::Groups::AudienceChange).to receive(:new).and_call_original
         deliver_participants(inbox_b, 'remove', channel_a.phone_number)
-        left_at = row_of(inbox_a).reload.group_left_at
         deliver_participants(inbox_a, 'remove', channel_a.phone_number)
 
-        expect(row_of(inbox_a).reload.group_left_at).to eq(left_at)
+        expect(row_of(inbox_a).reload).to be_group_left
+        expect(Whatsapp::Groups::AudienceChange).to have_received(:new).with(hash_including(group_contact: row_of(inbox_a).contact)).once
         expect(row_of(inbox_b).reload).not_to be_group_left
         expect(ContactInbox.where(source_id: group_source_id, inbox: [inbox_a, inbox_b]).count).to eq(2)
       end

@@ -11,7 +11,7 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
   around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
   before do
-    Redis::Alfred.with { |conn| conn.scan_each(match: 'WHATSAPP::GROUPS::CONFIRM_RETURN::*').each { |key| conn.del(key) } }
+    Redis::Alfred.with { |conn| conn.scan_each(match: 'WHATSAPP::GROUPS::CONFIRM_RETURN*').each { |key| conn.del(key) } }
   end
 
   describe 'through the Baileys webhook' do
@@ -236,6 +236,90 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
 
       expect(row_of(inbox_a).reload).to be_group_left
     end
+
+    it 'reads the group its membership was created under, not the one an edited contact identifier names' do
+      own_read = roster(channel_a, a_listed)
+      other_read = stub_request(:get, metadata_of(channel_a)).with(query: hash_including(jid: '120363000000000099@g.us'))
+                                                             .to_return(status: 200, body: { participants: a_listed }.to_json)
+      row_of(inbox_a).contact.update!(identifier: '120363000000000099@g.us')
+
+      perform_enqueued_jobs { deliver_participants(inbox_b, 'add', phone_a) }
+
+      expect(other_read).not_to have_been_requested
+      expect(own_read.with(query: hash_including(jid: group_jid))).to have_been_requested.once
+      expect(row_of(inbox_a).reload).not_to be_group_left
+    end
+
+    it 'reads again for a genuine add heard after a read that did not list the number' do
+      stub_request(:get, metadata_of(channel_a)).to_return({ status: 200, body: { participants: stranger }.to_json },
+                                                           { status: 200, body: { participants: a_listed }.to_json })
+
+      perform_enqueued_jobs { deliver_participants(inbox_b, 'add', phone_a) }
+      expect(row_of(inbox_a).reload).to be_group_left
+
+      perform_enqueued_jobs { deliver_participants(inbox_b, 'add', phone_a) }
+      expect(row_of(inbox_a).reload).not_to be_group_left
+    end
+
+    it 'reads once more for an add heard while a read that did not list the number was in flight' do
+      reads = 0
+      stub_request(:get, metadata_of(channel_a)).to_return(lambda do |_request|
+        reads += 1
+        deliver_participants(inbox_b, 'add', phone_a) if reads == 1
+        { status: 200, body: { participants: reads == 1 ? stranger : a_listed }.to_json }
+      end)
+
+      deliver_participants(inbox_b, 'add', phone_a)
+      2.times { perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob) }
+
+      expect(reads).to eq(2)
+      expect(row_of(inbox_a).reload).not_to be_group_left
+    end
+
+    it 'files a message sent after the add was heard and processed after the read confirmed it' do
+      roster(channel_a, a_listed)
+      heard_at = Time.current
+      deliver_participants(inbox_b, 'add', phone_a)
+
+      travel_to(heard_at + 30.seconds) { perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob) }
+      travel_to(heard_at + 31.seconds) { deliver_message(inbox_a, 'AFTER-ADD', sent_at: heard_at + 5.seconds) }
+
+      expect(row_of(inbox_a).reload).not_to be_group_left
+      expect(Message.find_by(source_id: 'AFTER-ADD')).to be_present
+    end
+
+    it 'makes the number an active participant again once its return is confirmed' do
+      member_contact = Contact.find_by(account: account, phone_number: phone_a) || create(:contact, account: account, phone_number: phone_a)
+      member = GroupMember.find_or_create_by!(group_contact: row_of(inbox_a).contact, contact: member_contact)
+      member.update!(is_active: false)
+      own_read = roster(channel_a, a_listed)
+
+      deliver_participants(inbox_b, 'add', phone_a)
+      perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
+
+      expect(member.reload).to be_is_active
+      expect(own_read).to have_been_requested.once
+    end
+
+    it 'downloads no file for a message that would bring the number back into a blocked group' do
+      row_of(inbox_a).contact.update!(blocked: true)
+      media = stub_request(:get, channel_a.media_url('BLOCKEDPIC')).to_return(status: 200, body: 'jpeg-bytes')
+
+      deliver_message(inbox_a, 'BLOCKEDPIC', sent_at: 2.minutes.from_now,
+                                             message: { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } })
+
+      expect(media).not_to have_been_requested
+    end
+
+    it 'downloads no file for a photo sent before the latest departure' do
+      media = stub_request(:get, channel_a.media_url('OLDPIC')).to_return(status: 200, body: 'jpeg-bytes')
+
+      deliver_message(inbox_a, 'OLDPIC', sent_at: 1.minute.ago,
+                                         message: { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } })
+
+      expect(media).not_to have_been_requested
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
   end
 
   describe 'through the session layer' do
@@ -285,7 +369,7 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
     def own_roster(listed)
       participants = listed ? [model::GroupInfo::Participant.new(party: number_a, role: 'member')] : []
       info = model::GroupInfo.new(group: group, subject: 'Grupo', participants: participants)
-      backend = instance_double(Whatsapp::Session::Backend, group_info: info)
+      backend = instance_double(Whatsapp::Session::Backend, read_group: info)
       allow(Whatsapp::Session::Registry).to receive(:backend_for).and_call_original
       allow(Whatsapp::Session::Registry).to receive(:backend_for).with(having_attributes(id: channel_a.id)).and_return(backend)
       backend
@@ -322,7 +406,7 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
 
     it 'gives up without retrying when the number has no connected session' do
       backend = instance_double(Whatsapp::Session::Backend)
-      allow(backend).to receive(:group_info).and_raise(Whatsapp::Session::Errors::NotConnected, 'offline')
+      allow(backend).to receive(:read_group).and_raise(Whatsapp::Session::Errors::NotConnected, 'offline')
       allow(Whatsapp::Session::Registry).to receive(:backend_for).and_call_original
       allow(Whatsapp::Session::Registry).to receive(:backend_for).with(having_attributes(id: channel_a.id)).and_return(backend)
       deliver_change(channel_b, at: t0, leave: [number_a])
@@ -330,7 +414,7 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
       deliver_change(channel_b, at: t0 + 1.minute, join: [number_a])
       perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
 
-      expect(backend).to have_received(:group_info).once
+      expect(backend).to have_received(:read_group).once
       expect(enqueued_jobs.count { |job| job['job_class'] == 'Whatsapp::Groups::ConfirmReturnJob' }).to eq(0)
       expect(row_of(inbox_a).reload).to be_group_left
     end
@@ -359,8 +443,63 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
 
       perform_enqueued_jobs { deliver_change(channel_b, at: t0 + 1.minute, join: [number_a]) }
 
-      expect(backend).to have_received(:group_info).once
+      expect(backend).to have_received(:read_group).once
       expect(row_of(inbox_a).reload).not_to be_group_left
+    end
+
+    it 'confirms through a read a timed join it cannot order against a departure that carried no time' do
+      backend = own_roster(true)
+      deliver_change(channel_a, at: t0, leave: [number_a])
+      joined_at = t0 + 1.minute
+      travel_to(t0 + 2.minutes) { row_of(inbox_a).mark_group_left! }
+
+      perform_enqueued_jobs { deliver_change(channel_a, at: joined_at, join: [number_a]) }
+
+      expect(backend).to have_received(:read_group).once
+      expect(row_of(inbox_a).reload).not_to be_group_left
+    end
+
+    it 'keeps the number out when the read for an unordered join does not list it' do
+      own_roster(false)
+      deliver_change(channel_a, at: t0, leave: [number_a])
+      travel_to(t0 + 2.minutes) { row_of(inbox_a).mark_group_left! }
+
+      perform_enqueued_jobs { deliver_change(channel_a, at: t0 + 1.minute, join: [number_a]) }
+
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+
+    it 'leaves the row out, with no retry, on a provider that cannot read one group by its id' do
+      backend = instance_double(Whatsapp::Session::Backend)
+      allow(backend).to receive(:read_group).and_raise(Whatsapp::Session::Errors::NotSupported, 'no /group/info')
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).and_call_original
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).with(having_attributes(id: channel_a.id)).and_return(backend)
+      deliver_change(channel_a, at: t0, leave: [number_a])
+
+      perform_enqueued_jobs { deliver_change(channel_b, at: t0 + 1.minute, join: [number_a]) }
+
+      expect(backend).to have_received(:read_group).once
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+  end
+
+  describe 'the membership clock' do
+    let(:row) { create(:contact_inbox) }
+    let(:instant) { Time.zone.at(Rational(1_765_000_000_123_456, 1_000_000)) }
+
+    it 'compares evidence to the microsecond the column keeps' do
+      row.update!(group_left_at: instant, group_membership_at: instant)
+
+      expect(row.stale_group_evidence?(instant + Rational(4, 10_000_000))).to be(true)
+      expect(row.stale_group_evidence?(instant + Rational(1, 1_000_000))).to be(false)
+    end
+
+    it 'counts a timed departure once when its copy carries the same time below the microsecond' do
+      at = instant + Rational(4, 10_000_000)
+
+      2.times { row.reload.mark_group_left!(at: at) }
+
+      expect(row.reload.group_departures).to eq(1)
     end
   end
 end

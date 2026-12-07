@@ -471,6 +471,14 @@ RSpec.describe Whatsapp::Session::Backends::Uazapi::Backend do
         expect(info.subject).to eq('captura chatwoot')
       end
 
+      # Confirming that one number came back reads one group, never the whole listing.
+      it 'refuses the single-group read without listing every group' do
+        expect do
+          backend.read_group(commands::GroupInfo.new(group: model::Address.group('120363000002000000')))
+        end.to raise_error(Whatsapp::Session::Errors::NotSupported)
+        expect(WebMock).not_to have_requested(:get, "#{base}/group/list").with(query: { force: true })
+      end
+
       it 'says so when the listing does not have it either' do
         expect do
           backend.group_info(commands::GroupInfo.new(group: model::Address.group('120363000009999999')))

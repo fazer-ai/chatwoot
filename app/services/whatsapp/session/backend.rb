@@ -153,6 +153,9 @@ class Whatsapp::Session::Backend
   # --- groups ----------------------------------------------------------------------
   def create_group(_command) = not_supported!(:create_group)
   def group_info(_command) = not_supported!(:group_info)
+  # One group read by its id, and nothing else: where `group_info` stands in for a missing endpoint
+  # with a listing of every group, this refuses instead.
+  def read_group(command) = group_info(command)
   def list_groups(_command) = not_supported!(:list_groups)
   def leave_group(_command) = not_supported!(:leave_group)
   def update_group_participants(_command) = not_supported!(:update_group_participants)

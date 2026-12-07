@@ -239,22 +239,25 @@ class ContactInbox < ApplicationRecord
   # row lock, which is the only lock a group never turned on has: whichever inbox comes second finds
   # it already marked and changes nothing.
   #
-  # Every departure moves the membership clock, the row already marked left included: `at` is when
-  # the provider says it happened (the session sends it, Baileys does not, and then it is now). One
-  # older than the clock is a stale copy, delivered after a newer membership event of the same
-  # number, and changes nothing. Each departure that counts also bumps `group_departures`, which a
-  # return confirmed by reading the group checks it did not miss (#confirm_group_return!).
+  # Every departure moves the membership clock, the row already marked left included. `at` is when
+  # the provider says it happened, and the session says it: one older than the clock is a stale
+  # copy, delivered after a newer membership event of the same number, and changes nothing. Baileys
+  # says nothing, so its departure cannot be ordered against the provider's times: it clears the
+  # clock and dates the departure by when it was heard (`group_left_at`), which a timed return then
+  # cannot be ordered against either (#unordered_group_evidence?). Each departure that counts also
+  # bumps `group_departures`, which a return confirmed by reading the group checks it did not miss
+  # (#confirm_group_return!).
   def mark_group_left!(at: nil)
     convert_legacy_group_left!
-    at = (at || Time.current).floor(6)
+    at = at&.floor(6)
 
     marked = false
     left = Whatsapp::Groups::Disable.run(contact) do
       with_lock do
-        next [] if stale_departure?(at)
+        next [] if at.present? && stale_departure?(at)
 
         marked = group_left_at.nil?
-        update!(group_left_at: group_left_at || Time.current, group_membership_at: at, group_departures: group_departures + 1)
+        update!(**departure_attributes(at))
         marked && group_enabled? ? [inbox_id] : []
       end
     end
