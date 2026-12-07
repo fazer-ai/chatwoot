@@ -217,6 +217,18 @@ describe Whatsapp::Groups::AutoShow do
       expect(Message.where(source_id: 'ANT')).to be_empty
     end
 
+    # Live traffic of another chat between two frames of the same reconnect moves the second frame's
+    # own reading, and the gap the first frame queued is kept all the same.
+    it 'keeps the gap of the first frame when another chat speaks before the second' do
+      history_frame(first_inbox, [raw('GAP1', sent_at: 2.hours.ago)])
+      listening_until(first_inbox, 30.minutes.ago, source_id: 'OTHER')
+      history_frame(first_inbox, [raw('GAP2', sent_at: 20.minutes.ago)])
+      deliver(first_inbox, 'LIVE', sent_at: 1.minute.ago)
+      perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob)
+
+      expect(Message.where(source_id: %w[GAP1 GAP2 LIVE]).count).to eq(3)
+    end
+
     it 'does not reach back past a request for older messages' do
       history_frame(first_inbox, [raw('GAP1', sent_at: 2.hours.ago)])
       # Live traffic of another chat after the reconnect, which the request's own boundary counts.

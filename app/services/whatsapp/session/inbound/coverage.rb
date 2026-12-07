@@ -70,19 +70,22 @@ module Whatsapp::Session::Inbound::Coverage
   end
 
   # How long the boundary a history frame read stays known to the live path: longer than an import
-  # waits in the queue, and short enough not to outlive the reconnect it belongs to.
+  # waits in the queue, and short enough not to outlive the reconnect it belongs to. Counted from the
+  # first frame, never extended.
   GAP_TTL = 6.hours
 
   # The boundary a history frame of the inbox read before its jobs were queued (#1052). The live
   # message of a new group can be filed before the job importing the gap, and the group it shows is
   # kept from this boundary, as the import would have kept it (Whatsapp::Groups::AutoShow): which
-  # runs first does not decide what is kept. A request for older messages reads coverage after the
-  # reconnect, so it is not a gap's boundary and is not recorded. Without the record (expired, or
-  # Redis lost), the group is kept from its live message, losing the gap and keeping nothing else.
+  # runs first does not decide what is kept. The first frame's reading stays: live traffic of another
+  # chat between two frames of one reconnect moves the later frames' reading past the gap the first
+  # one queued. A request for older messages reads coverage after the reconnect, so it is not a gap's
+  # boundary and is not recorded. Without the record (expired, or Redis lost), the group is kept from
+  # its live message, losing the gap and keeping nothing else.
   def record_gap!(inbox, watermark)
     return if watermark.blank?
 
-    Redis::Alfred.set(gap_key(inbox), watermark.to_f.to_s, ex: GAP_TTL.to_i)
+    Redis::Alfred.set(gap_key(inbox), watermark.to_f.to_s, nx: true, ex: GAP_TTL.to_i)
   end
 
   def gap_boundary(inbox)
