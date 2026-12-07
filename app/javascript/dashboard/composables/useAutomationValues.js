@@ -92,6 +92,13 @@ export default function useAutomationValues() {
     }))
   );
 
+  const groupTypeOptions = computed(() =>
+    ['individual', 'group'].map(id => ({
+      id,
+      name: t(`GROUP.FILTER.${id.toUpperCase()}`),
+    }))
+  );
+
   /**
    * Adds a translated "None" option to the beginning of a list
    * @param {Array} list - The list to add "None" to
@@ -123,6 +130,7 @@ export default function useAutomationValues() {
       priorityOptions: priorityOptions.value,
       messageTypeOptions: messageTypeOptions.value,
       senderTypeOptions: senderTypeOptions.value,
+      groupTypeOptions: groupTypeOptions.value,
       teams: teams.value,
       languages,
       countries,

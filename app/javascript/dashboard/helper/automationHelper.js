@@ -198,6 +198,7 @@ export const getConditionOptions = ({
   priorityOptions,
   messageTypeOptions,
   senderTypeOptions,
+  groupTypeOptions,
 }) => {
   if (isCustomAttributeCheckbox(customAttributes, type)) {
     return booleanFilterOptions;
@@ -222,7 +223,7 @@ export const getConditionOptions = ({
     sender_id: agents,
     sender_type: senderTypeOptions,
     priority: priorityOptions,
-    group_type: [
+    group_type: groupTypeOptions || [
       { id: 'individual', name: 'Individual' },
       { id: 'group', name: 'Group' },
     ],

@@ -26,7 +26,8 @@
     },
     "ATTRIBUTES": {
       "SENDER": "Remetente",
-      "SENDER_TYPE": "Tipo de remetente"
+      "SENDER_TYPE": "Tipo de remetente",
+      "GROUP_TYPE": "Tipo de conversa"
     },
     "SENDER_TYPES": {
       "CONTACT": "Contato",

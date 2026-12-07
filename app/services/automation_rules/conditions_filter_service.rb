@@ -196,6 +196,7 @@ class AutomationRules::ConditionsFilterService < FilterService
     return " #{tag_filter_query(query_hash, current_index)} " if attribute_key == 'labels'
 
     filter_operator_value = filter_operation(query_hash, current_index)
+    return " #{group_type_operand(table_name)} #{filter_operator_value} #{query_operator} " if attribute_key == 'group_type'
 
     case current_filter['attribute_type']
     when 'additional_attributes'
@@ -206,6 +207,14 @@ class AutomationRules::ConditionsFilterService < FilterService
   end
 
   private
+
+  # With groups turned off, every conversation counts as individual (#1049): a rule saved with the
+  # condition keeps working, and a group's conversation left from before is not told apart.
+  def group_type_operand(table_name)
+    return "#{table_name}.group_type" if Whatsapp::Session::Registry.groups_enabled?
+
+    Conversation.group_types[:individual].to_s
+  end
 
   def captain_indexes
     @captain_indexes ||= @rule.conditions.each_index.select do |index|
