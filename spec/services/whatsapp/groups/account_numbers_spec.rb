@@ -155,6 +155,22 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
       end
     end
 
+    # A contact merge keeps the survivor's identifier, so the LID stays only as the source id of the
+    # inbox's row for that person.
+    context "when a LID-only number is known to the hearing inbox only through a merged contact's row" do
+      before do
+        turn_on(inbox_a, inbox_b)
+        merged = create(:contact, account: account, identifier: 'crm-1001', phone_number: channel_a.phone_number)
+        ContactInbox.create!(contact: merged, inbox: inbox_a, source_id: '44444444')
+      end
+
+      it 'marks its own row when it hears its own removal' do
+        deliver_participants(inbox_a, 'remove', nil, lid: '44444444')
+
+        expect(row_of(inbox_a).reload).to be_group_left
+      end
+    end
+
     context 'when the LID-only number leaves a group that is off everywhere' do
       before { create(:contact, account: account, identifier: '33333333@lid', phone_number: channel_a.phone_number) }
 
@@ -320,6 +336,28 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
         deliver_change(channel_a, leave: [mobile])
 
         expect(row_of(inbox_a).reload).not_to be_group_left
+      end
+    end
+
+    # An Argentine inbox set up as the landline and paired with the mobile keeps the paired number,
+    # which is the one WhatsApp names it by.
+    context 'when an inbox was paired with a different form of its configured number' do
+      let(:channel_a) do
+        create(:channel_whatsapp, account: account, phone_number: '+541123456789', provider: 'native', validate_provider_config: false,
+                                  sync_templates: false, provider_connection: { 'connection' => 'open', 'phone_number' => '5491123456789' })
+      end
+
+      before { [inbox_a, inbox_b].each { |inbox| Whatsapp::Groups::Enable.new(contact_inbox: row_of(inbox)).perform } }
+
+      it 'marks its row on a departure that names the paired number, whichever inbox hears it' do
+        paired = model::Party.new(phone: '5491123456789', lid: nil, push_name: nil)
+
+        deliver_change(channel_a, leave: [paired])
+        expect(row_of(inbox_a).reload).to be_group_left
+
+        row_of(inbox_a).mark_group_rejoined!
+        deliver_change(channel_b, leave: [paired])
+        expect(row_of(inbox_a).reload).to be_group_left
       end
     end
 

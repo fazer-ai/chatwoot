@@ -13,26 +13,28 @@
 # A participant an event names is not necessarily the number that heard it, so every row, the
 # delivering inbox's own included, is matched only by a number that cannot be a different
 # subscriber: the exact digits, or a form the country normalizer declares safe
-# (`contact_candidates`), never the Argentine landline a mobile 9 strips down to. A participant the
-# event names by LID alone is matched through the LID the channel paired under, or through the phone
-# the account already filed for that LID, without filing anything new. A phone the event names is
-# never replaced by a filed one.
+# (`contact_candidates`), never the Argentine landline a mobile 9 strips down to. The number is the
+# configured one or the one the connection confirmed it paired with. A participant the event names
+# by LID alone is matched through the LID the channel paired under, or through the phone the account
+# already filed for that LID (on a contact keyed by it, or on the hearing inbox's row for it, which
+# is where a contact merge leaves it), without filing anything new. A phone the event names is never
+# replaced by a filed one.
 module Whatsapp::Groups::AccountNumbers
   module_function
 
   # `parties` are [phone, lid] pairs, as an event names them.
-  def rows_for_parties(group_contact, parties)
+  def rows_for_parties(group_contact, parties, hearing_inbox:)
     parties = Array(parties).reject { |phone, lid| phone.blank? && lid.blank? }
     return [] if group_contact.blank? || parties.empty?
 
-    parties = with_known_phones(group_contact.account_id, parties)
+    parties = with_known_phones(group_contact.account_id, parties, hearing_inbox)
     rows_owned(group_contact) { |channel| parties.any? { |phone, lid| owns?(channel, phone, lid) } }
   end
 
   # One lookup for every party named by LID alone.
-  def with_known_phones(account_id, parties)
+  def with_known_phones(account_id, parties, hearing_inbox)
     lids = parties.filter_map { |phone, lid| lid_from(lid) if phone.blank? }.uniq
-    known = known_phones(account_id, lids)
+    known = phones_on_hearing_rows(hearing_inbox, lids).merge(known_phones(account_id, lids))
     parties.map { |phone, lid| [phone.presence || known[lid_from(lid)], lid] }
   end
 
@@ -57,8 +59,12 @@ module Whatsapp::Groups::AccountNumbers
     lid = lid_from(lid)
     return true if lid.present? && Whatsapp::Session::Owner.owns_party?(channel, lid: lid)
 
-    same_subscriber?(phone, channel.phone_number)
+    same_subscriber?(phone, channel.phone_number) || same_subscriber?(phone, paired_phone(channel))
   end
+
+  # The number the connection confirmed it paired with, which can be another form of the configured
+  # one (Whatsapp::Session::ConnectionStateWriter#wrong_phone?).
+  def paired_phone(channel) = channel.try(:provider_connection).to_h['phone_number'].presence
 
   # A LID as events name it (bare digits) or as a contact identifier stores it (`<digits>@lid`).
   # Anything else, like a phone JID, is no LID.
@@ -79,6 +85,14 @@ module Whatsapp::Groups::AccountNumbers
 
   def candidates(number)
     Whatsapp::Session::PhoneMatch.normalizer_for(number)&.contact_candidates(number) || [number]
+  end
+
+  # The phones on the hearing inbox's rows keyed by these LIDs, by LID. Read only.
+  def phones_on_hearing_rows(hearing_inbox, lids)
+    return {} if hearing_inbox.nil? || lids.empty?
+
+    hearing_inbox.contact_inboxes.where(source_id: lids).joins(:contact).where.not(contacts: { phone_number: [nil, ''] })
+                 .pluck(:source_id, 'contacts.phone_number').to_h
   end
 
   # The phones the account already filed for these LIDs, by LID. Read only: a hidden group files

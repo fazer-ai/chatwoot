@@ -56,7 +56,7 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
 
   def account_number_rows(participants, group_contact_inbox)
     parties = participants.map { |participant| [extract_phone_from_participant(participant), extract_lid_from_participant(participant)] }
-    Whatsapp::Groups::AccountNumbers.rows_for_parties(group_contact_inbox.contact, parties)
+    Whatsapp::Groups::AccountNumbers.rows_for_parties(group_contact_inbox.contact, parties, hearing_inbox: inbox)
   end
 
   def valid_participant_update?(group_jid, action, participants)
