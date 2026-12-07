@@ -96,11 +96,15 @@ describe Whatsapp::Groups::Admission do
       turn_on(inbox_y)
       row = inbox_y.contact_inboxes.find_by(source_id: group_source_id)
       row.mark_group_left!
-      update = { id: group_jid, action: 'add', author: nil,
-                 participants: [{ id: '22222222@lid', phoneNumber: "#{channel_y.phone_number.delete('+')}@s.whatsapp.net" }] }
+      participants = [{ id: '22222222@lid', phoneNumber: "#{channel_y.phone_number.delete('+')}@s.whatsapp.net" }]
+      update = { id: group_jid, action: 'add', author: nil, participants: participants }
+      # The add carries no time: the group read through Y's own connection confirms it (Whatsapp::Groups::ConfirmReturnJob).
+      stub_request(:get, %r{connections/(%2B|\+)#{channel_y.phone_number.delete('+')}/group-metadata})
+        .to_return(status: 200, body: { subject: 'Equipe', participants: participants }.to_json)
 
       Whatsapp::IncomingMessageBaileysService.new(inbox: inbox_y,
                                                   params: { webhookVerifyToken: token, event: 'group-participants.update', data: update }).perform
+      perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
 
       expect(row.reload).not_to be_group_left
     end

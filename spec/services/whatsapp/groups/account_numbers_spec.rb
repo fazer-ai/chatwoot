@@ -63,6 +63,13 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
 
     def activity_lines = Message.activity.where(account: account).count
 
+    # The group, read through `channel`'s own connection, lists `channel`'s number and nobody else's.
+    def lists_own_number(channel)
+      number = channel.phone_number.delete('+')
+      stub_request(:get, %r{connections/(%2B|\+)#{number}/group-metadata})
+        .to_return(status: 200, body: { subject: 'Equipe', participants: [{ id: '22222222@lid', phoneNumber: "#{number}@s.whatsapp.net" }] }.to_json)
+    end
+
     context 'when the group is on in both inboxes' do
       before { turn_on(inbox_a, inbox_b) }
 
@@ -91,10 +98,14 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
         expect(row_of(inbox_a).reload).to be_group_left
       end
 
-      it 'brings its own row back on its own add' do
+      # The add carries no time, so the group is read through the number's own connection first
+      # (Whatsapp::Groups::ConfirmReturnJob).
+      it 'brings its own row back on its own add, once its own connection lists it' do
         row_of(inbox_b).mark_group_left!
+        lists_own_number(channel_b)
 
         deliver_participants(inbox_b, 'add', channel_b.phone_number)
+        perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
 
         expect(row_of(inbox_b).reload).not_to be_group_left
       end
@@ -214,9 +225,11 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
 
       it 'brings its own row back from the same path, and not the other number\'s' do
         [inbox_a, inbox_b].each { |inbox| row_of(inbox).mark_group_left! }
+        lists_own_number(channel_b)
 
         deliver_participants(inbox_b, 'add', channel_a.phone_number)
         deliver_participants(inbox_b, 'add', channel_b.phone_number)
+        perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob)
 
         expect(row_of(inbox_a).reload).to be_group_left
         expect(row_of(inbox_b).reload).not_to be_group_left

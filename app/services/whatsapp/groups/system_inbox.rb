@@ -81,7 +81,8 @@ module Whatsapp::Groups::SystemInbox
   # number coming back to a group no other number kept) and, when it does, moves the boundary to
   # `since`: what the group sent while nothing kept it is not kept, whether a live delivery that
   # was queued or a history import brings it. Called under the group's lock.
-  def resume_filing!(group_contact, since: Time.current)
+  def resume_filing!(group_contact, since: nil)
+    since ||= Time.current
     # One transaction: a change that is kept without its boundary would let an import file what the
     # group sent while it was off.
     ContactInbox.transaction do

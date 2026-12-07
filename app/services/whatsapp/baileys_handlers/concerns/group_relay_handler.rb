@@ -10,10 +10,13 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
 
   private
 
-  # Nothing is filed for a group no number keeps, nor for what it sent before it was kept again.
+  # Nothing is filed for a group no number keeps, nor for what it sent before it was kept again. A
+  # message delivered through this inbox, sent after its number's latest departure, says the number
+  # is back (Whatsapp::Groups::AccountNumbers.return_by_message), and is itself filed.
   def file_group_message
     admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)
     @group_admission = admission
+    admission.refresh! if Whatsapp::Groups::AccountNumbers.return_by_message(@group_contact_inbox, sent_at: group_message_sent_at)
     admission.record_message!(sent_at: group_message_sent_at)
     return unless admission.filed? && admission.admits_history_at?(group_message_sent_at)
 
@@ -55,6 +58,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     return false if find_message_by_source_id(raw_message_id)
 
     admission = group_admission_for_chat || first_delivery_admission
+    return true if Whatsapp::Groups::AccountNumbers.returning_message?(admission, message_id: raw_message_id, sent_at: group_message_sent_at)
     return group_auto_shown_by_this_message?(admission) unless admission&.filed?
     return false unless admission.admits_history_at?(group_message_sent_at)
 

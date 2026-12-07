@@ -76,16 +76,24 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
     end
   end
 
-  # This inbox's own number coming back counts whoever keeps the group (Whatsapp::Groups::AccountNumbers).
+  # A number of the account coming back counts whoever keeps the group, on evidence from its own
+  # connection (Whatsapp::Groups::AccountNumbers).
   def track_account_numbers_return
-    Whatsapp::Groups::AccountNumbers.mark_returned(account_rows_named('join'), hearing_inbox: inbox)
+    Whatsapp::Groups::AccountNumbers.mark_returned(account_rows_named('join'), hearing_inbox: inbox, at: occurred_at)
   end
 
   # A number of the account left or was removed. That only stops its inbox counting for the group
   # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
   # it is, since another number may still answer it.
   def track_account_numbers_left
-    Whatsapp::Groups::AccountNumbers.mark_left(account_rows_named('leave'))
+    Whatsapp::Groups::AccountNumbers.mark_left(account_rows_named('leave'), at: occurred_at)
+  end
+
+  # When the provider says the change happened, which orders it against the number's other
+  # membership events (ContactInbox#group_membership_at). The session always says; an event that
+  # does not is taken as happening now.
+  def occurred_at
+    @occurred_at ||= payload.timestamp.present? ? Time.zone.at(payload.timestamp / 1000.0) : Time.current
   end
 
   def account_rows_named(action)

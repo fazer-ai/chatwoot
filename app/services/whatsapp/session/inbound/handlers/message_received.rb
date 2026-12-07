@@ -244,8 +244,10 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   end
 
   # Kept at all, and not sent while the group was off and queued or replayed until after it was
-  # turned on.
+  # turned on. Sent after this inbox's number last left, it says the number is back
+  # (Whatsapp::Groups::AccountNumbers.return_by_message), and is itself kept.
   def group_admits?(admission)
+    admission.refresh! if Whatsapp::Groups::AccountNumbers.return_by_message(admission.group_contact_inbox, sent_at: message.sent_at)
     admission.record_message!(sent_at: message.sent_at)
     admission.filed? && admission.admits_history_at?(message.sent_at)
   end

@@ -7,8 +7,15 @@
 # who still sees the group. Marking is idempotent, so the same event heard by two inboxes changes
 # the row once (ContactInbox#mark_group_left!). A departure only ever takes access away.
 #
-# A return gives access back, so only the number's own connection is taken at its word: its own add
-# event. Another inbox hearing the add changes nothing.
+# A return gives access back, so it is taken only on evidence that it is current and that it names
+# this number, and the evidence comes from the number's own connection:
+#
+# - its own join, when the provider says when it happened (the session) and that is after the
+#   latest membership event of the row (ContactInbox#group_membership_at);
+# - a group message delivered through it, sent after that (`return_by_message`);
+# - otherwise, a read of the group's participants through its own connection that lists it
+#   (Whatsapp::Groups::ConfirmReturnJob): another inbox hearing the add, or its own Baileys add,
+#   which carries no time and may be a late copy.
 #
 # A participant an event names is not necessarily the number that heard it, so every row, the
 # delivering inbox's own included, is matched only by a number that cannot be a different
@@ -18,7 +25,9 @@
 # by LID alone is matched through the LID the channel paired under, or through the phone the account
 # already filed for that LID (on a contact keyed by it, or on the hearing inbox's row for it, which
 # is where a contact merge leaves it), without filing anything new. A phone the event names is never
-# replaced by a filed one.
+# replaced by a filed one. Only the departure trusts a filed phone: a return is confirmed by the
+# provider's roster, read against the channel's own identity, never by contact fields an agent can
+# edit.
 module Whatsapp::Groups::AccountNumbers
   module_function
 
@@ -38,14 +47,50 @@ module Whatsapp::Groups::AccountNumbers
     parties.map { |phone, lid| [phone.presence || known[lid_from(lid)], lid] }
   end
 
-  # A departure is taken on any member's word.
-  def mark_left(rows)
-    rows.each(&:mark_group_left!)
+  # A departure is taken on any member's word. `at` is when the provider says it happened, when it
+  # says.
+  def mark_left(rows, at: nil)
+    rows.each { |row| row.mark_group_left!(at: at) }
   end
 
-  # Only the delivering inbox's own row comes back, on its own word.
-  def mark_returned(rows, hearing_inbox:)
-    rows.select { |row| row.inbox_id == hearing_inbox.id }.each(&:mark_group_rejoined!)
+  # The delivering inbox's own timed join is taken at its word. Anything else (another inbox's
+  # join, or a join with no time) is confirmed through the returning number's own connection.
+  def mark_returned(rows, hearing_inbox:, at: nil)
+    rows.each do |row|
+      next row.mark_group_rejoined!(at: at) if at.present? && row.inbox_id == hearing_inbox.id
+
+      Whatsapp::Groups::ConfirmReturnJob.request(row) if row.group_left? && !row.stale_group_evidence?(at)
+    end
+  end
+
+  # A group message delivered through a number's own connection says it is in the group when the
+  # message was sent. Sent after the row's latest membership event, it brings the row back, and the
+  # group is kept again from that message on, so the message itself is filed.
+  def return_by_message(row, sent_at:)
+    return false unless returns_by_message?(row, sent_at: sent_at)
+
+    row.mark_group_rejoined!(at: sent_at, since: sent_at)
+    !row.reload.group_left?
+  end
+
+  # A message that brings its delivering inbox's number back into a group that number keeps is
+  # filed, so its file is wanted even though nothing kept the group when it arrived.
+  def returning_message?(admission, message_id:, sent_at:)
+    row = admission&.group_contact_inbox
+    row.present? && row.group_enabled? && returns_by_message?(row, sent_at: sent_at) && admission.stored_message(message_id).nil?
+  end
+
+  def returns_by_message?(row, sent_at:)
+    return false if row.nil? || sent_at.nil? || !row.persisted? || !row.group_left?
+
+    cutoff = row.group_membership_at || row.group_left_at
+    cutoff.nil? || sent_at > cutoff
+  end
+
+  # Whether a roster the provider returned for a group, read through `channel`, lists `channel`'s
+  # own number. `parties` are [phone, lid] pairs.
+  def listed?(channel, parties)
+    Array(parties).any? { |phone, lid| owns?(channel, phone, lid) }
   end
 
   def rows_owned(group_contact)

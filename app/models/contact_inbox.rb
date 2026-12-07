@@ -6,8 +6,10 @@
 #  group_enabled               :boolean          default(FALSE), not null
 #  group_filed_since           :datetime
 #  group_hidden_at             :datetime
+#  group_departures            :integer          default(0), not null
 #  group_last_activity_at      :datetime
 #  group_left_at               :datetime
+#  group_membership_at         :datetime
 #  hmac_verified               :boolean          default(FALSE)
 #  pubsub_token                :string
 #  whatsapp_missing_checked_at :datetime
@@ -29,6 +31,7 @@
 
 class ContactInbox < ApplicationRecord
   include Pubsubable
+  include WhatsappGroupMembershipClock
   include RegexHelper
   validates :inbox_id, presence: true
   validates :contact_id, presence: true
@@ -235,37 +238,50 @@ class ContactInbox < ApplicationRecord
   # (Whatsapp::Groups::AccountNumbers), so the row is read again under the group lock and its own
   # row lock, which is the only lock a group never turned on has: whichever inbox comes second finds
   # it already marked and changes nothing.
-  def mark_group_left!
+  #
+  # Every departure moves the membership clock, the row already marked left included: `at` is when
+  # the provider says it happened (the session sends it, Baileys does not, and then it is now). One
+  # older than the clock is a stale copy, delivered after a newer membership event of the same
+  # number, and changes nothing. Each departure that counts also bumps `group_departures`, which a
+  # return confirmed by reading the group checks it did not miss (#confirm_group_return!).
+  def mark_group_left!(at: nil)
     convert_legacy_group_left!
-    return if group_left_at.present?
+    at ||= Time.current
 
     marked = false
     left = Whatsapp::Groups::Disable.run(contact) do
       with_lock do
-        next [] if group_left_at.present?
+        next [] if stale_departure?(at)
 
-        marked = true
-        update!(group_left_at: Time.current)
-        group_enabled? ? [inbox_id] : []
+        marked = group_left_at.nil?
+        update!(group_left_at: group_left_at || Time.current, group_membership_at: at, group_departures: group_departures + 1)
+        marked && group_enabled? ? [inbox_id] : []
       end
     end
     Whatsapp::Groups::AudienceChange.new(group_contact: contact, turned_off: left).perform if marked
   end
 
-  # A number that comes back counts again from now on. When the group was kept by no number while
-  # it was out, what the group sent meanwhile is not kept (Whatsapp::Groups::SystemInbox.resume_filing!).
-  # Read again under the same locks as #mark_group_left!.
-  def mark_group_rejoined!
+  # A number that comes back counts again from `since` on (now, unless the evidence of the return
+  # is a message the group sent earlier, which then is itself kept). When the group was kept by no
+  # number while it was out, what the group sent meanwhile is not kept
+  # (Whatsapp::Groups::SystemInbox.resume_filing!). Read again under the same locks as
+  # #mark_group_left!.
+  #
+  # `at` is the provider time of the evidence. Evidence no newer than the membership clock is stale
+  # (a copy of a join, or a message sent, before the latest departure) and changes nothing. A newer
+  # one moves the clock even when the row was not marked left.
+  def mark_group_rejoined!(at: nil, since: nil)
     convert_legacy_group_left!
-    return if group_left_at.nil?
+    return if group_left_at.nil? && at.nil?
 
     marked = false
     Whatsapp::Groups::SystemInbox.under_group_lock(contact) do
       with_lock do
-        next if group_left_at.nil?
+        next if stale_group_evidence?(at)
+        next update!(group_membership_at: at) if group_left_at.nil?
 
         marked = true
-        Whatsapp::Groups::SystemInbox.resume_filing!(contact) { update!(group_left_at: nil) }
+        Whatsapp::Groups::SystemInbox.resume_filing!(contact, since: since) { update!(group_left_at: nil, **{ group_membership_at: at }.compact) }
       end
     end
     Whatsapp::Groups::AudienceChange.new(group_contact: contact).perform if marked
