@@ -245,6 +245,7 @@ class ContactInbox < ApplicationRecord
   # evidence of a return gives it back, which errs on the side that leaks nothing. The membership
   # clock keeps the latest departure heard, at the provider's time when it says (the session) or
   # when it was heard otherwise (Baileys), so only a join timed strictly after it is taken at its word.
+  # On a row marked left before the clock existed, its departure is where the clock starts.
   def mark_group_left!(at: nil)
     convert_legacy_group_left!
     at = (at || Time.current).floor(6)
@@ -253,7 +254,7 @@ class ContactInbox < ApplicationRecord
     left = Whatsapp::Groups::Disable.run(contact) do
       with_lock do
         marked = group_left_at.nil?
-        update!(group_left_at: group_left_at || Time.current, group_membership_at: [group_membership_at, at].compact.max,
+        update!(group_left_at: group_left_at || Time.current, group_membership_at: [group_membership_at || group_left_at, at].compact.max,
                 group_departures: group_departures + 1)
         marked && group_enabled? ? [inbox_id] : []
       end
@@ -284,7 +285,9 @@ class ContactInbox < ApplicationRecord
         next update!(group_membership_at: at) if group_left_at.nil?
 
         marked = true
-        Whatsapp::Groups::SystemInbox.resume_filing!(contact, since: since) { update!(group_left_at: nil, **{ group_membership_at: at }.compact) }
+        Whatsapp::Groups::SystemInbox.resume_filing!(contact, since: since, after_return: true) do
+          update!(group_left_at: nil, **{ group_membership_at: at }.compact)
+        end
       end
     end
     Whatsapp::Groups::AudienceChange.new(group_contact: contact).perform if marked

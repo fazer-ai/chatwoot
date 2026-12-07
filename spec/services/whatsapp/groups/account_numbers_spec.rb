@@ -308,10 +308,10 @@ RSpec.describe Whatsapp::Groups::AccountNumbers do
         expect(row_of(inbox_a).reload).to be_group_left
       end
 
-      it 'brings the row back on its own join' do
+      it 'brings the row back on its own join from a later second' do
         deliver_change(channel_b, leave: [number_a])
 
-        deliver_change(channel_a, join: [number_a])
+        travel(1.second) { deliver_change(channel_a, join: [number_a]) }
 
         expect(row_of(inbox_a).reload).not_to be_group_left
       end

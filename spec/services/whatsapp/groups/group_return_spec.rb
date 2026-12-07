@@ -440,10 +440,11 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
     end
 
     it 'counts the group from its own timed join, not from when the join was processed' do
-      deliver_change(channel_a, at: t0, leave: [number_a])
-      joined_at = t0 + 1.minute
+      left_at = 1.minute.from_now
+      travel_to(left_at) { deliver_change(channel_a, at: left_at, leave: [number_a]) }
+      joined_at = left_at + 1.minute
 
-      travel_to(t0 + 5.minutes) { deliver_change(channel_a, at: joined_at, join: [number_a]) }
+      travel_to(left_at + 5.minutes) { deliver_change(channel_a, at: joined_at, join: [number_a]) }
 
       expect(Whatsapp::Groups::SystemInbox.row_for(row_of(inbox_a).contact).group_filed_since).to eq(Time.zone.at(Rational(millis(joined_at), 1000)))
     end
@@ -546,14 +547,44 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
 
     it 'counts the group from the join another inbox heard, once the read confirms it' do
       own_roster(true)
-      deliver_change(channel_a, at: t0, leave: [number_a])
-      joined_at = t0 + 1.minute
+      left_at = 1.minute.from_now
+      travel_to(left_at) { deliver_change(channel_a, at: left_at, leave: [number_a]) }
+      joined_at = left_at + 1.minute
 
-      deliver_change(channel_b, at: joined_at, join: [number_a])
-      travel_to(t0 + 5.minutes) { perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob) }
+      travel_to(joined_at + 1.second) { deliver_change(channel_b, at: joined_at, join: [number_a]) }
+      travel_to(left_at + 5.minutes) { perform_enqueued_jobs(only: Whatsapp::Groups::ConfirmReturnJob) }
 
       expect(row_of(inbox_a).reload).not_to be_group_left
       expect(Whatsapp::Groups::SystemInbox.row_for(row_of(inbox_a).contact).group_filed_since).to eq(Time.zone.at(Rational(millis(joined_at), 1000)))
+    end
+
+    it 'keeps the number out on a message from the same second as a departure the provider truncated' do
+      second = (t0 + 1.minute).floor
+      deliver_change(channel_a, at: second, leave: [number_a])
+
+      deliver_message(channel_a, '3EB0SAMESEC', sent_at: second + 0.4.seconds)
+
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+
+    it 'keeps the departure of a row marked left before the clock existed when an older departure is replayed' do
+      left_at = (t0 + 5.minutes).floor
+      row_of(inbox_a).update_columns(group_left_at: left_at, group_membership_at: nil) # rubocop:disable Rails/SkipsModelValidations
+
+      deliver_change(channel_b, at: t0, leave: [number_a])
+      deliver_message(channel_a, '3EB0BETWEEN', sent_at: t0 + 2.minutes)
+
+      expect(row_of(inbox_a).reload).to be_group_left
+    end
+
+    it 'never moves filing before the boundary an administrator set when the group was turned on' do
+      boundary = Whatsapp::Groups::SystemInbox.row_for(row_of(inbox_a).contact).group_filed_since
+      deliver_change(channel_a, at: t0, leave: [number_a])
+
+      deliver_change(channel_a, at: t0 + 1.minute, join: [number_a])
+
+      expect(row_of(inbox_a).reload).not_to be_group_left
+      expect(Whatsapp::Groups::SystemInbox.row_for(row_of(inbox_a).contact).group_filed_since).to eq(boundary)
     end
 
     it 'retries a read the provider rate limited, within the same bounded attempts' do
@@ -587,11 +618,11 @@ RSpec.describe 'WhatsApp group returns of an account number' do # rubocop:disabl
     let(:row) { create(:contact_inbox) }
     let(:instant) { Time.zone.at(Rational(1_765_000_000_123_456, 1_000_000)) }
 
-    it 'compares evidence to the microsecond the column keeps' do
+    it 'takes as newer only evidence from a later second than the latest membership event' do
       row.update!(group_left_at: instant, group_membership_at: instant)
 
-      expect(row.stale_group_evidence?(instant + Rational(4, 10_000_000))).to be(true)
-      expect(row.stale_group_evidence?(instant + Rational(1, 1_000_000))).to be(false)
+      expect(row.stale_group_evidence?(instant + 0.5.seconds)).to be(true)
+      expect(row.stale_group_evidence?(instant.floor + 1.second)).to be(false)
     end
   end
 end

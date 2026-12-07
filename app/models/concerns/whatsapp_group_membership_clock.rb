@@ -22,7 +22,7 @@ module WhatsappGroupMembershipClock
         next if group_left_at.nil? || group_departures != departures_seen
 
         marked = true
-        Whatsapp::Groups::SystemInbox.resume_filing!(contact, since: since) do
+        Whatsapp::Groups::SystemInbox.resume_filing!(contact, since: since, after_return: true) do
           update!(group_left_at: nil, group_membership_at: [group_membership_at, read_at].compact.max)
         end
       end
@@ -32,11 +32,13 @@ module WhatsappGroupMembershipClock
   end
 
   # Evidence of a return (a join, a message) from no later than the latest membership event, or, on
-  # a row marked left before the clock existed, than its departure. Strictly later is required, so a
-  # join in the same provider second as a departure the provider truncated is confirmed by a read.
+  # a row marked left before the clock existed, than its departure. Compared by the second: a
+  # provider can report a departure truncated to the second while a message of that same second
+  # carries milliseconds, so only evidence from a later second is newer. Anything else waits for a
+  # read of the group.
   def stale_group_evidence?(at)
     cutoff = group_membership_at || group_left_at
-    at.present? && cutoff.present? && at.floor(6) <= cutoff
+    at.present? && cutoff.present? && at.to_i <= cutoff.to_i
   end
 
   # Where a confirmed return counts from: the provider's time of a join ordered after the latest
