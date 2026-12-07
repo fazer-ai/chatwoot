@@ -4,9 +4,11 @@
 # turned on: a group it already listed then, or one an administrator turned off here, stays as it
 # was. A group arriving through several such inboxes is turned on in each of them.
 #
-# The boundary is the message's own time when this makes the group kept again, so the message that
-# showed the group is kept while what the group sent before it, which an import may bring later,
-# is not.
+# The boundary, when this makes the group kept again, is the earliest of the message's own time and
+# the boundary of the gap the inbox is importing after a reconnect
+# (Whatsapp::Session::Inbound::Coverage.gap_boundary): the message that showed the group is kept,
+# and so is what the group sent while the inbox was offline, whether the live message or the import
+# runs first. Never before a boundary the group already had (Whatsapp::Groups::SystemInbox.resume_filing!).
 class Whatsapp::Groups::AutoShow
   # How long the roster sync waits, so it runs after the message opened the conversation.
   SYNC_DELAY = 5.seconds
@@ -21,7 +23,7 @@ class Whatsapp::Groups::AutoShow
   def perform(sent_at: nil)
     return false unless expected?
 
-    Whatsapp::Groups::Enable.new(contact_inbox: @row, filed_since: [sent_at, Time.current].compact.min, sync_wait: SYNC_DELAY).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: @row, filed_since: filed_since(sent_at), sync_wait: SYNC_DELAY).perform
   rescue Whatsapp::Groups::Enable::NotAMember
     false
   end
@@ -37,6 +39,10 @@ class Whatsapp::Groups::AutoShow
   end
 
   private
+
+  def filed_since(sent_at)
+    [sent_at, Whatsapp::Session::Inbound::Coverage.gap_boundary(@inbox), Time.current].compact.min
+  end
 
   # Listed after the option was turned on, and never turned off here by hand since
   # (Whatsapp::Groups::Disable stamps `group_hidden_at`): that choice is kept.

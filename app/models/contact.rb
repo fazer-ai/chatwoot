@@ -226,9 +226,11 @@ class Contact < ApplicationRecord # rubocop:disable Metrics/ClassLength
   private
 
   # A blocked group files nothing, and what it sent meanwhile must not come back through a
-  # history import or a late delivery once it is unblocked: it is kept again from now.
+  # history import or a late delivery once it is unblocked: it is kept again from now. The group's
+  # row in the system inbox carries the boundary, created here when the group was never on anywhere,
+  # so a gap that shows it later starts no earlier (Whatsapp::Groups::SystemInbox.resume_filing!).
   def restart_group_filing
-    Whatsapp::Groups::SystemInbox.row_for(self)&.update_columns(group_filed_since: Time.current) # rubocop:disable Rails/SkipsModelValidations
+    Whatsapp::Groups::SystemInbox.move_boundary!(Whatsapp::Groups::SystemInbox.row_for!(self), Time.current)
   end
 
   def ip_lookup

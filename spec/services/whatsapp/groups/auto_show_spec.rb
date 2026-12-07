@@ -177,6 +177,101 @@ describe Whatsapp::Groups::AutoShow do
     expect(Message.where(source_id: 'OLD2')).to be_empty
   end
 
+  # The live message of a new group can be filed before the job importing what the inbox missed
+  # while offline: the gap is kept all the same, from the boundary the history frame read.
+  describe 'the gap and the live message of a new group' do
+    def history_frame(inbox, messages)
+      Whatsapp::IncomingMessageBaileysService.new(
+        inbox: inbox, params: { webhookVerifyToken: token, event: 'messaging-history.set', data: { syncType: 3, messages: messages } }
+      ).perform
+    end
+
+    def listening_until(inbox, time, source_id: 'PRE')
+      conversation = create(:conversation, account: account, inbox: inbox)
+      create(:message, account: account, inbox: inbox, conversation: conversation, message_type: :incoming, source_id: source_id,
+                       created_at: time)
+    end
+
+    before do
+      first_inbox.update!(whatsapp_groups_auto_show: true)
+      listening_until(first_inbox, 3.hours.ago)
+    end
+
+    it 'keeps the gap when the live message shows the group before the import runs' do
+      history_frame(first_inbox, [raw('ANT', sent_at: 4.hours.ago), raw('GAP1', sent_at: 2.hours.ago), raw('GAP2', sent_at: 1.hour.ago)])
+      deliver(first_inbox, 'LIVE', sent_at: 1.minute.ago)
+      perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob)
+
+      expect(row(first_inbox)).to be_group_enabled
+      expect(Message.where(source_id: %w[GAP1 GAP2 LIVE]).count).to eq(3)
+      expect(Message.where(source_id: 'ANT')).to be_empty
+    end
+
+    it 'keeps the same messages when the import runs first' do
+      history_frame(first_inbox, [raw('ANT', sent_at: 4.hours.ago), raw('GAP1', sent_at: 2.hours.ago), raw('GAP2', sent_at: 1.hour.ago)])
+      perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob)
+      deliver(first_inbox, 'LIVE', sent_at: 1.minute.ago)
+
+      expect(row(first_inbox)).to be_group_enabled
+      expect(Message.where(source_id: %w[GAP1 GAP2 LIVE]).count).to eq(3)
+      expect(Message.where(source_id: 'ANT')).to be_empty
+    end
+
+    it 'does not reach back past a request for older messages' do
+      history_frame(first_inbox, [raw('GAP1', sent_at: 2.hours.ago)])
+      # Live traffic of another chat after the reconnect, which the request's own boundary counts.
+      listening_until(first_inbox, 30.minutes.ago, source_id: 'OTHER')
+      Whatsapp::IncomingMessageBaileysService.new(
+        inbox: first_inbox,
+        params: { webhookVerifyToken: token, event: 'messaging-history.set', data: { syncType: 6, messages: [raw('OLD', sent_at: 5.days.ago)] } }
+      ).perform
+      deliver(first_inbox, 'LIVE', sent_at: 1.minute.ago)
+      perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob)
+
+      expect(Message.where(source_id: %w[GAP1 LIVE]).count).to eq(2)
+    end
+  end
+
+  # A group blocked while it was on nowhere has no row in the system inbox to carry the unblock's
+  # boundary, and a gap imported later must still keep nothing it sent while blocked.
+  it 'keeps nothing a group sent while blocked when a gap shows it after the unblock' do
+    travel_to(5.hours.ago) do
+      first_inbox.update!(whatsapp_groups_auto_show: true)
+      deliver(second_inbox, 'SEEN')
+      group_contact.update!(blocked: true)
+      deliver(first_inbox, 'BLOCKED', sent_at: Time.current)
+    end
+    expect(row(first_inbox)).not_to be_group_enabled
+    travel_to(2.hours.ago) { group_contact.update!(blocked: false) }
+
+    import(first_inbox, [raw('BLOCKED', sent_at: 5.hours.ago), raw('AFTER', sent_at: 1.hour.ago)], watermark: 6.hours.ago)
+
+    expect(row(first_inbox)).to be_group_enabled
+    expect(Message.where(source_id: 'AFTER')).to exist
+    expect(Message.where(source_id: 'BLOCKED')).to be_empty
+  end
+
+  # The boundary only moves forward: a gap showing the group after an unblock that already moved it
+  # does not bring it back to before the unblock.
+  it 'keeps the unblock boundary when a gap shows a group turned off after it' do
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+    travel_to(5.hours.ago) do
+      deliver(second_inbox, 'SEEN')
+      Whatsapp::Groups::Enable.new(contact_inbox: row(second_inbox)).perform
+      group_contact.update!(blocked: true)
+    end
+    travel_to(3.hours.ago) do
+      group_contact.update!(blocked: false)
+      Whatsapp::Groups::Disable.new(contact_inbox: row(second_inbox)).perform
+    end
+
+    import(first_inbox, [raw('BLOCKED', sent_at: 4.hours.ago), raw('AFTER', sent_at: 1.hour.ago)], watermark: 6.hours.ago)
+
+    expect(row(first_inbox)).to be_group_enabled
+    expect(Message.where(source_id: 'AFTER')).to exist
+    expect(Message.where(source_id: 'BLOCKED')).to be_empty
+  end
+
   it 'leaves off a new group an administrator turned off after it was shown' do
     first_inbox.update!(whatsapp_groups_auto_show: true)
     deliver(first_inbox, 'HID1')
