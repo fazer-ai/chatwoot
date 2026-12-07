@@ -157,7 +157,7 @@ class AutomationRule < ApplicationRecord
   end
 
   def group_type_condition_values
-    errors.add(:conditions, AutomationRules::GroupTypeCondition::ERROR) unless AutomationRules::GroupTypeCondition.valid?(conditions)
+    errors.add(:conditions, AutomationRules::GroupTypeCondition::ERROR) unless AutomationRules::GroupTypeCondition.valid?(conditions, event_name)
   end
 
   def query_operator_presence

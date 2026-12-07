@@ -57,6 +57,16 @@ RSpec.describe 'Automation group_type condition' do # rubocop:disable RSpec/Desc
     expect(rule).not_to be_valid
   end
 
+  it 'refuses the condition on a trigger outside the five it is offered on' do
+    %w[message_edited monitor_matched].each do |event|
+      rule = build(:automation_rule, account: account, event_name: event,
+                                     conditions: [{ 'attribute_key' => 'group_type', 'filter_operator' => 'equal_to', 'values' => ['group'],
+                                                    'query_operator' => nil }])
+
+      expect(rule).not_to be_valid, event
+    end
+  end
+
   # An account attribute that happens to be called group_type keeps its own values.
   it 'leaves alone a condition on an account attribute named group_type' do
     create(:custom_attribute_definition, account: account, attribute_key: 'group_type', attribute_model: 'conversation_attribute',

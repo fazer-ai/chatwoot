@@ -6,16 +6,22 @@
 module AutomationRules::GroupTypeCondition
   KEY = 'group_type'.freeze
   OPERATORS = %w[equal_to not_equal_to].freeze
-  ERROR = "Automation condition #{KEY} takes #{OPERATORS.join(' or ')} with a list of #{Conversation.group_types.keys.join(', ')}.".freeze
+  EVENTS = %w[conversation_created conversation_updated conversation_opened conversation_resolved message_created].freeze
+  ERROR = "Automation condition #{KEY} takes #{OPERATORS.join(' or ')} with a list of #{Conversation.group_types.keys.join(', ')}, " \
+          "on #{EVENTS.join(', ')}.".freeze
 
   module_function
 
-  def valid?(conditions)
-    Array(conditions).select { |condition| standard?(condition) }.all? do |condition|
-      values = condition['values']
-      OPERATORS.include?(condition['filter_operator']) && values.is_a?(Array) && values.any? &&
-        values.all? { |value| Conversation.group_types.key?(value.to_s) }
-    end
+  def valid?(conditions, event_name)
+    built_in = Array(conditions).select { |condition| standard?(condition) }
+    return true if built_in.empty?
+    return false unless EVENTS.include?(event_name)
+
+    built_in.all? { |condition| OPERATORS.include?(condition['filter_operator']) && valid_values?(condition['values']) }
+  end
+
+  def valid_values?(values)
+    values.is_a?(Array) && values.any? && values.all? { |value| Conversation.group_types.key?(value.to_s) }
   end
 
   def standard?(condition)

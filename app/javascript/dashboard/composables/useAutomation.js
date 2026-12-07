@@ -16,6 +16,7 @@ import {
   // AUTOMATION_ACTION_TYPES,
   AUTOMATIONS,
   DEFAULT_SCHEDULED_MESSAGE_DELAY_MINUTES,
+  GROUP_TYPE_CONDITION,
 } from 'dashboard/routes/dashboard/settings/automation/constants.js';
 import { CUSTOM_ATTRIBUTE_EVENTS } from 'dashboard/constants/automation';
 
@@ -191,11 +192,25 @@ export function useAutomation(startValue = null) {
     // `message_created` alone and reached the edit trigger only because the two shared one object,
     // so anything that replaced `automationTypes.message_created` detached the edit trigger from its
     // custom attributes without a word. #667
+    // An account attribute named like a built-in condition that came after it (group_type, #1049)
+    // keeps its key: the built-in one is left out, so a saved rule on the attribute is neither read
+    // nor saved back as the built-in condition.
+    const customKeys = new Set(
+      manifestedCustomAttributes
+        .filter(c => c.customAttributeType)
+        .map(c => c.key)
+    );
+    const yieldsToCustom = c =>
+      c.key === GROUP_TYPE_CONDITION.key && customKeys.has(c.key);
+
     CUSTOM_ATTRIBUTE_EVENTS.forEach(eventToUpdate => {
       const standardConditions = automationTypes[
         eventToUpdate
       ].conditions.filter(
-        c => !c.customAttributeType && !CUSTOM_ATTR_HEADER_KEYS.has(c.key)
+        c =>
+          !c.customAttributeType &&
+          !CUSTOM_ATTR_HEADER_KEYS.has(c.key) &&
+          !yieldsToCustom(c)
       );
       automationTypes[eventToUpdate].conditions = [
         ...standardConditions,
