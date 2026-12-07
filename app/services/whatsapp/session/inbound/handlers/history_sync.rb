@@ -28,9 +28,7 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   # a job that is already done holding every deferred event of the inbox for a day.
   def queue_import
     importer = Whatsapp::Session::HistoryImportJob
-    watermark = inbound::Coverage.watermark(inbox)
-    inbound::Coverage.record_gap!(inbox, watermark) unless on_demand?
-    job = importer.new(inbox, messages, watermark, requested?, **filing)
+    job = importer.new(inbox, messages, inbound::Coverage.watermark(inbox), requested?, **filing)
     importer.queued(inbox, job.job_id)
     importer.finished(inbox, job.job_id) unless job.enqueue
   rescue StandardError

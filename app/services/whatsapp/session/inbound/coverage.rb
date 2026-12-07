@@ -69,41 +69,6 @@ module Whatsapp::Session::Inbound::Coverage
            .maximum(:created_at)
   end
 
-  # How long the boundary a history frame read stays known to the live path: longer than an import
-  # waits in the queue, and short enough not to outlive the reconnect it belongs to. Counted from each
-  # frame, never extended.
-  GAP_TTL = 6.hours
-
-  # The boundary a history frame of the inbox read before its jobs were queued (#1052). The live
-  # message of a new group can be filed before the job importing the gap, and the group it shows is
-  # kept from this boundary, as the import would have kept it (Whatsapp::Groups::AutoShow): which
-  # runs first does not decide what is kept. Each frame's reading is kept for GAP_TTL from that frame
-  # and the earliest one still kept is the boundary: live traffic of another chat between two frames
-  # of one reconnect moves the later frames' reading past the gap the first one queued, and a second
-  # reconnect keeps its own reading after the first one's is forgotten. A request for older messages
-  # reads coverage after the reconnect, so it is not a gap's boundary and is not recorded. Without the
-  # record (expired, or Redis lost), the group is kept from its live message, losing the gap and
-  # keeping nothing else.
-  def record_gap!(inbox, watermark)
-    return if watermark.blank?
-
-    Redis::Alfred.with do |conn|
-      conn.zadd(gap_key(inbox), Time.now.to_f, watermark.to_f.to_s)
-      conn.expire(gap_key(inbox), GAP_TTL.to_i)
-    end
-  end
-
-  def gap_boundary(inbox)
-    readings = Redis::Alfred.with do |conn|
-      conn.zremrangebyscore(gap_key(inbox), '-inf', Time.now.to_f - GAP_TTL.to_i)
-      conn.zrange(gap_key(inbox), 0, -1)
-    end
-    earliest = readings.map(&:to_f).min
-    Time.zone.at(earliest) if earliest
-  end
-
-  def gap_key(inbox) = "WHATSAPP::GAP_BOUNDARY::#{inbox.id}"
-
   # The relay marker, read off the column the way `store` keeps it (an encoded JSON string).
   def delivered_by_another_inbox
     stored = Arel::Nodes::InfixOperation.new('#>>', Message.arel_table[:content_attributes], Arel::Nodes.build_quoted('{}'))

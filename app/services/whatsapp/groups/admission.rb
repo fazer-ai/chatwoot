@@ -39,9 +39,9 @@ class Whatsapp::Groups::Admission
   # show new groups (Whatsapp::Groups::AutoShow). A live delivery, and the gap an import fills
   # after the inbox was offline. Never an archive: old history shows no group. Asked before
   # whether the group is filed.
-  def record_message!(sent_at:, at: Time.current, gap: false)
+  def record_message!(sent_at:, at: Time.current)
     record_activity!(at: at)
-    refresh! if Whatsapp::Groups::AutoShow.new(self).perform(sent_at: sent_at, gap: gap)
+    refresh! if Whatsapp::Groups::AutoShow.new(self).perform(sent_at: sent_at)
   end
 
   # A group known only by its number gets its name read once a day at most, so the tab can

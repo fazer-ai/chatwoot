@@ -51,7 +51,7 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet
     # Read here, once, before any job runs. Each chat is imported by its own worker, and a
     # boundary read inside them would be measured against whatever the workers that went
     # first had already written.
-    watermark = read_watermark(sync_type)
+    watermark = Whatsapp::Session::Inbound::Coverage.watermark(inbox)
     requested = requested?(sync_type)
     # ON_DEMAND exists only as an answer to a request we sent, and the only thing that
     # sends one is an operator pressing for older messages inside a thread. So the type is
@@ -66,14 +66,6 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet
     batches.each do |jid, batch|
       Whatsapp::Baileys::HistoryImportJob.perform_later(inbox, batch, watermark, requested, **filing(announce, group_names[jid]))
     end
-  end
-
-  # Left for the live path too (Whatsapp::Session::Inbound::Coverage.record_gap!), unless the frame
-  # answers a request for older messages, which reads coverage after the reconnect.
-  def read_watermark(sync_type)
-    watermark = Whatsapp::Session::Inbound::Coverage.watermark(inbox)
-    Whatsapp::Session::Inbound::Coverage.record_gap!(inbox, watermark) unless sync_type.to_i == ON_DEMAND
-    watermark
   end
 
   # One chat's name and not the dump's whole map: a job is enqueued per chat per frame, so

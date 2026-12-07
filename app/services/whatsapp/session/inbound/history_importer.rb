@@ -225,7 +225,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
   def record_group_message(admission, sent_at, archived)
     return admission.record_activity!(at: sent_at) if archived
 
-    admission.record_message!(sent_at: @coverage, at: sent_at, gap: true)
+    admission.record_message!(sent_at: @coverage, at: sent_at)
   end
 
   # `overwrite: false` because the push name on a message from last June is what the

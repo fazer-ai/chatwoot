@@ -18,7 +18,6 @@ class Whatsapp::Groups::Disable
 
       # Stamped so an inbox showing new groups on its own does not turn it back on (Whatsapp::Groups::AutoShow).
       contact_inbox.update!(group_enabled: false, group_hidden_at: Time.current)
-      self.class.stamp_turned_off(contact_inbox.contact)
       [contact_inbox.inbox_id]
     end
     Whatsapp::Groups::AudienceChange.new(group_contact: contact_inbox.contact, turned_off: turned_off).perform
@@ -30,7 +29,6 @@ class Whatsapp::Groups::Disable
     turned_off = run(group_contact) do
       rows = ContactInbox.where(contact_id: group_contact.id).group_enabled.to_a
       rows.each { |row| row.update!(group_enabled: false, group_hidden_at: Time.current) }
-      stamp_turned_off(group_contact) if rows.any?
       rows.map(&:inbox_id)
     end
     Whatsapp::Groups::AudienceChange.new(group_contact: group_contact, turned_off: turned_off).perform
@@ -45,15 +43,6 @@ class Whatsapp::Groups::Disable
       quietly(announce: true) { release_unseen_assignees(group_contact) } if turned_off.any?
       turned_off
     end
-  end
-
-  # Off by hand in the last inbox that kept it: the group's row in the system inbox records when, so
-  # an inbox that shows it on its own later does not bring back what it sent while it was off
-  # (Whatsapp::Groups::AutoShow). A number leaving the group is not turning it off by hand.
-  def self.stamp_turned_off(group_contact)
-    return if Whatsapp::Groups::Admission.kept?(group_contact)
-
-    Whatsapp::Groups::SystemInbox.row_for(group_contact)&.update!(group_hidden_at: Time.current)
   end
 
   # Asked of the conversation policy, which knows teams and custom roles.

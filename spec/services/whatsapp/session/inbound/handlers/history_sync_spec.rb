@@ -412,27 +412,4 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
       expect(inbox.messages).to be_empty
     end
   end
-
-  # A live message of a new group filed before the gap's job keeps the gap from this boundary
-  # (Whatsapp::Groups::AutoShow), so the frame leaves it behind for the live path.
-  describe 'the boundary left for the live path' do
-    before do
-      cover!
-      Redis::Alfred.delete(Whatsapp::Session::Inbound::Coverage.gap_key(inbox))
-    end
-
-    it 'is the one the frame read' do
-      dispatch
-
-      expect(Whatsapp::Session::Inbound::Coverage.gap_boundary(inbox).to_i).to eq(covered_until.to_i)
-    end
-
-    it 'is not left by the answer to a request for older messages' do
-      on_demand = model::Event.build(model::Events::HistorySync.new(kind: 'messages',
-                                                                    data: { 'messages' => messages.map(&:to_h), 'sync' => 'on_demand' }))
-      deliver(on_demand)
-
-      expect(Whatsapp::Session::Inbound::Coverage.gap_boundary(inbox)).to be_nil
-    end
-  end
 end
