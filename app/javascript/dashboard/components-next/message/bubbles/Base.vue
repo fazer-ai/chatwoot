@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 
+import Icon from 'next/icon/Icon.vue';
 import MessageMeta from '../MessageMeta.vue';
 import ReferralCard from './ReferralCard.vue';
 import QuotedProduct from '../catalog/QuotedProduct.vue';
@@ -30,6 +31,7 @@ const {
   contentAttributes,
   isCaptainMessage,
   showingOriginal,
+  groupOrigin,
 } = useMessageContext();
 const { t } = useI18n();
 
@@ -163,6 +165,32 @@ const replyToPreview = computed(() => {
       },
     ]"
   >
+    <div
+      v-if="groupOrigin"
+      class="flex items-center gap-1 mb-1.5 min-w-0 text-xs leading-4"
+      data-testid="message-group-origin"
+    >
+      <span
+        class="inline-flex items-center gap-1 min-w-0 font-semibold dark:!text-[var(--dark-origin-color)]"
+        :style="{
+          color: groupOrigin.color.light,
+          '--dark-origin-color': groupOrigin.color.dark,
+        }"
+        data-testid="message-group-origin-inbox"
+      >
+        <Icon :icon="groupOrigin.inboxIcon" class="size-3.5 shrink-0" />
+        <bdi class="truncate">{{ groupOrigin.inboxName }}</bdi>
+      </span>
+      <span
+        v-if="groupOrigin.agentName"
+        class="inline-flex items-center gap-1 min-w-0 ltr:ml-1 rtl:mr-1 font-medium text-n-slate-11"
+      >
+        <Icon icon="i-lucide-user-round" class="size-3 shrink-0" />
+        <bdi class="truncate" data-testid="message-group-origin-agent">
+          {{ groupOrigin.agentName }}
+        </bdi>
+      </span>
+    </div>
     <ReferralCard v-if="referral" :referral="referral" />
     <QuotedProduct />
     <div

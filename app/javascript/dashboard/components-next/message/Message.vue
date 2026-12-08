@@ -13,7 +13,6 @@ import { LocalStorage } from 'shared/helpers/localStorage';
 import { ACCOUNT_EVENTS } from 'dashboard/helper/AnalyticsHelper/events';
 import { LOCAL_STORAGE_KEYS } from 'dashboard/constants/localStorage';
 import { getInboxIconByType } from 'dashboard/helper/inbox';
-import { groupPerspective } from 'dashboard/helper/groupPerspective';
 import {
   canDeleteMessages,
   getUserRole,
@@ -219,27 +218,57 @@ const isCaptainMessage = computed(() => {
   return senderType === SENDER_TYPES.CAPTAIN_ASSISTANT;
 });
 
-// In a group, what another of the account's numbers sent is read like a participant's message:
-// on the left, named by its inbox. Which number is "this one" is the number the agent sends as
-// (dashboard/helper/groupPerspective). Every outgoing group message names the number it went out
-// through, and with no number of the agent's in the group they all read as another's.
-const isOtherAccountNumber = computed(() => {
-  if (!props.isGroupConversation || props.private) return false;
-  if (props.messageType !== MESSAGE_TYPES.OUTGOING) return false;
-  return props.sentViaInboxId !== groupPerspective(props.conversationId);
-});
+// Colors for group sender names, matching AVATAR_COLORS from the Avatar component
+const SENDER_NAME_COLORS = {
+  light: ['#C2298A', '#99543A', '#60646C', '#008573', '#4747C2', '#3A5BC7'],
+  dark: ['#FF8DCC', '#FFA366', '#ADB1B8', '#0BD8B6', '#A19EFF', '#9EB1FF'],
+};
 
-const otherNumberLabel = computed(() => {
-  if (!isOtherAccountNumber.value) return '';
+// Colors for the account's numbers in a group, from the same set less the gray and the blue, which
+// fade on the blue of an outgoing bubble.
+const GROUP_NUMBER_COLORS = {
+  light: ['#C2298A', '#008573', '#99543A', '#4747C2'],
+  dark: ['#FF8DCC', '#0BD8B6', '#FFA366', '#A19EFF'],
+};
+
+const selectedChat = useMapGetter('getSelectedChat');
+
+// In a WhatsApp group every message one of the account's numbers sent, from Chatwoot or typed on
+// the phone, is the company's: it sits on the right like any outgoing message, whatever number
+// "Send as" points at, and its bubble names the number it went out through (and the agent, when
+// an agent sent it). Each number keeps one color in the group, in the order of the inboxes the
+// group is seen through, so two numbers read apart at a glance. Null for any other message.
+const groupOrigin = computed(() => {
+  if (!props.isGroupConversation || props.private) return null;
+  if (props.messageType !== MESSAGE_TYPES.OUTGOING) return null;
+  if (!props.sentViaInboxId) return null;
+
   const viaInbox = inboxGetter.value(props.sentViaInboxId);
-  const viaName =
-    viaInbox?.name || (props.sentViaInboxId ? props.sentViaInboxName : null);
-  const senderType = props.sender?.type ?? props.senderType;
-  const agentName =
-    senderType?.toLowerCase() === SENDER_TYPES.USER.toLowerCase()
-      ? props.sender?.available_name || props.sender?.name
-      : '';
-  return [viaName, agentName].filter(Boolean).join(' · ');
+  const inboxName = viaInbox?.name || props.sentViaInboxName || '';
+  if (!inboxName) return null;
+
+  const agentName = props.sender
+    ? props.sender.available_name || props.sender.name || ''
+    : '';
+  // The hidden inbox that holds the conversation is not in the inbox list, so it takes no color.
+  const numbers = (selectedChat.value?.audience_inbox_ids || []).filter(id =>
+    inboxGetter.value(id)
+  );
+  const position = numbers.indexOf(props.sentViaInboxId);
+  const index =
+    (position >= 0 ? position : props.sentViaInboxId) %
+    GROUP_NUMBER_COLORS.light.length;
+
+  return {
+    inboxId: props.sentViaInboxId,
+    inboxName,
+    agentName,
+    inboxIcon: getInboxIconByType(viaInbox?.channel_type, null, 'line'),
+    color: {
+      light: GROUP_NUMBER_COLORS.light[index],
+      dark: GROUP_NUMBER_COLORS.dark[index],
+    },
+  };
 });
 
 /**
@@ -264,8 +293,6 @@ const variant = computed(() => {
   if (props.contentAttributes?.isUnsupported)
     return MESSAGE_VARIANTS.UNSUPPORTED;
 
-  if (isOtherAccountNumber.value) return MESSAGE_VARIANTS.USER;
-
   if (props.contentAttributes?.externalEcho) {
     return MESSAGE_VARIANTS.AGENT;
   }
@@ -289,7 +316,6 @@ const variant = computed(() => {
 });
 
 const isBotOrAgentMessage = computed(() => {
-  if (isOtherAccountNumber.value) return false;
   if (props.messageType === MESSAGE_TYPES.ACTIVITY) {
     return false;
   }
@@ -734,12 +760,6 @@ const avatarTooltip = computed(() => {
   return `${t('CONVERSATION.SENT_BY')} ${avatarInfo.value.name}`;
 });
 
-// Colors for group sender names, matching AVATAR_COLORS from Avatar component
-const SENDER_NAME_COLORS = {
-  light: ['#C2298A', '#99543A', '#60646C', '#008573', '#4747C2', '#3A5BC7'],
-  dark: ['#FF8DCC', '#FFA366', '#ADB1B8', '#0BD8B6', '#A19EFF', '#9EB1FF'],
-};
-
 const showGroupSenderName = computed(() => {
   return (
     props.isGroupConversation &&
@@ -815,6 +835,7 @@ provideMessageContext({
   orientation,
   isBotOrAgentMessage,
   shouldGroupWithNext,
+  groupOrigin,
 });
 </script>
 
@@ -870,13 +891,6 @@ provideMessageContext({
         <Avatar v-bind="avatarInfo" :size="24" />
       </div>
       <div class="[grid-area:bubble]" @contextmenu="openContextMenu($event)">
-        <span
-          v-if="otherNumberLabel && !groupWithPrevious"
-          class="text-xs font-medium mb-0.5 inline-block ltr:mr-8 rtl:ml-8 text-n-slate-11"
-          data-testid="message-other-number"
-        >
-          {{ otherNumberLabel }}
-        </span>
         <span
           v-if="showGroupSenderName"
           class="text-xs font-medium mb-0.5 inline-block ltr:mr-8 rtl:ml-8 cursor-pointer hover:underline dark:!text-[var(--dark-sender-color)]"

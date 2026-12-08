@@ -1,0 +1,124 @@
+import { ref } from 'vue';
+import { shallowMount } from '@vue/test-utils';
+import Message from '../Message.vue';
+import { setGroupPerspective } from 'dashboard/helper/groupPerspective';
+
+const INBOXES = {
+  1: { id: 1, name: 'Comercial', channel_type: 'Channel::Whatsapp' },
+  2: { id: 2, name: 'Suporte', channel_type: 'Channel::Whatsapp' },
+};
+
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }));
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: {}, query: {} }),
+  useRouter: () => ({ push: vi.fn() }),
+}));
+vi.mock('dashboard/composables', () => ({ useTrack: vi.fn() }));
+vi.mock('dashboard/composables/store', () => ({
+  useMapGetter: name => {
+    if (name === 'getCurrentUser') return ref({ accounts: [] });
+    if (name === 'inboxes/getInbox') return ref(id => INBOXES[id]);
+    if (name === 'getSelectedChat')
+      return ref({ audience_inbox_ids: [99, 1, 2] });
+    return ref(() => ({}));
+  },
+  useStore: () => ({ dispatch: vi.fn(), getters: {} }),
+}));
+vi.mock('dashboard/composables/useTranslations', () => ({
+  useTranslations: () => ({ translationContent: ref(null) }),
+}));
+vi.mock('dashboard/composables/useAccount', () => ({
+  useAccount: () => ({ accountId: ref(1), currentAccount: ref({}) }),
+}));
+
+const CONVERSATION_ID = 1092;
+
+const mountGroupMessage = props =>
+  shallowMount(Message, {
+    props: {
+      id: 10,
+      conversationId: CONVERSATION_ID,
+      inboxId: 99,
+      isGroupConversation: true,
+      createdAt: 1795549864,
+      currentUserId: 1,
+      content: 'Oi',
+      ...props,
+    },
+    global: { mocks: { $t: key => key } },
+  });
+
+const container = wrapper => wrapper.find('.message-bubble-container');
+
+// In a WhatsApp group every message any of the account's numbers sent is the company's: it sits
+// on the right whatever number "Send as" points at, and names its number on the bubble.
+describe('Message in a WhatsApp group', () => {
+  const agentFromSupport = {
+    messageType: 1,
+    sentViaInboxId: 2,
+    sender: { id: 5, type: 'user', name: 'Bruno', available_name: 'Bruno' },
+    senderType: 'User',
+  };
+  const echoFromSales = {
+    messageType: 1,
+    sentViaInboxId: 1,
+    sender: null,
+    contentAttributes: { externalEcho: true },
+  };
+
+  it.each([1, 2, null])(
+    'keeps another number’s message on the right with Send as on %s',
+    perspective => {
+      setGroupPerspective(CONVERSATION_ID, perspective);
+      expect(
+        container(mountGroupMessage(agentFromSupport)).classes()
+      ).toContain('justify-end');
+      expect(container(mountGroupMessage(echoFromSales)).classes()).toContain(
+        'justify-end'
+      );
+    }
+  );
+
+  it('names the number and the agent of a message sent from Chatwoot', () => {
+    setGroupPerspective(CONVERSATION_ID, 1);
+    const wrapper = mountGroupMessage(agentFromSupport);
+    const origin = wrapper.vm.groupOrigin;
+
+    expect(origin).toMatchObject({ inboxName: 'Suporte', agentName: 'Bruno' });
+  });
+
+  it('names only the number of a message typed on the phone', () => {
+    setGroupPerspective(CONVERSATION_ID, 2);
+    const origin = mountGroupMessage(echoFromSales).vm.groupOrigin;
+
+    expect(origin).toMatchObject({ inboxName: 'Comercial', agentName: '' });
+  });
+
+  it('gives two numbers of the group different colors', () => {
+    const sales = mountGroupMessage(echoFromSales).vm.groupOrigin;
+    const support = mountGroupMessage(agentFromSupport).vm.groupOrigin;
+
+    expect(sales.color.light).not.toBe(support.color.light);
+  });
+
+  it('keeps a participant from outside the account on the left', () => {
+    setGroupPerspective(CONVERSATION_ID, 1);
+    const wrapper = mountGroupMessage({
+      messageType: 0,
+      sender: { id: 7, type: 'contact', name: 'Carla' },
+      senderType: 'Contact',
+    });
+
+    expect(container(wrapper).classes()).toContain('justify-start');
+    expect(wrapper.vm.groupOrigin).toBeNull();
+  });
+
+  it('labels nothing outside a group', () => {
+    const wrapper = mountGroupMessage({
+      ...agentFromSupport,
+      isGroupConversation: false,
+    });
+
+    expect(wrapper.vm.groupOrigin).toBeNull();
+  });
+});

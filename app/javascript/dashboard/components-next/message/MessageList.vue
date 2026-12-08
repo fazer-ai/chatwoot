@@ -260,8 +260,8 @@ const shouldGroupWithNext = (current, next) => {
 
   if (currentMessageType !== nextMessageType) return false;
 
-  // In a WhatsApp group, what two of the account's numbers sent is never one block: each is
-  // placed and named by its own number.
+  // In a WhatsApp group, what two of the account's numbers sent is never one block: each bubble
+  // is named by its own number.
   const sentVia = message =>
     message.sentViaInboxId ?? message.sent_via_inbox_id;
   if ((sentVia(current) ?? null) !== (sentVia(next) ?? null)) return false;

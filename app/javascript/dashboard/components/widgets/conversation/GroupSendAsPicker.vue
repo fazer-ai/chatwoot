@@ -13,7 +13,7 @@ import { setGroupPerspective } from 'dashboard/helper/groupPerspective';
 // names one: any inbox the group is on in, whose number is still in it, that the agent has access
 // to (Whatsapp::Groups::SendAs). With a single such inbox it is used with no picker, with more than
 // one the picker shows, the oldest first. With none the composer sends nothing and the server says
-// why. The pick is also the number the thread is read from (dashboard/helper/groupPerspective).
+// why. The pick only chooses the number the next reply leaves through (dashboard/helper/groupPerspective): it never moves a message in the thread.
 const props = defineProps({
   contactId: { type: Number, default: null },
   conversationId: { type: Number, required: true },

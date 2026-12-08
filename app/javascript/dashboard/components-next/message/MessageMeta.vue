@@ -49,6 +49,7 @@ const {
   inboxId,
   sentViaInboxId,
   sentViaInboxName: namedSentViaInbox,
+  groupOrigin,
 } = useMessageContext();
 
 const readableTime = computed(() =>
@@ -135,8 +136,10 @@ const scheduledTooltip = computed(() => {
     author: scheduledByLabel.value,
   });
 });
-// A group reply sent through another number than the conversation's own names it.
+// A reply sent through another number than the conversation's own names it. A WhatsApp group's
+// message already names its number at the top of the bubble (groupOrigin), so not again here.
 const sentViaInboxName = computed(() => {
+  if (groupOrigin?.value) return '';
   if (!sentViaInboxId?.value || sentViaInboxId.value === inboxId?.value) {
     return '';
   }
