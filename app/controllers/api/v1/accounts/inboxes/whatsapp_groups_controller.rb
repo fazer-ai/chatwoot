@@ -61,17 +61,17 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
 
   # Turns on (`shown: true`) or off every group the tab lists under the search `q` and the filter
   # (`filter`: `shown` or `hidden`), in the background (Whatsapp::Groups::Bulk). With `dry_run`, only
-  # counts the groups it would change. Parameters are checked as JSON types, since a string or a list
-  # would otherwise be read as some other scope.
+  # answers the groups it would change, which the tab shows for confirmation and sends back as
+  # `contact_ids`, so a group that would change and was not shown is left alone. Parameters are
+  # checked as JSON types, since a string or a list would otherwise be read as some other scope.
   def bulk
     return render json: { error: 'invalid_params' }, status: :unprocessable_entity unless valid_bulk_params?
 
     rows = filtered(group_scope, query: params[:q].to_s, shown: BULK_FILTERS[params[:filter]])
-    if params[:dry_run]
-      render json: { count: Whatsapp::Groups::Bulk.targets(rows, shown: params[:shown]).unscope(:order).count }
-    else
-      render json: { payload: Whatsapp::Groups::Bulk.start(inbox: @inbox, rows: rows, shown: params[:shown]) }, status: :accepted
-    end
+    return render_bulk_preview(rows) if params[:dry_run]
+
+    operation = Whatsapp::Groups::Bulk.start(inbox: @inbox, rows: rows, shown: params[:shown], confirmed: params[:contact_ids])
+    render json: { payload: operation }, status: operation['status'] == 'failed' ? :service_unavailable : :accepted
   end
 
   # The inbox's current bulk action, running or finished, or null.
@@ -112,7 +112,18 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
 
   def valid_bulk_params?
     [true, false].include?(params[:shown]) && BULK_FILTERS.key?(params[:filter]) &&
-      (params[:q].nil? || params[:q].is_a?(String)) && [nil, true, false].include?(params[:dry_run])
+      (params[:q].nil? || params[:q].is_a?(String)) && [nil, true, false].include?(params[:dry_run]) &&
+      valid_contact_ids?
+  end
+
+  def valid_contact_ids?
+    ids = params[:contact_ids]
+    ids.nil? || (ids.is_a?(Array) && ids.all?(Integer))
+  end
+
+  def render_bulk_preview(rows)
+    ids = Whatsapp::Groups::Bulk.preview(rows, shown: params[:shown]).pluck(:contact_id)
+    render json: { count: ids.size, contact_ids: ids }
   end
 
   # `shown` is `'true'`, `'false'` or nil for all.

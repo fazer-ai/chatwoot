@@ -185,6 +185,81 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
     end
   end
 
+  describe 'what the admin confirmed' do
+    it 'answers the groups it would change, and leaves alone one that would change and was not among them' do
+      norte = group('Projeto Norte')
+      bulk({ shown: true, dry_run: true })
+      expect(response.parsed_body).to include('count' => 1, 'contact_ids' => [norte.contact_id])
+
+      sul = group('Projeto Sul')
+      bulk({ shown: true, contact_ids: response.parsed_body['contact_ids'] })
+      perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
+
+      expect([norte.reload.group_enabled?, sul.reload.group_enabled?]).to eq([true, false])
+      expect(status).to include('status' => 'done', 'changed' => 1)
+    end
+
+    it 'refuses contact ids that are not a list of integers' do
+      bulk({ shown: true, contact_ids: ['1'] })
+      expect(response).to have_http_status(:unprocessable_entity)
+    end
+  end
+
+  describe 'two actions on the same inbox' do
+    it 'never lets an earlier action write after a later one started' do
+      norte = group('Projeto Norte', enabled: true)
+      earlier = Whatsapp::Groups::Bulk.start(inbox: inbox, rows: inbox.contact_inboxes, shown: false)
+      Whatsapp::Groups::Bulk.start(inbox: inbox, rows: inbox.contact_inboxes, shown: true)
+
+      expect(Whatsapp::Groups::Bulk.apply(norte, earlier)).to eq(:superseded)
+      expect(norte.reload).to be_group_enabled
+    end
+
+    it 'sets as asked a group an earlier action changed after the later one started' do
+      norte = group('Projeto Norte', enabled: true)
+
+      bulk({ shown: true })
+      norte.update!(group_enabled: false)
+      perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
+
+      expect(norte.reload).to be_group_enabled
+      expect(status).to include('status' => 'done', 'changed' => 1, 'changed_contact_ids' => [norte.contact_id])
+    end
+  end
+
+  describe 'an action that cannot go on' do
+    it 'answers as failed when its job cannot be queued, and another can be run' do
+      group('Projeto Norte')
+      allow(Whatsapp::Groups::BulkJob).to receive(:perform_later).and_raise(Redis::CannotConnectError)
+
+      bulk({ shown: true })
+
+      expect(response).to have_http_status(:service_unavailable)
+      expect(status).to include('status' => 'failed')
+    end
+
+    it 'reports as failed an operation whose job stopped writing' do
+      group('Projeto Norte')
+      allow(Whatsapp::Groups::BulkJob).to receive(:perform_later)
+      bulk({ shown: true })
+
+      travel_to(11.minutes.from_now) do
+        expect(status).to include('status' => 'failed')
+      end
+    end
+
+    it 'counts a group as changed when its change was saved and what follows it failed' do
+      norte = group('Projeto Norte', enabled: true)
+      allow(Whatsapp::Groups::AudienceChange).to receive(:new).and_raise(ActiveRecord::Deadlocked)
+
+      bulk({ shown: false })
+      perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
+
+      expect(norte.reload).not_to be_group_enabled
+      expect(status).to include('changed' => 1, 'changed_contact_ids' => [norte.contact_id], 'failures' => [])
+    end
+  end
+
   describe 'GET bulk' do
     it 'answers with no operation before any ran' do
       expect(status).to be_nil

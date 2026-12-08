@@ -975,7 +975,7 @@ describe('WhatsappGroupsPage', () => {
       vi.useFakeTimers();
       const wrapper = await mountPage();
       WhatsappGroupsAPI.bulkSetShown
-        .mockResolvedValueOnce({ data: { count: 2 } })
+        .mockResolvedValueOnce({ data: { count: 2, contact_ids: [2, 3] } })
         .mockResolvedValueOnce({ data: { payload: operation() } });
       WhatsappGroupsAPI.bulkStatus
         .mockResolvedValueOnce({
@@ -1008,6 +1008,7 @@ describe('WhatsappGroupsPage', () => {
         shown: false,
         search: '',
         filter: 'all',
+        contactIds: [2, 3],
       });
       expect(
         wrapper.find('[data-testid="whatsapp-groups-bulk-progress"]').exists()
@@ -1072,10 +1073,54 @@ describe('WhatsappGroupsPage', () => {
       await flushPromises();
       await bulkConfirm(wrapper).trigger('click');
       await flushPromises();
+      WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
+        data: { payload: [], meta: { has_more: false } },
+      });
       await vi.advanceTimersByTimeAsync(1000);
       await flushPromises();
 
       expect(rowsOf(wrapper)).toHaveLength(0);
+      // Read again once it ended: groups it changed beyond the rows on screen left the filter too.
+      expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
+        offset: 0,
+        search: '',
+        filter: 'shown',
+      });
+    });
+
+    it('unlocks the actions when the operation it follows is gone', async () => {
+      vi.useFakeTimers();
+      WhatsappGroupsAPI.bulkStatus
+        .mockResolvedValueOnce({ data: { payload: operation() } })
+        .mockResolvedValueOnce({ data: { payload: null } });
+      const wrapper = await mountPage();
+      expect(bulkButton(wrapper, true).attributes('disabled')).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+
+      expect(bulkButton(wrapper, true).attributes('disabled')).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(WhatsappGroupsAPI.bulkStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it('schedules nothing once the page is gone', async () => {
+      vi.useFakeTimers();
+      let answer;
+      WhatsappGroupsAPI.bulkStatus.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            answer = resolve;
+          })
+      );
+      const wrapper = await mountPage();
+
+      wrapper.unmount();
+      answer({ data: { payload: operation() } });
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(WhatsappGroupsAPI.bulkStatus).toHaveBeenCalledTimes(1);
     });
 
     it('follows an action still running when the page opens again', async () => {

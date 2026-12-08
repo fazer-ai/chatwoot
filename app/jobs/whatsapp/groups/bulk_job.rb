@@ -1,6 +1,6 @@
 # Runs a bulk change of the Groups tab (Whatsapp::Groups::Bulk) one group at a time, writing its
-# progress after each, and stops before the next group when a later action replaced it. A group
-# that fails is named in the result and the others go on.
+# progress after each, and stops when a later action replaced it. A group that fails is named in the
+# result and the others go on.
 class Whatsapp::Groups::BulkJob < ApplicationJob
   queue_as :default
 
@@ -18,10 +18,9 @@ class Whatsapp::Groups::BulkJob < ApplicationJob
   def run(operation, contact_inbox_ids)
     rows = ContactInbox.where(id: contact_inbox_ids).includes(:contact, :inbox).index_by(&:id)
     contact_inbox_ids.each do |id|
-      return supersede(operation) unless Whatsapp::Groups::Bulk.current?(operation)
-
       row = rows[id]
-      step(operation, row) if row
+      return finish(operation, 'superseded') if row && step(operation, row) == :superseded
+
       operation['processed'] += 1
       Whatsapp::Groups::Bulk.write(operation)
     end
@@ -29,17 +28,24 @@ class Whatsapp::Groups::BulkJob < ApplicationJob
   end
 
   def step(operation, row)
-    return unless Whatsapp::Groups::Bulk.apply(row, shown: operation['shown'])
-
-    operation['changed'] += 1
-    operation['changed_contact_ids'] << row.contact_id
+    before = row.group_enabled?
+    result = Whatsapp::Groups::Bulk.apply(row, operation)
+    changed!(operation, row) if result == true
+    result
   rescue StandardError => e
     Rails.logger.warn("[whatsapp groups bulk] #{operation['id']} contact_inbox=#{row.id}: #{e.class}: #{e.message}")
-    operation['failures'] << { 'contact_id' => row.contact_id, 'name' => row.contact.name }
+    # The change can be saved and what follows it fail (the roster sync, the audience push): the
+    # group is then as asked, and listed as changed rather than as a failure.
+    if before != operation['shown'] && row.reload.group_enabled? == operation['shown']
+      changed!(operation, row)
+    else
+      operation['failures'] << { 'contact_id' => row.contact_id, 'name' => row.contact.name }
+    end
   end
 
-  def supersede(operation)
-    finish(operation, 'superseded')
+  def changed!(operation, row)
+    operation['changed'] += 1
+    operation['changed_contact_ids'] << row.contact_id
   end
 
   # `failed` only when the job itself broke off, so the tab does not wait on it forever.

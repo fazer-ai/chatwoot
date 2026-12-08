@@ -39,15 +39,17 @@ class WhatsappGroupsAPI extends ApiClient {
   }
 
   // Turns on (`shown`) or off every group listed under `search` and `filter`, in the background,
-  // and answers with the operation. With `dryRun`, only counts the groups it would change.
+  // and answers with the operation. With `dryRun`, only answers the groups it would change, whose
+  // `contactIds` the action is then limited to.
   bulkSetShown(
     inboxId,
-    { shown, search = '', filter = 'all', dryRun = false }
+    { shown, search = '', filter = 'all', dryRun = false, contactIds = null }
   ) {
     const body = { shown };
     if (search) body.q = search;
     if (filter !== 'all') body.filter = filter;
     if (dryRun) body.dry_run = true;
+    if (contactIds) body.contact_ids = contactIds;
     return axios.post(
       `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/bulk`,
       body

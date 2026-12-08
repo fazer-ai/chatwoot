@@ -398,6 +398,12 @@ const bulkOperation = ref(null);
 const bulkRunning = computed(() => bulkOperation.value?.status === 'running');
 const BULK_POLL = 1000;
 let bulkTimer = null;
+// Set when the page goes away, so an answer still on its way schedules nothing and says nothing.
+let retired = false;
+const schedulePoll = (poll, delay) => {
+  clearTimeout(bulkTimer);
+  if (!retired) bulkTimer = setTimeout(poll, delay);
+};
 // The groups of the operation already switched here.
 let bulkApplied = new Set();
 
@@ -417,22 +423,29 @@ const bulkMessage = operation => {
     : t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.DONE_OFF', { count }, count);
 };
 
+// When it ends, a filtered list is read again: the groups it changed may belong to the filter now
+// shown, or have left it, beyond the rows on screen.
+const endBulk = operation => {
+  if (operation.status === 'done') useAlert(bulkMessage(operation));
+  if (filter.value !== 'all') fetchGroups();
+};
+
 const pollBulk = async () => {
-  clearTimeout(bulkTimer);
   try {
     const { data } = await WhatsappGroupsAPI.bulkStatus(props.inbox.id);
-    const operation = data.payload;
-    if (!operation) return;
+    if (retired) return;
+    // Gone (expired, or never kept): nothing runs any more.
+    const operation = data.payload || {
+      ...bulkOperation.value,
+      status: 'failed',
+    };
     if (operation.id !== bulkOperation.value?.id) bulkApplied = new Set();
     bulkOperation.value = operation;
     applyBulk(operation);
-    if (operation.status === 'running') {
-      bulkTimer = setTimeout(pollBulk, BULK_POLL);
-    } else if (operation.status === 'done') {
-      useAlert(bulkMessage(operation));
-    }
+    if (operation.status === 'running') schedulePoll(pollBulk, BULK_POLL);
+    else endBulk(operation);
   } catch {
-    bulkTimer = setTimeout(pollBulk, BULK_POLL * 5);
+    schedulePoll(pollBulk, BULK_POLL * 5);
   }
 };
 
@@ -453,7 +466,13 @@ const askBulk = async shown => {
       );
       return;
     }
-    bulkPending.value = { shown, count: data.count, ...scope };
+    if (retired) return;
+    bulkPending.value = {
+      shown,
+      count: data.count,
+      contactIds: data.contact_ids,
+      ...scope,
+    };
     bulkDialog.value?.open();
   } catch {
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
@@ -471,11 +490,13 @@ const runBulk = async () => {
       shown: pending.shown,
       search: pending.search,
       filter: pending.filter,
+      contactIds: pending.contactIds,
     });
+    bulkDialog.value?.close();
+    if (retired) return;
     bulkApplied = new Set();
     bulkOperation.value = data.payload;
-    bulkDialog.value?.close();
-    bulkTimer = setTimeout(pollBulk, BULK_POLL);
+    schedulePoll(pollBulk, BULK_POLL);
   } catch {
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
   } finally {
@@ -495,7 +516,11 @@ const bulkTitle = computed(() => {
 const bulkProgress = computed(() => {
   const operation = bulkOperation.value;
   if (!operation) return '';
-  const params = { processed: operation.processed, total: operation.total };
+  const params = {
+    changed: operation.changed,
+    processed: operation.processed,
+    total: operation.total,
+  };
   return operation.shown
     ? t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.RUNNING_ON', params)
     : t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.RUNNING_OFF', params);
@@ -514,16 +539,19 @@ const resumeBulk = async () => {
   if (!isAdmin.value) return;
   try {
     const { data } = await WhatsappGroupsAPI.bulkStatus(props.inbox.id);
-    if (data.payload?.status !== 'running') return;
+    if (retired || data.payload?.status !== 'running') return;
     bulkOperation.value = data.payload;
     bulkApplied = new Set(data.payload.changed_contact_ids || []);
-    bulkTimer = setTimeout(pollBulk, BULK_POLL);
+    schedulePoll(pollBulk, BULK_POLL);
   } catch {
     // The list works without it.
   }
 };
 
-onBeforeUnmount(() => clearTimeout(bulkTimer));
+onBeforeUnmount(() => {
+  retired = true;
+  clearTimeout(bulkTimer);
+});
 
 onMounted(() => {
   fetchGroups();
@@ -718,7 +746,7 @@ onMounted(() => {
         </li>
       </ul>
       <NextButton
-        v-if="hasMore && !isLoading"
+        v-if="hasMore && !isLoading && !(bulkRunning && filter !== 'all')"
         sm
         faded
         slate
