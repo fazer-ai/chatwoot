@@ -1,10 +1,10 @@
-import { getters, mutations, actions } from '../../inboxes';
-import types from '../../../mutation-types';
+import { getters, actions } from '../../inboxes';
 import InboxesAPI from '../../../../api/inboxes';
 
-// The hidden inbox WhatsApp groups are kept in is never shown to anyone (#1091). Every getter of
-// the inbox store is read here, list getters and lookups by id alike, and none may hand it out,
-// even if the server sent it.
+// The hidden inbox WhatsApp groups are kept in is never shown to anyone (#1091). The server never
+// lists it (whatsapp_groups_system_inbox_hidden_spec.rb), and the store keeps no side channel for
+// it: every getter, list getters and lookups by id alike, is read here with the state the store
+// used to hold it in, and none may hand it out.
 const SYSTEM = {
   id: 99,
   name: 'Grupos do WhatsApp',
@@ -22,7 +22,7 @@ const mentionsSystem = value =>
   JSON.stringify(value ?? null).includes(SYSTEM.name);
 
 describe('inbox store never hands out the WhatsApp groups system inbox', () => {
-  const state = { records: [REAL, SYSTEM], systemInbox: SYSTEM, uiFlags: {} };
+  const state = { records: [REAL], systemInbox: SYSTEM, uiFlags: {} };
 
   Object.entries(getters).forEach(([name, getter]) => {
     it(`${name} leaves it out`, () => {
@@ -30,12 +30,6 @@ describe('inbox store never hands out the WhatsApp groups system inbox', () => {
       const result = typeof value === 'function' ? value(SYSTEM.id) : value;
       expect(mentionsSystem(result)).toBe(false);
     });
-  });
-
-  it('keeps it out of the records when the server lists it', () => {
-    const local = { records: [] };
-    mutations[types.SET_INBOXES](local, [REAL, SYSTEM]);
-    expect(local.records.map(inbox => inbox.id)).toEqual([REAL.id]);
   });
 
   it('never asks the server for it', () => {

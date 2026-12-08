@@ -30,15 +30,11 @@ describe 'WhatsApp groups system inbox API', type: :request do
   end
 
   describe 'the system inbox is out of the inbox endpoints' do
-    it '[C1] [M2] is not listed, unless an administrator asks for it for reports, marked' do
+    it '[C1] [M2] is never listed, not even to an administrator who asks for it (#1091)' do
       get "#{base}/inboxes", headers: admin.create_new_auth_token, as: :json
       expect(response.parsed_body['payload'].pluck('id')).not_to include(system_inbox.id)
 
       get "#{base}/inboxes", params: { include_system: true }, headers: admin.create_new_auth_token
-      listed = response.parsed_body['payload'].find { |inbox| inbox['id'] == system_inbox.id }
-      expect(listed['whatsapp_groups_system']).to be(true)
-
-      get "#{base}/inboxes", params: { include_system: true }, headers: agent_x.create_new_auth_token
       expect(response.parsed_body['payload'].pluck('id')).not_to include(system_inbox.id)
     end
 

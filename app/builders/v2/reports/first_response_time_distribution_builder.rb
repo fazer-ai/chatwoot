@@ -44,8 +44,12 @@ class V2::Reports::FirstResponseTimeDistributionBuilder
     range.present? ? { created_at: range } : {}
   end
 
+  # A WhatsApp group's first responses are kept under the hidden system inbox (#1091), whose own
+  # channel is internal: they count as WhatsApp, the channel they were answered on.
   def inbox_channel_types
-    @inbox_channel_types ||= account.inboxes_with_system.pluck(:id, :channel_type).to_h
+    @inbox_channel_types ||= account.inboxes.pluck(:id, :channel_type).to_h
+                                    .merge(GroupAudience.system_inbox_ids.where(account_id: account.id).pluck(:id)
+                                                        .index_with('Channel::Whatsapp'))
   end
 
   def map_to_channel_types(results)

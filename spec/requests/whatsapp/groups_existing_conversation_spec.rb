@@ -100,13 +100,11 @@ describe 'An existing WhatsApp group conversation, with the system inbox out of 
       expect(response).to have_http_status(:ok)
     end
 
-    it 'puts the system inbox in the inboxes report CSV, with its conversation' do
+    it 'leaves the system inbox out of the inboxes report CSV (#1091)' do
       get "/api/v2/accounts/#{account.id}/reports/inboxes", params: { since: 1.day.ago.to_i.to_s, until: 1.day.from_now.to_i.to_s },
                                                             headers: admin.create_new_auth_token
       expect(response).to have_http_status(:ok)
-      row = CSV.parse(response.body).find { |line| line.first == system_inbox.name }
-      expect(row).to be_present
-      expect(row[2].to_i).to be >= 1
+      expect(CSV.parse(response.body).map(&:first)).not_to include(system_inbox.name)
     end
   end
 

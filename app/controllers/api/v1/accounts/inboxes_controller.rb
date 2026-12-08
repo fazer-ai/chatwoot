@@ -16,7 +16,7 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
   before_action :prepare_bandwidth_configuration, only: [:create, :update]
 
   def index
-    @inboxes = inbox_scope
+    @inboxes = policy_scope(Current.account.inboxes)
                .includes(:channel, :portal, :working_hours, { avatar_attachment: :blob })
                .order_by_name
   end
@@ -245,17 +245,6 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
     return if params[:reopen_owner_window_hours].nil? || params[:reopen_owner_window_hours].is_a?(Integer)
 
     render_could_not_create_error('reopen_owner_window_hours must be an integer or null')
-  end
-
-  # The account's hidden WhatsApp groups inbox (Whatsapp::Groups::SystemInbox) only when asked for,
-  # and only to an administrator, who is the only one who sees a group that is off everywhere: the
-  # dashboard keeps it for reports and never lists it.
-  def inbox_scope
-    visible = policy_scope(Current.account.inboxes)
-    return visible unless params[:include_system].to_s == 'true' && Current.account_user&.administrator?
-
-    all = Current.account.inboxes_with_system
-    all.where(id: visible.select(:id)).or(all.where(whatsapp_groups_system: true))
   end
 
   def fetch_inbox

@@ -50,7 +50,7 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
 
   describe 'search' do
     it 'names the group conversation after its real inboxes, for an administrator and for an agent' do
-      { admin => %w[Suporte Vendas], agent_x => %w[Vendas] }.each do |user, names|
+      { admin => %w[Vendas Suporte], agent_x => %w[Vendas] }.each do |user, names|
         body = read("#{base}/search/conversations", { q: group_source_id }, user: user)
         result = JSON.parse(body)['payload']['conversations'].find { |row| row['id'] == group_conversation.display_id }
         expect(result).to be_present
@@ -108,6 +108,8 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
     end
 
     it 'names the inboxes the agent sees in the new conversation email' do
+      allow_any_instance_of(AgentNotifications::ConversationNotificationsMailer) # rubocop:disable RSpec/AnyInstance
+        .to receive(:smtp_config_set_or_development?).and_return(true)
       mail = AgentNotifications::ConversationNotificationsMailer.with(account: account)
                                                                 .conversation_creation(group_conversation, agent_x, nil).deliver_now
       expect(mail.subject).to include('Vendas')

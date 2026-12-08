@@ -31,8 +31,8 @@ describe('#actions', () => {
         [types.default.SET_INBOXES_UI_FLAG, { isFetching: false }],
         [types.default.SET_INBOXES, inboxList],
       ]);
-      // [C17] The hidden WhatsApp groups inbox is asked for apart, for reports.
-      expect(dispatch).toHaveBeenCalledWith('getSystemInbox');
+      // The hidden WhatsApp groups inbox is never asked for (#1091).
+      expect(dispatch).not.toHaveBeenCalled();
     });
     it('sends correct actions if API is error', async () => {
       axios.get.mockRejectedValue({ message: 'Incorrect header' });

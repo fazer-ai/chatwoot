@@ -237,7 +237,7 @@ const crossFilterName = computed(() => {
 
   const getterKey =
     props.crossFilterType === 'inboxes'
-      ? 'inboxes/getInboxesWithSystem'
+      ? 'inboxes/getInboxes'
       : 'agents/getAgents';
   const items = store.getters[getterKey] ?? [];
   return items.find(item => item.id === crossFilterId.value)?.name ?? '';

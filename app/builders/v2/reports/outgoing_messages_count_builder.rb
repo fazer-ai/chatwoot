@@ -47,16 +47,18 @@ class V2::Reports::OutgoingMessagesCountBuilder
     end
   end
 
+  # A WhatsApp group's reply is kept in the hidden system inbox and counts under the real inbox it
+  # was sent through (#1091). The system inbox is never a row.
   def build_by_inbox
     counts = base_messages
-             .group(:inbox_id)
+             .group(Arel.sql('COALESCE(messages.sent_via_inbox_id, messages.inbox_id)'))
              .count
 
-    inbox_names = account.inboxes_with_system.where(id: counts.keys).index_by(&:id)
+    inbox_names = account.inboxes.where(id: counts.keys).index_by(&:id)
 
-    counts.map do |inbox_id, count|
+    counts.filter_map do |inbox_id, count|
       inbox = inbox_names[inbox_id]
-      { id: inbox_id, name: inbox&.name, outgoing_messages_count: count }
+      { id: inbox_id, name: inbox.name, outgoing_messages_count: count } if inbox
     end
   end
 

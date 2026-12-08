@@ -239,7 +239,7 @@ describe 'WhatsApp groups system inbox configuration and visibility' do # ruboco
   end
 
   describe 'reports' do
-    it '[B23] count the group under the system inbox, and not under X' do
+    it '[B23] never show the system inbox as a row, and count the group under no other inbox (#1091)' do
       group_on_in(inbox_x)
       deliver(inbox_x, group_message('REP1'))
       group_conversation.update!(created_at: 1.hour.ago)
@@ -249,7 +249,7 @@ describe 'WhatsApp groups system inbox configuration and visibility' do # ruboco
                                                .build
       by_inbox = report.index_by { |row| row[:id] }
 
-      expect(by_inbox[system_inbox.id][:conversations_count]).to eq(1)
+      expect(by_inbox).not_to have_key(system_inbox.id)
       expect(by_inbox[inbox_x.id][:conversations_count]).to eq(1)
       expect(plain.inbox_id).to eq(inbox_x.id)
     end

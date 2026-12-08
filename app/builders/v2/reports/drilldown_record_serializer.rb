@@ -62,13 +62,16 @@ class V2::Reports::DrilldownRecordSerializer
   def conversation_attributes(conversation)
     return {} if conversation.blank?
 
+    # A WhatsApp group's conversation is named after the real inboxes it is seen through, never the
+    # hidden system inbox it is kept in (#1091).
+    inbox = Conversations::ShownInbox.for(conversation)
     {
       id: conversation.id,
       display_id: conversation.display_id,
       contact_id: conversation.contact_id,
       contact_name: conversation.contact&.name,
-      inbox_id: conversation.inbox_id,
-      inbox_name: conversation.inbox&.name,
+      inbox_id: inbox&.id,
+      inbox_name: inbox&.name,
       assignee_id: conversation.assignee_id,
       assignee_name: conversation.assignee&.name,
       status: conversation.status,
