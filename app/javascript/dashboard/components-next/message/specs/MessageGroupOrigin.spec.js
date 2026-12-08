@@ -113,6 +113,19 @@ describe('Message in a WhatsApp group', () => {
     expect(wrapper.vm.groupOrigin).toBeNull();
   });
 
+  it('labels only what the account sent, never a participant or a private note', () => {
+    const incoming = mountGroupMessage({
+      messageType: 0,
+      sentViaInboxId: 1,
+      sender: { id: 7, type: 'contact', name: 'Carla' },
+      senderType: 'Contact',
+    });
+    const note = mountGroupMessage({ ...agentFromSupport, private: true });
+
+    expect(incoming.vm.groupOrigin).toBeNull();
+    expect(note.vm.groupOrigin).toBeNull();
+  });
+
   it('labels nothing outside a group', () => {
     const wrapper = mountGroupMessage({
       ...agentFromSupport,
