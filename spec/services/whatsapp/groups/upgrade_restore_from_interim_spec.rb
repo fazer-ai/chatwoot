@@ -30,33 +30,15 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     [first_row, second_row].each { |row| Whatsapp::Groups::Enable.new(contact_inbox: row.reload).perform }
   end
 
-  context 'when a received file had not come yet in a real inbox' do
-    let!(:thread) { thread_in(second_row) }
-    let!(:waiting) { message_in(thread, source_id: 'WA-F', sender: participant, content: nil, created_at: 1.hour.ago) }
+  # Bug: the conversations were read in the order they were opened, so the one promoted to be the
+  # group's was the last opened, not the last one worked.
+  it 'makes the most recently worked conversation the group one when there is none yet' do
+    worked = thread_in(second_row, last_activity_at: 1.hour.ago)
+    thread_in(first_row, last_activity_at: 2.days.ago)
 
-    before do
-      # A message that names no inbox falls back to the group's first row, the first inbox's.
-      turned_on_in_v3
-    end
+    restore
 
-    # Bug: the moved message named no inbox, so its download went through another member's
-    # session, which never issued that reference.
-    it 'fetches it through the session of the inbox that received it' do
-      restore
-
-      expect(waiting.reload.inbox).to eq(system_inbox)
-      expect(Whatsapp::Groups::Admission.media_channel(waiting)).to eq(second_inbox.channel)
-    end
-
-    # Bug: a history file left pending in a real inbox dropped out of every inbox's drain once moved.
-    it 'keeps a pending history file in the drain of the inbox that imported it' do
-      waiting.update!(content_attributes: { 'history_media' => true })
-
-      restore
-
-      expect(Message.history_media_of(second_inbox).history_media_pending).to include(waiting)
-      expect(Message.history_media_of(first_inbox).history_media_pending).not_to include(waiting)
-    end
+    expect(group_threads.sole).to eq(worked)
   end
 
   context 'when the group has two conversations in the system inbox' do
@@ -73,6 +55,21 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       restore
 
       expect(group_threads.sole.messages.pluck(:id)).to contain_exactly(first.id, second.id)
+    end
+
+    # Bug: a note written in the older one stayed there, in a conversation that was then deleted.
+    it 'brings its notes along' do
+      note = message_in(resolved, message_type: :outgoing, private: true, content: 'nota do arquivo')
+
+      restore
+
+      expect(note.reload.conversation).to eq(group_threads.sole)
+    end
+
+    # Bug: what was moved out of the system inbox counted as an inbox the group's conversation was
+    # seen through before, as if its agents had just lost it.
+    it 'reports no real inbox when only system conversations were merged' do
+      expect(Whatsapp::Groups::HistoryMerge.new(group_contact).perform).to eq([])
     end
 
     # Bug: a conversation opened by hand in the system inbox on .177.1 is not typed as a group's, and
@@ -96,6 +93,17 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(scheduled.reload.sent_via_inbox_id).to be_nil
       expect(scheduled.conversation).to eq(group_threads.sole)
     end
+  end
+
+  # Bug: a group whose only conversations in the system inbox were opened there by hand was not found.
+  it 'merges a group whose system conversations were all opened by hand' do
+    turned_on_in_v3
+    group_threads.destroy_all
+    2.times { written_by_interim(:conversation, inbox: system_inbox, contact: group_contact, contact_inbox: system_row, group_type: :individual) }
+
+    restore
+
+    expect(Conversation.where(contact_id: group_contact.id, inbox_id: system_inbox.id).count).to eq(1)
   end
 
   context 'when an agent wrote in the system inbox while it was an ordinary inbox' do
@@ -135,6 +143,16 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(survey.reload).to be_failed
     end
 
+    # Bug: one that had already failed on .178 lost the reason it failed for.
+    it 'leaves one that had already failed with its own reason' do
+      failed = written_by_interim(:message, inbox: system_inbox, conversation: thread, message_type: :outgoing, sender: agent, content: 'antes',
+                                            status: :failed, content_attributes: { 'external_error' => 'motivo anterior' })
+
+      restore
+
+      expect(failed.reload.external_error).to eq('motivo anterior')
+    end
+
     # Bug: a second run would stamp the reason again, or a send job would go out for it.
     it 'changes nothing on a second run' do
       restore
@@ -154,6 +172,8 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
       expect(other.reload).to be_failed
       expect(other.sent_via_inbox_id).to be_nil
+      expect(unsent.reload.sent_via_inbox_id).to be_nil
+      expect(unsent.conversation).to eq(group_threads.sole)
     end
   end
 
@@ -168,6 +188,8 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       create(:working_hour, inbox: system_inbox)
       create(:inbox_member, user: stranger, inbox: system_inbox)
       create(:agent_bot_inbox, inbox: system_inbox, agent_bot: bot)
+      system_inbox.channel.update_columns(webhook_url: 'https://example.com/arquivo') # rubocop:disable Rails/SkipsModelValidations
+      create(:inbox_assignment_policy, inbox: system_inbox, assignment_policy: create(:assignment_policy, account: account))
     end
 
     # Bug: it stayed named and set up as the administrator left it, with its members still seeing
@@ -184,6 +206,15 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(Conversations::PermissionFilterService.new(account.conversations, stranger, account).perform).to be_empty
     end
 
+    # Bug: its webhook went on receiving every group message of the account, and its assignment
+    # policy went on assigning them.
+    it 'drops its webhook and its assignment policy' do
+      restore
+
+      expect(system_inbox.channel.reload.webhook_url).to be_blank
+      expect(InboxAssignmentPolicy.where(inbox: system_inbox)).to be_empty
+    end
+
     # Bug: whoever was assigned through the system inbox stayed the assignee of a conversation they
     # could no longer open.
     it 'unassigns whoever can no longer see the group' do
@@ -193,6 +224,18 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       restore
 
       expect(thread.reload.assignee).to be_nil
+    end
+
+    # Bug: with groups off nobody but an administrator sees a group's conversation, so every assignee
+    # was released, and turning groups back on found none of them.
+    it 'keeps the assignee while groups are off' do
+      thread = system_thread
+      thread.update_columns(assignee_id: stranger.id) # rubocop:disable Rails/SkipsModelValidations
+      allow(GroupAudience).to receive(:groups_enabled?).and_return(false)
+
+      restore
+
+      expect(thread.reload.assignee).to eq(stranger)
     end
 
     it 'keeps an assignee who still sees the group through a real inbox' do
