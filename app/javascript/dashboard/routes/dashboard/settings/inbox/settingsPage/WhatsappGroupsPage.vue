@@ -463,7 +463,11 @@ const askBulk = async shown => {
       ...scope,
       dryRun: true,
     });
-    if (retired) return;
+    // A search or filter changed while it was counted: the count is for a list no longer shown.
+    const now = query();
+    if (retired || now.search !== scope.search || now.filter !== scope.filter) {
+      return;
+    }
     if (!data.count) {
       useAlert(
         shown

@@ -4,22 +4,23 @@
 class Whatsapp::Groups::BulkJob < ApplicationJob
   queue_as :default
 
-  def perform(operation_id, contact_inbox_ids)
+  # `targets` holds each membership with the group it belonged to when the action started.
+  def perform(operation_id, targets)
     operation = Whatsapp::Groups::Bulk.read(operation_id)
     return unless operation && operation['status'] == 'running'
 
-    run(operation, contact_inbox_ids)
+    run(operation, targets)
   ensure
     finish(operation) if operation && operation['status'] == 'running'
   end
 
   private
 
-  def run(operation, contact_inbox_ids)
-    rows = ContactInbox.where(id: contact_inbox_ids).includes(:contact, :inbox).index_by(&:id)
-    contact_inbox_ids.each do |id|
+  def run(operation, targets)
+    rows = ContactInbox.where(id: targets.map(&:first)).includes(:contact, :inbox).index_by(&:id)
+    targets.each do |id, contact_id|
       row = rows[id]
-      return finish(operation, 'superseded') if row && step(operation, row) == :superseded
+      return finish(operation, 'superseded') if row && step(operation, row, contact_id) == :superseded
 
       operation['processed'] += 1
       Whatsapp::Groups::Bulk.write(operation)
@@ -27,9 +28,9 @@ class Whatsapp::Groups::BulkJob < ApplicationJob
     finish(operation, 'done')
   end
 
-  def step(operation, row)
+  def step(operation, row, contact_id)
     before = enabled?(row)
-    result = Whatsapp::Groups::Bulk.apply(row, operation)
+    result = Whatsapp::Groups::Bulk.apply(row, operation, contact_id: contact_id)
     changed!(operation, row) if result == true
     result
   rescue StandardError => e

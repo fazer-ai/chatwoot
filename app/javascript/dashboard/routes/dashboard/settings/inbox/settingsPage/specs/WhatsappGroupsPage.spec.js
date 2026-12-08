@@ -1191,5 +1191,29 @@ describe('WhatsappGroupsPage', () => {
 
       expect(useAlert).not.toHaveBeenCalled();
     });
+    it('drops a count asked for a search that changed before it arrived', async () => {
+      let answer;
+      WhatsappGroupsAPI.bulkSetShown.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            answer = resolve;
+          })
+      );
+      const wrapper = await mountPage();
+
+      await bulkButton(wrapper, true).trigger('click');
+      await wrapper
+        .find('[data-testid="whatsapp-groups-search"] input')
+        .setValue('Off');
+      answer({ data: { count: 1, contact_ids: [1] } });
+      await flushPromises();
+
+      expect(bulkConfirm(wrapper).text()).not.toBe(
+        'INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_ON'
+      );
+      expect(wrapper.text()).not.toContain(
+        'INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_ON_DESCRIPTION'
+      );
+    });
   });
 });

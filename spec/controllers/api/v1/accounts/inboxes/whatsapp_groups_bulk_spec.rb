@@ -215,6 +215,18 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
       expect(norte.reload).to be_group_enabled
     end
 
+    it 'never writes after another action started, ran and released the inbox' do
+      norte = group('Projeto Norte')
+      stalled = Whatsapp::Groups::Bulk.start(inbox: inbox, rows: inbox.contact_inboxes, shown: true)
+      Redis::Alfred.delete(claim_key)
+      bulk({ shown: false, q: 'Sul' })
+      perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
+      expect(Redis::Alfred.get(claim_key)).to be_nil
+
+      expect(Whatsapp::Groups::Bulk.apply(norte, stalled)).to eq(:superseded)
+      expect(norte.reload).not_to be_group_enabled
+    end
+
     it 'goes on when its job runs late and nothing else started' do
       norte = group('Projeto Norte')
 
@@ -225,6 +237,21 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
       expect(norte.reload).to be_group_enabled
       expect(status).to include('status' => 'done', 'changed' => 1)
       expect(status).not_to have_key('stalled')
+    end
+  end
+
+  describe 'a membership moved to another group before the job wrote' do
+    it 'leaves it alone' do
+      norte = group('Projeto Norte')
+      other = create(:contact, account: account, identifier: ['120363000000999999', 'g.us'].join('@'), group_type: :group,
+                               name: 'Outro')
+
+      bulk({ shown: true })
+      norte.update_columns(contact_id: other.id) # rubocop:disable Rails/SkipsModelValidations
+      perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
+
+      expect(norte.reload).not_to be_group_enabled
+      expect(status).to include('status' => 'done', 'changed' => 0)
     end
   end
 
@@ -239,6 +266,22 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
       expect(status).to include('status' => 'failed')
 
       allow(Whatsapp::Groups::BulkJob).to receive(:perform_later).and_call_original
+      bulk({ shown: true })
+      expect(response).to have_http_status(:accepted)
+    end
+
+    it 'releases the inbox when its groups cannot be read, and another can be run' do
+      group('Projeto Norte')
+      calls = 0
+      allow(Whatsapp::Groups::Bulk).to receive(:preview).and_wrap_original do |original, *args, **kwargs|
+        raise ActiveRecord::QueryCanceled if (calls += 1) == 1
+
+        original.call(*args, **kwargs)
+      end
+
+      bulk({ shown: true })
+      expect(response).to have_http_status(:service_unavailable)
+
       bulk({ shown: true })
       expect(response).to have_http_status(:accepted)
     end

@@ -12,7 +12,10 @@
 # group, under the group's lock, where the change is written; another is refused while the claim is
 # held. A job that stops writing (a worker killed, a queue stalled) lets the claim expire, and the
 # action is reported as stalled: another can then start, and the stalled job, if it ever runs again,
-# finds the claim taken and stops before writing anything.
+# stops before writing anything unless it is still the inbox's current action.
+#
+# The job is given each membership with the group it belonged to when the admin confirmed, and
+# skips one that belongs to another group by the time it writes (a contact merge moves memberships).
 class Whatsapp::Groups::Bulk
   TTL = 1.day.to_i
   CLAIM_TTL = 10.minutes.to_i
@@ -27,15 +30,11 @@ class Whatsapp::Groups::Bulk
     # admin was shown) when given. Nil when another action holds the inbox.
     def start(inbox:, rows:, shown:, confirmed: nil)
       operation = new_operation(inbox, shown)
-      return unless claim(operation)
+      return unless acquire(operation)
 
-      targets = preview(rows, shown: shown)
-      targets = targets.where(contact_id: confirmed) unless confirmed.nil?
-      ids = targets.pluck('contact_inboxes.id')
-      operation['total'] = ids.size
       write(operation)
       Redis::Alfred.set(current_key(inbox.id), operation['id'], ex: TTL)
-      enqueue(operation, ids)
+      prepare(operation, rows, confirmed)
     end
 
     # The inbox's last action, `stalled` when it is still running and its job let the claim expire.
@@ -56,13 +55,16 @@ class Whatsapp::Groups::Bulk
       Redis::Alfred.set(format(Redis::RedisKeys::WHATSAPP_GROUPS_BULK, id: operation['id']), operation.to_json, ex: TTL)
     end
 
-    # Takes the inbox for the operation, or renews its claim. False when another holds it.
+    # Renews the operation's claim on the inbox. An expired one is taken back only while the
+    # operation is still the inbox's current one, so a stalled job never writes after another action
+    # started, ran and released the inbox. False otherwise.
     def claim(operation)
       key = running_key(operation['inbox_id'])
+      current = current_key(operation['inbox_id'])
       Redis::Alfred.with do |conn|
-        conn.watch(key) do
+        conn.watch(key, current) do
           holder = conn.get(key)
-          if holder.nil? || holder == operation['id']
+          if holder == operation['id'] || (holder.nil? && conn.get(current) == operation['id'])
             conn.multi { |transaction| transaction.set(key, operation['id'], ex: CLAIM_TTL) }.present?
           else
             conn.unwatch
@@ -78,12 +80,15 @@ class Whatsapp::Groups::Bulk
 
     # Turns the group of `row` on or off as the operation asks, under the group's lock: :superseded
     # when the operation lost its claim, true when the group changed, false when it was already as
-    # asked or the number left it meanwhile.
-    def apply(row, operation)
+    # asked, the number left it, or the membership now belongs to another group than `contact_id`.
+    def apply(row, operation, contact_id: row.contact_id)
       Whatsapp::Groups::SystemInbox.under_group_lock(row.contact) do
         next :superseded unless claim(operation)
 
-        change(row.reload, operation['shown'])
+        row.reload
+        next false unless row.contact_id == contact_id
+
+        change(row, operation['shown'])
       end
     end
 
@@ -97,13 +102,24 @@ class Whatsapp::Groups::Bulk
       }
     end
 
-    # A job that could not be queued would hold the inbox with nothing behind it: the operation is
-    # answered as failed and the inbox released, so the admin can run it again.
-    def enqueue(operation, ids)
-      Whatsapp::Groups::BulkJob.perform_later(operation['id'], ids)
+    # Takes the inbox for a new operation, only when no other holds it.
+    def acquire(operation)
+      Redis::Alfred.set(running_key(operation['inbox_id']), operation['id'], nx: true, ex: CLAIM_TTL)
+    end
+
+    # The memberships with the group each belongs to now, then the job. An operation that could not
+    # get this far would hold the inbox with nothing behind it: it is answered as failed and the
+    # inbox released, so the admin can run it again.
+    def prepare(operation, rows, confirmed)
+      targets = preview(rows, shown: operation['shown'])
+      targets = targets.where(contact_id: confirmed) unless confirmed.nil?
+      pairs = targets.pluck('contact_inboxes.id', 'contact_inboxes.contact_id')
+      operation['total'] = pairs.size
+      write(operation)
+      Whatsapp::Groups::BulkJob.perform_later(operation['id'], pairs)
       operation
     rescue StandardError => e
-      Rails.logger.warn("[whatsapp groups bulk] #{operation['id']} not queued: #{e.class}: #{e.message}")
+      Rails.logger.warn("[whatsapp groups bulk] #{operation['id']} not started: #{e.class}: #{e.message}")
       operation['status'] = 'failed'
       operation['finished_at'] = Time.current.iso8601
       release(operation)
