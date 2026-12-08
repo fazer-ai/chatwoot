@@ -488,8 +488,17 @@ export const getContactVariables = contact =>
 
 // Variables the editor resolves while composing a reply. Matches the backend
 // drops: names are Ruby-capitalized and {{agent.*}} is the sender, not the assignee.
+// A WhatsApp group's {{inbox.*}} is left for the server (#1091), which fills in the number a reply
+// goes out on and no inbox in a private note: the composer cannot tell which the text ends up in.
+const isGroupConversation = conversation =>
+  (conversation?.group_type ?? conversation?.groupType) === 'group';
+
 export const getReplyVariables = ({ conversation, contact, inbox, user }) => ({
-  ...getMessageVariables({ conversation, contact, inbox }),
+  ...getMessageVariables({
+    conversation,
+    contact,
+    inbox: isGroupConversation(conversation) ? undefined : inbox,
+  }),
   ...getContactVariables(contact),
   ...getAgentVariables(user),
 });

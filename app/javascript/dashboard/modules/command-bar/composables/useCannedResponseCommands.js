@@ -58,7 +58,7 @@ export function useCannedResponseCommands() {
     return getReplyVariables({
       conversation: chat,
       contact: getContact.value(chat.meta.sender.id),
-      // A WhatsApp group's {{inbox.name}} is the number it is sent through, as in the reply box (#1091).
+      // A WhatsApp group's {{inbox.*}} is left for the server (getReplyVariables, #1091).
       inbox: getInbox.value(chatInboxId(chat)),
       user: currentUser.value,
     });

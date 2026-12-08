@@ -48,6 +48,18 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
     end
   end
 
+  describe 'conversation message search' do
+    it 'names a group after the real inboxes the requester sees' do
+      [[admin, %w[Vendas Suporte]], [agent_x, %w[Vendas]]].each do |user, names|
+        body = read("#{base}/conversations/search", { q: 'resposta' }, user: user)
+        result = JSON.parse(body)['payload'].find { |c| c['id'] == group_conversation.display_id }
+        expect(result).to be_present, "#{user.name} found no group conversation"
+        expect_hidden(body, ids: JSON.parse(body)['payload'].map { |c| c.dig('inbox', 'id') })
+        expect(result['inboxes'].pluck('name')).to eq(names)
+      end
+    end
+  end
+
   describe 'contacts' do
     it 'lists no system inbox among the group contact inboxes' do
       contact = group_conversation.contact
@@ -199,6 +211,25 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
       expect(note.reload.content).to eq('Caixa: .')
     ensure
       Current.reset
+    end
+
+    it 'fills {{inbox.name}} in a scheduled group reply with the number it will be sent through' do
+      scheduled = create(:scheduled_message, account: account, inbox: system_inbox, conversation: group_conversation,
+                                             author: admin, content: 'Aqui é {{inbox.name}}', sent_via_inbox_id: inbox_y.id)
+      expect(scheduled.reload.content).to eq('Aqui é Suporte')
+    end
+
+    it 'names a group after the account in mail to a customer or a team, and in a CSAT text' do
+      account.update!(name: 'Loja Exemplo')
+      droppables = lambda do |mailer_class|
+        mailer = mailer_class.send(:new)
+        mailer.instance_variable_set(:@conversation, group_conversation)
+        mailer.instance_variable_set(:@account, account)
+        mailer.send(:liquid_droppables)[:inbox].name
+      end
+      expect(droppables.call(ConversationReplyMailer)).to eq('Loja Exemplo')
+      expect(droppables.call(TeamNotifications::AutomationNotificationMailer)).to eq('Loja Exemplo')
+      expect(CsatSurveys::LiquidResolver.new(conversation: group_conversation).resolve('{{inbox.name}}')).to eq('Loja Exemplo')
     end
 
     it 'sends the group transcript under the account name' do

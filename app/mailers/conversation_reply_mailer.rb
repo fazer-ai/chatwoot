@@ -240,6 +240,8 @@ class ConversationReplyMailer < ApplicationMailer # rubocop:disable Metrics/Clas
   def liquid_droppables
     super.merge({
                   agent: current_message&.sender || @agent,
+                  # The recipient is outside the account: a group is named after the account (#1091).
+                  inbox: Conversations::ShownInbox.for_everyone(@conversation),
                   contact: @contact,
                   message: @message || @messages&.last
                 })

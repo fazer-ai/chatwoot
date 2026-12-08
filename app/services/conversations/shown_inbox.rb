@@ -22,11 +22,22 @@ class Conversations::ShownInbox
   # The inbox a message goes out on, for text rendered into it: a group message sits in the hidden inbox and goes
   # out on the number in sent_via_inbox. A message sent on no number (a private note) names no inbox, since its
   # readers may each see the group through a different one.
+  # Takes a Message or a ScheduledMessage.
   def self.sending(message)
     inbox = message.inbox
     return inbox unless inbox&.whatsapp_groups_system?
 
-    message.sent_via_inbox
+    id = message.sent_via_inbox_id
+    id && Inbox.find_by(id: id, account_id: message.account_id, whatsapp_groups_system: false)
+  end
+
+  # How a conversation's inbox is named where the reader is not one agent who sees it (a customer, a transcript
+  # recipient, a team): a group, kept in the system inbox, is named after the account, never after an inbox.
+  def self.for_everyone(conversation)
+    inbox = conversation&.inbox
+    return inbox unless inbox&.whatsapp_groups_system?
+
+    AccountNamed.new(conversation.account)
   end
 
   def self.system?(inbox) = inbox.respond_to?(:whatsapp_groups_system?) && inbox.whatsapp_groups_system?
