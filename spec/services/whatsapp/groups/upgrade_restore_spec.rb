@@ -167,6 +167,35 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     expect(Whatsapp::Groups::SystemInbox.row_for(group_contact).group_filed_since).to be_within(5.seconds).of(Time.current)
   end
 
+  it 'keeps filing the group from where the owner model filed it, so a message delivered late across the deploy is kept' do
+    first_row.update_columns(group_filed_since: 2.hours.ago) # rubocop:disable Rails/SkipsModelValidations
+    thread_in(first_row, last_activity_at: 1.hour.ago)
+
+    restore
+
+    expect(Whatsapp::Groups::SystemInbox.row_for(group_contact).group_filed_since).to be_within(1.second).of(2.hours.ago)
+  end
+
+  it 'keeps filing a group the per-inbox model filed with no boundary from its last activity' do
+    thread_in(first_row, last_activity_at: 3.hours.ago)
+
+    restore
+
+    expect(Whatsapp::Groups::SystemInbox.row_for(group_contact).group_filed_since).to be_within(1.second).of(3.hours.ago)
+  end
+
+  it 'still completes a group the migration kept on in an inbox with no conversation when the first run stopped half way' do
+    second_row.update_columns(group_enabled: true) # rubocop:disable Rails/SkipsModelValidations
+    allow(Whatsapp::Groups::SystemInbox).to receive(:under_group_lock).and_raise(Whatsapp::Session::Inbound::Locks::Busy)
+    expect { restore }.to raise_error(described_class::Incomplete)
+    allow(Whatsapp::Groups::SystemInbox).to receive(:under_group_lock).and_call_original
+
+    restore
+
+    expect(second_row.reload).to be_group_enabled
+    expect(Whatsapp::Groups::Admission.kept?(group_contact)).to be(true)
+  end
+
   it 'stores what another number of the account wrote, received as a participant by this one, as sent through that number' do
     second_inbox.channel.update_columns(phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
     second_number = create(:contact, account: account, phone_number: '+5511977776666')
@@ -177,6 +206,7 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     moved = group_threads.sole.messages.find_by(source_id: 'FROM-SECOND')
     expect(moved).to be_outgoing
     expect(moved.sent_via_inbox_id).to eq(second_inbox.id)
+    expect(moved.content_attributes['external_echo']).to be(true)
   end
 
   it 'points a reply at the copy kept of the message it quoted' do

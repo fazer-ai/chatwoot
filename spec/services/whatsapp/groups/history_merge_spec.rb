@@ -17,7 +17,7 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
   end
 
   def merge = described_class.new(group_contact).perform
-  def group_thread = Conversation.where(contact_id: group_contact.id).group_type_group.sole
+  def group_thread = Conversation.where(contact_id: group_contact.id, inbox_id: system_row.inbox_id).group_type_group.sole
 
   def message_in(conversation, **attrs)
     create(:message, account: account, inbox: conversation.inbox, conversation: conversation, **attrs)
@@ -57,6 +57,61 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       expect(kept.id).to eq(sent.id)
       expect([kept.content, kept.content_attributes['is_edited'], kept.content_attributes['previous_content']])
         .to eq(['versão nova', true, 'versão velha'])
+    end
+
+    it 'keeps a copy an agent deleted deleted, without the file another copy had' do
+      deleted = message_in(first_thread, source_id: 'GONE', message_type: :outgoing, sender: nil, content: 'Mensagem apagada',
+                                         content_attributes: { deleted: true })
+      create(:message, :with_attachment, account: account, inbox: second_inbox, conversation: second_thread, source_id: 'GONE',
+                                         sender: participant, content: 'segredo')
+
+      merge
+
+      kept = Message.where(source_id: 'GONE').sole
+      expect([kept.id, kept.content, kept.attachments.count]).to eq([deleted.id, 'Mensagem apagada', 0])
+    end
+
+    it 'keeps the revoke another copy received' do
+      sent = message_in(first_thread, source_id: 'REVOKED', message_type: :outgoing, sender: nil, content: 'oi')
+      message_in(second_thread, source_id: 'REVOKED', sender: participant, content: 'oi', content_attributes: { deleted_by_contact: true })
+
+      merge
+
+      expect(Message.find(sent.id).content_attributes['deleted_by_contact']).to be(true)
+    end
+
+    it 'keeps the latest edit when copies stored different ones' do
+      older = message_in(first_thread, source_id: 'TWICE', sender: participant, content: 'primeira edição',
+                                       content_attributes: { is_edited: true, previous_content: 'original', edited_at: 1_000 })
+      message_in(second_thread, source_id: 'TWICE', sender: participant, content: 'segunda edição',
+                                content_attributes: { is_edited: true, previous_content: 'original', edited_at: 2_000 })
+
+      merge
+
+      kept = Message.where(source_id: 'TWICE').sole
+      expect([kept.id, kept.content, kept.content_attributes['edited_at'], kept.content_attributes['previous_content']])
+        .to eq([older.id, 'segunda edição', 2_000, 'original'])
+    end
+
+    it 'shows the file it adopted rather than the download that failed' do
+      sent = message_in(first_thread, source_id: 'FAILED', message_type: :outgoing, sender: nil, content: nil,
+                                      content_attributes: { is_unsupported: true })
+      create(:message, :with_attachment, account: account, inbox: second_inbox, conversation: second_thread, source_id: 'FAILED',
+                                         sender: participant, content: nil)
+
+      merge
+
+      expect(Message.find(sent.id).content_attributes['is_unsupported']).to be_blank
+    end
+
+    it 'takes the dropped copies out of the advanced search index' do
+      allow(ChatwootApp).to receive(:advanced_search_allowed?).and_return(true)
+      message_in(first_thread, source_id: 'IDX', message_type: :outgoing, sender: nil)
+      dropped = message_in(second_thread, source_id: 'IDX', sender: participant)
+
+      merge
+
+      expect(Searchkick::ProcessBatchJob).to have_been_enqueued.with(class_name: 'Message', record_ids: [dropped.id.to_s])
     end
 
     it 'points what referred to a dropped copy at the one kept' do
@@ -104,7 +159,76 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       expect(AutomationRulePendingExecution.exists?(pending_run.id)).to be(false)
     end
 
+    it 'keeps every Captain episode of the old conversations, as episodes of the group conversation' do
+      target = system_thread
+      assistant = create(:captain_assistant, account: account)
+      outcome = lambda do |conversation, started_at|
+        ConversationOutcome.create!(account: account, assistant: assistant, conversation: conversation, inbox: conversation.inbox,
+                                    started_at: started_at, episode_trigger: 'initial')
+      end
+      old_episode = outcome.call(first_thread, 3.days.ago)
+      own_episode = outcome.call(target, 1.day.ago)
+
+      merge
+
+      expect(ConversationOutcome.where(conversation_id: target.id).order(:started_at).map { |o| [o.id, o.episode_trigger, o.ended_at&.to_i] })
+        .to eq([[old_episode.id, 'initial', own_episode.started_at.to_i], [own_episode.id, 'reopen', nil]])
+    end
+
+    it 'keeps the private notes of an inbox the group is off in out of the group conversation' do
+      note = message_in(second_thread, message_type: :outgoing, private: true, sender: create(:user, account: account), content: 'só nossa')
+      message_in(second_thread, source_id: 'PUBLIC', sender: participant)
+      shared = message_in(first_thread, message_type: :outgoing, private: true, sender: agent, content: 'da caixa ligada')
+
+      merge
+      merge
+
+      expect(note.reload.conversation_id).to eq(second_thread.id)
+      expect(Message.find_by(source_id: 'PUBLIC').conversation_id).to eq(group_thread.id)
+      expect(shared.reload.conversation_id).to eq(group_thread.id)
+    end
+
+    it 'takes the bot off the conversation it promotes, which the system inbox does not run' do
+      Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
+      bot = create(:agent_bot, account: account)
+      second_thread.update_columns(assignee_agent_bot_id: bot.id, ai_assignee_type: 'AgentBot', status: Conversation.statuses[:pending]) # rubocop:disable Rails/SkipsModelValidations
+
+      merge
+
+      expect(group_thread).to have_attributes(id: second_thread.id, assignee_agent_bot_id: nil, ai_assignee_type: nil, status: 'open')
+    end
+
+    context 'with the Kanban of the Pro edition' do
+      let(:connection) { ActiveRecord::Base.connection }
+
+      around { |example| connection.unprepared_statement { example.run } }
+
+      before { connection.add_column(:conversations, :kanban_task_id, :bigint) }
+
+      def task_of(conversation) = connection.select_value("SELECT kanban_task_id FROM conversations WHERE id = #{conversation.id}")
+
+      it 'keeps the task an old conversation was linked to on the group conversation' do
+        Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
+        connection.exec_update("UPDATE conversations SET kanban_task_id = 77 WHERE id = #{first_thread.id}")
+
+        merge
+
+        expect(task_of(group_thread)).to eq(77)
+      end
+
+      it 'keeps the task the group conversation has when an old one was linked to another' do
+        target = system_thread
+        connection.exec_update("UPDATE conversations SET kanban_task_id = 88 WHERE id = #{target.id}")
+        connection.exec_update("UPDATE conversations SET kanban_task_id = 77 WHERE id = #{first_thread.id}")
+
+        merge
+
+        expect(task_of(target)).to eq(88)
+      end
+    end
+
     it 'stops the whole merge when an old conversation would be deleted with something still on it' do
+      system_thread
       message_in(first_thread, source_id: 'KEEP', sender: participant, created_at: 3.days.ago)
       first_thread.update!(label_list: %w[antigo])
       create(:reporting_event, account: account, inbox: first_inbox, conversation: first_thread)
@@ -204,9 +328,29 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       expect(system_conversation.last_activity_at).to be_within(1.second).of(2.hours.ago)
     end
 
+    it 'counts as an answer only what counts as one when it is written' do
+      waiting = message_in(first_thread, source_id: 'Q', sender: participant, created_at: 3.days.ago)
+      message_in(first_thread, source_id: 'AUTO', message_type: :outgoing, sender: nil, created_at: 2.days.ago,
+                               content_attributes: { automation_rule_id: 5 })
+
+      merge
+
+      expect(system_conversation.reload.waiting_since).to be_within(1.second).of(waiting.created_at)
+    end
+
+    it 'counts a message written in the same second after the answer as waiting' do
+      at = 2.days.ago.change(usec: 0)
+      message_in(first_thread, source_id: 'A', message_type: :outgoing, sender: agent, created_at: at)
+      message_in(first_thread, source_id: 'B', sender: participant, created_at: at)
+
+      merge
+
+      expect(system_conversation.reload.waiting_since).to eq(at)
+    end
+
     it 'keeps each clock by its own rule' do
       message_in(first_thread, source_id: 'ANSWERED', sender: participant, created_at: 4.days.ago)
-      message_in(first_thread, source_id: 'R', message_type: :outgoing, sender: nil, created_at: 3.days.ago)
+      message_in(first_thread, source_id: 'R', message_type: :outgoing, sender: agent, created_at: 3.days.ago)
       waiting = message_in(second_thread, source_id: 'W', sender: participant, created_at: 2.days.ago)
       # rubocop:disable Rails/SkipsModelValidations
       first_thread.update_columns(first_reply_created_at: 5.days.ago, last_message_at: 2.days.ago, agent_last_seen_at: 2.days.ago)
