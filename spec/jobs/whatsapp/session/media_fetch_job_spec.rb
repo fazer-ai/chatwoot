@@ -174,6 +174,19 @@ RSpec.describe Whatsapp::Session::MediaFetchJob do
     end
   end
 
+  # A live message's first delivery leaves a description without a reference, and the
+  # redelivery that brings one asks for it straight away. That ask is not about a stale
+  # descriptor, so the provider's refusal still has to show on the bubble.
+  it 'marks a live message when the ask its redelivery started is refused' do
+    first = model::Content::Media.new(kind: 'image', mime: 'image/jpeg', filename: 'foto.jpg')
+    message.update!(content_attributes: { 'pending_media' => first.to_h })
+    allow(backend).to receive(:download_media).and_raise(Whatsapp::Session::Errors::MediaUnavailable, 'gone')
+
+    described_class.perform_now(message, media.to_h)
+
+    expect(message.reload.content_attributes['is_unsupported']).to be(true)
+  end
+
   # A later delivery can replace the reference on the row while an older ask is still
   # downloading. The older ask's refusal is about a file the row no longer points at, and
   # must not mark the message or drop its wait for the newer one.

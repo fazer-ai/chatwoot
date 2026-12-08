@@ -122,10 +122,14 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     end
   end
 
-  # `with_lock` has reloaded the row, so this reads what the latest delivery wrote.
+  # `with_lock` has reloaded the row, so this reads what the latest delivery wrote. Only a
+  # history file waits on a stored descriptor that a redelivery replaces. A live message
+  # keeps the description its first delivery left, and the ask its redelivery starts
+  # carries a different one without replacing anything.
   def superseded?(message)
-    pending = message.content_attributes.to_h['pending_media']
-    pending.present? && @attempted.present? && pending != @attempted
+    attributes = message.content_attributes.to_h
+    pending = attributes['pending_media']
+    attributes[history_media].present? && pending.present? && @attempted.present? && pending != @attempted
   end
 
   # A history card whose header is gone keeps its text and buttons, so it is not marked

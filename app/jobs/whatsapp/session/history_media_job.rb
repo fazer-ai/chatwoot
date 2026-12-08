@@ -185,8 +185,11 @@ class Whatsapp::Session::HistoryMediaJob < ApplicationJob
       id = newest
       return finish if id.nil?
 
-      fetch(Message.find_by(id: id))
+      message = Message.find_by(id: id)
+      asked = message&.content_attributes.to_h['pending_media']
+      fetch(message)
       Redis::Alfred.with { |conn| conn.zrem(queue_key, id) }
+      keep_replaced(id, asked)
     end
     again
   rescue *TRANSIENT => e
@@ -206,6 +209,16 @@ class Whatsapp::Session::HistoryMediaJob < ApplicationJob
     # or the sweep could not start the next one for the claim's whole hour.
     Redis::Alfred.delete(self.class.scheduled_key(inbox))
     raise
+  end
+
+  # A redelivery that replaced the descriptor while this file was downloading queued it
+  # again, and the line above just took it off. Checked after the removal, so a
+  # replacement written later queues itself after it.
+  def keep_replaced(id, asked)
+    message = Message.find_by(id: id)
+    return if message.nil? || message.content_attributes.to_h['pending_media'] == asked || !history_media.pending?(message)
+
+    Redis::Alfred.zadd(queue_key, message.created_at.to_f, message.id)
   end
 
   def newest = Redis::Alfred.with { |conn| conn.zrevrange(queue_key, 0, 0) }.first

@@ -274,6 +274,30 @@ RSpec.describe Whatsapp::Session::HistoryMediaJob do
 
   # A deploy or a crash stops the worker in the middle of a download. The job goes back
   # to Sidekiq, and the file has to be there when it runs again.
+  # A redelivery can replace the descriptor and queue the message again while the drain is
+  # downloading the old one. The old attempt failing must not take the new one off the queue.
+  it 'keeps a file on the queue when a redelivery replaced what the run asked for' do
+    message = pending('REDO1', 1.day.ago)
+    queue_up(message)
+    newer = Whatsapp::Session::Model::Content::Media.new(kind: 'image', mime: 'image/jpeg',
+                                                         ref: Whatsapp::Session::Model::MediaRef.url('https://connector.test/media/new'))
+    calls = 0
+    allow(backend).to receive(:download_media).and_wrap_original do |original, command|
+      calls += 1
+      next original.call(command) if calls > 1
+
+      row = Message.find(message.id)
+      row.update!(content_attributes: row.content_attributes.merge('pending_media' => newer.to_h))
+      queue_up(row)
+      raise Whatsapp::Session::Errors::MediaUnavailable, 'gone'
+    end
+
+    described_class.perform_now(inbox)
+
+    expect(calls).to eq(2)
+    expect(message.reload.attachments.count).to eq(1)
+  end
+
   it 'keeps the file it was working on when the worker stops mid-download' do
     message = pending('MID1', 1.day.ago)
     queue_up(message)
