@@ -3,5 +3,7 @@ json.payload @memberships do |membership|
 end
 json.meta do
   json.page @page
-  json.has_more @has_more
+  json.per_page Api::V1::Accounts::Inboxes::WhatsappGroupsController::PER_PAGE
+  json.total @total
+  json.shown_total @shown_total
 end
