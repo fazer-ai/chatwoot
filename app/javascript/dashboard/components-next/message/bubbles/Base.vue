@@ -171,11 +171,8 @@ const replyToPreview = computed(() => {
       data-testid="message-group-origin"
     >
       <span
-        class="inline-flex items-center gap-1 min-w-0 font-semibold dark:!text-[var(--dark-origin-color)]"
-        :style="{
-          color: groupOrigin.color.light,
-          '--dark-origin-color': groupOrigin.color.dark,
-        }"
+        class="inline-flex items-center gap-1 min-w-0 px-1.5 py-0.5 rounded-md font-semibold"
+        :class="groupOrigin.colorClass"
         data-testid="message-group-origin-inbox"
       >
         <Icon :icon="groupOrigin.inboxIcon" class="size-3.5 shrink-0" />

@@ -176,6 +176,21 @@ const isGroupConversation = computed(
   () => currentChat.value?.group_type === 'group'
 );
 
+// The account's numbers a WhatsApp group thread names, in a fixed order: the inboxes the group is
+// seen through and every number a loaded message went out through, by id, less the hidden inbox
+// that holds the conversation. Each bubble takes its number's color from its place here, so two
+// numbers in one thread never share a color (up to the size of the palette).
+const groupNumberIds = computed(() => {
+  if (!isGroupConversation.value) return [];
+  const ids = new Set(currentChat.value?.audience_inbox_ids || []);
+  visibleMessages.value.forEach(message => {
+    const sentVia = message.sentViaInboxId ?? message.sent_via_inbox_id;
+    if (sentVia) ids.add(sentVia);
+  });
+  ids.delete(currentChat.value?.inbox_id);
+  return [...ids].sort((a, b) => a - b);
+});
+
 // Reactions stay out of the timeline: they render as chips on the message they
 // point at, not as bubbles of their own.
 const timeline = computed(() => {
@@ -333,6 +348,7 @@ const getInReplyToMessage = parentMessage => {
           shouldGroupWithNext(timeline[index - 1].message, entry.message)
         "
         :is-group-conversation="isGroupConversation"
+        :group-number-ids="groupNumberIds"
         :inbox-supports-reply-to="inboxSupportsReplyTo"
         :inbox-supports-edit="inboxSupportsEdit"
         :inbox-supports-reactions="inboxSupportsReactions"

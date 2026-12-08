@@ -17,9 +17,7 @@ vi.mock('dashboard/composables', () => ({ useTrack: vi.fn() }));
 vi.mock('dashboard/composables/store', () => ({
   useMapGetter: name => {
     if (name === 'getCurrentUser') return ref({ accounts: [] });
-    if (name === 'inboxes/getInbox') return ref(id => INBOXES[id]);
-    if (name === 'getSelectedChat')
-      return ref({ audience_inbox_ids: [99, 1, 2] });
+    if (name === 'inboxes/getInbox') return ref(id => INBOXES[id] || {});
     return ref(() => ({}));
   },
   useStore: () => ({ dispatch: vi.fn(), getters: {} }),
@@ -40,6 +38,7 @@ const mountGroupMessage = props =>
       conversationId: CONVERSATION_ID,
       inboxId: 99,
       isGroupConversation: true,
+      groupNumberIds: [1, 2, 5],
       createdAt: 1795549864,
       currentUserId: 1,
       content: 'Oi',
@@ -56,7 +55,13 @@ describe('Message in a WhatsApp group', () => {
   const agentFromSupport = {
     messageType: 1,
     sentViaInboxId: 2,
-    sender: { id: 5, type: 'user', name: 'Bruno', available_name: 'Bruno' },
+    // MessageList camelizes the payload: the display name arrives as availableName.
+    sender: {
+      id: 5,
+      type: 'user',
+      name: 'Bruno Almeida Souza',
+      availableName: 'Bruno',
+    },
     senderType: 'User',
   };
   const echoFromSales = {
@@ -94,11 +99,41 @@ describe('Message in a WhatsApp group', () => {
     expect(origin).toMatchObject({ inboxName: 'Comercial', agentName: '' });
   });
 
-  it('gives two numbers of the group different colors', () => {
-    const sales = mountGroupMessage(echoFromSales).vm.groupOrigin;
-    const support = mountGroupMessage(agentFromSupport).vm.groupOrigin;
+  it('gives every number the thread names a color of its own', () => {
+    const hiddenNumber = {
+      messageType: 1,
+      sentViaInboxId: 5,
+      sentViaInboxName: 'Financeiro',
+      sender: null,
+    };
+    const colors = [echoFromSales, agentFromSupport, hiddenNumber].map(
+      props => mountGroupMessage(props).vm.groupOrigin.colorClass
+    );
 
-    expect(sales.color.light).not.toBe(support.color.light);
+    expect(new Set(colors).size).toBe(3);
+  });
+
+  it('names a number the agent cannot see by the server name, with the WhatsApp icon', () => {
+    const origin = mountGroupMessage({
+      messageType: 1,
+      sentViaInboxId: 5,
+      sentViaInboxName: 'Financeiro',
+      sender: null,
+    }).vm.groupOrigin;
+
+    expect(origin).toMatchObject({
+      inboxName: 'Financeiro',
+      inboxIcon: 'i-woot-whatsapp',
+    });
+  });
+
+  it('names the number of a template sent to the group', () => {
+    const origin = mountGroupMessage({
+      ...agentFromSupport,
+      messageType: 3,
+    }).vm.groupOrigin;
+
+    expect(origin).toMatchObject({ inboxName: 'Suporte', agentName: 'Bruno' });
   });
 
   it('keeps a participant from outside the account on the left', () => {

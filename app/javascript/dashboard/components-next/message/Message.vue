@@ -12,7 +12,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { LocalStorage } from 'shared/helpers/localStorage';
 import { ACCOUNT_EVENTS } from 'dashboard/helper/AnalyticsHelper/events';
 import { LOCAL_STORAGE_KEYS } from 'dashboard/constants/localStorage';
-import { getInboxIconByType } from 'dashboard/helper/inbox';
+import { getInboxIconByType, INBOX_TYPES } from 'dashboard/helper/inbox';
 import {
   canDeleteMessages,
   getUserRole,
@@ -155,6 +155,8 @@ const props = defineProps({
   inReplyTo: { type: Object, default: null }, // eslint-disable-line vue/no-unused-properties
   isEmailInbox: { type: Boolean, default: false },
   isGroupConversation: { type: Boolean, default: false },
+  // The account's numbers the group thread names, in the order their colors follow (MessageList).
+  groupNumberIds: { type: Array, default: () => [] },
   private: { type: Boolean, default: false },
   sender: { type: Object, default: null },
   senderId: { type: Number, default: null },
@@ -224,14 +226,15 @@ const SENDER_NAME_COLORS = {
   dark: ['#FF8DCC', '#FFA366', '#ADB1B8', '#0BD8B6', '#A19EFF', '#9EB1FF'],
 };
 
-// Colors for the account's numbers in a group, from the same set less the gray and the blue, which
-// fade on the blue of an outgoing bubble.
-const GROUP_NUMBER_COLORS = {
-  light: ['#C2298A', '#008573', '#99543A', '#4747C2'],
-  dark: ['#FF8DCC', '#0BD8B6', '#FFA366', '#A19EFF'],
-};
-
-const selectedChat = useMapGetter('getSelectedChat');
+// The look of each of the account's numbers in a group header: a tinted chip with dark text, which
+// keeps a readable contrast on the outgoing bubble in light and dark mode. Blue is left out, it
+// would melt into the outgoing bubble.
+const GROUP_NUMBER_CLASSES = [
+  'bg-n-teal-4 text-n-teal-12',
+  'bg-n-ruby-4 text-n-ruby-12',
+  'bg-n-amber-4 text-n-amber-12',
+  'bg-n-iris-4 text-n-iris-12',
+];
 
 // In a WhatsApp group every message one of the account's numbers sent, from Chatwoot or typed on
 // the phone, is the company's: it sits on the right like any outgoing message, whatever number
@@ -240,34 +243,34 @@ const selectedChat = useMapGetter('getSelectedChat');
 // group is seen through, so two numbers read apart at a glance. Null for any other message.
 const groupOrigin = computed(() => {
   if (!props.isGroupConversation || props.private) return null;
-  if (props.messageType !== MESSAGE_TYPES.OUTGOING) return null;
+  const sentByAccount = [MESSAGE_TYPES.OUTGOING, MESSAGE_TYPES.TEMPLATE];
+  if (!sentByAccount.includes(props.messageType)) return null;
   if (!props.sentViaInboxId) return null;
 
   const viaInbox = inboxGetter.value(props.sentViaInboxId);
   const inboxName = viaInbox?.name || props.sentViaInboxName || '';
   if (!inboxName) return null;
 
-  const agentName = props.sender
-    ? props.sender.available_name || props.sender.name || ''
-    : '';
-  // The hidden inbox that holds the conversation is not in the inbox list, so it takes no color.
-  const numbers = (selectedChat.value?.audience_inbox_ids || []).filter(id =>
-    inboxGetter.value(id)
-  );
-  const position = numbers.indexOf(props.sentViaInboxId);
+  // MessageList camelizes the payload, so the display name arrives as availableName.
+  const sender = props.sender || {};
+  const agentName =
+    sender.availableName || sender.available_name || sender.name || '';
+  const position = props.groupNumberIds.indexOf(props.sentViaInboxId);
   const index =
     (position >= 0 ? position : props.sentViaInboxId) %
-    GROUP_NUMBER_COLORS.light.length;
+    GROUP_NUMBER_CLASSES.length;
 
   return {
     inboxId: props.sentViaInboxId,
     inboxName,
     agentName,
-    inboxIcon: getInboxIconByType(viaInbox?.channel_type, null, 'line'),
-    color: {
-      light: GROUP_NUMBER_COLORS.light[index],
-      dark: GROUP_NUMBER_COLORS.dark[index],
-    },
+    // A number the agent has no access to is not in the inbox list, but a group is always WhatsApp.
+    inboxIcon: getInboxIconByType(
+      viaInbox?.channel_type || INBOX_TYPES.WHATSAPP,
+      null,
+      'line'
+    ),
+    colorClass: GROUP_NUMBER_CLASSES[index],
   };
 });
 

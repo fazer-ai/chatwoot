@@ -38,7 +38,7 @@ const ORIGIN = {
   inboxName: 'Suporte',
   agentName: '',
   inboxIcon: 'i-woot-whatsapp',
-  color: { light: '#99543A', dark: '#FFA366' },
+  colorClass: 'bg-n-ruby-4 text-n-ruby-12',
 };
 
 // The number a group message went out through is read on the bubble itself, not on hover.
@@ -48,7 +48,9 @@ describe('Base bubble of a WhatsApp group message', () => {
     const inbox = wrapper.find('[data-testid="message-group-origin-inbox"]');
 
     expect(inbox.text()).toBe('Suporte');
-    expect(inbox.attributes('style')).toContain('--dark-origin-color: #FFA366');
+    expect(inbox.classes()).toEqual(
+      expect.arrayContaining(['bg-n-ruby-4', 'text-n-ruby-12'])
+    );
     expect(
       wrapper.find('[data-testid="message-group-origin-agent"]').exists()
     ).toBe(false);
