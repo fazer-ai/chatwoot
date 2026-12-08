@@ -192,6 +192,15 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
       Current.reset
     end
 
+    it 'names no inbox in a group private note, whose readers may see the group through different inboxes' do
+      Current.user = admin
+      note = create(:message, conversation: group_conversation, inbox: system_inbox, account: account,
+                              message_type: :outgoing, private: true, content: 'Caixa: {{inbox.name}}.', sender: admin)
+      expect(note.reload.content).to eq('Caixa: .')
+    ensure
+      Current.reset
+    end
+
     it 'sends the group transcript under the account name' do
       account.update!(name: 'Loja Exemplo')
       expect(system_inbox.reload.sanitized_business_name).to eq('Loja Exemplo')
