@@ -99,6 +99,42 @@ RSpec.describe Whatsapp::Session::MediaFetchJob do
     expect(command.message_id).to eq('3EB0AAAA0001')
   end
 
+  # Earlier releases queue this job with a fourth argument, the inbox whose delivery the
+  # reference came with, for a photo in a one-to-one chat as much as for a group. Those
+  # entries are still in the queue when this release boots and must run, not raise.
+  # The chat slot is left empty, as for an event that carried none: the fourth argument
+  # is what an older release adds, and what this release must accept.
+  context 'with a payload serialized by a release that names the delivering inbox' do
+    def run_serialized(*)
+      ActiveJob::Base.execute(described_class.new(*).serialize)
+    end
+
+    it 'attaches the file of a one-to-one message' do
+      run_serialized(message, media.to_h, nil, inbox.id)
+
+      expect(message.reload.attachments.first).to have_attributes(file_type: 'image')
+    end
+
+    it 'downloads through the session of the inbox it names' do
+      other = create(:channel_whatsapp, provider: 'native', account: channel.account,
+                                        validate_provider_config: false, sync_templates: false)
+      other_backend = Whatsapp::Session::Backends::Fake.new(other)
+      allow(Whatsapp::Session::Registry).to receive(:backend_for).with(other).and_return(other_backend)
+
+      run_serialized(message, media.to_h, nil, other.inbox.id)
+
+      expect(other_backend.commands.last.message_id).to eq('3EB0AAAA0001')
+      expect(backend.commands).to be_empty
+    end
+
+    it 'gives up when the inbox it names is gone' do
+      run_serialized(message, media.to_h, nil, 0)
+
+      expect(message.reload.content_attributes['is_unsupported']).to be(true)
+      expect(backend.commands).to be_empty
+    end
+  end
+
   # The job outlives the inbox's provider: converted while this sat in the queue, the
   # channel answers with a backend the session layer does not serve, and the bubble used
   # to sit empty forever with the job in the dead set.

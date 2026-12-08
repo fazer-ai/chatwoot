@@ -10,14 +10,17 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   retry_on Whatsapp::Session::Errors::ProviderUnavailable, wait: :polynomially_longer, attempts: 3
 
   # `content` is a serialized Model::Content::Media, `chat` the serialized Address the
-  # event carried.
-  def perform(message, content, chat = nil)
+  # event carried, and `inbox_id` the inbox whose delivery the reference came with. This
+  # release never passes it, but earlier ones queue it for every file, so their entries
+  # still in the queue after an upgrade or a rollback run instead of raising. A reference
+  # only means something to the session that issued it, so a named inbox is asked first.
+  def perform(message, content, chat = nil, inbox_id = nil)
     return if message.attachments.any?
-    return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat) } if imported?(message)
+    return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat, inbox_id) } if imported?(message)
 
-    channel = message.inbox.channel
+    channel = delivering_channel(message, inbox_id)
     media = Whatsapp::Session::Model::Content.from_h(content)
-    refusal = conversion_refusal(channel, media)
+    refusal = refusal_for(channel, media)
     return give_up(message, refusal) if refusal
 
     payload = channel.session_backend.download_media(download_command(message, media, chat))
@@ -41,6 +44,20 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   end
 
   private
+
+  def refusal_for(channel, media)
+    return 'the inbox that issued the reference is gone' if channel.nil?
+
+    conversion_refusal(channel, media)
+  end
+
+  # A named inbox that no longer exists answers nil: its reference means nothing to any
+  # other session.
+  def delivering_channel(message, inbox_id)
+    return message.inbox.channel if inbox_id.blank?
+
+    Inbox.find_by(id: inbox_id, account_id: message.account_id)&.channel
+  end
 
   def imported?(message)
     message.content_attributes&.dig('imported').present? && !Import::SilentWrite.on?
