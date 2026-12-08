@@ -332,7 +332,9 @@
         "FAILURES": "Could not change:",
         "STOPPED": "The action stopped before the end.",
         "SUPERSEDED": "A newer action replaced this one.",
-        "DISMISS": "Dismiss"
+        "DISMISS": "Dismiss",
+        "ALREADY_RUNNING": "Another bulk action is running in this inbox.",
+        "STALLED": "It stopped responding. You can start another action."
       }
     }
   }

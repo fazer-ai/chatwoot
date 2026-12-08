@@ -138,30 +138,24 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
                                 'failures' => [{ 'contact_id' => norte.contact_id, 'name' => 'Projeto Norte' }])
     end
 
-    it 'lets the later action win when two run at once, and stops the earlier one' do
+    it 'refuses another action while one runs on the inbox, and takes the next once it ends' do
       norte = group('Projeto Norte')
       sul = group('Projeto Sul', enabled: true)
 
       bulk({ shown: true })
       first = response.parsed_body['payload']['id']
       bulk({ shown: false })
-      second = response.parsed_body['payload']['id']
+      expect(response).to have_http_status(:conflict)
+      expect(response.parsed_body).to eq('error' => 'already_running')
 
       perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
+      expect([norte.reload.group_enabled?, sul.reload.group_enabled?]).to eq([true, true])
+      expect(status).to include('id' => first, 'status' => 'done')
 
+      bulk({ shown: false })
+      expect(response).to have_http_status(:accepted)
+      perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
       expect([norte.reload.group_enabled?, sul.reload.group_enabled?]).to eq([false, false])
-      expect(status).to include('id' => second, 'status' => 'done')
-      expect(Whatsapp::Groups::Bulk.read(first)).to include('status' => 'superseded')
-    end
-
-    it 'leaves each group as it is when the same action runs twice' do
-      norte = group('Projeto Norte')
-
-      2.times { bulk({ shown: true }) }
-      perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
-
-      expect(norte.reload).to be_group_enabled
-      expect(ContactInbox.where(contact_id: norte.contact_id, inbox_id: inbox.id).count).to eq(1)
     end
 
     it 'refuses an agent, on the action and on its progress' do
@@ -205,25 +199,32 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
     end
   end
 
-  describe 'two actions on the same inbox' do
-    it 'never lets an earlier action write after a later one started' do
-      norte = group('Projeto Norte', enabled: true)
-      earlier = Whatsapp::Groups::Bulk.start(inbox: inbox, rows: inbox.contact_inboxes, shown: false)
-      Whatsapp::Groups::Bulk.start(inbox: inbox, rows: inbox.contact_inboxes, shown: true)
+  describe 'an action whose job stopped writing' do
+    let(:claim_key) { format(Redis::RedisKeys::WHATSAPP_GROUPS_BULK_RUNNING, inbox_id: inbox.id) }
 
-      expect(Whatsapp::Groups::Bulk.apply(norte, earlier)).to eq(:superseded)
+    it 'is reported as stalled and lets another start, and its job then stops before writing' do
+      norte = group('Projeto Norte', enabled: true)
+      stalled = Whatsapp::Groups::Bulk.start(inbox: inbox, rows: inbox.contact_inboxes, shown: false)
+      Redis::Alfred.delete(claim_key)
+      expect(status).to include('id' => stalled['id'], 'status' => 'running', 'stalled' => true)
+
+      bulk({ shown: false, q: 'Sul' })
+      expect(response).to have_http_status(:accepted)
+
+      expect(Whatsapp::Groups::Bulk.apply(norte, stalled)).to eq(:superseded)
       expect(norte.reload).to be_group_enabled
     end
 
-    it 'sets as asked a group an earlier action changed after the later one started' do
-      norte = group('Projeto Norte', enabled: true)
+    it 'goes on when its job runs late and nothing else started' do
+      norte = group('Projeto Norte')
 
       bulk({ shown: true })
-      norte.update!(group_enabled: false)
+      Redis::Alfred.delete(claim_key)
       perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
 
       expect(norte.reload).to be_group_enabled
-      expect(status).to include('status' => 'done', 'changed' => 1, 'changed_contact_ids' => [norte.contact_id])
+      expect(status).to include('status' => 'done', 'changed' => 1)
+      expect(status).not_to have_key('stalled')
     end
   end
 
@@ -236,16 +237,10 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
 
       expect(response).to have_http_status(:service_unavailable)
       expect(status).to include('status' => 'failed')
-    end
 
-    it 'reports as failed an operation whose job stopped writing' do
-      group('Projeto Norte')
-      allow(Whatsapp::Groups::BulkJob).to receive(:perform_later)
+      allow(Whatsapp::Groups::BulkJob).to receive(:perform_later).and_call_original
       bulk({ shown: true })
-
-      travel_to(11.minutes.from_now) do
-        expect(status).to include('status' => 'failed')
-      end
+      expect(response).to have_http_status(:accepted)
     end
 
     it 'counts a group as changed when its change was saved and what follows it failed' do

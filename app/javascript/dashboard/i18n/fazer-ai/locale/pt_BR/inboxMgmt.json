@@ -332,7 +332,9 @@
         "FAILURES": "Não foi possível mudar:",
         "STOPPED": "A ação parou antes do fim.",
         "SUPERSEDED": "Uma ação mais nova substituiu esta.",
-        "DISMISS": "Fechar"
+        "DISMISS": "Fechar",
+        "ALREADY_RUNNING": "Outra ação em massa está em andamento nesta caixa.",
+        "STALLED": "Ela parou de responder. Você pode iniciar outra ação."
       }
     }
   }

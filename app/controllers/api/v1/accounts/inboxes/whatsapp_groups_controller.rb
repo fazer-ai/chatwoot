@@ -62,8 +62,9 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
   # Turns on (`shown: true`) or off every group the tab lists under the search `q` and the filter
   # (`filter`: `shown` or `hidden`), in the background (Whatsapp::Groups::Bulk). With `dry_run`, only
   # answers the groups it would change, which the tab shows for confirmation and sends back as
-  # `contact_ids`, so a group that would change and was not shown is left alone. Parameters are
-  # checked as JSON types, since a string or a list would otherwise be read as some other scope.
+  # `contact_ids`, so a group that would change and was not shown is left alone. An inbox runs one
+  # bulk action at a time: another is refused (409) while one runs. Parameters are checked as JSON
+  # types, since a string or a list would otherwise be read as some other scope.
   def bulk
     return render json: { error: 'invalid_params' }, status: :unprocessable_entity unless valid_bulk_params?
 
@@ -71,6 +72,8 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     return render_bulk_preview(rows) if params[:dry_run]
 
     operation = Whatsapp::Groups::Bulk.start(inbox: @inbox, rows: rows, shown: params[:shown], confirmed: params[:contact_ids])
+    return render json: { error: 'already_running' }, status: :conflict if operation.nil?
+
     render json: { payload: operation }, status: operation['status'] == 'failed' ? :service_unavailable : :accepted
   end
 

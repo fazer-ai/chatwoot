@@ -395,7 +395,11 @@ const bulkCounting = ref(false);
 const bulkStarting = ref(false);
 // The operation being followed, as the server last answered it.
 const bulkOperation = ref(null);
-const bulkRunning = computed(() => bulkOperation.value?.status === 'running');
+// A running action whose job stopped writing is stalled: another can be started over it.
+const bulkRunning = computed(
+  () =>
+    bulkOperation.value?.status === 'running' && !bulkOperation.value?.stalled
+);
 const BULK_POLL = 1000;
 let bulkTimer = null;
 // Set when the page goes away, so an answer still on its way schedules nothing and says nothing.
@@ -423,11 +427,11 @@ const bulkMessage = operation => {
     : t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.DONE_OFF', { count }, count);
 };
 
-// When it ends, a filtered list is read again: the groups it changed may belong to the filter now
-// shown, or have left it, beyond the rows on screen.
+// When it ends, the list is read again: the groups it changed may belong to the filter now shown, or
+// have left it, beyond the rows on screen, and a list read while it ran may hold the old state.
 const endBulk = operation => {
   if (operation.status === 'done') useAlert(bulkMessage(operation));
-  if (filter.value !== 'all') fetchGroups();
+  fetchGroups();
 };
 
 const pollBulk = async () => {
@@ -442,8 +446,9 @@ const pollBulk = async () => {
     if (operation.id !== bulkOperation.value?.id) bulkApplied = new Set();
     bulkOperation.value = operation;
     applyBulk(operation);
-    if (operation.status === 'running') schedulePoll(pollBulk, BULK_POLL);
-    else endBulk(operation);
+    if (operation.status === 'running') {
+      schedulePoll(pollBulk, operation.stalled ? BULK_POLL * 5 : BULK_POLL);
+    } else endBulk(operation);
   } catch {
     schedulePoll(pollBulk, BULK_POLL * 5);
   }
@@ -458,6 +463,7 @@ const askBulk = async shown => {
       ...scope,
       dryRun: true,
     });
+    if (retired) return;
     if (!data.count) {
       useAlert(
         shown
@@ -466,7 +472,6 @@ const askBulk = async shown => {
       );
       return;
     }
-    if (retired) return;
     bulkPending.value = {
       shown,
       count: data.count,
@@ -475,7 +480,7 @@ const askBulk = async shown => {
     };
     bulkDialog.value?.open();
   } catch {
-    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
+    if (!retired) useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
   } finally {
     bulkCounting.value = false;
   }
@@ -497,8 +502,16 @@ const runBulk = async () => {
     bulkApplied = new Set();
     bulkOperation.value = data.payload;
     schedulePoll(pollBulk, BULK_POLL);
-  } catch {
-    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
+  } catch (error) {
+    bulkDialog.value?.close();
+    if (retired) return;
+    useAlert(
+      error?.response?.status === 409
+        ? t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.ALREADY_RUNNING')
+        : t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR')
+    );
+    // Follows the one that runs instead.
+    if (error?.response?.status === 409) schedulePoll(pollBulk, 0);
   } finally {
     bulkStarting.value = false;
   }
@@ -636,8 +649,14 @@ onMounted(() => {
         :data-status="bulkOperation.status"
       >
         <div class="flex items-center justify-between gap-3">
-          <span v-if="bulkRunning" data-testid="whatsapp-groups-bulk-progress">
+          <span
+            v-if="bulkOperation.status === 'running'"
+            data-testid="whatsapp-groups-bulk-progress"
+          >
             {{ bulkProgress }}
+            <template v-if="bulkOperation.stalled">
+              {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.STALLED') }}
+            </template>
           </span>
           <span v-else data-testid="whatsapp-groups-bulk-result">
             {{ bulkMessage(bulkOperation) }}
@@ -649,7 +668,7 @@ onMounted(() => {
             </template>
           </span>
           <NextButton
-            v-if="!bulkRunning"
+            v-if="bulkOperation.status !== 'running'"
             xs
             ghost
             slate

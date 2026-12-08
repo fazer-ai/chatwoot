@@ -1,6 +1,6 @@
 # Runs a bulk change of the Groups tab (Whatsapp::Groups::Bulk) one group at a time, writing its
-# progress after each, and stops when a later action replaced it. A group that fails is named in the
-# result and the others go on.
+# progress after each, and stops when the action lost its claim on the inbox (it stalled and another
+# started). A group that fails is named in the result and the others go on.
 class Whatsapp::Groups::BulkJob < ApplicationJob
   queue_as :default
 
@@ -28,7 +28,7 @@ class Whatsapp::Groups::BulkJob < ApplicationJob
   end
 
   def step(operation, row)
-    before = row.group_enabled?
+    before = enabled?(row)
     result = Whatsapp::Groups::Bulk.apply(row, operation)
     changed!(operation, row) if result == true
     result
@@ -36,11 +36,16 @@ class Whatsapp::Groups::BulkJob < ApplicationJob
     Rails.logger.warn("[whatsapp groups bulk] #{operation['id']} contact_inbox=#{row.id}: #{e.class}: #{e.message}")
     # The change can be saved and what follows it fail (the roster sync, the audience push): the
     # group is then as asked, and listed as changed rather than as a failure.
-    if before != operation['shown'] && row.reload.group_enabled? == operation['shown']
+    if before != operation['shown'] && enabled?(row) == operation['shown']
       changed!(operation, row)
     else
       operation['failures'] << { 'contact_id' => row.contact_id, 'name' => row.contact.name }
     end
+  end
+
+  # Read fresh, and nil for a row deleted meanwhile.
+  def enabled?(row)
+    ContactInbox.where(id: row.id).pick(:group_enabled)
   end
 
   def changed!(operation, row)
@@ -48,10 +53,12 @@ class Whatsapp::Groups::BulkJob < ApplicationJob
     operation['changed_contact_ids'] << row.contact_id
   end
 
-  # `failed` only when the job itself broke off, so the tab does not wait on it forever.
+  # `failed` only when the job itself broke off, so the tab does not wait on it forever. The inbox is
+  # released for the next action, unless another already holds it.
   def finish(operation, status = 'failed')
     operation['status'] = status
     operation['finished_at'] = Time.current.iso8601
     Whatsapp::Groups::Bulk.write(operation)
+    Whatsapp::Groups::Bulk.release(operation)
   end
 end

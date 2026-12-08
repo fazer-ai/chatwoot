@@ -1038,7 +1038,8 @@ describe('WhatsappGroupsPage', () => {
       expect(useAlert).toHaveBeenCalledWith(
         'INBOX_MGMT.WHATSAPP_GROUPS.BULK.DONE_OFF'
       );
-      expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(1);
+      // Read again once it ended, so a list read while it ran cannot keep the old state.
+      expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(2);
 
       await vi.advanceTimersByTimeAsync(5000);
       expect(WhatsappGroupsAPI.bulkStatus).toHaveBeenCalledTimes(3);
@@ -1146,6 +1147,49 @@ describe('WhatsappGroupsPage', () => {
         wrapper.find('[data-testid="whatsapp-groups-bulk"]').exists()
       ).toBe(false);
       expect(WhatsappGroupsAPI.bulkStatus).not.toHaveBeenCalled();
+    });
+    it('follows the action that runs when another is refused, and enables the actions over a stalled one', async () => {
+      vi.useFakeTimers();
+      const wrapper = await mountPage();
+      WhatsappGroupsAPI.bulkSetShown
+        .mockResolvedValueOnce({ data: { count: 1, contact_ids: [1] } })
+        .mockRejectedValueOnce({ response: { status: 409 } });
+      WhatsappGroupsAPI.bulkStatus.mockResolvedValue({
+        data: { payload: operation({ id: 'op-2', stalled: true }) },
+      });
+
+      await bulkButton(wrapper, true).trigger('click');
+      await flushPromises();
+      await bulkConfirm(wrapper).trigger('click');
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushPromises();
+
+      expect(useAlert).toHaveBeenCalledWith(
+        'INBOX_MGMT.WHATSAPP_GROUPS.BULK.ALREADY_RUNNING'
+      );
+      expect(
+        wrapper.find('[data-testid="whatsapp-groups-bulk-progress"]').text()
+      ).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BULK.STALLED');
+      expect(bulkButton(wrapper, true).attributes('disabled')).toBeUndefined();
+    });
+
+    it('says nothing about a count that arrives after the page is gone', async () => {
+      let answer;
+      WhatsappGroupsAPI.bulkSetShown.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            answer = resolve;
+          })
+      );
+      const wrapper = await mountPage();
+
+      await bulkButton(wrapper, true).trigger('click');
+      wrapper.unmount();
+      answer({ data: { count: 0, contact_ids: [] } });
+      await flushPromises();
+
+      expect(useAlert).not.toHaveBeenCalled();
     });
   });
 });
