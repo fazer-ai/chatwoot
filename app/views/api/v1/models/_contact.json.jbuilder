@@ -17,7 +17,8 @@ json.account_id resource.account_id
 if defined?(with_contact_inboxes) && with_contact_inboxes.present?
   json.contact_inboxes do
     # A WhatsApp group's membership in the hidden system inbox is a storage detail, never listed (#1091).
-    json.array! resource.contact_inboxes.reject { |contact_inbox| contact_inbox.inbox&.whatsapp_groups_system? } do |contact_inbox|
+    shown_contact_inboxes = resource.contact_inboxes.reject { |contact_inbox| contact_inbox.inbox&.whatsapp_groups_system? }
+    json.array! shown_contact_inboxes do |contact_inbox|
       json.partial! 'api/v1/models/contact_inbox', formats: [:json], resource: contact_inbox
     end
   end
