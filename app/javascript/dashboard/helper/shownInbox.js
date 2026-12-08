@@ -12,7 +12,11 @@ export const shownInboxIds = chat => {
     return own ? [own] : [];
   }
   const ids = field(chat, 'audience_inbox_ids', 'audienceInboxIds') || [];
-  return ids.filter(id => id !== own);
+  const others = ids.filter(id => id !== own);
+  // A group filed in a real inbox before groups moved to the system inbox has only that inbox as
+  // its audience, and keeps it. The system inbox is never in the store, so it never resolves.
+  if (others.length) return others;
+  return own ? [own] : [];
 };
 
 export const shownInboxes = (chat, getInbox) =>

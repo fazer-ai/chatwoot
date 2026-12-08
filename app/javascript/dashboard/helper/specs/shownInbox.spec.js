@@ -44,6 +44,11 @@ describe('shownInbox', () => {
     expect(shownInbox(group, getInbox, label)).toEqual(INBOXES[2]);
   });
 
+  it('keeps the real inbox a group was filed in before groups moved to the system inbox', () => {
+    const group = { inbox_id: 2, group_type: 'group', audience_inbox_ids: [2] };
+    expect(shownInbox(group, getInbox, label)).toEqual(INBOXES[2]);
+  });
+
   it('names nothing for a group the reader sees through no inbox', () => {
     const group = {
       inbox_id: 99,

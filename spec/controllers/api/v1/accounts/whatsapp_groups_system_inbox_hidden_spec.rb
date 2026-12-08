@@ -48,6 +48,15 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
     end
   end
 
+  describe 'contacts' do
+    it 'lists no system inbox among the group contact inboxes' do
+      contact = group_conversation.contact
+      expect(contact.contact_inboxes.map(&:inbox_id)).to include(system_inbox.id)
+      body = read("#{base}/contacts/#{contact.id}", { include_contact_inboxes: true })
+      expect_hidden(body, ids: JSON.parse(body)['payload']['contact_inboxes'].map { |ci| ci.dig('inbox', 'id') })
+    end
+  end
+
   describe 'pages opened by URL' do
     it 'answers for the system inbox exactly as for an inbox that does not exist' do
       missing = Inbox.maximum(:id) + 1000

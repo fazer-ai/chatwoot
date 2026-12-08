@@ -56,6 +56,9 @@
       "INTERACTIVE_LIST_TOO_LONG": "La lista supera los límites de WhatsApp: mensaje de 1024 caracteres, botón de 20, título de 24, descripción de 72, hasta 10 opciones",
       "INTERACTIVE_LIST_DUPLICATE_TITLES": "Cada opción necesita un título distinto",
       "INTERACTIVE_LIST_BUTTON_TEXT_FORMAT": "El texto del botón no puede tener emojis ni formato como *, _, ~ o `"
+    },
+    "CONDITION": {
+      "UNAVAILABLE_INBOX": "Bandeja de entrada no disponible"
     }
   }
 }

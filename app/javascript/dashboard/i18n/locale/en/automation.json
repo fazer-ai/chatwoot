@@ -149,7 +149,6 @@
       "RESET_MESSAGE": "Changing event type will reset the conditions and events you have added below"
     },
     "CONDITION": {
-      "UNAVAILABLE_INBOX": "Inbox no longer available",
       "DELETE_MESSAGE": "You need to have atleast one condition to save",
       "CONTACT_CUSTOM_ATTR_LABEL": "Contact Custom Attributes",
       "CONVERSATION_CUSTOM_ATTR_LABEL": "Conversation Custom Attributes",
