@@ -283,6 +283,12 @@
       },
       "LOADING": "Carregando grupos…",
       "EMPTY": "Nenhum grupo teve atividade neste número ainda.",
+      "NO_MATCH": "Nenhum grupo corresponde a esta busca ou filtro.",
+      "SEARCH_PLACEHOLDER": "Buscar grupos pelo nome",
+      "FILTER": {
+        "ALL": "Todos",
+        "SHOWN": "Ligados"
+      },
       "LOAD_ERROR": "Não foi possível carregar os grupos desta caixa.",
       "SAVE_ERROR": "Não foi possível salvar a alteração.",
       "MEMBERS": "{count} participantes",
@@ -291,7 +297,6 @@
       "SHOW_ARIA": "Mostrar {groupName} no Chatwoot",
       "SHOWN": "O grupo agora aparece nesta caixa.",
       "HIDDEN": "O grupo não aparece mais nesta caixa.",
-      "LEFT": "Este número saiu do grupo",
       "BLOCKED": "Grupo bloqueado, mensagens não são guardadas",
       "LOAD_MORE": "Carregar mais grupos",
       "ALSO_IN": "também em {count} caixa | também em {count} caixas",

@@ -47,6 +47,13 @@ class ContactInbox < ApplicationRecord
   # The group's row in the system inbox holds the conversation, and `group_filed_since` there says
   # since when the group's messages are kept.
   scope :group_enabled, -> { where(group_enabled: true) }
+  # The rows of groups this inbox's number is still in, read the way #group_left? reads them: the
+  # column, or the legacy flag on the contact left by a worker from the release before it.
+  scope :group_not_left, lambda {
+    joins(:contact).where(group_left_at: nil)
+                   .where("COALESCE(contacts.additional_attributes -> 'group_left', 'null'::jsonb) IN " \
+                          "('null'::jsonb, 'false'::jsonb, '\"\"'::jsonb, '[]'::jsonb, '{}'::jsonb)")
+  }
 
   # A merge moves this row under a contact with its own phone, and a session inbox sends to
   # the contact's phone: the "no WhatsApp" answer was about the old one.

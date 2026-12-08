@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useStore } from 'vuex';
 import { useAlert } from 'dashboard/composables';
@@ -11,6 +11,8 @@ import Avatar from 'next/avatar/Avatar.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
 import Switch from 'dashboard/components-next/switch/Switch.vue';
 import Dialog from 'dashboard/components-next/dialog/Dialog.vue';
+import Input from 'dashboard/components-next/input/Input.vue';
+import TabBar from 'dashboard/components-next/tabbar/TabBar.vue';
 
 // The WhatsApp groups this inbox's number is in, and whether each one is on here. Each inbox
 // turns a group on or off on its own, and the group's one conversation is seen through every
@@ -27,10 +29,14 @@ const { isAdmin } = useAdmin();
 const groups = ref([]);
 const isLoading = ref(false);
 const isLoadingMore = ref(false);
-const savingId = ref(null);
+// The groups whose switch is being saved. More than one can be at once.
+const savingIds = ref(new Set());
 const savingAutoShow = ref(false);
 const page = ref(1);
 const hasMore = ref(false);
+// Found by name on the server, and narrowed to the groups on here.
+const search = ref('');
+const onlyShown = ref(false);
 
 const elsewhereDialog = ref(null);
 // The group the modal is about, and its other inboxes with their state as changed in the modal.
@@ -61,46 +67,53 @@ const setAutoShow = async value => {
   }
 };
 
-// Pages of the most recently active groups first. A reload after a change asks again for
-// every page already shown, so the list does not shrink under the administrator.
-const loadPages = async pages => {
-  const loaded = [];
-  let more = false;
-  for (let current = 1; current <= pages; current += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    const { data } = await WhatsappGroupsAPI.inboxGroups(
-      props.inbox.id,
-      current
-    );
-    loaded.push(...data.payload);
-    more = data.meta?.has_more ?? false;
-    if (!more) break;
-  }
-  return { loaded, more };
-};
+const query = () => ({
+  search: search.value.trim(),
+  onlyShown: onlyShown.value,
+});
+
+// Each search or filter reads the list from its first page again, and an answer to one that was
+// replaced since is dropped, so a slow answer never overwrites a newer one.
+let listRequest = 0;
 
 const fetchGroups = async () => {
+  listRequest += 1;
+  const current = listRequest;
   isLoading.value = true;
   try {
-    const { loaded, more } = await loadPages(page.value);
-    groups.value = loaded;
-    hasMore.value = more;
+    const { data } = await WhatsappGroupsAPI.inboxGroups(props.inbox.id, {
+      page: 1,
+      ...query(),
+    });
+    if (current !== listRequest) return;
+    page.value = 1;
+    groups.value = [...data.payload];
+    hasMore.value = data.meta?.has_more ?? false;
   } catch {
-    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_ERROR'));
+    if (current === listRequest) {
+      useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_ERROR'));
+    }
   } finally {
-    isLoading.value = false;
+    if (current === listRequest) isLoading.value = false;
   }
 };
 
 const loadMore = async () => {
+  const current = listRequest;
   isLoadingMore.value = true;
   try {
-    const { data } = await WhatsappGroupsAPI.inboxGroups(
-      props.inbox.id,
-      page.value + 1
-    );
+    const { data } = await WhatsappGroupsAPI.inboxGroups(props.inbox.id, {
+      page: page.value + 1,
+      ...query(),
+    });
+    if (current !== listRequest) return;
     page.value += 1;
-    groups.value = [...groups.value, ...data.payload];
+    // A group that moved up a page since (new activity) is already listed.
+    const listed = new Set(groups.value.map(group => group.contact_id));
+    groups.value = [
+      ...groups.value,
+      ...data.payload.filter(group => !listed.has(group.contact_id)),
+    ];
     hasMore.value = data.meta?.has_more ?? false;
   } catch {
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_ERROR'));
@@ -109,20 +122,75 @@ const loadMore = async () => {
   }
 };
 
+const SEARCH_DELAY = 300;
+let searchTimer = null;
+watch(search, () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(fetchGroups, SEARCH_DELAY);
+});
+onBeforeUnmount(() => clearTimeout(searchTimer));
+
+const filterTabs = computed(() => [
+  { key: 'all', label: t('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.ALL') },
+  { key: 'shown', label: t('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN') },
+]);
+
+const setFilter = tab => {
+  const shown = tab.key === 'shown';
+  if (shown === onlyShown.value) return;
+  onlyShown.value = shown;
+  fetchGroups();
+};
+
+// Puts what the server answered for one group in its row, where it is. A group the number left
+// since is no longer listed.
+const replaceRow = row => {
+  const index = groups.value.findIndex(
+    group => group.contact_id === row.contact_id
+  );
+  if (index === -1) return;
+  if (row.left) {
+    groups.value.splice(index, 1);
+    return;
+  }
+  groups.value[index] = { ...groups.value[index], ...row };
+};
+
+const isSaving = group => savingIds.value.has(group.contact_id);
+
+// The switch moves at once and the row stays where it is, whatever filter is on: only that row
+// changes, with what the server answered. A failure puts the switch back.
 const setShown = async (group, shown, message) => {
-  savingId.value = group.contact_id;
+  const contactId = group.contact_id;
+  const previous = group.shown;
+  replaceRow({ contact_id: contactId, shown });
+  savingIds.value.add(contactId);
   try {
-    await WhatsappGroupsAPI.setGroupShown(
+    const { data } = await WhatsappGroupsAPI.setGroupShown(
       props.inbox.id,
-      group.contact_id,
+      contactId,
       shown
     );
+    if (data?.payload?.contact_id === contactId) replaceRow(data.payload);
     useAlert(message);
-    await fetchGroups();
   } catch {
+    replaceRow({ contact_id: contactId, shown: previous });
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
   } finally {
-    savingId.value = null;
+    savingIds.value.delete(contactId);
+  }
+};
+
+// Reads one group again, for its row only.
+const refreshRow = async contactId => {
+  try {
+    const { data } = await WhatsappGroupsAPI.inboxGroup(
+      props.inbox.id,
+      contactId
+    );
+    replaceRow(data.payload);
+  } catch {
+    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_ERROR'));
   }
 };
 
@@ -156,7 +224,7 @@ const notVisibleCount = computed(() => {
   );
 });
 
-// Changes made in the modal that are still being saved: the list is read again only after them.
+// Changes made in the modal that are still being saved: the row is read again only after them.
 const pendingElsewhere = new Set();
 
 const saveElsewhere = async (row, shown) => {
@@ -204,12 +272,14 @@ const disableEverywhere = async () => {
   }
 };
 
-// The list is read again when the modal closes, so the counts follow what changed in it.
+// The group's row is read again when the modal closes, so its count and its switch follow what
+// changed in it, and the rest of the list stays as it is.
 const onElsewhereClosed = async () => {
+  const group = elsewhereGroup.value;
   elsewhereGroup.value = null;
   elsewhereRows.value = [];
   await Promise.allSettled([...pendingElsewhere]);
-  fetchGroups();
+  if (group) await refreshRow(group.contact_id);
 };
 
 const SEPARATOR = ' · ';
@@ -231,6 +301,12 @@ const detailsOf = group => {
   return details.join(SEPARATOR);
 };
 
+const isFiltered = computed(() => !!query().search || onlyShown.value);
+// "Loading" only stands in for a list there is not yet: a search or a filter keeps the rows on
+// screen until the answer replaces them.
+const isFirstLoad = computed(
+  () => isLoading.value && groups.value.length === 0
+);
 const isEmpty = computed(() => !isLoading.value && groups.value.length === 0);
 
 onMounted(fetchGroups);
@@ -263,13 +339,40 @@ onMounted(fetchGroups);
           </span>
         </label>
       </div>
-      <p v-if="isLoading" class="text-sm text-n-slate-11">
+      <div class="flex flex-wrap items-center gap-3 mb-2">
+        <div class="flex-1 min-w-48" data-testid="whatsapp-groups-search">
+          <Input
+            v-model="search"
+            type="search"
+            size="sm"
+            :placeholder="t('INBOX_MGMT.WHATSAPP_GROUPS.SEARCH_PLACEHOLDER')"
+            :aria-label="t('INBOX_MGMT.WHATSAPP_GROUPS.SEARCH_PLACEHOLDER')"
+          />
+        </div>
+        <div data-testid="whatsapp-groups-filter">
+          <TabBar
+            :tabs="filterTabs"
+            :initial-active-tab="onlyShown ? 1 : 0"
+            @tab-changed="setFilter"
+          />
+        </div>
+      </div>
+      <p v-if="isFirstLoad" class="text-sm text-n-slate-11">
         {{ t('INBOX_MGMT.WHATSAPP_GROUPS.LOADING') }}
       </p>
       <p v-else-if="isEmpty" class="text-sm text-n-slate-11">
-        {{ t('INBOX_MGMT.WHATSAPP_GROUPS.EMPTY') }}
+        {{
+          isFiltered
+            ? t('INBOX_MGMT.WHATSAPP_GROUPS.NO_MATCH')
+            : t('INBOX_MGMT.WHATSAPP_GROUPS.EMPTY')
+        }}
       </p>
-      <ul v-else class="flex flex-col divide-y divide-n-weak">
+      <ul
+        v-else
+        class="flex flex-col divide-y divide-n-weak transition-opacity"
+        :class="{ 'opacity-60': isLoading }"
+        :aria-busy="isLoading"
+      >
         <li
           v-for="group in groups"
           :key="group.contact_id"
@@ -291,10 +394,11 @@ onMounted(fetchGroups);
             </span>
           </div>
           <button
-            v-if="!group.left && group.shown_elsewhere_count > 0"
+            v-if="group.shown_elsewhere_count > 0"
             type="button"
             class="text-xs underline text-n-slate-11 hover:text-n-slate-12"
             data-testid="whatsapp-group-also-in"
+            :data-count="group.shown_elsewhere_count"
             @click="openElsewhere(group)"
           >
             {{
@@ -306,37 +410,28 @@ onMounted(fetchGroups);
             }}
           </button>
           <span
-            v-if="group.left"
+            v-if="group.blocked"
             class="text-xs text-n-slate-11"
-            data-testid="whatsapp-group-left"
+            data-testid="whatsapp-group-blocked"
           >
-            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.LEFT') }}
+            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED') }}
           </span>
-          <template v-else>
-            <span
-              v-if="group.blocked"
-              class="text-xs text-n-slate-11"
-              data-testid="whatsapp-group-blocked"
-            >
-              {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED') }}
-            </span>
-            <label
-              class="flex items-center gap-2 text-xs text-n-slate-11"
-              data-testid="whatsapp-group-shown"
-            >
-              {{ t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_LABEL') }}
-              <Switch
-                :model-value="!!group.shown"
-                :disabled="!isAdmin || savingId === group.contact_id"
-                :aria-label="
-                  t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_ARIA', {
-                    groupName: group.name,
-                  })
-                "
-                @update:model-value="shown => toggleShown(group, shown)"
-              />
-            </label>
-          </template>
+          <label
+            class="flex items-center gap-2 text-xs text-n-slate-11"
+            data-testid="whatsapp-group-shown"
+          >
+            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_LABEL') }}
+            <Switch
+              :model-value="!!group.shown"
+              :disabled="!isAdmin || isSaving(group)"
+              :aria-label="
+                t('INBOX_MGMT.WHATSAPP_GROUPS.SHOW_ARIA', {
+                  groupName: group.name,
+                })
+              "
+              @update:model-value="shown => toggleShown(group, shown)"
+            />
+          </label>
         </li>
       </ul>
       <NextButton

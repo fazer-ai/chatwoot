@@ -283,6 +283,12 @@
       },
       "LOADING": "Loading groups…",
       "EMPTY": "No group has had activity on this number yet.",
+      "NO_MATCH": "No group matches this search or filter.",
+      "SEARCH_PLACEHOLDER": "Search groups by name",
+      "FILTER": {
+        "ALL": "All",
+        "SHOWN": "On"
+      },
       "LOAD_ERROR": "Could not load the groups of this inbox.",
       "SAVE_ERROR": "Could not save the change.",
       "MEMBERS": "{count} members",
@@ -291,7 +297,6 @@
       "SHOW_ARIA": "Show {groupName} in Chatwoot",
       "SHOWN": "The group now shows in this inbox.",
       "HIDDEN": "The group no longer shows in this inbox.",
-      "LEFT": "This number left the group",
       "BLOCKED": "Group blocked, messages are not kept",
       "LOAD_MORE": "Load more groups",
       "ALSO_IN": "also in {count} inbox | also in {count} inboxes",
