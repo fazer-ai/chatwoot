@@ -123,8 +123,6 @@ class Whatsapp::Groups::HandlingMerge
       Rails.logger.warn("[Whatsapp::Groups::HandlingMerge] conversation ##{@target.id} keeps Kanban task ##{linked.first}, " \
                         "tasks #{lost.join(', ')} lose the link")
     end
-    return if tasks[@target.id]
-
     Conversation.connection.exec_update("UPDATE conversations SET #{KANBAN_TASK} = #{Integer(linked.first)} WHERE id = #{Integer(@target.id)}")
   end
 

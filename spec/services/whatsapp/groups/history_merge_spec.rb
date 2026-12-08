@@ -60,10 +60,9 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
     end
 
     it 'keeps a copy an agent deleted deleted, without the file another copy had' do
-      deleted = message_in(first_thread, source_id: 'GONE', message_type: :outgoing, sender: nil, content: 'Mensagem apagada',
-                                         content_attributes: { deleted: true })
+      deleted = message_in(first_thread, source_id: 'GONE', sender: participant, content: 'Mensagem apagada', content_attributes: { deleted: true })
       create(:message, :with_attachment, account: account, inbox: second_inbox, conversation: second_thread, source_id: 'GONE',
-                                         sender: participant, content: 'segredo')
+                                         message_type: :outgoing, sender: nil, content: 'segredo')
 
       merge
 
@@ -136,7 +135,7 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
     it 'moves it to the group conversation before the old one is deleted' do
       surveyed = message_in(second_thread, source_id: 'CSAT', message_type: :outgoing, sender: nil)
       answer = create(:csat_survey_response, account: account, conversation: second_thread, message: surveyed, contact: participant)
-      notice = create(:notification, account: account, user: agent, primary_actor: first_thread)
+      notice = create(:notification, account: account, user: agent, primary_actor: second_thread)
       recurring = create(:recurring_scheduled_message, conversation: first_thread)
 
       merge
@@ -176,13 +175,15 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
     end
 
     it 'keeps the private notes of an inbox the group is off in out of the group conversation' do
+      # The newest is the inbox the group is off in.
+      shared = message_in(first_thread, message_type: :outgoing, private: true, sender: agent, content: 'da caixa ligada')
       note = message_in(second_thread, message_type: :outgoing, private: true, sender: create(:user, account: account), content: 'só nossa')
       message_in(second_thread, source_id: 'PUBLIC', sender: participant)
-      shared = message_in(first_thread, message_type: :outgoing, private: true, sender: agent, content: 'da caixa ligada')
 
       merge
-      merge
 
+      expect(merge).to eq([])
+      expect(group_thread.id).to eq(first_thread.id)
       expect(note.reload.conversation_id).to eq(second_thread.id)
       expect(Message.find_by(source_id: 'PUBLIC').conversation_id).to eq(group_thread.id)
       expect(shared.reload.conversation_id).to eq(group_thread.id)
@@ -192,6 +193,7 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
       bot = create(:agent_bot, account: account)
       second_thread.update_columns(assignee_agent_bot_id: bot.id, ai_assignee_type: 'AgentBot', status: Conversation.statuses[:pending]) # rubocop:disable Rails/SkipsModelValidations
+      first_thread.update!(status: :resolved)
 
       merge
 
