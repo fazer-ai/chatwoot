@@ -43,10 +43,12 @@ es:
         delay_out_of_range: El retraso debe estar entre 1 minuto y 999 días
         content_attachment_or_template_required: El mensaje programado debe tener contenido, un archivo adjunto o una plantilla
       interactive_list:
+        params_invalid: La acción de lista interactiva necesita exactamente una lista
         body_required: La lista interactiva necesita un texto de mensaje
         body_too_long: El mensaje de la lista interactiva puede tener como máximo 1024 caracteres
         button_text_required: La lista interactiva necesita un texto para el botón
         button_text_too_long: El texto del botón de la lista interactiva puede tener como máximo 20 caracteres
+        button_text_format: "El texto del botón de la lista interactiva no puede tener emojis ni formato como *, _, ~ o `"
         items_count: La lista interactiva necesita entre 1 y 10 opciones
         items_invalid: Cada opción de la lista interactiva necesita un título
         item_title_required: Cada opción de la lista interactiva necesita un título
