@@ -19,6 +19,15 @@ class Conversations::ShownInbox
     new(conversation, user)
   end
 
+  # The inbox a message goes out on, for text a customer reads: a group message sits in the hidden inbox and goes
+  # out on the number in sent_via_inbox.
+  def self.sending(message)
+    inbox = message.inbox
+    return inbox unless inbox&.whatsapp_groups_system?
+
+    message.sent_via_inbox || new(message.conversation)
+  end
+
   def self.system?(inbox) = inbox.respond_to?(:whatsapp_groups_system?) && inbox.whatsapp_groups_system?
 
   def initialize(conversation, user = nil)

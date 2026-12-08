@@ -157,12 +157,15 @@ const withUnavailableInboxes = options => {
   const missing = (automation.value?.conditions || [])
     .filter(condition => condition.attribute_key === 'inbox_id')
     .flatMap(condition => [condition.values].flat())
-    .filter(value => value?.unavailable && !known.includes(value.id))
-    .map(value => ({
-      id: value.id,
-      name: t('AUTOMATION.CONDITION.UNAVAILABLE_INBOX'),
-    }));
-  return [...options, ...missing];
+    // The instant editor keeps option objects and the wait editor raw ids (AutomationWaitCondition),
+    // so a value is read either way.
+    .map(value => (value && typeof value === 'object' ? value.id : value))
+    .filter(id => id != null && id !== '' && !known.includes(id))
+    .map(id => ({ id, name: t('AUTOMATION.CONDITION.UNAVAILABLE_INBOX') }));
+  const unique = missing.filter(
+    (option, index) => missing.findIndex(o => o.id === option.id) === index
+  );
+  return [...options, ...unique];
 };
 
 const inboxOptions = computed(() =>

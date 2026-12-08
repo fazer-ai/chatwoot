@@ -453,6 +453,61 @@ describe('AutomationRuleForm', () => {
     expect(JSON.stringify(inbox.options)).not.toContain('Grupos do WhatsApp');
   });
 
+  it('keeps an unavailable inbox the wait editor stored as a raw id (#1091)', async () => {
+    const automation = buildAutomation({ delayed: true });
+    automation.conditions = [
+      ...structuredClone(waitConditions),
+      {
+        attribute_key: 'inbox_id',
+        filter_operator: 'equal_to',
+        values: [1, 99],
+        query_operator: null,
+        custom_attribute_type: '',
+      },
+    ];
+    const waitStub = {
+      ...waitConditionStub,
+      props: ['isSavedWait', 'inboxOptions'],
+    };
+    const wrapper = shallowMount(AutomationRuleForm, {
+      props: {
+        mode: 'edit',
+        automation,
+        automationTypes,
+        getConditionDropdownValues: vi.fn(key =>
+          key === 'inbox_id' ? [{ id: 1, name: 'Sales' }] : []
+        ),
+        getActionDropdownValues: vi.fn(() => []),
+        appendNewCondition: vi.fn(),
+        appendNewAction: vi.fn(),
+        removeFilter: vi.fn(),
+        removeAction: vi.fn(),
+        resetAction: vi.fn(),
+        onEventChange: vi.fn(),
+      },
+      global: {
+        stubs: {
+          SidePanel: {
+            template: '<div><slot /><slot name="footer" /></div>',
+            methods: { open: panelOpen, close: vi.fn() },
+          },
+          AutomationInstantTrigger: triggerStub,
+          AutomationWaitCondition: waitStub,
+          WootInput: true,
+        },
+      },
+    });
+    wrapper.vm.open(60);
+    await nextTick();
+
+    expect(
+      wrapper.findComponent(AutomationWaitCondition).props('inboxOptions')
+    ).toEqual([
+      { id: 1, name: 'Sales' },
+      { id: 99, name: 'AUTOMATION.CONDITION.UNAVAILABLE_INBOX' },
+    ]);
+  });
+
   it('restores unsaved wait conditions after switching a new rule to instant and back', async () => {
     const automation = buildAutomation();
     const wrapper = mountComponent({ mode: 'create', automation });

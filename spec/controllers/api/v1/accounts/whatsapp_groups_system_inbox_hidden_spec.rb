@@ -172,5 +172,25 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
       expect(mail.subject).not_to include('Suporte')
       expect(mail.subject + mail.body.encoded).not_to include(system_name)
     end
+
+    it 'fills {{inbox.name}} in a group reply with the number it is sent through' do
+      Current.user = admin
+      message = create(:message, conversation: group_conversation, inbox: system_inbox, account: account,
+                                 message_type: :outgoing, content: 'Aqui é {{inbox.name}}', sender: admin,
+                                 sent_via_inbox_id: inbox_y.id, source_id: 'WA-OUT-LIQUID')
+      expect(message.reload.content).to eq('Aqui é Suporte')
+    ensure
+      Current.reset
+    end
+
+    it 'sends the group transcript under the account name' do
+      account.update!(name: 'Loja Exemplo')
+      expect(system_inbox.reload.sanitized_business_name).to eq('Loja Exemplo')
+      allow_any_instance_of(ConversationReplyMailer) # rubocop:disable RSpec/AnyInstance
+        .to receive(:smtp_config_set_or_development?).and_return(true)
+      mail = ConversationReplyMailer.with(account: account).conversation_transcript(group_conversation, 'cliente@example.com')
+                                    .deliver_now
+      expect(mail[:from].to_s + mail.body.encoded).not_to include(system_name)
+    end
   end
 end
