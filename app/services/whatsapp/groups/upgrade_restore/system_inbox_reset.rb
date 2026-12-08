@@ -10,8 +10,9 @@
 #   (GroupAudience), so they would see every group of the account.
 # - its bot goes, and comes off every conversation it was put on, a conversation waiting on it
 #   open for a person, as when an old conversation becomes the group's (Whatsapp::Groups::HistoryMerge).
-# - a message an agent, an automation or a survey sent in it names no number to leave through, and
-#   none of them left: each is marked failed, with the reason, as a send this version refuses is.
+# - a message an agent, an automation or a satisfaction survey sent in it names no number to leave
+#   through, and none of them left: each is marked failed, with the reason, as a send this version
+#   refuses is.
 #
 # Written past the model callbacks, as the setup and the history it restores rather than anyone's
 # action: no automation, webhook or send fires for it. Leaves nothing for a second run to change.
@@ -60,7 +61,7 @@ class Whatsapp::Groups::UpgradeRestore::SystemInboxReset
   # A message with a WhatsApp id reached WhatsApp, however it got there: only the others.
   def mark_unsent
     reason = I18n.with_locale(locale) { I18n.t(REASON) }
-    Message.where(inbox_id: @inbox.id, message_type: :outgoing, private: false, sent_via_inbox_id: nil, source_id: [nil, ''])
+    Message.where(inbox_id: @inbox.id, message_type: [:outgoing, :template], private: false, sent_via_inbox_id: nil, source_id: [nil, ''])
            .where.not(status: :failed).find_each do |message|
       message.update_columns(status: Message.statuses[:failed], content_attributes: message.content_attributes.to_h.merge('external_error' => reason))
     end

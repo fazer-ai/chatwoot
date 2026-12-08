@@ -121,7 +121,7 @@ class Whatsapp::Groups::HistoryMerge
   end
 
   def pick_target(sources, system_row)
-    current = group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last
+    current = as_group(group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last)
     return current if current
 
     promoted = sources.reverse.find { |source| on?(source.inbox_id) }
@@ -137,6 +137,13 @@ class Whatsapp::Groups::HistoryMerge
                                 status: Conversation.statuses[:open], created_at: now, updated_at: now, last_activity_at: now },
                               returning: :id).rows.first.first
     Conversation.find(id)
+  end
+
+  # Typed as the group's, as ConversationFinder repairs it when it files the next message: one opened
+  # by hand in the system inbox while .177.1 showed it as an ordinary inbox is not (#1097).
+  def as_group(conversation)
+    conversation.update_columns(group_type: Conversation.group_types[:group]) if conversation && !conversation.group_type_group? # rubocop:disable Rails/SkipsModelValidations
+    conversation
   end
 
   # Copies first, so the handling reads the history as kept. Emptied, the old conversations go.
