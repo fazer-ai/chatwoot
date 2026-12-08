@@ -1,10 +1,11 @@
 import { reactive } from 'vue';
 import { CAPABILITIES, hasCapability } from 'dashboard/helper/whatsappSession';
 
-// The number a WhatsApp group conversation is read from, per conversation: the one picked in
-// "Send as" (GroupSendAsPicker), or the agent's only number in the group. The messages that
-// number sent sit on the right and those of the account's other numbers on the left, named by
-// their inbox. Only the display follows it; what is stored never changes.
+// The number a WhatsApp group conversation is sent and acted through, per conversation: the one
+// picked in "Send as" (GroupSendAsPicker), or the agent's only number in the group. It picks the
+// number of the next reply and reaction and the channel features the composer reads. It never
+// moves a message: every message any of the account's numbers sent sits on the right, named by
+// its number (components-next/message/Message.vue).
 const perspectives = reactive({});
 
 export const setGroupPerspective = (conversationId, inboxId) => {

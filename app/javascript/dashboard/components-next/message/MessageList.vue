@@ -1,5 +1,6 @@
 <script setup>
-import { computed, reactive } from 'vue';
+import { computed, reactive, watch } from 'vue';
+import { groupNumberOrder } from './helpers/groupNumberOrder';
 import Message from './Message.vue';
 import CampaignMessage from './CampaignMessage.vue';
 import { MESSAGE_TYPES } from './constants.js';
@@ -176,6 +177,26 @@ const isGroupConversation = computed(
   () => currentChat.value?.group_type === 'group'
 );
 
+// The account's numbers a WhatsApp group thread names, in the order their colors follow, kept per
+// conversation so loading older pages only appends (helpers/groupNumberOrder).
+const keptGroupNumberOrder = reactive(new Map());
+const groupNumberIds = computed(() => {
+  if (!isGroupConversation.value) return [];
+  return groupNumberOrder({
+    kept: keptGroupNumberOrder.get(currentChat.value?.id),
+    audienceInboxIds: currentChat.value?.audience_inbox_ids,
+    messages: visibleMessages.value,
+    hiddenInboxId: currentChat.value?.inbox_id,
+  });
+});
+watch(groupNumberIds, order => {
+  const chatId = currentChat.value?.id;
+  const kept = keptGroupNumberOrder.get(chatId) || [];
+  if (chatId && order.length > kept.length) {
+    keptGroupNumberOrder.set(chatId, order);
+  }
+});
+
 // Reactions stay out of the timeline: they render as chips on the message they
 // point at, not as bubbles of their own.
 const timeline = computed(() => {
@@ -260,8 +281,8 @@ const shouldGroupWithNext = (current, next) => {
 
   if (currentMessageType !== nextMessageType) return false;
 
-  // In a WhatsApp group, what two of the account's numbers sent is never one block: each is
-  // placed and named by its own number.
+  // In a WhatsApp group, what two of the account's numbers sent is never one block: each bubble
+  // is named by its own number.
   const sentVia = message =>
     message.sentViaInboxId ?? message.sent_via_inbox_id;
   if ((sentVia(current) ?? null) !== (sentVia(next) ?? null)) return false;
@@ -333,6 +354,7 @@ const getInReplyToMessage = parentMessage => {
           shouldGroupWithNext(timeline[index - 1].message, entry.message)
         "
         :is-group-conversation="isGroupConversation"
+        :group-number-ids="groupNumberIds"
         :inbox-supports-reply-to="inboxSupportsReplyTo"
         :inbox-supports-edit="inboxSupportsEdit"
         :inbox-supports-reactions="inboxSupportsReactions"
