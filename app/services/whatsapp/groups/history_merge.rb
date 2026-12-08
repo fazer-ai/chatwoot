@@ -100,8 +100,20 @@ class Whatsapp::Groups::HistoryMerge
         (copies - [kept]).each { |copy| replaced[copy.id] = kept.id }
       end
     end
-    Message.where(id: replaced.keys).find_each(&:destroy!)
+    discard(replaced.keys)
     replaced
+  end
+
+  # A spare copy holds nothing the kept one does not. The few with a file or a survey answer go
+  # through destroy, which cleans those up; the rest are deleted in bulk, since a group's history
+  # can hold tens of thousands of them and one destroy each takes minutes inside the deploy.
+  def discard(ids)
+    ids.each_slice(1000) do |slice|
+      heavy = Attachment.where(message_id: slice).distinct.pluck(:message_id) | CsatSurveyResponse.where(message_id: slice).pluck(:message_id)
+      Message.where(id: heavy).find_each(&:destroy!)
+      Notification.where(primary_actor_type: 'Message', primary_actor_id: slice - heavy).delete_all
+      Message.where(id: slice - heavy).delete_all
+    end
   end
 
   # A reply quoting a dropped copy quotes the one kept.

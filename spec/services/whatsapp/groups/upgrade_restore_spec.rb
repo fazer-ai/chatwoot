@@ -234,4 +234,16 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
     expect { restore }.to have_enqueued_job(ActionCableBroadcastJob).with(anything, 'conversation.updated', hash_including(id: thread.display_id))
   end
+
+  it 'removes the file of a spare copy along with it' do
+    first_thread = thread_in(first_row, last_activity_at: 2.days.ago)
+    second_thread = thread_in(second_row, last_activity_at: 1.day.ago)
+    create(:message, :with_attachment, account: account, inbox: first_inbox, conversation: first_thread, source_id: 'PIC', sender: participant)
+    create(:message, :with_attachment, account: account, inbox: second_inbox, conversation: second_thread, source_id: 'PIC', sender: participant)
+
+    restore
+
+    expect(Attachment.where(message_id: Message.where(source_id: 'PIC').select(:id)).count).to eq(1)
+    expect(Attachment.count).to eq(1)
+  end
 end
