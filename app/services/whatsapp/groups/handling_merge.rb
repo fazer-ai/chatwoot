@@ -12,9 +12,14 @@
 # - status: open when any of them was open.
 # - custom attributes: all of them merged, the group's conversation winning a conflict, then the
 #   most recently active old conversation.
+# - Kanban task (Pro edition, `conversations.kanban_task_id`, read only where the column exists): the
+#   group's conversation keeps its own, else takes the most recently active old one's. A
+#   conversation is on one task at most, so any other task an old conversation was on loses the
+#   link (the task itself stays), and is logged by id.
 # - clocks, each by its own rule: the latest activity, the latest message, the first reply ever,
-#   the earliest time it has been waiting since its last reply, and the latest time an agent, the
-#   assignee and the contact saw it when the group's conversation has none of its own.
+#   the earliest time it has been waiting since its last reply (a reply as Message counts one when
+#   it is written, #human_response? or #bot_response?), and the latest time an agent, the assignee
+#   and the contact saw it when the group's conversation has none of its own.
 #
 # Written past the model callbacks, as consolidation rather than an agent's action: no automation,
 # webhook, notification or activity line fires for it. Who sees what is pushed afterwards by
@@ -23,6 +28,16 @@
 class Whatsapp::Groups::HandlingMerge
   LABELS = 'labels'.freeze
   OPEN = 'open'.freeze
+  KANBAN_TASK = 'kanban_task_id'.freeze
+  NOT_REACTION = "((content_attributes#>>'{}')::jsonb->>'is_reaction' = 'true') IS NOT TRUE".freeze
+  # Message#human_response? or Message#bot_response?, in SQL.
+  REPLY = <<~SQL.squish.freeze
+    message_type = 1 AND (sender_type IN (#{Message::BOT_SENDER_TYPES.map { |type| "'#{type}'" }.join(', ')}) OR (#{NOT_REACTION}
+      AND COALESCE((content_attributes#>>'{}')::jsonb->>'forwarded_message_id', '') = ''
+      AND COALESCE((content_attributes#>>'{}')::jsonb->>'automation_rule_id', '') = ''
+      AND COALESCE(additional_attributes->>'campaign_id', '') = ''
+      AND (sender_type = 'User' OR COALESCE((content_attributes#>>'{}')::jsonb->>'external_echo', '') NOT IN ('', 'false'))))
+  SQL
 
   # `others` are the old conversations about to be deleted, and `target` is the group's conversation.
   def initialize(target:, others:)
@@ -37,6 +52,7 @@ class Whatsapp::Groups::HandlingMerge
     attributes = handling_attributes.merge(clocks)
     attributes[:waiting_since] = waiting_since(attributes.fetch(:status, @target.status))
     @target.update_columns(attributes) # rubocop:disable Rails/SkipsModelValidations
+    merge_kanban_task
   end
 
   private
@@ -83,15 +99,41 @@ class Whatsapp::Groups::HandlingMerge
 
   # As Message keeps it: set by the first incoming message after the last reply, cleared by a
   # reply, and empty once resolved. Reactions do not count either way.
+  # By time, then id: a message written in the same second after the reply still waits.
   def waiting_since(status)
     return nil if status.to_s == 'resolved'
 
     messages = Message.where(conversation_id: @target.id, private: false).reorder(nil)
-                      .where("((content_attributes#>>'{}')::jsonb->>'is_reaction' = 'true') IS NOT TRUE")
-    replied_at = messages.where(message_type: :outgoing).maximum(:created_at)
-    waiting = messages.where(message_type: :incoming)
-    waiting = waiting.where('created_at > ?', replied_at) if replied_at
+    replied_at, reply_id = messages.where(REPLY).reorder(created_at: :desc, id: :desc).pick(:created_at, :id)
+    waiting = messages.where(message_type: :incoming).where(NOT_REACTION)
+    waiting = waiting.where('(created_at, id) > (?, ?)', replied_at, reply_id) if replied_at
     waiting.minimum(:created_at)
+  end
+
+  # Through SQL: the column is the Pro edition's, which this model does not declare.
+  def merge_kanban_task
+    return unless Conversation.connection.column_exists?(:conversations, KANBAN_TASK)
+
+    tasks = kanban_tasks
+    linked = tasks.values.compact
+    return if linked.empty?
+
+    lost = linked.uniq - [linked.first]
+    if lost.any?
+      Rails.logger.warn("[Whatsapp::Groups::HandlingMerge] conversation ##{@target.id} keeps Kanban task ##{linked.first}, " \
+                        "tasks #{lost.join(', ')} lose the link")
+    end
+    return if tasks[@target.id]
+
+    Conversation.connection.exec_update("UPDATE conversations SET #{KANBAN_TASK} = #{Integer(linked.first)} WHERE id = #{Integer(@target.id)}")
+  end
+
+  # { conversation id => task id }, the group's conversation first, then the most recently active.
+  def kanban_tasks
+    ids = [@target.id] + @others.reverse.map(&:id)
+    rows = Conversation.connection.select_rows("SELECT id, #{KANBAN_TASK} FROM conversations WHERE id IN (#{ids.join(', ')})")
+                       .to_h { |id, task| [id.to_i, task&.to_i] }
+    ids.index_with { |id| rows[id] }
   end
 
   # The cached list is what lists, filters and counts read, so it is written with the taggings.

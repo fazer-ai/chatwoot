@@ -4,11 +4,16 @@
 # which belongs to one group of one account, after every old conversation was moved in, so two copies
 # that came in the same run are found like any other.
 #
-# The copy kept is the most complete: the one a number of the account sent, then one with a file, an
+# What WhatsApp did to the message after it was stored is settled first: a copy an agent deleted is
+# the one kept, as it is, so a file or text another copy still holds does not come back. Otherwise
+# the copy kept is the most complete: the one a number of the account sent, then one with a file, an
 # edit, an author, and the oldest of those alike. What another copy has and the kept one lacks is
-# carried over (its files, its edit, its text, its author) rather than lost. Everything that pointed
-# at a dropped copy points at the kept one: replies and reactions (`in_reply_to`), scheduled
-# messages, calls, survey answers, notifications and any other table with a `message_id`.
+# carried over rather than lost: its files (clearing the failed download the kept one recorded), the
+# latest edit any copy stored (by the provider's `edited_at`), its text, its author, and a revoke.
+# Everything that pointed at a dropped copy points at the kept one: replies and reactions
+# (`in_reply_to`), scheduled messages, calls, survey answers, notifications and any other table with a
+# `message_id`. The dropped copies leave the advanced search index once the merge commits, since the
+# index is not updated by Message callbacks.
 class Whatsapp::Groups::HistoryMerge::Duplicates
   Repoint = Whatsapp::Groups::HistoryMerge::Repoint
   SLICE = 500
@@ -42,25 +47,33 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     messages.where.not(source_id: [nil, '']).group(:source_id).having('COUNT(*) > 1').pluck(:source_id)
   end
 
+  FAILED_DOWNLOAD = ['is_unsupported', 'media_unavailable', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].freeze
+
   def completeness(copy, files)
-    [copy.outgoing? ? 1 : 0, files[copy.id].to_i.positive? ? 1 : 0, edited?(copy) ? 1 : 0, copy.sender_id ? 1 : 0, -copy.id]
+    [copy.deleted? ? 1 : 0, copy.outgoing? ? 1 : 0, files[copy.id].to_i.positive? ? 1 : 0, edited?(copy) ? 1 : 0, copy.sender_id ? 1 : 0,
+     -copy.id]
   end
 
   def edited?(copy) = copy.content_attributes.to_h['is_edited'].present?
+  def edited_at(copy) = copy.content_attributes.to_h['edited_at'].to_i
 
   # rubocop:disable Rails/SkipsModelValidations
   def complete(kept, others, files)
-    carry_files(kept, others, files)
-    changes = text_changes(kept, others).merge(author_changes(kept, others))
+    changes = author_changes(kept, others)
+    attributes = kept.deleted? ? kept.content_attributes.to_h : settle_content(kept, others, files, changes)
+    attributes = attributes.merge('deleted_by_contact' => true) if others.any? { |copy| copy.content_attributes.to_h['deleted_by_contact'] }
+    changes[:content_attributes] = attributes if attributes != kept.content_attributes.to_h
     kept.update_columns(changes) if changes.any?
   end
 
+  # True when the kept copy took another copy's files.
   def carry_files(kept, others, files)
     with_files = others.find { |copy| files[copy.id].to_i.positive? }
-    return if files[kept.id].to_i.positive? || with_files.nil?
+    return false if files[kept.id].to_i.positive? || with_files.nil?
 
     Attachment.where(message_id: with_files.id).update_all(message_id: kept.id)
     files[with_files.id] = 0
+    true
   end
   # rubocop:enable Rails/SkipsModelValidations
 
@@ -70,15 +83,33 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     author ? { sender_type: author.sender_type, sender_id: author.sender_id } : {}
   end
 
-  # The edit another copy received, or the text the kept one lacks.
-  def text_changes(kept, others)
-    edited = others.find { |copy| edited?(copy) } unless edited?(kept)
-    if edited
-      attributes = kept.content_attributes.to_h.merge(edited.content_attributes.to_h.slice('is_edited', 'previous_content'))
-      return { content: edited.content, content_attributes: attributes }
+  # The files, the latest edit or the text another copy has, for a copy not deleted. Puts the text in
+  # `changes` and returns the content attributes.
+  def settle_content(kept, others, files, changes)
+    attributes = kept.content_attributes.to_h
+    attributes = attributes.except(*FAILED_DOWNLOAD) if carry_files(kept, others, files)
+    edit = later_edit(kept, others)
+    if edit
+      changes[:content] = edit.content
+      return attributes.merge(edit_attributes(edit, kept, attributes))
     end
     texted = others.find { |copy| copy.content.present? } if kept.content.blank?
-    texted ? { content: texted.content } : {}
+    changes[:content] = texted.content if texted
+    attributes
+  end
+
+  # The latest edit any copy stored, when another copy has it, as the live path keeps an edit
+  # (BaileysHandlers::MessagesUpdate): by the provider's `edited_at`.
+  def later_edit(kept, others)
+    latest = others.select { |copy| edited?(copy) }.max_by { |copy| edited_at(copy) }
+    latest if latest && (!edited?(kept) || edited_at(latest) > edited_at(kept))
+  end
+
+  # The text before any edit is the kept copy's when it has one.
+  def edit_attributes(edit, kept, attributes)
+    carried = edit.content_attributes.to_h.slice('is_edited', 'previous_content', 'edited_at')
+    carried['previous_content'] = attributes['previous_content'] if edited?(kept) && attributes['previous_content'].present?
+    carried
   end
 
   def repoint(replaced)
@@ -111,6 +142,16 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
       with_files = Attachment.where(message_id: slice).distinct.pluck(:message_id)
       Message.where(id: with_files).find_each(&:destroy!)
       Message.where(id: slice - with_files).delete_all
+    end
+    unindex(ids)
+  end
+
+  # Searchkick's batch job deletes from the index each id it no longer finds in the database.
+  def unindex(ids)
+    return if ids.empty? || !ChatwootApp.advanced_search_allowed?
+
+    ActiveRecord.after_all_transactions_commit do
+      ids.each_slice(1000) { |slice| Searchkick::ProcessBatchJob.perform_later(class_name: 'Message', record_ids: slice.map(&:to_s)) }
     end
   end
 end

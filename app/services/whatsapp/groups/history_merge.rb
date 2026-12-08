@@ -11,10 +11,16 @@
 # does since #1050, so it reads as sent and a retry, an edit, a revoke or a reaction leaves through
 # it. That includes what one number wrote and another stored as a participant's message.
 #
-# The handling (labels, assignee, status, clocks) is carried by Whatsapp::Groups::HandlingMerge, and
-# everything else that hangs off an old conversation by Whatsapp::Groups::HistoryMerge::Dependents.
-# The real inbox keeps no group conversation: emptied, each is deleted, which takes it out of the
-# inbox's list, counts and search. Returns the inboxes whose conversations were moved.
+# The handling (labels, assignee, status, clocks, Kanban task) is carried by
+# Whatsapp::Groups::HandlingMerge, and everything else that hangs off an old conversation by
+# Whatsapp::Groups::HistoryMerge::Dependents. The real inbox keeps no group conversation: emptied,
+# each is deleted, which takes it out of the inbox's list, counts and search.
+#
+# Except for the private notes of an inbox the group is not on in (turned off there by hand, or the
+# number left): the group's conversation is seen through the inboxes it is on in, and those notes
+# were written for this inbox's agents only. They stay in the old conversation, which stays in its
+# inbox with nothing but them, and a later run leaves it there. Returns the inboxes whose
+# conversations were moved.
 class Whatsapp::Groups::HistoryMerge
   attr_reader :group_contact
 
@@ -23,7 +29,7 @@ class Whatsapp::Groups::HistoryMerge
   end
 
   def perform
-    return [] if threads_in_real_inboxes.none?
+    return [] if sources.none?
 
     system_row = Whatsapp::Groups::SystemInbox.row_for!(group_contact)
     # Under the group's lock, which every live delivery takes too, leased for as long as a history
@@ -31,29 +37,48 @@ class Whatsapp::Groups::HistoryMerge
     # transaction per group: a merge that fails half way leaves the old conversations as they were,
     # with their messages, assignee, labels and status, for the next run to merge whole.
     Whatsapp::Groups::SystemInbox.under_group_lock(group_contact, ttl: Whatsapp::Session::Inbound::Locks::IMPORT_CHAT_LOCK_TTL) do
-      Conversation.transaction { merge(threads_in_real_inboxes.to_a, system_row) }
+      Conversation.transaction { merge(sources, system_row) }
     end
   end
 
   private
 
-  def threads_in_real_inboxes
-    group_contact.conversations.group_type_group
-                 .where(inbox_id: Inbox.where(channel_type: 'Channel::Whatsapp', whatsapp_groups_system: false).select(:id))
-                 .includes(:inbox).order(:last_activity_at, :id)
+  # The group's conversations in real inboxes, but for one that only holds the notes of an inbox
+  # the group is off in, which a run before this one left there.
+  def sources
+    threads = group_contact.conversations.group_type_group
+                           .where(inbox_id: Inbox.where(channel_type: 'Channel::Whatsapp', whatsapp_groups_system: false).select(:id))
+                           .includes(:inbox).order(:last_activity_at, :id).to_a
+    only_notes = Message.where(conversation_id: threads.map(&:id)).reorder(nil).group(:conversation_id).having('BOOL_AND(private)')
+                        .pluck(:conversation_id)
+    threads.reject { |thread| only_notes.include?(thread.id) && !on?(thread.inbox_id) }
+  end
+
+  def on?(inbox_id)
+    @on ||= ContactInbox.where(contact_id: group_contact.id, group_enabled: true).pluck(:inbox_id)
+    @on.include?(inbox_id)
   end
 
   def merge(sources, system_row)
     return [] if sources.empty?
 
-    # The one ConversationFinder files the group's next message in.
-    target = group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last
     # Read before a promotion moves one of them out of its inbox.
     origins = sources.to_h { |source| [source.id, source.inbox] }
-    target ||= promote(sources.last, system_row)
-    sources.each { |source| move(source, target, origins.fetch(source.id)) }
-    consolidate(target, sources - [target], origins)
+    target = target_for(sources, system_row)
+    sources.each { |source| move(source, target, origins.fetch(source.id), keep_notes: notes_stay?(source, target, origins)) }
+    kept_with_notes = (sources - [target]).select { |source| Message.exists?(conversation_id: source.id) }
+    consolidate(target, sources - [target] - kept_with_notes, origins.except(*kept_with_notes.map(&:id)))
     origins.values.map(&:id).uniq
+  end
+
+  def notes_stay?(source, target, origins) = source != target && !on?(origins.fetch(source.id).id)
+
+  # The one ConversationFinder files the group's next message in, else the newest thread promoted:
+  # of an inbox the group is on in, and only when it is on in none of them, one whose notes then go
+  # into a conversation no inbox sees the group through.
+  def target_for(sources, system_row)
+    group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last ||
+      promote(sources.reverse.find { |source| on?(source.inbox_id) } || sources.last, system_row)
   end
 
   # Copies first, so the handling reads the history as kept. Emptied, the old conversations go.
@@ -64,15 +89,21 @@ class Whatsapp::Groups::HistoryMerge
     others.each { |source| source.reload.destroy! }
   end
 
-  # The newest thread becomes the group's conversation, as it is: status, assignee, labels and link.
+  # The newest thread of an inbox the group is on in becomes the group's conversation, as it is:
+  # status, assignee, labels and link. But for a bot: the system inbox runs none, and a bot left
+  # assigned would still be sent every message of the group (AgentBotListener#agent_bots_for), so it
+  # goes, and a conversation waiting on it is open for a person.
   def promote(conversation, system_row)
-    conversation.update_columns(inbox_id: system_row.inbox_id, contact_inbox_id: system_row.id) # rubocop:disable Rails/SkipsModelValidations
+    changes = { inbox_id: system_row.inbox_id, contact_inbox_id: system_row.id, assignee_agent_bot_id: nil, ai_assignee_type: nil }
+    changes[:status] = Conversation.statuses[:open] if conversation.pending?
+    conversation.update_columns(changes) # rubocop:disable Rails/SkipsModelValidations
     conversation
   end
 
   # rubocop:disable Rails/SkipsModelValidations
-  def move(source, target, origin)
+  def move(source, target, origin, keep_notes:)
     messages = Message.where(conversation_id: source.id)
+    messages = messages.where(private: false) if keep_notes
     mark_account_authors(messages, origin)
     messages.where(message_type: :outgoing, private: false, sent_via_inbox_id: nil).update_all(sent_via_inbox_id: origin.id)
     messages.update_all(conversation_id: target.id, inbox_id: target.inbox_id)
@@ -88,8 +119,12 @@ class Whatsapp::Groups::HistoryMerge
       author = admission.account_author(sender, from_me: false)
       next if author.nil?
 
-      incoming.where(sender_id: sender.id).update_all(message_type: Message.message_types[:outgoing], sender_type: nil, sender_id: nil,
-                                                      sent_via_inbox_id: author.id)
+      # As a live delivery stores it (Whatsapp::Session::Inbound::MessageAttributes): an echo, which
+      # counts as the account's answer.
+      incoming.where(sender_id: sender.id).update_all([<<~SQL.squish, Message.message_types[:outgoing], author.id])
+        message_type = ?, sender_type = NULL, sender_id = NULL, sent_via_inbox_id = ?,
+        content_attributes = to_json((COALESCE((content_attributes#>>'{}')::jsonb, '{}'::jsonb) || '{"external_echo": true}'::jsonb)::text)
+      SQL
     end
   end
   # rubocop:enable Rails/SkipsModelValidations

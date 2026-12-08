@@ -10,9 +10,12 @@
 # - reporting, SLA, call and outcome rows keep their own `inbox_id`: they say where it happened.
 # - participants who cannot see the group's conversation are left out
 #   (ConversationParticipant#ensure_inbox_access).
+# - Captain's outcome episodes are all kept, as one chain of the group's conversation: the earliest
+#   stays its `initial` episode and every later `initial` becomes a `reopen`, and an episode still
+#   open closes where the next one starts, so the one-initial and one-open indexes hold.
 # - where the group's conversation already holds the equivalent row (the same agent participating,
-#   mentioned or pinning, the same SLA applied, a monitor's or Captain's verdict, an open outcome
-#   episode), that row stands and the old one goes.
+#   mentioned or pinning, the same SLA applied, a monitor's or Captain's verdict), that row stands
+#   and the old one goes.
 # - automation runs waiting on an old conversation are dropped, as deleting that conversation
 #   always does (Conversation#automation_rule_pending_executions): it no longer exists to act on.
 # - notifications about an old conversation point at the group's.
@@ -25,7 +28,7 @@ class Whatsapp::Groups::HistoryMerge::Dependents
 
   DROP_ON_CONFLICT = %w[
     applied_slas captain_faq_observations conversation_monitor_automation_deliveries conversation_monitor_evaluations
-    conversation_monitor_work_items conversation_outcomes conversation_participants conversation_pins copilot_review_findings mentions
+    conversation_monitor_work_items conversation_participants conversation_pins copilot_review_findings mentions
   ].freeze
   DROPPED = %w[automation_rule_pending_executions].freeze
 
@@ -42,6 +45,7 @@ class Whatsapp::Groups::HistoryMerge::Dependents
     return if @origins.empty?
 
     leave_out_unseen_participants
+    chain_outcomes
     DROPPED.each { |table| Repoint.connection.exec_delete("DELETE FROM #{table} WHERE conversation_id IN (#{ids.join(', ')})") }
     mapping = ids.index_with { @target.id }
     Repoint.tables_with('conversation_id', except: %w[messages]).each do |table|
@@ -71,6 +75,21 @@ class Whatsapp::Groups::HistoryMerge::Dependents
 
   def leave_out_unseen_participants
     ConversationParticipant.where(conversation_id: ids).where.not(user_id: @target.assignable_agents.map(&:id)).delete_all
+  end
+
+  def chain_outcomes
+    return unless Repoint.connection.table_exists?('conversation_outcomes')
+
+    Repoint.connection.exec_update(<<~SQL.squish)
+      WITH chain AS (
+        SELECT id, ROW_NUMBER() OVER (ORDER BY started_at, id) AS position, LEAD(started_at) OVER (ORDER BY started_at, id) AS next_start
+        FROM conversation_outcomes WHERE conversation_id IN (#{(ids + [@target.id]).map { |id| Integer(id) }.join(', ')})
+      )
+      UPDATE conversation_outcomes AS o
+      SET episode_trigger = CASE WHEN chain.position > 1 AND o.episode_trigger = 'initial' THEN 'reopen' ELSE o.episode_trigger END,
+          ended_at = CASE WHEN o.ended_at IS NULL THEN chain.next_start ELSE o.ended_at END
+      FROM chain WHERE o.id = chain.id
+    SQL
   end
 
   def assert_empty!

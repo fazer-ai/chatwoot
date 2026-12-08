@@ -55,8 +55,13 @@ class Whatsapp::Groups::UpgradeRestore
 
   def restore(group_contact)
     upgraded_at = upgraded_at(group_contact.account)
-    rows = rows_to_turn_on(group_contact, upgraded_at)
-    rows.each { |row| turn_on(row) }
+    # One transaction: the flag the migration left is the only sign a row is to be turned on, so it
+    # is reset only together with the turn on that replaces it. A run that stops half way (a busy
+    # lock, a crash) leaves it as it was, system row included, for the next run to find.
+    ContactInbox.transaction do
+      filed_since = legacy_boundary(group_contact)
+      rows_to_turn_on(group_contact, upgraded_at).each { |row| turn_on(row, filed_since) }
+    end
 
     merged_from = Whatsapp::Groups::HistoryMerge.new(group_contact).perform
     Whatsapp::Groups::AudienceChange.new(group_contact: group_contact, turned_off: merged_from).perform if merged_from.any?
@@ -75,10 +80,21 @@ class Whatsapp::Groups::UpgradeRestore
   end
 
   # Enable refuses a number that left the group, or a provider that takes no part in groups.
-  def turn_on(row)
-    Whatsapp::Groups::Enable.new(contact_inbox: row.reload).perform
+  def turn_on(row, filed_since)
+    Whatsapp::Groups::Enable.new(contact_inbox: row.reload, filed_since: filed_since).perform
   rescue Whatsapp::Groups::Enable::NotAMember
     nil
+  end
+
+  # Where the group was filed from before the upgrade, so a message sent before the deploy and
+  # delivered after it is still kept: the owner model's boundary (`group_filed_since` on the owner's
+  # row, the latest one when ownership moved), else, for the model before it, which kept a group
+  # with no boundary, its last activity. Enable never takes it back past a turn off by hand, and the
+  # boundary of a group already kept in the system inbox does not move.
+  def legacy_boundary(group_contact)
+    rows = ContactInbox.where(contact_id: group_contact.id, inbox_id: real_inbox_ids)
+    rows.maximum(:group_filed_since) ||
+      group_contact.conversations.group_type_group.where(inbox_id: real_inbox_ids).maximum(:last_activity_at)
   end
 
   # Whatsapp::Groups::Disable stamps `group_hidden_at`, and only a group turned on after the upgrade
