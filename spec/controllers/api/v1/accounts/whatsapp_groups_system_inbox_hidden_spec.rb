@@ -75,6 +75,24 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
       expect_hidden(body, ids: JSON.parse(body).pluck('id'))
     end
 
+    it 'counts a group reply under the inbox it was sent through' do
+      body = read("#{reports}/reports/outgoing_messages_count", range.merge(group_by: 'inbox'))
+      row = JSON.parse(body).find { |line| line['id'] == inbox_x.id }
+      expect(row).to include('name' => 'Vendas', 'outgoing_messages_count' => 1)
+    end
+
+    it 'counts a group first response as WhatsApp in the first response distribution' do
+      create(:reporting_event, account: account, inbox: system_inbox, conversation: group_conversation, name: 'first_response', value: 60)
+      body = read("#{reports}/reports/first_response_time_distribution", range)
+      expect(JSON.parse(body)).to eq('Channel::Whatsapp' => { '0-1h' => 1, '1-4h' => 0, '4-8h' => 0, '8-24h' => 0, '24h+' => 0 })
+    end
+
+    it 'keeps the group conversation in the account totals' do
+      body = read("#{reports}/reports/summary", range.merge(type: 'account'))
+      expect(JSON.parse(body)['conversations_count']).to eq(account.conversations.where(created_at: 1.day.ago..1.day.from_now).count)
+      expect(account.conversations.where(inbox_id: system_inbox.id)).to exist
+    end
+
     it 'has no system inbox row in the inbox by label matrix' do
       body = read("#{reports}/reports/inbox_label_matrix", range)
       expect_hidden(body, ids: JSON.parse(body)['inboxes'].pluck('id'))
