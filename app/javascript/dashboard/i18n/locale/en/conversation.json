@@ -1,5 +1,6 @@
 {
   "CONVERSATION": {
+    "SHOWN_INBOXES": "{count} inboxes",
     "REFERRAL": {
       "AD_LABEL": "Ad",
       "POST_LABEL": "Post",

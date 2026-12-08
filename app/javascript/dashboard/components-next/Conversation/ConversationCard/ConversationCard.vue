@@ -48,7 +48,8 @@ const currentContactStatus = computed(
 
 const inbox = computed(() => props.stateInbox);
 
-const inboxName = computed(() => inbox.value?.name);
+// A group seen through several inboxes lists them all on hover (dashboard/helper/shownInbox).
+const inboxName = computed(() => inbox.value?.title || inbox.value?.name);
 
 const inboxIcon = computed(() => {
   const { channelType, medium, voiceEnabled } = inbox.value;

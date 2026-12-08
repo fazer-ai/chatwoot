@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { useStore, useMapGetter } from 'dashboard/composables/store';
 import { useI18n } from 'vue-i18n';
 import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
+import { shownInbox } from 'dashboard/helper/shownInbox';
 import ConversationCard from './widgets/conversation/ConversationCard.vue';
 import ConversationCardExpanded from 'dashboard/components-next/Conversation/ConversationCard/ConversationCardExpanded.vue';
 import ContextMenu from 'dashboard/components/ui/ContextMenu.vue';
@@ -72,17 +73,16 @@ const currentContact = computed(() =>
 
 const isActiveChat = computed(() => currentChat.value.id === props.source.id);
 
-const inbox = computed(() => {
-  const inboxId = props.source.inbox_id;
-  return inboxId ? store.getters['inboxes/getInbox'](inboxId) : {};
-});
+// A WhatsApp group's conversation is kept in a hidden inbox, which is never named: the card names
+// the real inboxes the group is seen through (#1091).
+const inbox = computed(() =>
+  shownInbox(props.source, store.getters['inboxes/getInbox'], count =>
+    t('CONVERSATION.SHOWN_INBOXES', { count })
+  )
+);
 
-// A WhatsApp group's conversation is kept in a hidden inbox, which the card does not name.
 const showInboxName = computed(
-  () =>
-    !activeInbox.value &&
-    inboxesList.value.length > 1 &&
-    props.source.group_type !== 'group'
+  () => !activeInbox.value && inboxesList.value.length > 1 && !!inbox.value.id
 );
 const isInboxView = computed(() => !!activeInbox.value);
 const showAssigneeForExpandedCard = computed(

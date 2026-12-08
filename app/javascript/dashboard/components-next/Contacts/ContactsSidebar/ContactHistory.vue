@@ -1,4 +1,5 @@
 <script setup>
+import { shownInbox } from 'dashboard/helper/shownInbox';
 import { computed } from 'vue';
 import { useMapGetter } from 'dashboard/composables/store';
 import { useRoute } from 'vue-router';
@@ -15,6 +16,11 @@ const conversations = useMapGetter(
 );
 const contactsById = useMapGetter('contacts/getContactById');
 const stateInbox = useMapGetter('inboxes/getInboxById');
+// A WhatsApp group's conversation is named after the real inboxes it is seen through (#1091).
+const cardInbox = conversation =>
+  shownInbox(conversation, stateInbox.value, count =>
+    t('CONVERSATION.SHOWN_INBOXES', { count })
+  );
 const accountLabels = useMapGetter('labels/getLabels');
 
 const accountLabelsValue = computed(() => accountLabels.value);
@@ -43,7 +49,7 @@ const contactConversations = computed(() =>
       :key="conversation.id"
       :conversation="conversation"
       :contact="contactsById(conversation.meta.sender.id)"
-      :state-inbox="stateInbox(conversation.inboxId)"
+      :state-inbox="cardInbox(conversation)"
       :account-labels="accountLabelsValue"
       class="rounded-none hover:rounded-xl hover:bg-n-alpha-1 dark:hover:bg-n-alpha-3"
     />

@@ -1,4 +1,5 @@
 <script setup>
+import { shownInbox } from 'dashboard/helper/shownInbox';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
@@ -34,8 +35,11 @@ const conversationContact = conversation => {
   return contact?.id ? contact : sender;
 };
 
+// A WhatsApp group's conversation is named after the real inboxes it is seen through (#1091).
 const conversationInbox = conversation =>
-  inboxById.value(conversation.inbox_id) || {};
+  shownInbox(conversation, inboxById.value, count =>
+    t('CONVERSATION.SHOWN_INBOXES', { count })
+  );
 
 const openConversation = (conversation, event) => {
   const path = frontendURL(

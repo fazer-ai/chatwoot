@@ -3,6 +3,7 @@ import { ref, computed, watch, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useKeyboardNavigableList } from 'dashboard/composables/useKeyboardNavigableList';
 import SearchAPI from 'dashboard/api/search';
+import { combineInboxes } from 'dashboard/helper/shownInbox';
 
 const props = defineProps({
   searchKey: {
@@ -30,7 +31,13 @@ const items = computed(() => {
     name: String(conv.id),
     contactName: conv.contact?.name || '',
     contactThumbnail: conv.contact?.thumbnail || '',
-    inboxName: conv.inbox?.name || '',
+    // A WhatsApp group's conversation is named after its real inboxes (#1091).
+    inboxName:
+      (conv.inboxes
+        ? combineInboxes(conv.inboxes, count =>
+            t('CONVERSATION.SHOWN_INBOXES', { count })
+          ).name
+        : conv.inbox?.name) || '',
   }));
 });
 

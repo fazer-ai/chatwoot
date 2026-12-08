@@ -261,7 +261,7 @@ onBeforeMount(contextMenuActions.close);
         />
         <div
           v-if="isAvailable && inboxIcon"
-          v-tooltip.left="inbox?.name"
+          v-tooltip.left="inbox?.title || inbox?.name"
           class="flex items-center justify-center flex-shrink-0 rounded-full bg-n-alpha-2 size-4"
         >
           <Icon

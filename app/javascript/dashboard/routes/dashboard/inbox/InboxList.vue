@@ -6,6 +6,7 @@ import { useStore, useMapGetter } from 'dashboard/composables/store';
 import { useAlert, useTrack } from 'dashboard/composables';
 import { useUISettings } from 'dashboard/composables/useUISettings';
 import wootConstants from 'dashboard/constants/globals';
+import { shownInbox } from 'dashboard/helper/shownInbox';
 import { INBOX_EVENTS } from 'dashboard/helper/AnalyticsHelper/events';
 
 import InboxCard from 'dashboard/components-next/Inbox/InboxCard.vue';
@@ -58,9 +59,11 @@ const showEmptyState = computed(() => {
   return !uiFlags.value.isFetching && !notifications.value.length;
 });
 
-const stateInbox = inboxId => {
-  return inboxById.value(inboxId);
-};
+// A WhatsApp group's conversation is named after the real inboxes it is seen through (#1091).
+const stateInbox = conversation =>
+  shownInbox(conversation, inboxById.value, count =>
+    t('CONVERSATION.SHOWN_INBOXES', { count })
+  );
 
 const fetchNotifications = () => {
   page.value = 1;
@@ -270,7 +273,7 @@ onMounted(() => {
           v-for="notificationItem in notifications"
           :key="notificationItem.id"
           :inbox-item="notificationItem"
-          :state-inbox="stateInbox(notificationItem.primaryActor?.inboxId)"
+          :state-inbox="stateInbox(notificationItem.primaryActor)"
           class="inbox-card rounded-none hover:rounded-lg hover:bg-n-alpha-1 dark:hover:bg-n-alpha-3"
           :class="
             currentConversationId === notificationItem.primaryActor?.id
