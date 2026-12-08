@@ -51,7 +51,7 @@ module Whatsapp::BaileysHandlers::MessagesUpsert
   # webhooks in order so this is rare and accepted; persisting pending revokes
   # would require updating this flagging logic.
   def handle_revoke
-    return unless find_message_by_source_id(protocol_revoke_target_id)
+    return unless find_message_by_source_id(protocol_revoke_target_id) || find_hd_pair_message(protocol_revoke_target_id)
 
     @message.update!(deleted_by_contact: true)
   end

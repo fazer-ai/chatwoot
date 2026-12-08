@@ -21,7 +21,7 @@ module Whatsapp::BaileysHandlers::MessagesUpdate
   end
 
   def handle_update
-    raise MessageNotFoundError unless find_message_by_source_id(raw_message_id)
+    raise MessageNotFoundError unless find_message_by_source_id(raw_message_id) || find_hd_pair_message(raw_message_id)
 
     update_status if @raw_message.dig(:update, :status).present?
     handle_edited_content if @raw_message.dig(:update, :message).present?

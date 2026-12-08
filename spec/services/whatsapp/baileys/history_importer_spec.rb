@@ -493,4 +493,62 @@ describe Whatsapp::Baileys::HistoryImporter do
 
     expect(inbox.messages).to be_empty
   end
+
+  # A photo sent in HD reaches the dump as two messages, the standard copy and the HD copy
+  # pointing back at it. History stores no file for either, so the copy would be a second
+  # empty bubble for the one photo the phone shows.
+  describe 'a photo sent in HD' do
+    def hd_copy(id, parent_id, association: 'HD_IMAGE_DUAL_UPLOAD')
+      child = {
+        imageMessage: { mimetype: 'image/jpeg' },
+        messageContextInfo: { messageAssociation: { associationType: association, parentMessageKey: { id: parent_id, remoteJid: jid } } }
+      }
+      raw_message(id, sent_at: 1.day.ago, message: { associatedChildMessage: { message: child } })
+    end
+
+    let(:standard) { raw_message('SD', sent_at: 1.day.ago, message: { imageMessage: { mimetype: 'image/jpeg' } }) }
+
+    it 'files the standard copy and not the HD one when both are in the dump' do
+      import([standard, hd_copy('HD', 'SD')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
+    end
+
+    it 'leaves out an HD copy whose standard message is already stored' do
+      import([standard], watermark: 3.days.ago)
+      import([hd_copy('HD', 'SD')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
+    end
+
+    it 'files an HD copy whose standard message is in another batch under the standard id, once' do
+      import([hd_copy('HD', 'SD')], watermark: 3.days.ago)
+      import([standard], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
+    end
+
+    it 'keeps the HD copy when the standard entry is a marker' do
+      marker = raw_message('SD', sent_at: 1.day.ago, message: { imageMessage: { mimetype: 'image/jpeg' } }).merge(messageStubType: 'CIPHERTEXT')
+      import([marker, hd_copy('HD', 'SD')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['SD'])
+    end
+
+    # The live path files an HD copy whose standard one never came under the HD copy's own id.
+    it 'leaves out a pair whose HD copy the live path already stored on its own' do
+      conversation = create(:conversation, inbox: inbox, account: inbox.account)
+      create(:message, conversation: conversation, inbox: inbox, source_id: 'HD', content: 'stored live')
+
+      import([standard, hd_copy('HD', 'SD')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to eq(['HD'])
+    end
+
+    it 'files every item of an album' do
+      import([standard, hd_copy('ITEM', 'SD', association: 'MEDIA_ALBUM')], watermark: 3.days.ago)
+
+      expect(inbox.messages.pluck(:source_id)).to contain_exactly('SD', 'ITEM')
+    end
+  end
 end
