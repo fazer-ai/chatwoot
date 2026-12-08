@@ -75,6 +75,17 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(group_threads.sole.messages.pluck(:id)).to contain_exactly(first.id, second.id)
     end
 
+    # Bug: a conversation opened by hand in the system inbox on .177.1 is not typed as a group's, and
+    # became the group's conversation as it was: seen by administrators only, through no inbox.
+    it 'keeps the one left typed as the group conversation, seen through the inboxes it is on in' do
+      by_hand = written_by_interim(:conversation, inbox: system_inbox, contact: group_contact, contact_inbox: system_row, group_type: :individual)
+
+      restore
+
+      expect(group_threads.sole).to eq(by_hand)
+      expect(Conversations::PermissionFilterService.new(account.conversations, agent, account).perform).to include(by_hand)
+    end
+
     # Bug: an extra system conversation was moved as if a real inbox had held it, naming the system
     # inbox as the number its scheduled and outgoing messages leave through.
     it 'names no number for what was scheduled in it' do
@@ -112,6 +123,16 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(unsent.external_error).to eq(I18n.t('errors.whatsapp.written_in_groups_archive'))
       expect(sent.reload).to be_sent
       expect(note.reload).to be_sent
+    end
+
+    # Bug: the satisfaction survey the inbox sent on resolving, while it had one, also showed as sent.
+    it 'marks a survey it sent as failed too' do
+      survey = written_by_interim(:message, inbox: system_inbox, conversation: thread, message_type: :template, content_type: :input_csat,
+                                            content: 'Avalie o atendimento')
+
+      restore
+
+      expect(survey.reload).to be_failed
     end
 
     # Bug: a second run would stamp the reason again, or a send job would go out for it.
