@@ -173,6 +173,27 @@ RSpec.describe Whatsapp::Groups::Admission do
     expect(message.reload.is_unsupported).to be_falsey
   end
 
+  # The tab orders by when the group was created, which only the metadata read learns: a named
+  # group whose creation is unknown is read once, and never again after that.
+  it 'reads a named group once when its creation is unknown' do
+    allow(Whatsapp::Groups::DescribeJob).to receive(:perform_later)
+
+    admission.record_activity!(at: Time.current)
+    second_row.update_columns(group_last_activity_at: 2.minutes.ago) # rubocop:disable Rails/SkipsModelValidations
+    described_class.new(inbox: second_inbox, group_contact_inbox: second_row.reload).record_activity!(at: Time.current)
+
+    expect(Whatsapp::Groups::DescribeJob).to have_received(:perform_later).once
+  end
+
+  it 'leaves alone a named group whose creation is known' do
+    allow(Whatsapp::Groups::DescribeJob).to receive(:perform_later)
+    group_contact.update!(additional_attributes: { 'group_created_at' => 1_700_000_000 })
+
+    admission.record_activity!(at: Time.current)
+
+    expect(Whatsapp::Groups::DescribeJob).not_to have_received(:perform_later)
+  end
+
   it 'records activity at most once a minute' do
     admission.record_activity!(at: Time.current)
     first = second_row.reload.group_last_activity_at

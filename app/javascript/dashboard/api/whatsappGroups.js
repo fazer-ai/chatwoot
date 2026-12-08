@@ -11,13 +11,25 @@ class WhatsappGroupsAPI extends ApiClient {
     super('', { accountScoped: true });
   }
 
-  inboxGroups(inboxId, page = 1) {
+  // A page of the inbox's groups from `offset` (the rows already listed): `search` finds them by
+  // name, `onlyShown` keeps those on here.
+  inboxGroups(inboxId, { offset = 0, search = '', onlyShown = false } = {}) {
+    const params = { offset };
+    if (search) params.q = search;
+    if (onlyShown) params.shown = true;
     return axios.get(`${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups`, {
-      params: { page },
+      params,
     });
   }
 
-  // Turns the group on (`true`) or off (`false`) in this inbox only.
+  // One group as the list shows it.
+  inboxGroup(inboxId, contactId) {
+    return axios.get(
+      `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/${contactId}`
+    );
+  }
+
+  // Turns the group on (`true`) or off (`false`) in this inbox only, and answers with its row.
   setGroupShown(inboxId, contactId, shown) {
     return axios.patch(
       `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/${contactId}`,

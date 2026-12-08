@@ -45,16 +45,22 @@ class Whatsapp::Groups::Admission
   end
 
   # A group known only by its number gets its name read once a day at most, so the tab can
-  # say which group it is without the roster sync a group that is off must not run.
+  # say which group it is without the roster sync a group that is off must not run. A named group
+  # whose creation is unknown is read once, for the order of the tab: a provider that does not
+  # report the creation is not asked again.
   def describe_unless_named
-    return unless unnamed?
-
     described_at = group_contact.additional_attributes.to_h['group_described_at'].to_i
-    return if described_at > 1.day.ago.to_i
+    if unnamed?
+      return if described_at > 1.day.ago.to_i
+    else
+      return unless described_at.zero? && creation_unknown?
+    end
 
     group_contact.merge_json_column!(:additional_attributes, merge: { 'group_described_at' => Time.current.to_i })
     Whatsapp::Groups::DescribeJob.perform_later(group_contact_inbox)
   end
+
+  def creation_unknown? = group_contact.additional_attributes.to_h['group_created_at'].blank?
 
   def unnamed?
     name = group_contact.name

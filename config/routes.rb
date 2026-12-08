@@ -436,7 +436,7 @@ Rails.application.routes.draw do
             get :message_templates, on: :member
             post :set_agent_bot, on: :member
             resources :agent_bot_observers, only: [:index, :create, :destroy], module: :inboxes
-            resources :whatsapp_groups, only: [:index, :update], module: :inboxes do
+            resources :whatsapp_groups, only: [:index, :show, :update], module: :inboxes do
               post :disable_everywhere, on: :member
             end
             post :setup_channel_provider, on: :member
