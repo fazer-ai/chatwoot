@@ -43,12 +43,16 @@ const DropdownMenuStub = {
   `,
 };
 
-const mountMoreActions = ({ autoTranslate, setAutoTranslate = vi.fn() }) => {
+const mountMoreActions = ({
+  autoTranslate,
+  setAutoTranslate = vi.fn(),
+  inbox = {},
+}) => {
   const store = createStore({
     getters: {
       getSelectedChat: () => ({ id: 1, status: 'open', muted: false }),
       'conversationPins/isPinned': () => () => false,
-      'inboxes/getInbox': () => () => ({}),
+      'inboxes/getInbox': () => () => inbox,
       getAutoTranslate: () => ({
         enabled: true,
         language: 'Turkish',
@@ -152,5 +156,31 @@ describe('MoreActions auto-translate switch', () => {
     await openMenu(wrapper);
 
     expect(wrapper.find('[data-action="auto_translate"]').exists()).toBe(false);
+  });
+});
+
+// A group's conversation is kept in the system inbox, an API inbox, and its files are fetched
+// through the inboxes that delivered them.
+describe('MoreActions history files', () => {
+  it('offers to download them in a group conversation of the system inbox', async () => {
+    const wrapper = mountMoreActions({
+      inbox: { provider: null, whatsapp_groups_system: true },
+    });
+    await openMenu(wrapper);
+
+    expect(wrapper.find('[data-action="fetch_history_media"]').exists()).toBe(
+      true
+    );
+  });
+
+  it('does not offer them in an ordinary API inbox', async () => {
+    const wrapper = mountMoreActions({
+      inbox: { provider: null, whatsapp_groups_system: false },
+    });
+    await openMenu(wrapper);
+
+    expect(wrapper.find('[data-action="fetch_history_media"]').exists()).toBe(
+      false
+    );
   });
 });

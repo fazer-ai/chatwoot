@@ -1297,6 +1297,23 @@ RSpec.describe 'Conversation Messages API', type: :request do
       expect(response).to have_http_status(:accepted)
     end
 
+    # Bug: a group's file is kept in the system inbox, an API inbox, and was refused there, though
+    # the inbox that delivered it can fetch it.
+    it 'queues a group history file kept in the system inbox through the inbox that delivered it' do
+      system_inbox = Whatsapp::Groups::SystemInbox.for!(account)
+      group = create(:conversation, account: account, inbox: system_inbox, group_type: :group)
+      kept = create(:message, conversation: group, inbox: system_inbox, account: account, source_id: 'HIST2',
+                              content_attributes: { 'history_media' => true, 'pending_media' => pending_media,
+                                                    Whatsapp::Groups::Admission::DELIVERED_BY => channel.inbox.id })
+
+      expect do
+        post "/api/v1/accounts/#{account.id}/conversations/#{group.display_id}/messages/#{kept.id}/fetch_media", headers: admin.create_new_auth_token,
+                                                                                                                 as: :json
+      end.to have_enqueued_job(Whatsapp::Session::MediaFetchJob).with(kept, pending_media, anything, channel.inbox.id)
+
+      expect(response).to have_http_status(:accepted)
+    end
+
     it 'refuses a message that is not a missing history file' do
       message.update!(content_attributes: {})
 

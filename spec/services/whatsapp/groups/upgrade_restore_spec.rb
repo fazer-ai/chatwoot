@@ -388,6 +388,87 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     end
   end
 
+  # Bug: with no conversation in the system inbox yet, the old one of an inbox the group was turned
+  # off in became the group's, notes included, while another inbox's agents saw the group.
+  it 'keeps the notes of an inbox the group is off in out of the conversation another inbox sees' do
+    Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
+    first_row.update!(group_hidden_at: 1.minute.from_now)
+    thread = thread_in(first_row)
+    received = message_in(thread, source_id: 'WA-A', sender: participant, content: 'no grupo')
+    note = message_in(thread, message_type: :outgoing, private: true, sender: agent, content: 'nota de A')
+
+    restore
+
+    expect(group_threads.where(inbox_id: system_inbox.id).sole.messages).to contain_exactly(received)
+    expect(note.reload.inbox).to eq(first_inbox)
+  end
+
+  # Bug: a number that left the group still counted as one the group is on in, its notes going to
+  # the agents of the inboxes still in it.
+  it 'keeps the notes of a number that left the group out of the group conversation' do
+    Whatsapp::Groups::Enable.new(contact_inbox: first_row).perform
+    Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
+    system_thread
+    first_row.update!(group_left_at: Time.current)
+    note = message_in(thread_in(first_row), message_type: :outgoing, private: true, sender: agent, content: 'nota de quem saiu')
+
+    restore
+
+    expect(note.reload.inbox).to eq(first_inbox)
+  end
+
+  # Bug: an old copy whose download had failed was kept over the one still waiting for its file, and
+  # the file could no longer be fetched.
+  context 'when one copy of a history file failed to download and another is still waiting for it' do
+    let(:descriptor) { Whatsapp::Session::Model::Content::Media.new(kind: 'image', mime: 'image/jpeg').to_h }
+
+    before do
+      old = { 'media_unavailable' => true, 'pending_media' => descriptor }
+      message_in(thread_in(first_row, last_activity_at: 2.days.ago), source_id: 'WA-H', sender: participant, content: nil, content_attributes: old)
+      waiting = { 'history_media' => true, 'pending_media' => descriptor }
+      message_in(thread_in(second_row, last_activity_at: 1.day.ago), source_id: 'WA-H', sender: participant, content: nil,
+                                                                     content_attributes: waiting)
+    end
+
+    it 'keeps the file waiting, fetched through the inbox that was given its reference' do
+      restore
+
+      kept = Message.find_by(source_id: 'WA-H')
+      expect(Whatsapp::Session::HistoryMedia.pending?(kept)).to be(true)
+      expect(Whatsapp::Session::HistoryMedia.consent_inbox(kept)).to eq(second_inbox)
+    end
+
+    it 'leaves the drain of that inbox pointing at a copy that is still there' do
+      queue = Whatsapp::Session::HistoryMedia.queue_key(second_inbox)
+      Redis::Alfred.zadd(queue, 1, Message.where(source_id: 'WA-H').maximum(:id))
+
+      restore
+
+      expect(Redis::Alfred.zrangebyscore(queue, '-inf', '+inf').map(&:to_i)).to eq([Message.find_by(source_id: 'WA-H').id])
+    end
+  end
+
+  # Bug: with groups off only an administrator sees a group's conversation, so moving the history
+  # took it away from the agents who read it in their inbox before the upgrade.
+  context 'when WhatsApp groups are off' do
+    around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') { example.run } }
+
+    it 'leaves the history where it is, and restores it once groups are on' do
+      thread = thread_in(first_row)
+
+      restore
+
+      expect(thread.reload.inbox).to eq(first_inbox)
+      expect(described_class).to be_deferred
+
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { Internal::TriggerHourlyScheduledItemsJob.perform_now }
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { perform_enqueued_jobs(only: Whatsapp::Groups::UpgradeRestoreJob) }
+
+      expect(Conversation.where(contact_id: group_contact.id).sole.inbox).to eq(system_inbox)
+      expect(described_class).not_to be_deferred
+    end
+  end
+
   it 'fails where it is seen when a group could not be restored, after trying the others' do
     other_group = create(:contact, account: account, identifier: ['120363000000000010', 'g.us'].join('@'), group_type: :group)
     other_row = create(:contact_inbox, contact: other_group, inbox: first_inbox, source_id: '120363000000000010')

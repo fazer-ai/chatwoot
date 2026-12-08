@@ -2493,6 +2493,18 @@ RSpec.describe 'Conversations API', type: :request do
       expect(response).to have_http_status(:unauthorized)
     end
 
+    # Bug: a group's conversation is kept in the system inbox, an API inbox, and was refused there.
+    it 'queues the files of a group conversation kept in the system inbox' do
+      admin = create(:user, account: account, role: :administrator)
+      group = create(:conversation, account: account, inbox: Whatsapp::Groups::SystemInbox.for!(account), group_type: :group)
+
+      expect do
+        post "/api/v1/accounts/#{account.id}/conversations/#{group.display_id}/fetch_history_media", headers: admin.create_new_auth_token, as: :json
+      end.to have_enqueued_job(Whatsapp::Session::ConversationHistoryMediaJob).with(group)
+
+      expect(response).to have_http_status(:accepted)
+    end
+
     it 'refuses an inbox the session layer does not serve' do
       cloud = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false)
       create(:inbox_member, user: agent, inbox: cloud.inbox)
