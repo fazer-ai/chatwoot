@@ -131,6 +131,146 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
     end
   end
 
+  # Review round 3 of #1086.
+  describe 'what the verdict of the review found' do
+    def sql_during(&)
+      statements = []
+      callback = ->(*, payload) { statements << payload[:sql] }
+      ActiveSupport::Notifications.subscribed(callback, 'sql.active_record', &)
+      statements
+    end
+
+    # Bug: a caption the latest edit removed came back from an older copy.
+    it 'keeps a caption the latest edit removed' do
+      edited = message_in(first_thread, source_id: 'CAP', sender: participant, content: '',
+                                        content_attributes: { 'is_edited' => true, 'edited_at' => 2.hours.ago.to_i })
+      message_in(second_thread, source_id: 'CAP', sender: participant, content: 'legenda antiga')
+
+      merge
+
+      expect(Message.where(source_id: 'CAP').sole).to have_attributes(id: edited.id, content: '')
+    end
+
+    # Bug: the placeholder one session stored was kept over the card another one decoded.
+    it 'keeps the decoded copy over a placeholder' do
+      message_in(first_thread, source_id: 'RICH', sender: participant, content: nil, content_attributes: { 'is_unsupported' => true })
+      card = message_in(second_thread, source_id: 'RICH', sender: participant, content: 'cartão',
+                                       content_attributes: { 'rich' => { 'title' => 'Oferta' } })
+
+      merge
+
+      expect(Message.where(source_id: 'RICH').sole).to have_attributes(id: card.id, content: 'cartão')
+    end
+
+    # Bug: a greeting or an automatic message is stored as a template and left without its number.
+    it 'names the number a template message was sent through' do
+      greeting = message_in(first_thread, message_type: :template, sender: nil, content: 'Olá')
+
+      merge
+
+      expect(greeting.reload.sent_via_inbox_id).to eq(first_inbox.id)
+    end
+
+    # Bug: the owner model already named the inbox that relayed a message into the owner's
+    # conversation, and the merge put the owner's inbox in its place.
+    it 'keeps the inbox an owner-model relay already named' do
+      relayed = message_in(first_thread, source_id: 'RELAY', sender: participant,
+                                         content_attributes: { Whatsapp::Groups::Admission::DELIVERED_BY => second_inbox.id })
+
+      merge
+
+      expect(relayed.reload.content_attributes[Whatsapp::Groups::Admission::DELIVERED_BY]).to eq(second_inbox.id)
+    end
+
+    # Bug: what another number of the account wrote became outgoing before the delivering inbox was
+    # named, so a file of it was fetched through a session that never issued its reference.
+    it 'names the inbox that delivered what another number of the account wrote' do
+      second_inbox.channel.update_columns(phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      echoed = message_in(first_thread, source_id: 'ECHO', sender: create(:contact, account: account, phone_number: '+5511977776666'))
+
+      merge
+
+      expect(echoed.reload).to be_outgoing
+      expect(echoed.content_attributes[Whatsapp::Groups::Admission::DELIVERED_BY]).to eq(first_inbox.id)
+    end
+
+    # Bug: the merge did not take the database lock a conversation started by an agent takes, so
+    # both could open the group's conversation at once.
+    it 'locks the group row of the system inbox before it picks the conversation' do
+      row = system_row
+      statements = sql_during { merge }
+
+      expect(statements).to include(a_string_matching(/FROM "contact_inboxes" WHERE "contact_inboxes"."id" = \$1 LIMIT \$2 FOR UPDATE/))
+      expect(row.reload).to be_present
+    end
+
+    # Bug: the attributes were read without a row lock and written back whole, over a delete an
+    # agent made in between.
+    it 'locks the messages whose attributes it rewrites' do
+      message_in(first_thread, source_id: 'LOCK', sender: participant)
+
+      expect(sql_during { merge }).to include(a_string_matching(/FROM "messages" .* FOR UPDATE/))
+    end
+
+    # Bug: a group whose old conversations are all of inboxes it is off in got one of them as its
+    # conversation, notes included, which any inbox turned on later would show.
+    it 'opens a conversation of its own when the group is on in none of the inboxes' do
+      first_row.update_columns(group_enabled: false) # rubocop:disable Rails/SkipsModelValidations
+      note = message_in(first_thread, message_type: :outgoing, private: true, sender: agent, content: 'só da caixa')
+      received = message_in(first_thread, source_id: 'OFF', sender: participant)
+
+      allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
+      merge
+
+      expect(group_thread).not_to eq(first_thread)
+      expect(group_thread.messages).to include(received)
+      expect(note.reload.conversation_id).to eq(first_thread.id)
+      expect(Rails.configuration.dispatcher).not_to have_received(:dispatch).with(Conversation::CONVERSATION_CREATED, any_args)
+    end
+
+    # Bug: an inbox whose provider takes no part in groups counted as one the group is on in.
+    it 'counts an inbox whose provider takes no part in groups as off' do
+      cloud = create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false).inbox
+      cloud_row = create(:contact_inbox, contact: group_contact, inbox: cloud, source_id: '120363000000000009', group_enabled: true)
+      cloud_thread = thread_in(cloud_row, last_activity_at: 1.hour.ago)
+      note = message_in(cloud_thread, message_type: :outgoing, private: true, sender: agent, content: 'da nuvem')
+      message_in(cloud_thread, source_id: 'CLOUD', sender: participant)
+
+      merge
+
+      expect(note.reload.conversation).not_to eq(group_thread)
+    end
+
+    # Bug: the same group message recorded by two inboxes started two Captain episodes at the same
+    # moment, and moving both into one conversation broke its unique boundary on every run.
+    it 'keeps two Captain episodes that started at the same moment', if: defined?(ConversationOutcome) do
+      assistant = create(:captain_assistant, account: account)
+      at = 3.days.ago
+      [first_thread, second_thread].each do |conversation|
+        ConversationOutcome.create!(account: account, assistant: assistant, conversation: conversation, inbox: conversation.inbox,
+                                    started_at: at, episode_trigger: 'initial')
+      end
+
+      merge
+
+      expect(ConversationOutcome.where(conversation_id: group_thread.id).count).to eq(2)
+    end
+
+    # Bug: the same SLA applied to two old conversations kept one, and the events of the other were
+    # left pointing at the one dropped.
+    it 'keeps the events of an SLA applied to two old conversations', if: defined?(AppliedSla) do
+      policy = create(:sla_policy, account: account)
+      create(:applied_sla, account: account, sla_policy: policy, conversation: first_thread)
+      dropped = create(:applied_sla, account: account, sla_policy: policy, conversation: second_thread)
+      event = create(:sla_event, applied_sla: dropped, conversation: second_thread)
+
+      merge
+
+      expect(event.reload.applied_sla).to be_present
+      expect(event.applied_sla.conversation_id).to eq(group_thread.id)
+    end
+  end
+
   describe 'what hangs off an old conversation' do
     it 'moves it to the group conversation before the old one is deleted' do
       surveyed = message_in(second_thread, source_id: 'CSAT', message_type: :outgoing, sender: nil)
