@@ -1,0 +1,153 @@
+require 'rails_helper'
+
+# What moving a group's old conversations into its one conversation keeps (#1083): the most complete
+# copy of each message, everything that pointed at a copy or a conversation that goes, the handling,
+# and a merge that stops whole rather than half done.
+RSpec.describe Whatsapp::Groups::HistoryMerge do
+  include_context 'with a group in two inboxes'
+
+  let(:agent) { create(:user, account: account, role: :agent) }
+  let(:participant) { create(:contact, account: account, phone_number: '+5511988887777') }
+  let!(:first_thread) { thread_in(first_row, last_activity_at: 2.days.ago) }
+  let!(:second_thread) { thread_in(second_row, last_activity_at: 1.day.ago) }
+
+  before do
+    create(:inbox_member, user: agent, inbox: first_inbox)
+    Whatsapp::Groups::Enable.new(contact_inbox: first_row).perform
+  end
+
+  def merge = described_class.new(group_contact).perform
+  def group_thread = Conversation.where(contact_id: group_contact.id).group_type_group.sole
+
+  def message_in(conversation, **attrs)
+    create(:message, account: account, inbox: conversation.inbox, conversation: conversation, **attrs)
+  end
+
+  describe 'copies of one WhatsApp message' do
+    it 'keeps the file a dropped copy had when the copy kept has none' do
+      message_in(first_thread, source_id: 'PIC', sender: participant, content: nil)
+      create(:message, :with_attachment, account: account, inbox: second_inbox, conversation: second_thread, source_id: 'PIC',
+                                         sender: participant, content: nil)
+
+      merge
+
+      kept = Message.where(source_id: 'PIC').sole
+      expect(kept.attachments.sole.file).to be_attached
+    end
+
+    it 'keeps the copy the account sent, with the edit another copy received' do
+      message_in(first_thread, source_id: 'EDIT', sender: participant, content: 'versão nova',
+                               content_attributes: { is_edited: true, previous_content: 'versão velha' })
+      sent = message_in(second_thread, source_id: 'EDIT', message_type: :outgoing, sender: nil, content: 'versão velha')
+
+      merge
+
+      kept = Message.where(source_id: 'EDIT').sole
+      expect(kept.id).to eq(sent.id)
+      expect([kept.content, kept.content_attributes['is_edited'], kept.content_attributes['previous_content']])
+        .to eq(['versão nova', true, 'versão velha'])
+    end
+
+    it 'points what referred to a dropped copy at the one kept' do
+      kept = message_in(first_thread, source_id: 'REF', message_type: :outgoing, sender: nil)
+      dropped = message_in(second_thread, source_id: 'REF', sender: participant)
+      reaction = message_in(second_thread, source_id: 'REACT', sender: participant, content: '👍',
+                                           content_attributes: { is_reaction: true, in_reply_to: dropped.id })
+      scheduled = create(:scheduled_message, account: account, inbox: second_inbox, conversation: second_thread, author: agent)
+      scheduled.update_columns(status: ScheduledMessage.statuses[:sent], message_id: dropped.id) # rubocop:disable Rails/SkipsModelValidations
+      notice = create(:notification, account: account, user: agent, primary_actor: dropped, notification_type: 'conversation_mention')
+
+      merge
+
+      expect(Message.exists?(dropped.id)).to be(false)
+      expect(reaction.reload.content_attributes['in_reply_to']).to eq(kept.id)
+      expect(scheduled.reload.message_id).to eq(kept.id)
+      expect(notice.reload.primary_actor_id).to eq(kept.id)
+    end
+  end
+
+  describe 'what hangs off an old conversation' do
+    it 'moves it to the group conversation before the old one is deleted' do
+      surveyed = message_in(second_thread, source_id: 'CSAT', message_type: :outgoing, sender: nil)
+      answer = create(:csat_survey_response, account: account, conversation: second_thread, message: surveyed, contact: participant)
+      notice = create(:notification, account: account, user: agent, primary_actor: first_thread)
+      recurring = create(:recurring_scheduled_message, conversation: first_thread)
+
+      merge
+
+      expect([answer.reload.conversation_id, notice.reload.primary_actor_id, recurring.reload.conversation_id]).to all(eq(group_thread.id))
+      expect([recurring.sent_via_inbox_id, recurring.inbox_id]).to eq([first_inbox.id, group_thread.inbox_id])
+    end
+
+    it 'stops the whole merge when an old conversation would be deleted with something still on it' do
+      message_in(first_thread, source_id: 'KEEP', sender: participant, created_at: 3.days.ago)
+      first_thread.update!(label_list: %w[antigo])
+      create(:reporting_event, account: account, inbox: first_inbox, conversation: first_thread)
+      allow(Whatsapp::Groups::HistoryMerge::Repoint).to receive(:remap).and_wrap_original do |original, table, *args, **kwargs|
+        original.call(table, *args, **kwargs) unless table == 'reporting_events'
+      end
+
+      expect { merge }.to raise_error(Whatsapp::Groups::HistoryMerge::Dependents::NotEmpty, /reporting_events=1/)
+      expect(Message.find_by(source_id: 'KEEP').conversation_id).to eq(first_thread.id)
+      expect(first_thread.reload.label_list).to eq(%w[antigo])
+    end
+  end
+
+  describe 'the handling' do
+    let(:system_conversation) { system_thread(status: :resolved) }
+
+    before { system_conversation }
+
+    it 'carries the labels, assignee and status a failed run left in the old conversations, when it runs again' do
+      first_thread.update!(assignee: agent, label_list: %w[antigo])
+      second_thread.update!(status: :resolved)
+      allow(Whatsapp::Groups::HistoryMerge::Dependents).to receive(:new).and_raise(ActiveRecord::StatementInvalid, 'boom')
+      expect { merge }.to raise_error(ActiveRecord::StatementInvalid)
+      allow(Whatsapp::Groups::HistoryMerge::Dependents).to receive(:new).and_call_original
+
+      merge
+
+      expect(system_conversation.reload).to have_attributes(assignee: agent, status: 'open', label_list: %w[antigo])
+    end
+
+    it 'does not hand the group conversation to an agent who cannot see it' do
+      outsider = create(:user, account: account, role: :agent)
+      create(:inbox_member, user: outsider, inbox: second_inbox)
+      second_thread.update!(assignee: outsider)
+
+      merge
+
+      expect(system_conversation.reload.assignee).to be_nil
+    end
+
+    it 'does not put a person beside the AI the group conversation is assigned to' do
+      bot = create(:agent_bot, account: account)
+      system_conversation.update_columns(assignee_agent_bot_id: bot.id, ai_assignee_type: 'AgentBot') # rubocop:disable Rails/SkipsModelValidations
+      first_thread.update!(assignee: agent)
+
+      merge
+
+      expect(system_conversation.reload).to have_attributes(assignee_id: nil, assignee_agent_bot_id: bot.id)
+    end
+
+    it 'keeps each clock by its own rule' do
+      message_in(first_thread, source_id: 'R', message_type: :outgoing, sender: nil, created_at: 3.days.ago)
+      waiting = message_in(second_thread, source_id: 'W', sender: participant, created_at: 2.days.ago)
+      # rubocop:disable Rails/SkipsModelValidations
+      first_thread.update_columns(first_reply_created_at: 5.days.ago, last_message_at: 2.days.ago, agent_last_seen_at: 2.days.ago)
+      system_conversation.update_columns(first_reply_created_at: 1.day.ago, last_activity_at: 1.hour.ago, last_message_at: 1.hour.ago,
+                                         agent_last_seen_at: nil)
+      second_thread.update_columns(status: Conversation.statuses[:open], agent_last_seen_at: nil)
+      # rubocop:enable Rails/SkipsModelValidations
+
+      merge
+
+      system_conversation.reload
+      expect(system_conversation.first_reply_created_at).to be_within(1.second).of(5.days.ago)
+      expect(system_conversation.last_activity_at).to be_within(1.second).of(1.hour.ago)
+      expect(system_conversation.last_message_at).to be_within(1.second).of(1.hour.ago)
+      expect(system_conversation.agent_last_seen_at).to be_within(1.second).of(2.days.ago)
+      expect(system_conversation.waiting_since).to be_within(1.second).of(waiting.created_at)
+    end
+  end
+end

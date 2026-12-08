@@ -7,8 +7,9 @@
 #
 # Synchronous, so no group is left on without being kept between this migration and a job, and a
 # worker of the previous release, which does not have the class, never picks it up. Outside a
-# transaction: each group is restored on its own, under its lock, and a rerun picks up where a
-# failed one stopped.
+# transaction: each group is restored in a transaction of its own, under its lock. A group that fails is rolled back
+# whole and the migration fails at the end, after the others, so the deploy stops where it is seen.
+# Running it again picks up the groups left.
 class RestoreWhatsappGroupsAfterUpgrade < ActiveRecord::Migration[8.0]
   disable_ddl_transaction!
 

@@ -29,7 +29,7 @@ class AddWhatsappGroupsSystemInbox < ActiveRecord::Migration[8.0]
 
   private
 
-  # owner = 1 and reply = 2 in the owner model's enum; group = 1 for contacts and conversations.
+  # owner = 1 and reply = 2 in the owner model's enum, and group = 1 for contacts and conversations.
   def keep_groups_in_use
     execute <<~SQL.squish
       UPDATE contact_inboxes SET group_enabled = TRUE

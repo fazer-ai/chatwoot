@@ -8,12 +8,19 @@
 # model, which that migration leaves on with no row in the system inbox. Never where the number left
 # the group, nor where an administrator turned it off by hand after the upgrade. Nothing is turned
 # off. Then its history moves into its one conversation (Whatsapp::Groups::HistoryMerge), the
-# history of a group the number left included.
+# history of a group the number left included. A run that leaves any group unrestored raises at the
+# end (Incomplete), after trying every other group, so the migration fails where it is seen.
 class Whatsapp::Groups::UpgradeRestore
+  # Raised at the end of a run that left groups unrestored, so the migration fails where it can be
+  # seen instead of passing with groups half done. Each failed group is logged on its own.
+  class Incomplete < StandardError; end
+
   def perform
+    failed = []
     group_ids.each_slice(100) do |ids|
-      Contact.where(id: ids).order(:id).each { |group_contact| restore_safely(group_contact) }
+      Contact.where(id: ids).order(:id).each { |group_contact| failed << group_contact.id unless restore_safely(group_contact) }
     end
+    raise Incomplete, "WhatsApp groups not restored, contact ids: #{failed.join(', ')}. Run Whatsapp::Groups::UpgradeRestoreJob again." if failed.any?
   end
 
   private
@@ -27,11 +34,23 @@ class Whatsapp::Groups::UpgradeRestore
   end
 
   # One group that cannot be restored does not hold the others back, and a rerun tries it again.
+  # True when it was restored. A live delivery holding the group's lock makes it wait, a few times, before giving up on it.
+  LOCK_ATTEMPTS = 3
+
   def restore_safely(group_contact)
-    restore(group_contact)
+    attempts = 0
+    begin
+      attempts += 1
+      restore(group_contact)
+      true
+    rescue Whatsapp::Session::Inbound::Locks::Busy
+      retry if attempts < LOCK_ATTEMPTS
+      raise
+    end
   rescue StandardError => e
     Rails.logger.error("[Whatsapp::Groups::UpgradeRestore] group contact ##{group_contact.id}: #{e.class}: #{e.message}")
     ChatwootExceptionTracker.new(e, account: group_contact.account).capture_exception
+    false
   end
 
   def restore(group_contact)

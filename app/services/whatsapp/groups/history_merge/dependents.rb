@@ -1,0 +1,87 @@
+# Moves what hangs off a group's old conversations onto the group's one conversation before the old
+# ones are deleted (Whatsapp::Groups::HistoryMerge), so deleting them takes nothing with it. Every
+# table with a `conversation_id` is read from the database, the Pro edition's included, and
+# repointed:
+#
+# - scheduled and recurring messages also take the system inbox, and name the number they were
+#   scheduled through (`sent_via_inbox_id`), so they go out through it. The send itself checks that
+#   the number can still send in the group, and fails with the reason when it cannot
+#   (ScheduledMessages::SendScheduledMessageJob#fail_send_as), never through another number.
+# - reporting, SLA, call and outcome rows keep their own `inbox_id`: they say where it happened.
+# - participants who cannot see the group's conversation are left out
+#   (ConversationParticipant#ensure_inbox_access).
+# - where the group's conversation already holds the equivalent row (the same agent participating,
+#   mentioned or pinning, the same SLA applied, a monitor's or Captain's verdict, an open outcome
+#   episode), that row stands and the old one goes.
+# - automation runs waiting on an old conversation are dropped, as deleting that conversation
+#   always does (Conversation#automation_rule_pending_executions): it no longer exists to act on.
+# - notifications about an old conversation point at the group's.
+#
+# Then every old conversation is checked empty, table by table, and the merge stops (rolled back)
+# if anything still points at one: a child nobody decided about is never deleted along with it.
+class Whatsapp::Groups::HistoryMerge::Dependents
+  Repoint = Whatsapp::Groups::HistoryMerge::Repoint
+  class NotEmpty < StandardError; end
+
+  DROP_ON_CONFLICT = %w[
+    applied_slas captain_faq_observations conversation_monitor_automation_deliveries conversation_monitor_evaluations
+    conversation_monitor_work_items conversation_outcomes conversation_participants conversation_pins copilot_review_findings mentions
+  ].freeze
+  DROPPED = %w[automation_rule_pending_executions].freeze
+
+  # `origins` is { old conversation id => the real inbox it was in }.
+  def initialize(target:, origins:)
+    @target = target
+    # A promoted old conversation is the target: its scheduled messages are prepared too.
+    @scheduled_origins = origins
+    @origins = origins.except(target.id)
+  end
+
+  def perform
+    prepare_scheduled
+    return if @origins.empty?
+
+    leave_out_unseen_participants
+    DROPPED.each { |table| Repoint.connection.exec_delete("DELETE FROM #{table} WHERE conversation_id IN (#{ids.join(', ')})") }
+    mapping = ids.index_with { @target.id }
+    Repoint.tables_with('conversation_id', except: %w[messages]).each do |table|
+      Repoint.remap(table, 'conversation_id', mapping, on_conflict: DROP_ON_CONFLICT.include?(table) ? :drop : :raise)
+    end
+    %w[primary secondary].each do |actor|
+      Repoint.remap('notifications', "#{actor}_actor_id", mapping, scope: "t.#{actor}_actor_type = 'Conversation'")
+    end
+    assert_empty!
+  end
+
+  private
+
+  def ids = @origins.keys
+
+  # rubocop:disable Rails/SkipsModelValidations
+  def prepare_scheduled
+    @scheduled_origins.each do |conversation_id, inbox|
+      [ScheduledMessage, RecurringScheduledMessage].each do |model|
+        scheduled = model.where(conversation_id: conversation_id)
+        scheduled.where(sent_via_inbox_id: nil).update_all(sent_via_inbox_id: inbox.id)
+        scheduled.update_all(inbox_id: @target.inbox_id)
+      end
+    end
+  end
+  # rubocop:enable Rails/SkipsModelValidations
+
+  def leave_out_unseen_participants
+    ConversationParticipant.where(conversation_id: ids).where.not(user_id: @target.assignable_agents.map(&:id)).delete_all
+  end
+
+  def assert_empty!
+    left = Repoint.tables_with('conversation_id').filter_map do |table|
+      count = Repoint.count(table, 'conversation_id', ids)
+      "#{table}=#{count}" if count.positive?
+    end
+    %w[primary secondary].each do |actor|
+      count = Repoint.count('notifications', "#{actor}_actor_id", ids, scope: "#{actor}_actor_type = 'Conversation'")
+      left << "notifications.#{actor}=#{count}" if count.positive?
+    end
+    raise NotEmpty, "conversations #{ids.join(', ')} still have #{left.join(', ')}" if left.any?
+  end
+end

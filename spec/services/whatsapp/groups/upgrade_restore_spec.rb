@@ -246,4 +246,73 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     expect(Attachment.where(message_id: Message.where(source_id: 'PIC').select(:id)).count).to eq(1)
     expect(Attachment.count).to eq(1)
   end
+
+  context 'when an administrator already turned the group on by hand and its conversation is being worked' do
+    let(:other_agent) { create(:user, account: account, role: :agent).tap { |user| create(:inbox_member, user: user, inbox: first_inbox) } }
+    # A conversation's assignee has to be in its team.
+    let(:system_team) { create(:team, account: account).tap { |team| create(:team_member, team: team, user: agent) } }
+    let!(:current) do
+      Whatsapp::Groups::Enable.new(contact_inbox: first_row).perform
+      Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
+      system_thread.tap do |thread|
+        thread.update!(assignee: agent, team: system_team, label_list: %w[novo], custom_attributes: { 'etapa' => 'nova', 'canal' => 'grupo' })
+      end
+    end
+    let!(:old_open) do
+      thread_in(first_row, last_activity_at: 2.days.ago).tap do |thread|
+        thread.update!(assignee: other_agent, label_list: %w[antigo], custom_attributes: { 'etapa' => 'antiga', 'origem' => 'campanha' })
+        message_in(thread, message_type: :outgoing, private: true, sender: other_agent, content: 'nota antiga', created_at: 2.days.ago)
+        create(:conversation_participant, account: account, conversation: thread, user: other_agent)
+        create(:mention, account: account, conversation: thread, user: other_agent)
+      end
+    end
+    let!(:old_resolved) { thread_in(second_row, status: :resolved, last_activity_at: 3.days.ago).tap { |t| t.update!(label_list: %w[vip]) } }
+
+    it 'moves the history into the conversation being worked, keeping its assignee, team and attributes, and taking the rest' do
+      restore
+
+      expect(group_threads.sole).to eq(current)
+      current.reload
+      expect([current.label_list.sort, current.cached_label_list.split(', ').sort]).to eq([%w[antigo novo vip]] * 2)
+      expect([current.assignee, current.team, current.status]).to eq([agent, system_team, 'open'])
+      expect(current.custom_attributes).to eq('etapa' => 'nova', 'canal' => 'grupo', 'origem' => 'campanha')
+      expect(current.messages.where(private: true).pluck(:content)).to eq(['nota antiga'])
+      expect(current.conversation_participants.pluck(:user_id)).to include(other_agent.id)
+      expect(current.mentions.pluck(:user_id)).to eq([other_agent.id])
+    end
+
+    it 'takes the assignee, the team and the open status of the old open conversation when the group conversation has none' do
+      old_team = create(:team, account: account)
+      create(:team_member, team: old_team, user: other_agent)
+      old_open.update!(team: old_team)
+      current.update!(assignee: nil, team: nil, status: :resolved)
+
+      restore
+
+      expect(current.reload).to have_attributes(assignee: other_agent, team: old_team, status: 'open')
+    end
+
+    it 'leaves no old conversation behind that would refuse a reply as if a 24-hour window had closed' do
+      expect(Whatsapp::Groups::SendAs.reply_open(old_open)).to be(false)
+
+      restore
+
+      expect(Conversation.exists?(old_open.id)).to be(false)
+      expect(Conversation.exists?(old_resolved.id)).to be(false)
+      expect(Whatsapp::Groups::SendAs.reply_open(current.reload)).to be(true)
+    end
+  end
+
+  it 'fails where it is seen when a group could not be restored, after trying the others' do
+    other_group = create(:contact, account: account, identifier: ['120363000000000010', 'g.us'].join('@'), group_type: :group)
+    other_row = create(:contact_inbox, contact: other_group, inbox: first_inbox, source_id: '120363000000000010')
+    create(:conversation, account: account, inbox: first_inbox, contact: other_group, contact_inbox: other_row, group_type: :group)
+    thread_in(first_row)
+    allow(Whatsapp::Groups::HistoryMerge).to receive(:new).and_call_original
+    allow(Whatsapp::Groups::HistoryMerge).to receive(:new).with(group_contact).and_raise(ActiveRecord::StatementInvalid, 'boom')
+
+    expect { restore }.to raise_error(described_class::Incomplete, /#{group_contact.id}/)
+    expect(other_row.reload).to be_group_enabled
+    expect(Conversation.where(contact_id: other_group.id).sole.inbox).to eq(system_inbox)
+  end
 end
