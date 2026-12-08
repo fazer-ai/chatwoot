@@ -258,11 +258,33 @@ const notVisibleCount = computed(() => {
 // Changes made in the modal that are still being saved: the row is read again only after them.
 const pendingElsewhere = new Set();
 
+// The group's row in the list follows what the modal saved right away, so its count is right the
+// moment the modal closes. Reading the row again on close (refreshRow) then settles what this
+// cannot know, such as other inboxes changed meanwhile.
+const countElsewhere = (contactId, inbox, shown) => {
+  const index = groups.value.findIndex(group => group.contact_id === contactId);
+  if (index === -1) return;
+  const current = groups.value[index];
+  const others = current.shown_elsewhere.filter(other => other.id !== inbox.id);
+  const { id, name, phone_number: phoneNumber } = inbox;
+  groups.value[index] = {
+    ...current,
+    shown_elsewhere_count: Math.max(
+      current.shown_elsewhere_count + (shown ? 1 : -1),
+      0
+    ),
+    shown_elsewhere: shown
+      ? [...others, { id, name, phone_number: phoneNumber }]
+      : others,
+  };
+};
+
 const saveElsewhere = async (row, shown) => {
   const group = elsewhereGroup.value;
   savingElsewhereId.value = row.id;
   try {
     await WhatsappGroupsAPI.setGroupShown(row.id, group.contact_id, shown);
+    if (row.shown !== shown) countElsewhere(group.contact_id, row, shown);
     row.shown = shown;
     const params = { inboxName: row.name };
     useAlert(
@@ -294,6 +316,16 @@ const disableEverywhere = async () => {
       ...row,
       shown: false,
     }));
+    // Off everywhere, this inbox included.
+    if (onlyShown.value) dropRow(group.contact_id);
+    else {
+      replaceRow({
+        contact_id: group.contact_id,
+        shown: false,
+        shown_elsewhere_count: 0,
+        shown_elsewhere: [],
+      });
+    }
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.ELSEWHERE.DISABLED_ALL'));
     elsewhereDialog.value?.close();
   } catch {
