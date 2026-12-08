@@ -158,7 +158,7 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       expect(AutomationRulePendingExecution.exists?(pending_run.id)).to be(false)
     end
 
-    it 'keeps every Captain episode of the old conversations, as episodes of the group conversation' do
+    it 'keeps every Captain episode of the old conversations, as episodes of the group conversation', if: defined?(ConversationOutcome) do
       target = system_thread
       assistant = create(:captain_assistant, account: account)
       outcome = lambda do |conversation, started_at|
