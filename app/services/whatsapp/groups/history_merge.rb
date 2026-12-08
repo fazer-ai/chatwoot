@@ -19,8 +19,15 @@
 # Except for the private notes of an inbox the group is not on in (turned off there by hand, or the
 # number left): the group's conversation is seen through the inboxes it is on in, and those notes
 # were written for this inbox's agents only. They stay in the old conversation, which stays in its
-# inbox with nothing but them, and a later run leaves it there. Returns the inboxes whose
-# conversations were moved.
+# inbox with nothing but them, and a later run leaves it there.
+#
+# A received message names the inbox it was moved from as the one that delivered it
+# (`group_delivered_by_inbox_id`), as a live delivery into the group's conversation does: a file of
+# it that has not come yet is fetched through that inbox's session, the only one its reference means
+# something to, and a pending file of its history is drained with that inbox's
+# (Message.history_media_of).
+#
+# Returns the inboxes whose conversations were moved.
 class Whatsapp::Groups::HistoryMerge
   attr_reader :group_contact
 
@@ -106,7 +113,16 @@ class Whatsapp::Groups::HistoryMerge
     messages = messages.where(private: false) if keep_notes
     mark_account_authors(messages, origin)
     messages.where(message_type: :outgoing, private: false, sent_via_inbox_id: nil).update_all(sent_via_inbox_id: origin.id)
+    name_delivering_inbox(messages, origin)
     messages.update_all(conversation_id: target.id, inbox_id: target.inbox_id)
+  end
+
+  # As a live delivery into the group's conversation names it (Whatsapp::Session::Inbound::MessageAttributes).
+  def name_delivering_inbox(messages, origin)
+    key = Whatsapp::Groups::Admission::DELIVERED_BY
+    merge_content_attributes(messages.incoming.where(private: false)) do |attributes|
+      attributes.key?(key) ? attributes : attributes.merge(key => origin.id)
+    end
   end
 
   # What another number of the account wrote reached this inbox as a participant's message: it is
@@ -121,10 +137,28 @@ class Whatsapp::Groups::HistoryMerge
 
       # As a live delivery stores it (Whatsapp::Session::Inbound::MessageAttributes): an echo, which
       # counts as the account's answer.
-      incoming.where(sender_id: sender.id).update_all([<<~SQL.squish, Message.message_types[:outgoing], author.id])
-        message_type = ?, sender_type = NULL, sender_id = NULL, sent_via_inbox_id = ?,
-        content_attributes = to_json((COALESCE((content_attributes#>>'{}')::jsonb, '{}'::jsonb) || '{"external_echo": true}'::jsonb)::text)
-      SQL
+      echoed = incoming.where(sender_id: sender.id)
+      merge_content_attributes(echoed) { |attributes| attributes.merge('external_echo' => true) }
+      echoed.update_all(message_type: Message.message_types[:outgoing], sender_type: nil, sender_id: nil, sent_via_inbox_id: author.id)
+    end
+  end
+
+  # Written in bulk, but as Rails writes them: Postgres prints JSON in another form, and a row whose
+  # raw value Rails would not write back the same reads as changed once it is read, which every
+  # `with_lock` on it (a file download, an edit, a revoke) then refuses.
+  def merge_content_attributes(messages)
+    type = Message.type_for_attribute('content_attributes')
+    messages.reorder(nil).select(:id, :content_attributes).find_in_batches(batch_size: 500) do |batch|
+      rows = batch.filter_map do |message|
+        attributes = message.content_attributes.to_h
+        merged = yield(attributes)
+        [message.id, type.serialize(merged)] if merged != attributes
+      end
+      next if rows.empty?
+
+      values = rows.map { |id, raw| "(#{Integer(id)}, #{Message.connection.quote(raw)})" }.join(', ')
+      Message.connection.exec_update("UPDATE messages SET content_attributes = v.raw::json FROM (VALUES #{values}) AS v(id, raw) " \
+                                     'WHERE messages.id = v.id')
     end
   end
   # rubocop:enable Rails/SkipsModelValidations
