@@ -259,6 +259,104 @@ describe('WhatsappGroupsPage', () => {
     expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(1);
   });
 
+  const alsoInCount = row =>
+    row.find('[data-testid="whatsapp-group-also-in"]').exists()
+      ? row
+          .find('[data-testid="whatsapp-group-also-in"]')
+          .attributes('data-count')
+      : null;
+
+  // The count follows the modal as soon as a change there is saved, so closing it shows the new
+  // count at once, even while the row is still being read again.
+  it('shows the new count on the row as soon as the modal closes, before the row is read again', async () => {
+    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({
+      data: { payload: {} },
+    });
+    WhatsappGroupsAPI.inboxGroup.mockReturnValue(new Promise(() => {}));
+    const wrapper = await mountPage();
+
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    await wrapper
+      .findAll('[data-testid="whatsapp-group-elsewhere-row"]')[1]
+      .find('button')
+      .trigger('click');
+    await flushPromises();
+    wrapper.findComponent(stubs.Dialog).vm.close();
+    await flushPromises();
+
+    expect(alsoInCount(rowsOf(wrapper)[2])).toBe('2');
+  });
+
+  it('shows a group turned off everywhere as off here, before the row is read again', async () => {
+    WhatsappGroupsAPI.disableEverywhere.mockResolvedValue({});
+    WhatsappGroupsAPI.inboxGroup.mockReturnValue(new Promise(() => {}));
+    const wrapper = await mountPage();
+
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    await wrapper.find('[data-testid="dialog-confirm"]').trigger('click');
+    await flushPromises();
+
+    expect(switchOf(rowsOf(wrapper)[2]).attributes('aria-checked')).toBe(
+      'false'
+    );
+    expect(alsoInCount(rowsOf(wrapper)[2])).toBeNull();
+  });
+
+  // Turned off and on again in the same modal: back where it started.
+  it('counts an inbox turned off and on again in the modal once', async () => {
+    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({
+      data: { payload: {} },
+    });
+    WhatsappGroupsAPI.inboxGroup.mockReturnValue(new Promise(() => {}));
+    const wrapper = await mountPage();
+
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    const toggle = () =>
+      wrapper
+        .findAll('[data-testid="whatsapp-group-elsewhere-row"]')[0]
+        .find('button')
+        .trigger('click');
+    await toggle();
+    await flushPromises();
+    await toggle();
+    await flushPromises();
+    wrapper.findComponent(stubs.Dialog).vm.close();
+    await flushPromises();
+
+    expect(alsoInCount(rowsOf(wrapper)[2])).toBe('3');
+  });
+
+  // A failed save in the modal changes nothing, and a row that cannot be read again keeps what the
+  // modal saved.
+  it('keeps the count of what was saved when the row cannot be read again', async () => {
+    WhatsappGroupsAPI.setGroupShown
+      .mockResolvedValueOnce({ data: { payload: {} } })
+      .mockRejectedValueOnce(new Error('boom'));
+    WhatsappGroupsAPI.inboxGroup.mockRejectedValue(new Error('boom'));
+    const wrapper = await mountPage();
+
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    const modalRows = wrapper.findAll(
+      '[data-testid="whatsapp-group-elsewhere-row"]'
+    );
+    await modalRows[0].find('button').trigger('click');
+    await flushPromises();
+    await modalRows[1].find('button').trigger('click');
+    await flushPromises();
+    wrapper.findComponent(stubs.Dialog).vm.close();
+    await flushPromises();
+
+    expect(alsoInCount(rowsOf(wrapper)[2])).toBe('2');
+  });
+
   // What changed in the modal shows on that row when it closes, without reading the list again.
   it('updates the count of the other inboxes on the row when the modal closes', async () => {
     WhatsappGroupsAPI.inboxGroup.mockResolvedValue({
