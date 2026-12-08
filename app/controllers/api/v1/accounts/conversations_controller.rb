@@ -306,7 +306,9 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
   # inbox's automatic fetch stops at its window, and an old group is often the one somebody
   # needs. The files arrive as updates of their messages.
   def fetch_history_media
-    unless @conversation.inbox.channel.try(:session_provider?)
+    # A group's conversation is kept in the system inbox, whose files are fetched through the real
+    # inboxes that delivered them (Whatsapp::Session::HistoryMedia.fetch).
+    unless @conversation.inbox.channel.try(:session_provider?) || Whatsapp::Groups::SystemInbox.system?(@conversation.inbox)
       render json: { error: 'Inbox does not support history media' }, status: :unprocessable_entity and return
     end
 

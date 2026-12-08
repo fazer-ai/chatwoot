@@ -67,10 +67,13 @@ useKeyboardEvents({
 });
 
 // The files of an imported history that the inbox's automatic fetch left behind, for one
-// conversation: somebody reading an old group is who needs them.
+// conversation: somebody reading an old group is who needs them. A group's conversation is kept
+// in the system inbox, and its files are fetched through the inboxes that delivered them.
 const canFetchHistoryMedia = computed(() => {
   const inbox = store.getters['inboxes/getInbox'](currentChat.value.inbox_id);
-  return isSessionLayerProvider(inbox?.provider);
+  return (
+    isSessionLayerProvider(inbox?.provider) || !!inbox?.whatsapp_groups_system
+  );
 });
 
 const fetchHistoryMedia = async () => {

@@ -10,20 +10,37 @@
 # off. Then its history moves into its one conversation (Whatsapp::Groups::HistoryMerge), the
 # history of a group the number left included. A run that leaves any group unrestored raises at the
 # end (Incomplete), after trying every other group, so the migration fails where it is seen.
+#
+# With WhatsApp groups off nothing is moved: only an administrator sees a group's conversation then,
+# and the agents who read the history in their inbox before the upgrade would lose it. The run is
+# recorded as deferred instead, and Internal::TriggerHourlyScheduledItemsJob runs it again once
+# groups are on.
 class Whatsapp::Groups::UpgradeRestore
+  DEFERRED = 'WHATSAPP_GROUPS_UPGRADE_RESTORE_DEFERRED'.freeze
+
+  def self.deferred? = InstallationConfig.exists?(name: DEFERRED)
+
   # Raised at the end of a run that left groups unrestored, so the migration fails where it can be
   # seen instead of passing with groups half done. Each failed group is logged on its own.
   class Incomplete < StandardError; end
 
   def perform
+    return defer unless GroupAudience.groups_enabled?
+
     failed = []
     group_ids.each_slice(100) do |ids|
       Contact.where(id: ids).order(:id).each { |group_contact| failed << group_contact.id unless restore_safely(group_contact) }
     end
     raise Incomplete, "WhatsApp groups not restored, contact ids: #{failed.join(', ')}. Run Whatsapp::Groups::UpgradeRestoreJob again." if failed.any?
+
+    InstallationConfig.where(name: DEFERRED).delete_all
   end
 
   private
+
+  def defer
+    InstallationConfig.find_or_create_by!(name: DEFERRED) { |config| config.value = true } if group_ids.any?
+  end
 
   def group_ids
     with_threads = Conversation.group_type_group.where(inbox_id: real_inbox_ids).select(:contact_id)

@@ -69,7 +69,9 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   # it would read belongs to one member's phone.
   def fetch_media
     history_media = Whatsapp::Session::HistoryMedia
-    return head :unprocessable_entity unless @conversation.inbox.channel.try(:session_provider?) && history_media.pending?(message)
+    # Through the inbox the file is fetched by: a group's is kept in the system inbox, an API inbox,
+    # and fetched through the real inbox that delivered it.
+    return head :unprocessable_entity unless history_media.consent_inbox(message)&.channel.try(:session_provider?) && history_media.pending?(message)
 
     history_media.enqueue(message)
     head :accepted

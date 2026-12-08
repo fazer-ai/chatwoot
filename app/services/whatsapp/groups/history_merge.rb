@@ -61,9 +61,11 @@ class Whatsapp::Groups::HistoryMerge
     threads.reject { |thread| only_notes.include?(thread.id) && !on?(thread.inbox_id) }
   end
 
-  def on?(inbox_id)
-    @on ||= ContactInbox.where(contact_id: group_contact.id, group_enabled: true).pluck(:inbox_id)
-    @on.include?(inbox_id)
+  # On as GroupAudience counts it: turned on, and the number still in the group.
+  def on?(inbox_id) = on_inbox_ids.include?(inbox_id)
+
+  def on_inbox_ids
+    @on_inbox_ids ||= ContactInbox.where(contact_id: group_contact.id, group_enabled: true, group_left_at: nil).pluck(:inbox_id)
   end
 
   def merge(sources, system_row)
@@ -80,12 +82,21 @@ class Whatsapp::Groups::HistoryMerge
 
   def notes_stay?(source, target, origins) = source != target && !on?(origins.fetch(source.id).id)
 
-  # The one ConversationFinder files the group's next message in, else the newest thread promoted:
-  # of an inbox the group is on in, and only when it is on in none of them, one whose notes then go
-  # into a conversation no inbox sees the group through.
+  # The one ConversationFinder files the group's next message in, else the newest thread of an inbox
+  # the group is on in, promoted. With none, a new one is opened, as the group's next message would
+  # open it, so the notes of an inbox the group is off in stay there. Only when the group is on in
+  # no inbox at all is the newest thread promoted anyway: no inbox sees the group through it.
   def target_for(sources, system_row)
-    group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last ||
-      promote(sources.reverse.find { |source| on?(source.inbox_id) } || sources.last, system_row)
+    current = group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last
+    return current if current
+
+    promoted = sources.reverse.find { |source| on?(source.inbox_id) }
+    promoted ||= sources.last if on_inbox_ids.empty?
+    promoted ? promote(promoted, system_row) : open_group_conversation(system_row)
+  end
+
+  def open_group_conversation(system_row)
+    Whatsapp::Session::Inbound::ConversationFinder.new(inbox: system_row.inbox, contact: group_contact, contact_inbox: system_row).perform
   end
 
   # Copies first, so the handling reads the history as kept. Emptied, the old conversations go.
