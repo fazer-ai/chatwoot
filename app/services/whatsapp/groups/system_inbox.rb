@@ -81,15 +81,25 @@ module Whatsapp::Groups::SystemInbox
   # number coming back to a group no other number kept) and, when it does, moves the boundary to
   # `since`: what the group sent while nothing kept it is not kept, whether a live delivery that
   # was queued or a history import brings it. Called under the group's lock.
+  #
+  # The boundary only moves forward. A `since` before it (a group shown from a gap that started
+  # before an unblock, Contact#restart_group_filing) keeps the boundary where it is: messages are
+  # lost rather than kept from a period the group was not to be kept in.
   def resume_filing!(group_contact, since: Time.current)
     # One transaction: a change that is kept without its boundary would let an import file what the
     # group sent while it was off.
     ContactInbox.transaction do
       was_filed = Whatsapp::Groups::Admission.kept?(group_contact)
       result = yield
-      row_for!(group_contact).update!(group_filed_since: since) if !was_filed && Whatsapp::Groups::Admission.kept?(group_contact)
+      move_boundary!(row_for!(group_contact), since) if !was_filed && Whatsapp::Groups::Admission.kept?(group_contact)
       result
     end
+  end
+
+  # Moves the group's boundary to `since`, never back.
+  def move_boundary!(row, since)
+    current = row.group_filed_since
+    row.update!(group_filed_since: since) if current.nil? || since > current
   end
 
   # The group's id with no server, as a WhatsApp member's row holds it. Never another channel's row

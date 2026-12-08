@@ -83,7 +83,7 @@ describe 'WhatsApp groups system inbox boundaries', type: :request do
       deliver(inbox_x, group_message('SEED', at: 1.minute.ago))
       row = row_in(inbox_x)
       Whatsapp::Groups::SystemInbox.row_for!(group_contact)
-      failing = instance_double(ContactInbox)
+      failing = instance_double(ContactInbox, group_filed_since: nil)
       allow(failing).to receive(:update!).and_raise(ActiveRecord::RecordInvalid)
 
       expect do

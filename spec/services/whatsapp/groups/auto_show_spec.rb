@@ -177,6 +177,121 @@ describe Whatsapp::Groups::AutoShow do
     expect(Message.where(source_id: 'OLD2')).to be_empty
   end
 
+  # Turned off by hand in every inbox that kept it, the group is not brought back by an inbox that
+  # shows it on its own with what it sent while it was off (#1052).
+  context 'when the group was turned off by hand after the boundary' do
+    before do
+      first_inbox.update!(whatsapp_groups_auto_show: true)
+      travel_to(4.hours.ago) do
+        deliver(second_inbox, 'SEEN')
+        Whatsapp::Groups::Enable.new(contact_inbox: row(second_inbox)).perform
+      end
+    end
+
+    it 'keeps nothing from the time it was off when a gap shows it' do
+      travel_to(90.minutes.ago) { Whatsapp::Groups::Disable.everywhere(group_contact) }
+
+      import(first_inbox, [raw('OFF1', sent_at: 1.hour.ago)], watermark: 3.hours.ago)
+      deliver(first_inbox, 'LIVE')
+
+      expect(row(first_inbox)).to be_group_enabled
+      expect(Message.where(source_id: 'LIVE')).to exist
+      expect(Message.where(source_id: 'OFF1')).to be_empty
+    end
+
+    # The disable before this release stamped only the inbox's own row, and that is enough.
+    it 'keeps nothing from the time it was off when it was turned off in its only inbox' do
+      travel_to(90.minutes.ago) { Whatsapp::Groups::Disable.new(contact_inbox: row(second_inbox)).perform }
+
+      import(first_inbox, [raw('OFF1', sent_at: 1.hour.ago)], watermark: 3.hours.ago)
+
+      expect(row(first_inbox)).to be_group_enabled
+      expect(Message.where(source_id: 'OFF1')).to be_empty
+    end
+
+    # A live delivery sent before the disable and replayed late keeps the group from now, not from
+    # its own time, so an import after it does not file what the group sent while it was off.
+    it 'keeps the group from now when a live message sent before the disable shows it' do
+      sent_before = 2.hours.ago
+      travel_to(90.minutes.ago) { Whatsapp::Groups::Disable.everywhere(group_contact) }
+
+      deliver(first_inbox, 'LATE', sent_at: sent_before)
+      import(first_inbox, [raw('OFF1', sent_at: 1.hour.ago)], watermark: 3.hours.ago)
+
+      expect(row(first_inbox)).to be_group_enabled
+      expect(Message.where(source_id: 'OFF1')).to be_empty
+      expect(Whatsapp::Groups::SystemInbox.row_for(group_contact).group_filed_since).to be > 1.minute.ago
+    end
+
+    # Read under the group's lock: a disable that lands while the enable waits for it is counted.
+    it 'reads the disable under the lock that turns the group on' do
+      first_inbox.update!(whatsapp_groups_auto_show: false)
+      deliver(first_inbox, 'LISTED')
+      enable = Whatsapp::Groups::Enable.new(contact_inbox: row(first_inbox), filed_since: 3.hours.ago)
+      disabled = false
+      allow(Whatsapp::Groups::SystemInbox).to receive(:under_group_lock).and_wrap_original do |original, *args, **kwargs, &block|
+        unless disabled
+          disabled = true
+          travel_to(90.minutes.ago) { Whatsapp::Groups::Disable.everywhere(group_contact) }
+        end
+        original.call(*args, **kwargs, &block)
+      end
+
+      enable.perform
+
+      expect(row(first_inbox)).to be_group_enabled
+      expect(Whatsapp::Groups::SystemInbox.row_for(group_contact).group_filed_since).to be > 1.minute.ago
+    end
+
+    it 'keeps the gap when the group was turned off before it' do
+      travel_to(3.hours.ago) { Whatsapp::Groups::Disable.everywhere(group_contact) }
+
+      import(first_inbox, [raw('GAP1', sent_at: 1.hour.ago)], watermark: 2.hours.ago)
+
+      expect(Message.where(source_id: 'GAP1')).to exist
+    end
+  end
+
+  # A group blocked while it was on nowhere has no row in the system inbox to carry the unblock's
+  # boundary, and a gap imported later must still keep nothing it sent while blocked.
+  it 'keeps nothing a group sent while blocked when a gap shows it after the unblock' do
+    travel_to(5.hours.ago) do
+      first_inbox.update!(whatsapp_groups_auto_show: true)
+      deliver(second_inbox, 'SEEN')
+      group_contact.update!(blocked: true)
+      deliver(first_inbox, 'BLOCKED', sent_at: Time.current)
+    end
+    expect(row(first_inbox)).not_to be_group_enabled
+    travel_to(2.hours.ago) { group_contact.update!(blocked: false) }
+
+    import(first_inbox, [raw('BLOCKED', sent_at: 5.hours.ago), raw('AFTER', sent_at: 1.hour.ago)], watermark: 6.hours.ago)
+
+    expect(row(first_inbox)).to be_group_enabled
+    expect(Message.where(source_id: 'AFTER')).to exist
+    expect(Message.where(source_id: 'BLOCKED')).to be_empty
+  end
+
+  # The boundary only moves forward: a gap showing the group after an unblock that already moved it
+  # does not bring it back to before the unblock.
+  it 'keeps the unblock boundary when a gap shows a group no number kept after it' do
+    first_inbox.update!(whatsapp_groups_auto_show: true)
+    travel_to(5.hours.ago) do
+      deliver(second_inbox, 'SEEN')
+      Whatsapp::Groups::Enable.new(contact_inbox: row(second_inbox)).perform
+      group_contact.update!(blocked: true)
+    end
+    travel_to(3.hours.ago) do
+      group_contact.update!(blocked: false)
+      row(second_inbox).mark_group_left!
+    end
+
+    import(first_inbox, [raw('BLOCKED', sent_at: 4.hours.ago), raw('AFTER', sent_at: 1.hour.ago)], watermark: 6.hours.ago)
+
+    expect(row(first_inbox)).to be_group_enabled
+    expect(Message.where(source_id: 'AFTER')).to exist
+    expect(Message.where(source_id: 'BLOCKED')).to be_empty
+  end
+
   it 'leaves off a new group an administrator turned off after it was shown' do
     first_inbox.update!(whatsapp_groups_auto_show: true)
     deliver(first_inbox, 'HID1')

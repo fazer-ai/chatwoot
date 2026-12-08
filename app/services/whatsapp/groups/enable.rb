@@ -13,7 +13,7 @@ class Whatsapp::Groups::Enable
   # `contact_inbox` is the group contact's row in the inbox the group is turned on in.
   # `filed_since`, when given, is where the group's boundary starts if this makes it kept again:
   # an inbox showing new groups on its own keeps the message that showed it (Whatsapp::Groups::AutoShow),
-  # and syncs the roster `sync_wait` later, after that message opened the conversation.
+  # unless the group was turned off by hand after it (#since), and syncs the roster `sync_wait` later, after that message opened the conversation.
   def initialize(contact_inbox:, filed_since: nil, sync_wait: nil)
     @contact_inbox = contact_inbox
     @filed_since = filed_since
@@ -47,10 +47,20 @@ class Whatsapp::Groups::Enable
     raise NotAMember, "inbox ##{inbox.id} has left the group" if contact_inbox.group_left?
     return false if contact_inbox.group_enabled?
 
-    Whatsapp::Groups::SystemInbox.resume_filing!(group_contact, since: @filed_since || Time.current) do
+    Whatsapp::Groups::SystemInbox.resume_filing!(group_contact, since: since) do
       contact_inbox.update!(group_enabled: true)
     end
     true
+  end
+
+  # Never before the last time an administrator turned the group off by hand in any inbox
+  # (Whatsapp::Groups::Disable stamps `group_hidden_at`): a boundary from before it, a gap the inbox
+  # is importing or a live message replayed late, is from now, so what the group sent while it was
+  # off is not kept. Read under the group's lock, after any disable that held it.
+  def since
+    since = @filed_since || Time.current
+    turned_off = ContactInbox.where(contact_id: group_contact.id).maximum(:group_hidden_at)
+    turned_off && since < turned_off ? Time.current : since
   end
 
   def sync_roster
