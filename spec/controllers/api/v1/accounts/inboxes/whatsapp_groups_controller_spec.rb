@@ -178,6 +178,29 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(response.parsed_body['meta']).to include('has_more' => false)
     end
 
+    # The tab drops a group turned off under the shown filter, so the list on the server shrinks
+    # under it: the next read starts after the rows the tab still holds, not at a fixed page.
+    it 'reads from an offset, so a group turned off under the shown filter skips nothing' do
+      stub_const("#{Api::V1::Accounts::Inboxes::WhatsappGroupsController}::PER_PAGE", 2)
+      row.update!(group_enabled: true)
+      others = [2.minutes.ago, 3.minutes.ago].each_with_index.map do |at, i|
+        contact = create(:contact, account: account, identifier: ["12036300000000002#{i}", 'g.us'].join('@'), group_type: :group)
+        create(:contact_inbox, contact: contact, inbox: inbox, source_id: "12036300000000002#{i}", group_enabled: true,
+                               group_last_activity_at: at)
+        contact
+      end
+
+      get base_url, params: { shown: 'true', offset: 0 }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].pluck('contact_id')).to eq(others.map(&:id))
+      expect(response.parsed_body['meta']).to include('has_more' => true)
+
+      patch "#{base_url}/#{others.first.id}", params: { shown: false }, headers: admin.create_new_auth_token, as: :json
+
+      get base_url, params: { shown: 'true', offset: 1 }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].pluck('contact_id')).to eq([group_contact.id])
+      expect(response.parsed_body['meta']).to include('has_more' => false)
+    end
+
     it 'refuses an agent who cannot see the inbox' do
       get base_url, headers: agent.create_new_auth_token, as: :json
 

@@ -388,7 +388,7 @@ describe('WhatsappGroupsPage', () => {
       await flushPromises();
 
       expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
-        page: 1,
+        offset: 0,
         search: 'on h',
         onlyShown: false,
       });
@@ -400,39 +400,184 @@ describe('WhatsappGroupsPage', () => {
     }
   });
 
-  // Only the groups on here, and turning one off there leaves it in place until the list is read
-  // again.
-  it('lists only the groups on here, without dropping one turned off there', async () => {
-    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({
-      data: { payload: { ...GROUPS[1], shown: false } },
-    });
+  const filterTab = (wrapper, label) =>
+    wrapper
+      .findAll('[data-testid="whatsapp-groups-filter"] button')
+      .find(button => button.text().includes(label));
+
+  it('lists only the groups on here when asked', async () => {
     const wrapper = await mountPage();
     WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
       data: { payload: [GROUPS[1], GROUPS[2]], meta: { has_more: false } },
     });
 
-    const onlyShown = wrapper
-      .findAll('[data-testid="whatsapp-groups-filter"] button')
-      .find(button =>
-        button.text().includes('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN')
-      );
-    await onlyShown.trigger('click');
+    await filterTab(wrapper, 'INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN').trigger(
+      'click'
+    );
     await flushPromises();
 
     expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
-      page: 1,
+      offset: 0,
       search: '',
       onlyShown: true,
     });
     expect(rowsOf(wrapper)).toHaveLength(2);
+  });
 
-    await switchOf(rowsOf(wrapper)[0]).trigger('click');
+  // Under "On", a group turned off no longer belongs to the list: its row goes at once, the others
+  // stay where they are, and the list is not read again.
+  it('drops a group turned off under the On filter, leaving the others in place', async () => {
+    let answer;
+    WhatsappGroupsAPI.setGroupShown.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          answer = resolve;
+        })
+    );
+    const wrapper = await mountPage();
+    WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
+      data: {
+        payload: [GROUPS[1], GROUPS[2], GROUPS[3]],
+        meta: { has_more: false },
+      },
+    });
+    await filterTab(wrapper, 'INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN').trigger(
+      'click'
+    );
+    await flushPromises();
+
+    await switchOf(rowsOf(wrapper)[1]).trigger('click');
+    await flushPromises();
+
+    expect(rowsOf(wrapper).map(row => row.text())).toEqual([
+      expect.stringContaining('On here'),
+      expect.stringContaining('Blocked'),
+    ]);
+    expect(wrapper.text()).not.toContain('INBOX_MGMT.WHATSAPP_GROUPS.LOADING');
+
+    answer({ data: { payload: { ...GROUPS[2], shown: false } } });
     await flushPromises();
 
     expect(rowsOf(wrapper)).toHaveLength(2);
-    expect(switchOf(rowsOf(wrapper)[0]).attributes('aria-checked')).toBe(
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(2);
+  });
+
+  it('puts a group back in its place under the On filter when turning it off fails', async () => {
+    WhatsappGroupsAPI.setGroupShown.mockRejectedValue(new Error('boom'));
+    const wrapper = await mountPage();
+    WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
+      data: {
+        payload: [GROUPS[1], GROUPS[2], GROUPS[3]],
+        meta: { has_more: false },
+      },
+    });
+    await filterTab(wrapper, 'INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN').trigger(
+      'click'
+    );
+    await flushPromises();
+
+    await switchOf(rowsOf(wrapper)[1]).trigger('click');
+    await flushPromises();
+
+    expect(rowsOf(wrapper).map(row => row.text())).toEqual([
+      expect.stringContaining('On here'),
+      expect.stringContaining('On here and elsewhere'),
+      expect.stringContaining('Blocked'),
+    ]);
+    expect(switchOf(rowsOf(wrapper)[1]).attributes('aria-checked')).toBe(
+      'true'
+    );
+  });
+
+  // Turning the group off everywhere from the modal also turns it off here.
+  it('drops a group the modal turned off here under the On filter', async () => {
+    WhatsappGroupsAPI.disableEverywhere.mockResolvedValue({});
+    WhatsappGroupsAPI.inboxGroup.mockResolvedValue({
+      data: {
+        payload: {
+          ...GROUPS[2],
+          shown: false,
+          shown_elsewhere_count: 0,
+          shown_elsewhere: [],
+        },
+      },
+    });
+    const wrapper = await mountPage();
+    WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
+      data: {
+        payload: [GROUPS[1], GROUPS[2], GROUPS[3]],
+        meta: { has_more: false },
+      },
+    });
+    await filterTab(wrapper, 'INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN').trigger(
+      'click'
+    );
+    await flushPromises();
+
+    await rowsOf(wrapper)[1]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    await wrapper.find('[data-testid="dialog-confirm"]').trigger('click');
+    await flushPromises();
+
+    expect(rowsOf(wrapper).map(row => row.text())).toEqual([
+      expect.stringContaining('On here'),
+      expect.stringContaining('Blocked'),
+    ]);
+  });
+
+  // Under "All" a group turned off stays: it still belongs to the list.
+  it('keeps a group turned off under the All filter', async () => {
+    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({
+      data: { payload: { ...GROUPS[1], shown: false } },
+    });
+    const wrapper = await mountPage();
+
+    await switchOf(rowsOf(wrapper)[1]).trigger('click');
+    await flushPromises();
+
+    expect(rowsOf(wrapper)).toHaveLength(4);
+    expect(switchOf(rowsOf(wrapper)[1]).attributes('aria-checked')).toBe(
       'false'
     );
+  });
+
+  // The server list shrank by the group turned off, so the next page starts after the rows still
+  // listed: nothing skipped, nothing repeated.
+  it('reads the next page from after the rows still listed once one was dropped', async () => {
+    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({
+      data: { payload: { ...GROUPS[1], shown: false } },
+    });
+    const wrapper = await mountPage();
+    WhatsappGroupsAPI.inboxGroups
+      .mockResolvedValueOnce({
+        data: { payload: [GROUPS[1], GROUPS[2]], meta: { has_more: true } },
+      })
+      .mockResolvedValueOnce({
+        data: { payload: [GROUPS[3]], meta: { has_more: false } },
+      });
+    await filterTab(wrapper, 'INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN').trigger(
+      'click'
+    );
+    await flushPromises();
+
+    await switchOf(rowsOf(wrapper)[0]).trigger('click');
+    await flushPromises();
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === 'INBOX_MGMT.WHATSAPP_GROUPS.LOAD_MORE')
+      .trigger('click');
+    await flushPromises();
+
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
+      offset: 1,
+      search: '',
+      onlyShown: true,
+    });
+    expect(rowsOf(wrapper).map(row => row.text())).toEqual([
+      expect.stringContaining('On here and elsewhere'),
+      expect.stringContaining('Blocked'),
+    ]);
   });
 
   // A filter keeps the rows on screen while it is read, instead of trading them for "Loading".
@@ -541,6 +686,45 @@ describe('WhatsappGroupsPage', () => {
     });
   });
 
+  // While the save of a dropped group is on its way the server still lists it: the next page starts
+  // after it too, and it does not come back from that page.
+  it('counts a group still being turned off when reading the next page', async () => {
+    WhatsappGroupsAPI.setGroupShown.mockReturnValue(new Promise(() => {}));
+    const wrapper = await mountPage();
+    WhatsappGroupsAPI.inboxGroups
+      .mockResolvedValueOnce({
+        data: { payload: [GROUPS[1], GROUPS[2]], meta: { has_more: true } },
+      })
+      .mockResolvedValueOnce({
+        data: { payload: [GROUPS[1], GROUPS[3]], meta: { has_more: false } },
+      });
+    await wrapper
+      .findAll('[data-testid="whatsapp-groups-filter"] button')
+      .find(button =>
+        button.text().includes('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN')
+      )
+      .trigger('click');
+    await flushPromises();
+
+    await switchOf(rowsOf(wrapper)[0]).trigger('click');
+    await flushPromises();
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === 'INBOX_MGMT.WHATSAPP_GROUPS.LOAD_MORE')
+      .trigger('click');
+    await flushPromises();
+
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
+      offset: 2,
+      search: '',
+      onlyShown: true,
+    });
+    expect(rowsOf(wrapper).map(row => row.text())).toEqual([
+      expect.stringContaining('On here and elsewhere'),
+      expect.stringContaining('Blocked'),
+    ]);
+  });
+
   it('loads the next page of groups on request', async () => {
     WhatsappGroupsAPI.inboxGroups
       .mockResolvedValueOnce({
@@ -562,7 +746,7 @@ describe('WhatsappGroupsPage', () => {
     await flushPromises();
 
     expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
-      page: 2,
+      offset: 1,
       search: '',
       onlyShown: false,
     });
