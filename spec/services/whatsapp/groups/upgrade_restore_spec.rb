@@ -1,0 +1,192 @@
+require 'rails_helper'
+
+# An installation that used WhatsApp groups before their one conversation per account (#1050) keeps
+# them across the upgrade: each group is turned on where it was in use, and the history each real
+# inbox held for it is moved into the group's one conversation in the system inbox (#1083).
+RSpec.describe Whatsapp::Groups::UpgradeRestore do
+  include_context 'with a group in two inboxes'
+
+  let(:agent) { create(:user, account: account, role: :agent) }
+  let(:participant) { create(:contact, account: account, name: 'Participante', phone_number: '+5511988887777') }
+
+  before { create(:inbox_member, user: agent, inbox: first_inbox) }
+
+  def restore = described_class.new.perform
+  def visible(user) = Conversations::PermissionFilterService.new(account.conversations, user, account).perform
+  def system_inbox = Whatsapp::Groups::SystemInbox.find(account)
+  def group_threads = Conversation.where(contact_id: group_contact.id).group_type_group
+
+  def message_in(conversation, **attrs)
+    create(:message, account: account, inbox: conversation.inbox, conversation: conversation, **attrs)
+  end
+
+  it 'leaves an installation that never used groups alone' do
+    restore
+
+    expect(system_inbox).to be_nil
+    expect(ContactInbox.group_enabled).to be_empty
+  end
+
+  context 'when a group still has its conversations in the real inboxes' do
+    let!(:first_thread) { thread_in(first_row, last_activity_at: 2.days.ago) }
+    let!(:second_thread) { thread_in(second_row, last_activity_at: 1.day.ago) }
+    # The same WhatsApp message, delivered to both numbers, was stored once per inbox.
+    let!(:first_copy) do
+      message_in(first_thread, source_id: 'WA-1', sender: participant, content: 'bom dia', created_at: 3.days.ago)
+    end
+    let!(:second_copy) do
+      message_in(second_thread, source_id: 'WA-1', sender: participant, content: 'bom dia', created_at: 3.days.ago)
+    end
+    let!(:reply) do
+      message_in(second_thread, source_id: 'WA-2', message_type: :outgoing, sender: agent, content: 'oi', created_at: 2.days.ago)
+    end
+    let!(:photo) do
+      create(:message, :with_attachment, account: account, inbox: first_inbox, conversation: first_thread, source_id: 'WA-3',
+                                         sender: participant, created_at: 36.hours.ago)
+    end
+    let!(:note) do
+      message_in(first_thread, message_type: :outgoing, private: true, sender: agent, content: 'nota interna', created_at: 30.hours.ago)
+    end
+
+    it 'turns the group on in every inbox that held it, as the Groups tab switch does' do
+      restore
+
+      expect(first_row.reload).to be_group_enabled
+      expect(second_row.reload).to be_group_enabled
+      expect(Whatsapp::Groups::Admission.kept?(group_contact)).to be(true)
+      expect(Contacts::SyncGroupJob).to have_received(:perform_later).with(group_contact, channel: first_inbox.channel, reroute: true)
+    end
+
+    it 'moves the history into one conversation in the system inbox, seen through the inbox it is on in' do
+      restore
+
+      expect(group_threads.where.not(inbox_id: system_inbox.id)).to be_empty
+      thread = group_threads.sole
+      expect(thread.inbox).to eq(system_inbox)
+      expect(thread.contact_inbox).to eq(Whatsapp::Groups::SystemInbox.row_for(group_contact))
+      expect(visible(agent)).to include(thread)
+      expect(first_inbox.conversations.group_type_group).to be_empty
+    end
+
+    it 'keeps each WhatsApp message once, with its content, file, author and time' do
+      restore
+
+      messages = group_threads.sole.messages.reorder(:created_at)
+      expect(messages.where(source_id: 'WA-1').count).to eq(1)
+      expect(messages.map(&:source_id)).to eq(['WA-1', 'WA-2', 'WA-3', nil])
+      kept = messages.find_by(source_id: 'WA-1')
+      expect([first_copy.id, second_copy.id]).to include(kept.id)
+      expect([kept.sender, kept.content, kept.created_at.to_i]).to eq([participant, 'bom dia', first_copy.created_at.to_i])
+      expect(messages.find(photo.id).attachments.sole.file).to be_attached
+      expect(messages.where(private: true).sole.content).to eq('nota interna')
+      expect(messages.map(&:inbox_id).uniq).to eq([system_inbox.id])
+    end
+
+    it 'marks what a number of the account sent with the inbox it went out through' do
+      restore
+
+      expect(reply.reload.sent_via_inbox_id).to eq(second_inbox.id)
+      expect(reply.sender).to eq(agent)
+      expect(note.reload.sent_via_inbox_id).to be_nil
+      expect(Message.where(source_id: 'WA-1').pluck(:sent_via_inbox_id)).to eq([nil])
+    end
+
+    it 'changes nothing run again' do
+      restore
+      snapshot = lambda do
+        [group_threads.pluck(:id, :inbox_id), Message.where(conversation_id: group_threads.select(:id)).order(:id).pluck(:id, :conversation_id)]
+      end
+      before = snapshot.call
+
+      restore
+
+      expect(snapshot.call).to eq(before)
+    end
+  end
+
+  it 'merges the history into the group conversation the upgrade already opened, in the order it happened' do
+    old_thread = thread_in(first_row, last_activity_at: 2.days.ago)
+    message_in(old_thread, source_id: 'OLD', sender: participant, created_at: 2.days.ago)
+    # Turned on by hand after the upgrade, which opened the group's conversation in the system inbox.
+    Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
+    current = system_thread
+    message_in(current, source_id: 'NEW', sender: participant, created_at: 1.hour.ago)
+
+    restore
+
+    expect(group_threads.sole).to eq(current)
+    expect(current.messages.reorder(:created_at).pluck(:source_id)).to eq(%w[OLD NEW])
+    expect(first_row.reload).to be_group_enabled
+  end
+
+  it 'leaves off a group an administrator turned off after the upgrade, and still moves its history' do
+    Whatsapp::Groups::Enable.new(contact_inbox: first_row).perform
+    travel(1.minute) { Whatsapp::Groups::Disable.new(contact_inbox: first_row).perform }
+    old_thread = thread_in(first_row)
+    message_in(old_thread, source_id: 'OLD', sender: participant)
+
+    restore
+
+    expect(first_row.reload).not_to be_group_enabled
+    expect(group_threads.where(inbox_id: first_inbox.id)).to be_empty
+    expect(group_threads.sole.messages.pluck(:source_id)).to eq(['OLD'])
+  end
+
+  it 'turns on a group the owner model had hidden before the upgrade when the inbox still holds its conversation' do
+    first_row.update!(group_hidden_at: 1.week.ago)
+    message_in(thread_in(first_row), source_id: 'OLD', sender: participant)
+
+    restore
+
+    expect(first_row.reload).to be_group_enabled
+  end
+
+  it 'does not turn on a group the number left, and still moves its history' do
+    message_in(thread_in(second_row), source_id: 'LEFT', sender: participant)
+    second_row.update!(group_left_at: 1.day.ago)
+
+    restore
+
+    expect(second_row.reload).not_to be_group_enabled
+    expect(group_threads.where.not(inbox_id: system_inbox.id)).to be_empty
+    expect(group_threads.sole.messages.pluck(:source_id)).to eq(['LEFT'])
+  end
+
+  it 'completes a group the upgrade migration kept on in an inbox that only answered it, with no conversation there' do
+    # What the migration leaves for a `reply` membership: on, and no system inbox yet.
+    second_row.update_columns(group_enabled: true) # rubocop:disable Rails/SkipsModelValidations
+
+    restore
+
+    expect(second_row.reload).to be_group_enabled
+    expect(first_row.reload).not_to be_group_enabled
+    expect(Whatsapp::Groups::Admission.kept?(group_contact)).to be(true)
+    expect(Whatsapp::Groups::SystemInbox.row_for(group_contact).group_filed_since).to be_within(5.seconds).of(Time.current)
+  end
+
+  it 'stores what another number of the account wrote, received as a participant by this one, as sent through that number' do
+    second_inbox.channel.update_columns(phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+    second_number = create(:contact, account: account, phone_number: '+5511977776666')
+    message_in(thread_in(first_row), source_id: 'FROM-SECOND', sender: second_number, created_at: 1.day.ago)
+
+    restore
+
+    moved = group_threads.sole.messages.find_by(source_id: 'FROM-SECOND')
+    expect(moved).to be_outgoing
+    expect(moved.sent_via_inbox_id).to eq(second_inbox.id)
+  end
+
+  it 'points a reply at the copy kept of the message it quoted' do
+    first_thread = thread_in(first_row, last_activity_at: 2.days.ago)
+    second_thread = thread_in(second_row, last_activity_at: 1.day.ago)
+    message_in(first_thread, source_id: 'Q', sender: participant, created_at: 3.days.ago)
+    quoted = message_in(second_thread, source_id: 'Q', sender: participant, created_at: 3.days.ago)
+    answer = message_in(second_thread, source_id: 'A', sender: participant, created_at: 2.days.ago,
+                                       content_attributes: { in_reply_to: quoted.id, in_reply_to_external_id: 'Q' })
+
+    restore
+
+    kept = group_threads.sole.messages.find_by(source_id: 'Q')
+    expect(answer.reload.content_attributes['in_reply_to']).to eq(kept.id)
+  end
+end
