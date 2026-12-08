@@ -24,15 +24,26 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
   end
 
   describe 'copies of one WhatsApp message' do
-    it 'keeps the file a dropped copy had when the copy kept has none' do
-      message_in(first_thread, source_id: 'PIC', sender: participant, content: nil)
+    it 'keeps the file and the caption a dropped copy had when the copy kept has neither' do
+      sent = message_in(first_thread, source_id: 'PIC', message_type: :outgoing, sender: nil, content: nil)
       create(:message, :with_attachment, account: account, inbox: second_inbox, conversation: second_thread, source_id: 'PIC',
-                                         sender: participant, content: nil)
+                                         sender: participant, content: 'legenda')
 
       merge
 
       kept = Message.where(source_id: 'PIC').sole
+      expect([kept.id, kept.content]).to eq([sent.id, 'legenda'])
       expect(kept.attachments.sole.file).to be_attached
+    end
+
+    it 'names the author another copy names when the copy kept was stored without one' do
+      edited = message_in(first_thread, source_id: 'WHO', content: 'nova', content_attributes: { is_edited: true })
+      edited.update_columns(sender_type: nil, sender_id: nil) # rubocop:disable Rails/SkipsModelValidations
+      message_in(second_thread, source_id: 'WHO', sender: participant, content: 'velha')
+
+      merge
+
+      expect(Message.where(source_id: 'WHO').sole).to have_attributes(id: edited.id, sender: participant)
     end
 
     it 'keeps the copy the account sent, with the edit another copy received' do
@@ -77,6 +88,20 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
 
       expect([answer.reload.conversation_id, notice.reload.primary_actor_id, recurring.reload.conversation_id]).to all(eq(group_thread.id))
       expect([recurring.sent_via_inbox_id, recurring.inbox_id]).to eq([first_inbox.id, group_thread.inbox_id])
+    end
+
+    it 'leaves out who cannot see the group conversation and what would run on a conversation that goes' do
+      outsider = create(:user, account: account, role: :agent)
+      create(:inbox_member, user: outsider, inbox: second_inbox)
+      create(:conversation_participant, conversation: second_thread, user: outsider)
+      create(:conversation_participant, conversation: first_thread, user: agent)
+      create(:conversation_participant, conversation: system_thread, user: agent)
+      pending_run = create(:automation_rule_pending_execution, account: account, conversation: first_thread)
+
+      merge
+
+      expect(ConversationParticipant.where(conversation_id: group_thread.id).pluck(:user_id)).to eq([agent.id])
+      expect(AutomationRulePendingExecution.exists?(pending_run.id)).to be(false)
     end
 
     it 'stops the whole merge when an old conversation would be deleted with something still on it' do
@@ -124,13 +149,63 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       bot = create(:agent_bot, account: account)
       system_conversation.update_columns(assignee_agent_bot_id: bot.id, ai_assignee_type: 'AgentBot') # rubocop:disable Rails/SkipsModelValidations
       first_thread.update!(assignee: agent)
+      second_thread.update!(status: :resolved)
 
       merge
 
       expect(system_conversation.reload).to have_attributes(assignee_id: nil, assignee_agent_bot_id: bot.id)
     end
 
+    it 'keeps the assignee the group conversation has' do
+      own = create(:user, account: account, role: :agent)
+      create(:inbox_member, user: own, inbox: first_inbox)
+      system_conversation.update_columns(assignee_id: own.id) # rubocop:disable Rails/SkipsModelValidations
+      second_thread.update!(assignee: agent)
+
+      merge
+
+      expect(system_conversation.reload.assignee).to eq(own)
+    end
+
+    it 'takes the assignee from the most recently active open conversation' do
+      other = create(:user, account: account, role: :agent)
+      create(:inbox_member, user: other, inbox: first_inbox)
+      # rubocop:disable Rails/SkipsModelValidations
+      first_thread.update_columns(assignee_id: other.id)
+      second_thread.update_columns(assignee_id: agent.id)
+      # rubocop:enable Rails/SkipsModelValidations
+
+      merge
+
+      expect(system_conversation.reload.assignee).to eq(agent)
+    end
+
+    it 'does not hand the group conversation to an agent outside the team it has' do
+      team = create(:team, account: account)
+      system_conversation.update_columns(team_id: team.id) # rubocop:disable Rails/SkipsModelValidations
+      first_thread.update!(assignee: agent)
+      second_thread.update!(status: :resolved)
+
+      merge
+
+      expect(system_conversation.reload).to have_attributes(assignee_id: nil, team_id: team.id)
+    end
+
+    it 'keeps the time the group conversation was seen, and takes the latest activity of any of them' do
+      # rubocop:disable Rails/SkipsModelValidations
+      system_conversation.update_columns(agent_last_seen_at: 3.days.ago, last_activity_at: 3.days.ago)
+      second_thread.update_columns(agent_last_seen_at: 1.hour.ago, last_activity_at: 2.hours.ago)
+      # rubocop:enable Rails/SkipsModelValidations
+
+      merge
+
+      system_conversation.reload
+      expect(system_conversation.agent_last_seen_at).to be_within(1.second).of(3.days.ago)
+      expect(system_conversation.last_activity_at).to be_within(1.second).of(2.hours.ago)
+    end
+
     it 'keeps each clock by its own rule' do
+      message_in(first_thread, source_id: 'ANSWERED', sender: participant, created_at: 4.days.ago)
       message_in(first_thread, source_id: 'R', message_type: :outgoing, sender: nil, created_at: 3.days.ago)
       waiting = message_in(second_thread, source_id: 'W', sender: participant, created_at: 2.days.ago)
       # rubocop:disable Rails/SkipsModelValidations
