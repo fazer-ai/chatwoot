@@ -118,7 +118,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   # flow could have picked (or created) a different one. Find the row first,
   # then operate on its real `existing.conversation`.
   def mark_existing_reaction_as_removed(sender:)
-    target_external_id = unwrap_message_content(@raw_message[:message]).dig(:reactionMessage, :key, :id)
+    target_external_id = reaction_target_external_id
     return if target_external_id.blank?
 
     existing = find_existing_reaction(sender, target_external_id)
@@ -168,10 +168,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
     content_attributes[:external_sender_name] = 'WhatsApp' unless incoming?
 
     if type == 'reaction'
-      content_attributes[:in_reply_to_external_id] = msg.dig(:reactionMessage, :key, :id)
+      content_attributes[:in_reply_to_external_id] = reaction_target_external_id
       content_attributes[:is_reaction] = true
-    elsif reply_to_message_id
-      content_attributes[:in_reply_to_external_id] = reply_to_message_id
+    elsif (quoted_id = reply_to_message_id)
+      content_attributes[:in_reply_to_external_id] = quoted_id
     elsif type.in?(%w[unsupported masked view_once])
       add_contentless_attributes(content_attributes, type)
     end

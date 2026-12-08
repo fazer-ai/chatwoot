@@ -166,7 +166,7 @@ module Whatsapp::BaileysHandlers::Helpers # rubocop:disable Metrics/ModuleLength
   # contextInfo used for ad attribution, so every supported type (incl. rich,
   # location and contact) resolves replies through a single lookup.
   def reply_to_message_id
-    message_context_info&.dig(:stanzaId)
+    surviving_source_id(message_context_info&.dig(:stanzaId))
   end
 
   # Returns the `contextInfo` for the current message type, where the
@@ -356,7 +356,20 @@ module Whatsapp::BaileysHandlers::Helpers # rubocop:disable Metrics/ModuleLength
   # written later in build_message_content_attributes), so read the target id
   # straight from the raw reaction webhook here.
   def reaction_target_external_id
-    unwrap_message_content(@raw_message[:message]).dig(:reactionMessage, :key, :id)
+    surviving_source_id(unwrap_message_content(@raw_message[:message]).dig(:reactionMessage, :key, :id))
+  end
+
+  # A photo or video sent in HD is one message under two ids (HdCopyHandler), and a quote or a
+  # reaction can name the copy that has no row. The note that copy left points at the row that
+  # holds the message, so the target becomes that row's id. Any other id is returned as it is.
+  def surviving_source_id(source_id)
+    return source_id if source_id.blank?
+
+    note = format(Whatsapp::BaileysHandlers::Concerns::HdCopyHandler::HD_COPY_MERGED_KEY, inbox_id: inbox.id, source_id: source_id)
+    message_id = Redis::Alfred.get(note)
+    return source_id if message_id.blank?
+
+    inbox.messages.where(id: message_id).pick(:source_id).presence || source_id
   end
 
   def try_update_contact_avatar(contact = nil)
