@@ -81,8 +81,12 @@ const inbox = computed(() =>
   )
 );
 
+// A group names the real inboxes it can be replied on even to a reader with a single inbox (#1091).
 const showInboxName = computed(
-  () => !activeInbox.value && inboxesList.value.length > 1 && !!inbox.value.id
+  () =>
+    !activeInbox.value &&
+    !!inbox.value.id &&
+    (inboxesList.value.length > 1 || props.source.group_type === 'group')
 );
 const isInboxView = computed(() => !!activeInbox.value);
 const showAssigneeForExpandedCard = computed(

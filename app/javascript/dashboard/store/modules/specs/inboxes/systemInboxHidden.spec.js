@@ -18,8 +18,15 @@ const REAL = {
   phone_number: '+5511900000001',
 };
 
+// By name, or by id wherever an inbox or a list of inbox ids comes out.
+const idsIn = value => {
+  if (Array.isArray(value)) return value.flatMap(idsIn);
+  if (value && typeof value === 'object') return [value.id];
+  return [value];
+};
 const mentionsSystem = value =>
-  JSON.stringify(value ?? null).includes(SYSTEM.name);
+  JSON.stringify(value ?? null).includes(SYSTEM.name) ||
+  idsIn(value).includes(SYSTEM.id);
 
 describe('inbox store never hands out the WhatsApp groups system inbox', () => {
   const state = { records: [REAL], systemInbox: SYSTEM, uiFlags: {} };

@@ -40,6 +40,11 @@ class Conversations::ShownInbox
     AccountNamed.new(conversation.account)
   end
 
+  # The inboxes a group is seen through as handed to a client: never the system inbox it is kept in.
+  def self.audience_ids(conversation, ids)
+    conversation.inbox&.whatsapp_groups_system? ? ids - [conversation.inbox_id] : ids
+  end
+
   def self.system?(inbox) = inbox.respond_to?(:whatsapp_groups_system?) && inbox.whatsapp_groups_system?
 
   def initialize(conversation, user = nil)

@@ -129,14 +129,14 @@ describe Whatsapp::Groups::Admission do
       expect(json['sent_via_inbox_name']).to eq(inbox_y.name)
     end
 
-    it 'lists the inboxes the conversation is seen through, the system inbox and each real inbox it is on in' do
+    it 'lists the real inboxes the conversation is seen through, never the system inbox it is kept in (#1091)' do
       expect(conversation.inbox).to eq(Whatsapp::Groups::SystemInbox.find(account))
-      expect(conversation.push_event_data[:audience_inbox_ids]).to contain_exactly(conversation.inbox_id, inbox_x.id, inbox_y.id)
+      expect(conversation.push_event_data[:audience_inbox_ids]).to contain_exactly(inbox_x.id, inbox_y.id)
       # The partial names them as the requester sees them (Conversations::AudienceNarrowing, #1064): all for an administrator.
       Current.user = admin
       json = JSON.parse(ApplicationController.render(partial: 'api/v1/conversations/partials/conversation', formats: [:json],
                                                      locals: { conversation: conversation }))
-      expect(json['audience_inbox_ids']).to contain_exactly(conversation.inbox_id, inbox_x.id, inbox_y.id)
+      expect(json['audience_inbox_ids']).to contain_exactly(inbox_x.id, inbox_y.id)
     ensure
       Current.reset
     end

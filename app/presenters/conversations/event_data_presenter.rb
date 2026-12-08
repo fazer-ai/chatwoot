@@ -88,7 +88,7 @@ class Conversations::EventDataPresenter < SimpleDelegator
   def group_audience_data
     return {} unless group_type_group?
 
-    { group_disabled: group_disabled?, audience_inbox_ids: audience_inbox_ids }
+    { group_disabled: group_disabled?, audience_inbox_ids: Conversations::ShownInbox.audience_ids(self, audience_inbox_ids) }
   end
 
   # Same field, on the same terms, as the conversation partial: see the comment there.

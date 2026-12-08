@@ -48,6 +48,15 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
     end
   end
 
+  describe 'conversation payload' do
+    it 'carries the real inboxes the group is seen through, never the system inbox' do
+      [[admin, [inbox_x.id, inbox_y.id]], [agent_x, [inbox_x.id]]].each do |user, ids|
+        body = read("#{base}/conversations/#{group_conversation.display_id}", user: user)
+        expect(JSON.parse(body)['audience_inbox_ids']).to match_array(ids)
+      end
+    end
+  end
+
   describe 'conversation message search' do
     it 'names a group after the real inboxes the requester sees' do
       [[admin, %w[Vendas Suporte]], [agent_x, %w[Vendas]]].each do |user, names|
