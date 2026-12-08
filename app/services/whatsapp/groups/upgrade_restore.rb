@@ -1,3 +1,83 @@
+# Carries the WhatsApp groups an installation was using across the move to one conversation per
+# group in the account's system inbox (#1050, #1083). Run once by RestoreWhatsappGroupsAfterUpgrade,
+# and safe to run again: what it already did leaves nothing for it to find.
+#
+# A group in use is turned on, through Whatsapp::Groups::Enable as the Groups tab switch does, in
+# each real inbox that holds a conversation of it (the evidence an installation that already
+# upgraded still has), and in each one AddWhatsappGroupsSystemInbox kept it on in from the owner
+# model, which that migration leaves on with no row in the system inbox. Never where the number left
+# the group, nor where an administrator turned it off by hand after the upgrade. Nothing is turned
+# off. Then its history moves into its one conversation (Whatsapp::Groups::HistoryMerge), the
+# history of a group the number left included.
 class Whatsapp::Groups::UpgradeRestore
-  def perform; end
+  def perform
+    group_ids.each_slice(100) do |ids|
+      Contact.where(id: ids).order(:id).each { |group_contact| restore_safely(group_contact) }
+    end
+  end
+
+  private
+
+  def group_ids
+    with_threads = Conversation.group_type_group.where(inbox_id: real_inbox_ids).select(:contact_id)
+    kept_by_migration = ContactInbox.group_enabled.where(inbox_id: real_inbox_ids)
+                                    .where.not(contact_id: ContactInbox.where(inbox_id: system_inbox_ids).select(:contact_id))
+                                    .select(:contact_id)
+    Contact.group_type_group.where(id: with_threads).or(Contact.group_type_group.where(id: kept_by_migration)).order(:id).pluck(:id)
+  end
+
+  # One group that cannot be restored does not hold the others back, and a rerun tries it again.
+  def restore_safely(group_contact)
+    restore(group_contact)
+  rescue StandardError => e
+    Rails.logger.error("[Whatsapp::Groups::UpgradeRestore] group contact ##{group_contact.id}: #{e.class}: #{e.message}")
+    ChatwootExceptionTracker.new(e, account: group_contact.account).capture_exception
+  end
+
+  def restore(group_contact)
+    upgraded_at = upgraded_at(group_contact.account)
+    rows = rows_to_turn_on(group_contact, upgraded_at)
+    rows.each { |row| turn_on(row) }
+
+    merged_from = Whatsapp::Groups::HistoryMerge.new(group_contact).perform
+    Whatsapp::Groups::AudienceChange.new(group_contact: group_contact, turned_off: merged_from).perform if merged_from.any?
+  end
+
+  def rows_to_turn_on(group_contact, upgraded_at)
+    real_rows = ContactInbox.where(contact_id: group_contact.id, inbox_id: real_inbox_ids).order(:id)
+    kept_by_migration = Whatsapp::Groups::SystemInbox.row_for(group_contact).nil? ? real_rows.group_enabled.to_a : []
+    in_use = real_rows.where(inbox_id: group_contact.conversations.group_type_group.select(:inbox_id)).to_a
+    # What the migration kept on is turned on again through Enable, which does what the flag alone did
+    # not: the system inbox, the filing boundary, who sees it. Nothing kept it meanwhile: with no row in
+    # the system inbox nothing of the group is filed nor seen.
+    ContactInbox.where(id: kept_by_migration.map(&:id)).update_all(group_enabled: false) # rubocop:disable Rails/SkipsModelValidations
+
+    (kept_by_migration + in_use).uniq(&:id).reject { |row| turned_off_after_upgrade?(row, upgraded_at) }
+  end
+
+  # Enable refuses a number that left the group, or a provider that takes no part in groups.
+  def turn_on(row)
+    Whatsapp::Groups::Enable.new(contact_inbox: row.reload).perform
+  rescue Whatsapp::Groups::Enable::NotAMember
+    nil
+  end
+
+  # Whatsapp::Groups::Disable stamps `group_hidden_at`, and only a group turned on after the upgrade
+  # can be turned off, which the system inbox predates. A stamp from before it is the owner model's,
+  # which this release does not read.
+  def turned_off_after_upgrade?(row, upgraded_at)
+    upgraded_at.present? && row.group_hidden_at.present? && row.group_hidden_at >= upgraded_at
+  end
+
+  # When the account's system inbox was created, read before this run creates it: nil means no
+  # group was turned on in it since the upgrade, so none was turned off by hand either.
+  def upgraded_at(account)
+    @upgraded_at ||= {}
+    return @upgraded_at[account.id] if @upgraded_at.key?(account.id)
+
+    @upgraded_at[account.id] = Whatsapp::Groups::SystemInbox.find(account)&.created_at
+  end
+
+  def real_inbox_ids = Inbox.where(channel_type: 'Channel::Whatsapp', whatsapp_groups_system: false).select(:id)
+  def system_inbox_ids = Inbox.where(whatsapp_groups_system: true).select(:id)
 end

@@ -107,6 +107,7 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
   it 'merges the history into the group conversation the upgrade already opened, in the order it happened' do
     old_thread = thread_in(first_row, last_activity_at: 2.days.ago)
     message_in(old_thread, source_id: 'OLD', sender: participant, created_at: 2.days.ago)
+    resolution = create(:reporting_event, account: account, inbox: first_inbox, conversation: old_thread, name: 'conversation_resolved')
     # Turned on by hand after the upgrade, which opened the group's conversation in the system inbox.
     Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
     current = system_thread
@@ -116,6 +117,8 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
     expect(group_threads.sole).to eq(current)
     expect(current.messages.reorder(:created_at).pluck(:source_id)).to eq(%w[OLD NEW])
+    # Still counted for the inbox that resolved it.
+    expect([resolution.reload.conversation_id, resolution.inbox_id]).to eq([current.id, first_inbox.id])
     expect(first_row.reload).to be_group_enabled
   end
 
@@ -188,5 +191,47 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
     kept = group_threads.sole.messages.find_by(source_id: 'Q')
     expect(answer.reload.content_attributes['in_reply_to']).to eq(kept.id)
+  end
+
+  it 'keeps the copy a number of the account sent over the one another number stored as received' do
+    first_thread = thread_in(first_row, last_activity_at: 2.days.ago)
+    second_thread = thread_in(second_row, last_activity_at: 1.day.ago)
+    # Stored first, by the other number, under a participant it cannot tell is the account's.
+    message_in(second_thread, source_id: 'SENT', sender: participant, created_at: 2.days.ago)
+    sent = message_in(first_thread, source_id: 'SENT', message_type: :outgoing, sender: nil, created_at: 2.days.ago)
+
+    restore
+
+    expect(Message.where(source_id: 'SENT').pluck(:id, :sent_via_inbox_id)).to eq([[sent.id, first_inbox.id]])
+  end
+
+  it 'moves a message scheduled in a real inbox to the group conversation, to go out through that number' do
+    old_thread = thread_in(first_row)
+    scheduled = create(:scheduled_message, account: account, inbox: first_inbox, conversation: old_thread, author: agent,
+                                           scheduled_at: 1.day.from_now)
+
+    restore
+
+    expect(scheduled.reload.conversation).to eq(group_threads.sole)
+    expect(scheduled.sent_via_inbox_id).to eq(first_inbox.id)
+  end
+
+  it 'makes the most recently active thread the group conversation, as it was' do
+    thread_in(first_row, status: :resolved, last_activity_at: 3.days.ago)
+    newest = thread_in(second_row, last_activity_at: 1.hour.ago)
+    newest.update!(assignee: agent)
+
+    restore
+
+    expect(group_threads.sole).to eq(newest)
+    expect(newest.reload).to have_attributes(status: 'open', assignee: agent, inbox: system_inbox)
+  end
+
+  it 'tells the open dashboards about the group conversation that now holds the history of a group nobody has on' do
+    create(:user, account: account, role: :administrator)
+    thread = thread_in(second_row)
+    second_row.update!(group_left_at: 1.day.ago)
+
+    expect { restore }.to have_enqueued_job(ActionCableBroadcastJob).with(anything, 'conversation.updated', hash_including(id: thread.display_id))
   end
 end
