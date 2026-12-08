@@ -69,7 +69,8 @@ class Whatsapp::Groups::HistoryMerge::Dependents
     @scheduled_origins.each do |conversation_id, inbox|
       [ScheduledMessage, RecurringScheduledMessage].each do |model|
         scheduled = model.where(conversation_id: conversation_id)
-        scheduled.where(sent_via_inbox_id: nil).update_all(sent_via_inbox_id: inbox.id)
+        # What was scheduled in the system inbox names no number: none is chosen for it here.
+        scheduled.where(sent_via_inbox_id: nil).update_all(sent_via_inbox_id: inbox.id) unless Whatsapp::Groups::SystemInbox.system?(inbox)
         scheduled.update_all(inbox_id: @target.inbox_id)
       end
     end

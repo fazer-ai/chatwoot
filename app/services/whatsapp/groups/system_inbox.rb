@@ -9,6 +9,15 @@
 # channel, which talks to no provider, and Account#inboxes leaves it out, so no listing, settings
 # page, channel picker or inbox filter shows it. Reports do, through Account#inboxes_with_system.
 module Whatsapp::Groups::SystemInbox
+  # Nameless: code that prints an inbox straight from the model shows nothing internal (#1100).
+  NAME = ''.freeze
+  # How it is set up, on top of the columns' defaults: nothing a real inbox does for its
+  # conversations (assignment, greeting, CSAT, working hours, email collection) runs here.
+  SETTINGS = {
+    enable_auto_assignment: false, greeting_enabled: false, csat_survey_enabled: false, working_hours_enabled: false,
+    enable_email_collect: false, lock_to_single_conversation: true, allow_messages_after_resolved: true
+  }.freeze
+
   module_function
 
   # The account's system inbox, created the first time a group is turned on. Written past the
@@ -115,10 +124,8 @@ module Whatsapp::Groups::SystemInbox
       now = Time.current
       # rubocop:disable Rails/SkipsModelValidations
       id = Inbox.insert!(
-        { account_id: account.id, name: '', channel_type: channel.class.name, channel_id: channel.id,
-          whatsapp_groups_system: true, enable_auto_assignment: false, greeting_enabled: false,
-          csat_survey_enabled: false, working_hours_enabled: false, enable_email_collect: false,
-          lock_to_single_conversation: true, allow_messages_after_resolved: true, created_at: now, updated_at: now },
+        { account_id: account.id, name: NAME, channel_type: channel.class.name, channel_id: channel.id,
+          whatsapp_groups_system: true, created_at: now, updated_at: now, **SETTINGS },
         returning: :id
       ).first['id']
       # rubocop:enable Rails/SkipsModelValidations
