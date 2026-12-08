@@ -37,6 +37,11 @@ const ASSIGNMENT_SCOPED_PERMISSIONS = [
   CONVERSATION_UNASSIGNED_PERMISSIONS,
   CONVERSATION_PARTICIPATING_PERMISSIONS,
 ];
+// Every open dashboard receives the same `account.cache_invalidated` at the same moment, and
+// each one answers with requests to the web server. Spreading the answers over a few seconds
+// keeps a large team from arriving all at once, and events that land inside that window are
+// answered once, with the newest keys.
+const CACHE_INVALIDATION_MAX_DELAY_MS = 5000;
 const getFilteredUnreadCountsRefreshRetryDelay = () =>
   FILTERED_UNREAD_COUNTS_REFRESH_RETRY_MS +
   Math.random() * FILTERED_UNREAD_COUNTS_REFRESH_RETRY_JITTER_MS;
@@ -52,6 +57,8 @@ class ActionCableConnector extends BaseActionCableConnector {
     this.mentionUnreadCountsFetchTimer = null;
     this.mentionUnreadCountsRetryTimer = null;
     this.filteredUnreadCountsRetryTimer = null;
+    this.cacheInvalidationTimer = null;
+    this.pendingCacheKeys = null;
     this.events = {
       'monitor.updated': this.onMonitorUpdated,
       'message.created': this.onMessageCreated,
@@ -267,6 +274,8 @@ class ActionCableConnector extends BaseActionCableConnector {
   disconnect() {
     this.pendingHandoffAlerts.forEach(clearTimeout);
     this.pendingHandoffAlerts.clear();
+    clearTimeout(this.cacheInvalidationTimer);
+    this.cacheInvalidationTimer = null;
     super.disconnect();
   }
 
@@ -572,7 +581,17 @@ class ActionCableConnector extends BaseActionCableConnector {
   };
 
   onCacheInvalidate = data => {
-    const keys = data.cache_keys;
+    this.pendingCacheKeys = data.cache_keys;
+    if (this.cacheInvalidationTimer) return;
+
+    const delay = Math.random() * CACHE_INVALIDATION_MAX_DELAY_MS;
+    this.cacheInvalidationTimer = setTimeout(() => {
+      this.cacheInvalidationTimer = null;
+      this.revalidateAccountCaches(this.pendingCacheKeys);
+    }, delay);
+  };
+
+  revalidateAccountCaches = keys => {
     this.app.$store.dispatch('labels/revalidate', { newKey: keys.label });
     this.app.$store.dispatch('inboxes/revalidate', { newKey: keys.inbox });
     this.app.$store.dispatch('teams/revalidate', { newKey: keys.team });

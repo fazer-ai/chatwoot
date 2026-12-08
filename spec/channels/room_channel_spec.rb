@@ -23,6 +23,39 @@ RSpec.describe RoomChannel do
     expect(subscription).to have_stream_for(described_class.account_user_stream(account.id, user.id))
   end
 
+  # A dashboard from before `GET /inboxes/provider_connections` only learns a connection change
+  # through the inbox cache key, which a connection change no longer moves.
+  describe 'inbox refresh for a dashboard that does not read provider connections' do
+    let(:cache_invalidations) do
+      transmissions.select { |message| message['event'] == 'account.cache_invalidated' }
+    end
+
+    it 'sends that subscription alone an inbox key it cannot hold' do
+      stored_keys = account.cache_keys
+
+      subscribe(user_id: user.id, pubsub_token: user.pubsub_token, account_id: account.id)
+
+      expect(cache_invalidations.size).to eq(1)
+      data = cache_invalidations.first['data']
+      expect(data['account_id']).to eq(account.id)
+      expect(data['cache_keys']['inbox']).not_to eq(stored_keys[:inbox])
+      expect(data['cache_keys'].except('inbox')).to eq(stored_keys.except(:inbox).stringify_keys)
+      expect(account.reload.cache_keys).to eq(stored_keys)
+    end
+
+    it 'sends nothing to a dashboard that reads them' do
+      subscribe(user_id: user.id, pubsub_token: user.pubsub_token, account_id: account.id, provider_connections: true)
+
+      expect(cache_invalidations).to be_empty
+    end
+
+    it 'sends nothing to a widget contact' do
+      subscribe(pubsub_token: contact_inbox.pubsub_token)
+
+      expect(cache_invalidations).to be_empty
+    end
+  end
+
   it 'closes the connection once the user is removed from the account' do
     handlers = {}
     allow(described_class).to receive(:new).and_wrap_original do |original, *args|

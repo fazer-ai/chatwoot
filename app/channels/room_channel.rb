@@ -11,6 +11,7 @@ class RoomChannel < ApplicationCable::Channel
     ensure_stream
     update_subscription
     broadcast_presence
+    refresh_inboxes_of_legacy_dashboard
   end
 
   def update_presence
@@ -19,6 +20,20 @@ class RoomChannel < ApplicationCable::Channel
   end
 
   private
+
+  # A connection change no longer moves the account's inbox cache key, and a dashboard reads
+  # the session connections from `GET /inboxes/provider_connections` when it loads and when its
+  # cable reconnects. A tab opened before that build has neither, so on each subscription it is
+  # sent, to it alone, the cache keys with an inbox key it cannot hold: its inbox list is fetched
+  # again and shows the current connections. Nothing is written to Redis, so no other dashboard
+  # refetches. Remove once no dashboard older than the `provider_connections` param can be open.
+  def refresh_inboxes_of_legacy_dashboard
+    return unless @current_account.present? && @current_user.is_a?(User)
+    return if params[:provider_connections]
+
+    cache_keys = @current_account.cache_keys.merge(inbox: (Time.now.utc.to_f * 1000).to_i.to_s)
+    transmit({ event: 'account.cache_invalidated', data: { cache_keys: cache_keys, account_id: @current_account.id } })
+  end
 
   def broadcast_presence
     return if @current_account.blank?

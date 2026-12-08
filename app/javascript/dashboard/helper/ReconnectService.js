@@ -115,6 +115,7 @@ class ReconnectService {
       this.store.dispatch('inboxes/revalidate', { newKey: inbox }),
       this.store.dispatch('teams/revalidate', { newKey: team }),
     ]);
+    await this.store.dispatch('inboxes/refreshProviderConnections');
   };
 
   handleRouteSpecificFetch = async () => {

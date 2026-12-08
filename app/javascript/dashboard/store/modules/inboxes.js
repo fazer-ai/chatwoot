@@ -1,6 +1,7 @@
 import * as MutationHelpers from 'shared/helpers/vuex/mutationHelpers';
 import * as types from '../mutation-types';
 import { INBOX_TYPES } from 'dashboard/helper/inbox';
+import { isSessionProvider } from 'dashboard/helper/whatsappSession';
 import InboxesAPI from '../../api/inboxes';
 import WebChannel from '../../api/channel/webChannel';
 import FBChannel from '../../api/channel/fbChannel';
@@ -180,6 +181,43 @@ export const actions = {
     });
     // Keep the local cache fresh without bumping the cache key (no full refetch).
     await InboxesAPI.updateCachedProviderConnection(id, providerConnection);
+  },
+  // Run when the dashboard loads and when its cable reconnects: a connection change never
+  // moves the inbox cache key, so the cached list may still hold a state the cable event
+  // replaced while this dashboard was not listening.
+  // Only the inboxes whose connection differs are written: each write rewrites the whole
+  // cached inbox in IndexedDB, and on most loads nothing changed. Both sides come from
+  // Channel::Whatsapp#provider_connection_data, so the keys arrive in the same order.
+  refreshProviderConnections: async ({ dispatch, state: $state }) => {
+    const hasSessionInbox = $state.records.some(
+      inbox =>
+        inbox.channel_type === INBOX_TYPES.WHATSAPP &&
+        isSessionProvider(inbox.provider)
+    );
+    if (!hasSessionInbox) return;
+
+    try {
+      const response = await InboxesAPI.getProviderConnections();
+      const changed = response.data.payload.filter(
+        ({ id, provider_connection }) => {
+          const inbox = $state.records.find(record => record.id === id);
+          return (
+            JSON.stringify(inbox?.provider_connection) !==
+            JSON.stringify(provider_connection)
+          );
+        }
+      );
+      await Promise.all(
+        changed.map(({ id, provider_connection }) =>
+          dispatch('updateProviderConnection', {
+            id,
+            providerConnection: provider_connection,
+          })
+        )
+      );
+    } catch (error) {
+      // Ignore: the next load or reconnect asks again.
+    }
   },
   get: async ({ commit }) => {
     commit(types.default.SET_INBOXES_UI_FLAG, { isFetching: true });

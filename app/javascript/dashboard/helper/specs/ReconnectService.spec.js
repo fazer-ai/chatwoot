@@ -273,6 +273,24 @@ describe('ReconnectService', () => {
         newKey: 'teamKey',
       });
     });
+
+    // A connection change does not move the inbox key, so a cable that was down may have
+    // missed it even when the inbox list above came back unchanged.
+    it('reads the session connections again after the inbox list', async () => {
+      storeMock.dispatch.mockResolvedValueOnce({
+        label: 'labelKey',
+        inbox: 'inboxKey',
+        team: 'teamKey',
+      });
+
+      await reconnectService.revalidateCaches();
+
+      const actionNames = storeMock.dispatch.mock.calls.map(([name]) => name);
+      expect(actionNames.at(-1)).toBe('inboxes/refreshProviderConnections');
+      expect(actionNames.indexOf('inboxes/revalidate')).toBeLessThan(
+        actionNames.indexOf('inboxes/refreshProviderConnections')
+      );
+    });
   });
 
   describe('handleRouteSpecificFetch', () => {
