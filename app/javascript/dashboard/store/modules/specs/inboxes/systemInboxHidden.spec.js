@@ -32,6 +32,17 @@ describe('inbox store never hands out the WhatsApp groups system inbox', () => {
     });
   });
 
+  // /inbox/<id> and the inbox settings page resolve the inbox through these lookups, so the
+  // system inbox's URL behaves as an inbox that does not exist.
+  it('looks the system inbox up exactly as an inbox that does not exist', () => {
+    expect(getters.getInbox(state)(SYSTEM.id)).toEqual(
+      getters.getInbox(state)(12345)
+    );
+    expect(getters.getInboxById(state)(SYSTEM.id)).toEqual(
+      getters.getInboxById(state)(12345)
+    );
+  });
+
   it('never asks the server for it', () => {
     expect(actions.getSystemInbox).toBeUndefined();
     expect(InboxesAPI.getSystemInbox).toBeUndefined();

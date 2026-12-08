@@ -48,6 +48,44 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
     end
   end
 
+  describe 'pages opened by URL' do
+    it 'answers for the system inbox exactly as for an inbox that does not exist' do
+      missing = Inbox.maximum(:id) + 1000
+      [system_inbox.id, missing].map do |id|
+        get "#{base}/inboxes/#{id}", headers: admin.create_new_auth_token
+        show = response.status
+        get "#{base}/inbox_members/#{id}", headers: admin.create_new_auth_token
+        members = response.status
+        get "#{base}/conversations", params: { inbox_id: id, status: 'all' }, headers: admin.create_new_auth_token
+        [show, members, response.parsed_body.dig('data', 'meta'), response.parsed_body.dig('data', 'payload')]
+      end => [system, nothing]
+      expect(system).to eq(nothing)
+      expect(system.first(2)).to eq([404, 404])
+    end
+  end
+
+  describe 'automation rules saved with the system inbox as a condition' do
+    let(:rule) do
+      create(:automation_rule, account: account, event_name: 'message_created',
+                               conditions: [{ attribute_key: 'inbox_id', filter_operator: 'equal_to', values: [system_inbox.id],
+                                              query_operator: nil }],
+                               actions: [{ action_name: 'add_label', action_params: ['grupo'] }])
+    end
+
+    it 'can still be turned off and saved with the condition kept' do
+      patch "#{base}/automation_rules/#{rule.id}", params: { active: false }, headers: admin.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:success)
+      expect(rule.reload.active).to be(false)
+
+      patch "#{base}/automation_rules/#{rule.id}",
+            params: { name: 'Renomeada', conditions: rule.conditions, actions: rule.actions },
+            headers: admin.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:success)
+      expect(rule.reload.conditions.first['values']).to eq([system_inbox.id])
+      expect(response.body).not_to include(system_name)
+    end
+  end
+
   describe 'search' do
     it 'names the group conversation after its real inboxes, for an administrator and for an agent' do
       { admin => %w[Vendas Suporte], agent_x => %w[Vendas] }.each do |user, names|

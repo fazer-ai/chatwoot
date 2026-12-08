@@ -388,6 +388,71 @@ describe('AutomationRuleForm', () => {
     expect(groupType.disabled).toBe(true);
   });
 
+  it('keeps a saved condition on an inbox the account no longer offers, with a neutral name (#1091)', () => {
+    const automation = buildAutomation();
+    automation.conditions = [
+      {
+        attribute_key: 'inbox_id',
+        filter_operator: 'equal_to',
+        values: [
+          { id: 1, name: 'Sales' },
+          { id: 99, unavailable: true },
+        ],
+        query_operator: 'and',
+        custom_attribute_type: '',
+      },
+    ];
+    const types = {
+      ...automationTypes,
+      conversation_created: {
+        conditions: [
+          {
+            key: 'inbox_id',
+            name: 'INBOX',
+            inputType: 'multi_select',
+            filterOperators: [],
+          },
+        ],
+      },
+    };
+    const wrapper = shallowMount(AutomationRuleForm, {
+      props: {
+        mode: 'edit',
+        automation,
+        automationTypes: types,
+        getConditionDropdownValues: vi.fn(key =>
+          key === 'inbox_id' ? [{ id: 1, name: 'Sales' }] : []
+        ),
+        getActionDropdownValues: vi.fn(() => []),
+        appendNewCondition: vi.fn(),
+        appendNewAction: vi.fn(),
+        removeFilter: vi.fn(),
+        removeAction: vi.fn(),
+        resetAction: vi.fn(),
+        onEventChange: vi.fn(),
+      },
+      global: {
+        stubs: {
+          SidePanel: { template: '<div><slot /><slot name="footer" /></div>' },
+          AutomationInstantTrigger: triggerStub,
+          AutomationWaitCondition: waitConditionStub,
+          WootInput: true,
+        },
+      },
+    });
+
+    const inbox = wrapper
+      .findComponent(AutomationInstantTrigger)
+      .props('filterTypes')
+      .find(filter => filter.attributeKey === 'inbox_id');
+    expect(inbox.disabled).toBe(false);
+    expect(inbox.options).toEqual([
+      { id: 1, name: 'Sales' },
+      { id: 99, name: 'AUTOMATION.CONDITION.UNAVAILABLE_INBOX' },
+    ]);
+    expect(JSON.stringify(inbox.options)).not.toContain('Grupos do WhatsApp');
+  });
+
   it('restores unsaved wait conditions after switching a new rule to instant and back', async () => {
     const automation = buildAutomation();
     const wrapper = mountComponent({ mode: 'create', automation });

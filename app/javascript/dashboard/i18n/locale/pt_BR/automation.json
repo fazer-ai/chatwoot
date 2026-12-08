@@ -149,6 +149,7 @@
       "RESET_MESSAGE": "Alterar o evento irá redefinir as condições e eventos que você adicionou abaixo"
     },
     "CONDITION": {
+      "UNAVAILABLE_INBOX": "Caixa de entrada indisponível",
       "DELETE_MESSAGE": "Você precisa ter pelo menos uma condição para salvar",
       "CONTACT_CUSTOM_ATTR_LABEL": "Atributos personalizados do contato",
       "CONVERSATION_CUSTOM_ATTR_LABEL": "Atributos personalizados da conversa",

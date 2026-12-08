@@ -16,7 +16,7 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
   before_action :prepare_bandwidth_configuration, only: [:create, :update]
 
   def index
-    @inboxes = policy_scope(Current.account.inboxes)
+    @inboxes = inbox_scope
                .includes(:channel, :portal, :working_hours, { avatar_attachment: :blob })
                .order_by_name
   end
@@ -245,6 +245,12 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
     return if params[:reopen_owner_window_hours].nil? || params[:reopen_owner_window_hours].is_a?(Integer)
 
     render_could_not_create_error('reopen_owner_window_hours must be an integer or null')
+  end
+
+  # The inboxes the requester sees. Account#inboxes never holds the hidden WhatsApp groups inbox
+  # (Whatsapp::Groups::SystemInbox), which is listed to nobody (#1091). Enterprise extends it.
+  def inbox_scope
+    policy_scope(Current.account.inboxes)
   end
 
   def fetch_inbox

@@ -65,12 +65,18 @@ export function useEditableAutomation() {
           values: dropdownValues.find(item => item.id === condition.values[0]),
         };
       }
-      return {
-        ...base,
-        values: [...dropdownValues].filter(item =>
-          [...condition.values].includes(item.id)
-        ),
-      };
+      const values = [...dropdownValues].filter(item =>
+        [...condition.values].includes(item.id)
+      );
+      // An inbox the account no longer offers (deleted, or the hidden WhatsApp groups inbox, which
+      // is never listed, #1091) stays in the condition, marked, instead of vanishing on save.
+      if (condition.attribute_key === 'inbox_id') {
+        const known = values.map(item => item.id);
+        condition.values
+          .filter(id => !known.includes(id))
+          .forEach(id => values.push({ id, unavailable: true }));
+      }
+      return { ...base, values };
     });
   };
 
