@@ -135,6 +135,62 @@ RSpec.describe Whatsapp::Session::MediaFetchJob do
     end
   end
 
+  # An earlier release files a group's message in a hidden API inbox and keeps, on the row,
+  # the session inbox whose delivery carried the file. The history drain of that session
+  # inbox still holds the message after the swap and asks for it with three arguments.
+  context 'when a pending file sits on a message of an inbox outside the session layer' do
+    let(:system_inbox) { create(:channel_api, account: channel.account).inbox }
+    let(:system_message) do
+      conversation = create(:conversation, inbox: system_inbox, account: channel.account)
+      create(:message, conversation: conversation, inbox: system_inbox, account: channel.account, source_id: '3EB0AAAA0010',
+                       content_attributes: { 'imported' => true, 'history_media' => true, 'pending_media' => media.to_h,
+                                             'pending_media_inbox' => inbox.id })
+    end
+
+    it 'downloads through the session inbox the row names' do
+      Whatsapp::Session::HistoryMedia.fetch(system_message)
+
+      expect(backend.commands.last.message_id).to eq('3EB0AAAA0010')
+      expect(system_message.reload.attachments.first).to have_attributes(file_type: 'image')
+    end
+
+    it 'gives up on that file alone when the row names no session inbox' do
+      system_message.update!(content_attributes: system_message.content_attributes.except('pending_media_inbox'))
+
+      expect { Whatsapp::Session::HistoryMedia.fetch(system_message) }.not_to raise_error
+
+      expect(system_message.reload.content_attributes['is_unsupported']).to be(true)
+      expect(backend.commands).to be_empty
+    end
+
+    it 'looks the named inbox up in the message account only' do
+      stranger = create(:channel_whatsapp, provider: 'native', validate_provider_config: false, sync_templates: false)
+      system_message.update!(content_attributes: system_message.content_attributes.merge('pending_media_inbox' => stranger.inbox.id))
+
+      Whatsapp::Session::HistoryMedia.fetch(system_message)
+
+      expect(system_message.reload.content_attributes['is_unsupported']).to be(true)
+      expect(backend.commands).to be_empty
+    end
+  end
+
+  # A later delivery can replace the reference on the row while an older ask is still
+  # downloading. The older ask's refusal is about a file the row no longer points at, and
+  # must not mark the message or drop its wait for the newer one.
+  it 'leaves the row alone when a newer reference replaced the one it asked for' do
+    newer = model::Content::Media.new(kind: 'image', mime: 'image/jpeg', filename: 'foto.jpg',
+                                      ref: model::MediaRef.url('https://connector.test/media/def'))
+    message.update!(content_attributes: { 'history_media' => true, 'pending_media' => media.to_h })
+    allow(backend).to receive(:download_media) do
+      Message.find(message.id).update!(content_attributes: { 'history_media' => true, 'pending_media' => newer.to_h })
+      raise Whatsapp::Session::Errors::MediaUnavailable, 'gone'
+    end
+
+    described_class.perform_now(message, media.to_h)
+
+    expect(message.reload.content_attributes).to eq('history_media' => true, 'pending_media' => newer.to_h)
+  end
+
   # The job outlives the inbox's provider: converted while this sat in the queue, the
   # channel answers with a backend the session layer does not serve, and the bubble used
   # to sit empty forever with the job in the dead set.

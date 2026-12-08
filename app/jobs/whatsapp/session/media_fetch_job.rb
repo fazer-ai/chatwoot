@@ -15,6 +15,7 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # still in the queue after an upgrade or a rollback run instead of raising. A reference
   # only means something to the session that issued it, so a named inbox is asked first.
   def perform(message, content, chat = nil, inbox_id = nil)
+    @attempted = content
     return if message.attachments.any?
     return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat, inbox_id) } if imported?(message)
 
@@ -51,9 +52,13 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     conversion_refusal(channel, media)
   end
 
-  # A named inbox that no longer exists answers nil: its reference means nothing to any
-  # other session.
+  # A named inbox that no longer exists, or lives in another account, answers nil: its
+  # reference means nothing to any other session. An earlier release files a group's
+  # message in a hidden API inbox and names, on the row, the session inbox that delivered
+  # its file. The history drain asks for that file without the argument, so the row is
+  # read too.
   def delivering_channel(message, inbox_id)
+    inbox_id ||= message.content_attributes.to_h['pending_media_inbox']
     return message.inbox.channel if inbox_id.blank?
 
     Inbox.find_by(id: inbox_id, account_id: message.account_id)&.channel
@@ -78,7 +83,9 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # same thing the refresh behind a lapsed ref does, and is answered the same way when the
   # provider does not know the message.
   def conversion_refusal(channel, media)
-    return "inbox ##{channel.inbox.id} left the session layer" unless channel.session_provider?
+    # `try`: an inbox that was never a WhatsApp one (the hidden API inbox of an earlier
+    # release) has no session provider to ask about, and fails this file alone.
+    return "inbox ##{channel.inbox.id} left the session layer" unless channel.try(:session_provider?)
     return if media.ref.nil?
     return "ref was issued by a provider other than #{channel.provider}" unless media.ref.served_by?(channel.provider)
 
@@ -98,16 +105,27 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     Rails.logger.warn("[WHATSAPP SESSION] media unavailable for message #{message.id}: #{reason}")
     return spare_card(message) if message.content_attributes&.dig('imported').present? && Whatsapp::Session::HistoryMedia.readable_card?(message)
 
-    # The same file can be asked for twice at once (the drain and the button), and the other
-    # ask may have attached it by now: marking it unsupported would hide the file it got.
+    mark_unsupported(message)
+  end
+
+  # The same file can be asked for twice at once (the drain and the button), and the other
+  # ask may have attached it by now: marking it unsupported would hide the file it got.
+  #
+  # Under the same lock, the row is checked for a newer reference: a later delivery may
+  # have replaced the one this job asked for, and its wait must survive this refusal.
+  def mark_unsupported(message)
     message.with_lock do
-      next if message.attachments.any?
+      next if message.attachments.any? || superseded?(message)
 
-      message.update!(is_unsupported: true)
+      attributes = message.content_attributes.to_h.except(history_media).merge('is_unsupported' => true)
+      message.update!(content_attributes: attributes)
     end
-    return if message.content_attributes&.dig(history_media).blank?
+  end
 
-    message.with_lock { message.update!(content_attributes: message.content_attributes.except(history_media)) }
+  # `with_lock` has reloaded the row, so this reads what the latest delivery wrote.
+  def superseded?(message)
+    pending = message.content_attributes.to_h['pending_media']
+    pending.present? && @attempted.present? && pending != @attempted
   end
 
   # A history card whose header is gone keeps its text and buttons, so it is not marked
@@ -115,7 +133,7 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # delivery from asking again.
   def spare_card(message)
     message.with_lock do
-      next if message.attachments.any?
+      next if message.attachments.any? || superseded?(message)
 
       message.update!(content_attributes: message.content_attributes.except(history_media).merge('media_unavailable' => true))
     end
