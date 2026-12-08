@@ -209,6 +209,61 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     expect(moved.content_attributes['external_echo']).to be(true)
   end
 
+  # Bug: a moved message named no inbox, so a file still to come was asked of the group's first
+  # inbox (Whatsapp::Groups::Admission.media_channel), whose session never issued its reference.
+  context 'when a received file had not come yet' do
+    let!(:waiting) do
+      thread_in(first_row, last_activity_at: 2.days.ago)
+      message_in(thread_in(second_row, last_activity_at: 1.day.ago), source_id: 'WA-F', sender: participant, content: nil, created_at: 1.hour.ago)
+    end
+
+    it 'fetches it through the session of the inbox that received it' do
+      restore
+
+      expect(waiting.reload.inbox).to eq(system_inbox)
+      expect(Whatsapp::Groups::Admission.media_channel(waiting)).to eq(second_inbox.channel)
+    end
+
+    it 'keeps a pending history file in the drain of the inbox that imported it' do
+      waiting.update!(content_attributes: { 'history_media' => true })
+
+      restore
+
+      expect(Message.history_media_of(second_inbox).history_media_pending).to include(waiting)
+      expect(Message.history_media_of(first_inbox).history_media_pending).not_to include(waiting)
+    end
+  end
+
+  # Bug: the attributes were rewritten in SQL through jsonb, which Postgres prints in another form
+  # than Rails, so the message read as changed and every `with_lock` on it raised (a file download,
+  # an edit, a revoke).
+  context 'when the moved messages are read back' do
+    let!(:thread) { thread_in(first_row) }
+
+    it 'leaves a received message unchanged as Rails reads it' do
+      received = message_in(thread, source_id: 'WA-L', sender: participant, content: 'recebida',
+                                    content_attributes: { 'in_reply_to_external_id' => 'X<1>', 'is_edited' => false })
+
+      restore
+
+      read = Message.find(received.id).tap(&:content_attributes)
+      expect(read).not_to be_changed
+      expect { read.with_lock { nil } }.not_to raise_error
+    end
+
+    it 'leaves a message another number of the account wrote unchanged as Rails reads it' do
+      second_inbox.channel.update_columns(phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      second_number = create(:contact, account: account, phone_number: '+5511977776666')
+      echoed = message_in(thread, source_id: 'WA-E', sender: second_number, content_attributes: { 'in_reply_to_external_id' => 'Y&2' })
+
+      restore
+
+      read = Message.find(echoed.id).tap(&:content_attributes)
+      expect(read).to be_outgoing
+      expect(read).not_to be_changed
+    end
+  end
+
   it 'points a reply at the copy kept of the message it quoted' do
     first_thread = thread_in(first_row, last_activity_at: 2.days.ago)
     second_thread = thread_in(second_row, last_activity_at: 1.day.ago)
