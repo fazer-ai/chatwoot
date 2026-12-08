@@ -1384,8 +1384,8 @@ describe('ReplyBox', () => {
       expect(parts).toHaveLength(1);
     });
 
-    // The missing caption is a WhatsApp limit: Twilio's WhatsApp keeps today's reply.
-    it('keeps the caption on an audio sent through Twilio WhatsApp', () => {
+    // Twilio's WhatsApp goes through Meta's official API, like Cloud: no caption on audio.
+    it('splits an audio reply on Twilio WhatsApp too', () => {
       const { wrapper } = mountWith({
         inbox: { channel_type: 'Channel::TwilioSms', medium: 'whatsapp' },
         chat: REPLIABLE,
@@ -1395,7 +1395,29 @@ describe('ReplyBox', () => {
 
       const parts = wrapper.vm.getMultipleMessagesPayload('Segue o áudio');
 
-      expect(parts.map(part => part.message)).toEqual([sign('Segue o áudio')]);
+      expect(parts.map(part => part.message)).toEqual([
+        '',
+        sign('Segue o áudio'),
+      ]);
+      expect(parts[1].contentAttributes.split_reply.part).toBe(1);
+    });
+
+    // Twilio SMS is not WhatsApp: the reply goes whole, as before.
+    it('leaves a Twilio SMS audio reply whole', () => {
+      const { wrapper } = mountWith({
+        inbox: { channel_type: 'Channel::TwilioSms', medium: 'sms' },
+        chat: REPLIABLE,
+      });
+      wrapper.vm.applySignatureToMessage = sign;
+      wrapper.vm.attachedFiles = [audioFile];
+      wrapper.vm.message = 'Segue o áudio';
+      const send = vi.spyOn(wrapper.vm, 'sendMessage').mockResolvedValue();
+
+      wrapper.vm.onSendReply();
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0].message).toBe(sign('Segue o áudio'));
+      expect(send.mock.calls[0][0].files).toHaveLength(1);
     });
 
     // Every other channel sends the reply whole (getMessagePayload): audio, text and

@@ -27,10 +27,16 @@ module Whatsapp::SplitReplyOrder
 
   # A text reply on WhatsApp still inside the ceiling.
   def self.holdable?(message)
-    message.conversation.inbox.channel.is_a?(Channel::Whatsapp) &&
+    whatsapp?(message.conversation.inbox.channel) &&
       message.outgoing? && !message.private? &&
       message.attachments.none? &&
       message.created_at >= MAX_HOLD.ago
+  end
+
+  # Channel::Whatsapp on any provider, and Twilio's WhatsApp, which also goes through Meta's
+  # official API (its send writes the Twilio sid as source_id, or marks the message failed).
+  def self.whatsapp?(channel)
+    channel.is_a?(Channel::Whatsapp) || (channel.is_a?(Channel::TwilioSms) && channel.whatsapp?)
   end
 
   # The tag comes from the client, so anything but the shape the reply box writes reads as
