@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import WhatsappGroupsPage from '../WhatsappGroupsPage.vue';
 import WhatsappGroupsAPI from 'dashboard/api/whatsappGroups';
+import { useAlert } from 'dashboard/composables';
 
 const adminState = { admin: true };
 const dispatch = vi.fn();
@@ -21,6 +22,7 @@ vi.mock('dashboard/composables/useAdmin', async () => {
 vi.mock('dashboard/api/whatsappGroups', () => ({
   default: {
     inboxGroups: vi.fn(),
+    inboxGroup: vi.fn(),
     setGroupShown: vi.fn(),
     disableEverywhere: vi.fn(),
   },
@@ -40,7 +42,6 @@ const GROUPS = [
       { id: 10, name: 'Support', phone_number: null },
     ],
   },
-  { contact_id: 5, name: 'Left', shown: false, left: true, ...none },
   { contact_id: 6, name: 'Blocked', shown: true, blocked: true, ...none },
 ];
 
@@ -88,24 +89,30 @@ describe('WhatsappGroupsPage', () => {
     vi.clearAllMocks();
   });
 
-  it('offers one switch per group, and nothing for a group the number left', async () => {
+  it('offers one switch per group, a blocked one included', async () => {
     const wrapper = await mountPage();
     const rows = rowsOf(wrapper);
 
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(4);
     expect(switchOf(rows[0]).attributes('aria-checked')).toBe('false');
     expect(switchOf(rows[1]).attributes('aria-checked')).toBe('true');
     expect(switchOf(rows[2]).attributes('aria-checked')).toBe('true');
 
-    expect(switchOf(rows[3]).exists()).toBe(false);
-    expect(rows[3].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.LEFT');
-
-    expect(rows[4].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED');
-    expect(switchOf(rows[4]).exists()).toBe(true);
+    expect(rows[3].text()).toContain('INBOX_MGMT.WHATSAPP_GROUPS.BLOCKED');
+    expect(switchOf(rows[3]).exists()).toBe(true);
   });
 
   it('turns a group on and off in this inbox', async () => {
-    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({});
+    WhatsappGroupsAPI.setGroupShown.mockImplementation((_, contactId, shown) =>
+      Promise.resolve({
+        data: {
+          payload: {
+            ...GROUPS.find(g => g.contact_id === contactId),
+            shown,
+          },
+        },
+      })
+    );
     const wrapper = await mountPage();
 
     await switchOf(rowsOf(wrapper)[0]).trigger('click');
@@ -131,7 +138,7 @@ describe('WhatsappGroupsPage', () => {
       row.find('[data-testid="whatsapp-group-also-in"]').exists()
     );
 
-    expect(links).toEqual([false, false, true, false, false]);
+    expect(links).toEqual([false, false, true, false]);
   });
 
   it('lists the other inboxes in the modal, counts the ones the viewer cannot see, and turns one off there', async () => {
@@ -215,7 +222,7 @@ describe('WhatsappGroupsPage', () => {
     ).toBeUndefined();
   });
 
-  it('reads the list again only after a change made in the modal is saved', async () => {
+  it('reads that one row again only after a change made in the modal is saved', async () => {
     const order = [];
     let save;
     WhatsappGroupsAPI.setGroupShown.mockImplementation(
@@ -223,15 +230,17 @@ describe('WhatsappGroupsPage', () => {
         new Promise(resolve => {
           save = () => {
             order.push('saved');
-            resolve({});
+            resolve({ data: { payload: {} } });
           };
         })
     );
-    const wrapper = await mountPage();
-    WhatsappGroupsAPI.inboxGroups.mockImplementation(() => {
-      order.push('reloaded');
-      return Promise.resolve({ data: { payload: GROUPS } });
+    WhatsappGroupsAPI.inboxGroup.mockImplementation(() => {
+      order.push('row read');
+      return Promise.resolve({
+        data: { payload: { ...GROUPS[2], shown_elsewhere_count: 2 } },
+      });
     });
+    const wrapper = await mountPage();
 
     await rowsOf(wrapper)[2]
       .find('[data-testid="whatsapp-group-also-in"]')
@@ -245,11 +254,51 @@ describe('WhatsappGroupsPage', () => {
     save();
     await flushPromises();
 
-    expect(order).toEqual(['saved', 'reloaded']);
+    expect(order).toEqual(['saved', 'row read']);
+    expect(WhatsappGroupsAPI.inboxGroup).toHaveBeenCalledWith(7, 3);
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(1);
   });
 
-  it('turns the group off everywhere from the modal, and reloads the list', async () => {
+  // What changed in the modal shows on that row when it closes, without reading the list again.
+  it('updates the count of the other inboxes on the row when the modal closes', async () => {
+    WhatsappGroupsAPI.inboxGroup.mockResolvedValue({
+      data: {
+        payload: {
+          ...GROUPS[2],
+          shown_elsewhere_count: 1,
+          shown_elsewhere: [],
+        },
+      },
+    });
+    const wrapper = await mountPage();
+
+    await rowsOf(wrapper)[2]
+      .find('[data-testid="whatsapp-group-also-in"]')
+      .trigger('click');
+    wrapper.findComponent(stubs.Dialog).vm.close();
+    await flushPromises();
+
+    expect(
+      rowsOf(wrapper)[2]
+        .find('[data-testid="whatsapp-group-also-in"]')
+        .attributes('data-count')
+    ).toBe('1');
+    expect(rowsOf(wrapper)).toHaveLength(4);
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(1);
+  });
+
+  it('turns the group off everywhere from the modal, and updates only its row', async () => {
     WhatsappGroupsAPI.disableEverywhere.mockResolvedValue({});
+    WhatsappGroupsAPI.inboxGroup.mockResolvedValue({
+      data: {
+        payload: {
+          ...GROUPS[2],
+          shown: false,
+          shown_elsewhere_count: 0,
+          shown_elsewhere: [],
+        },
+      },
+    });
     const wrapper = await mountPage();
 
     await rowsOf(wrapper)[2]
@@ -259,7 +308,207 @@ describe('WhatsappGroupsPage', () => {
     await flushPromises();
 
     expect(WhatsappGroupsAPI.disableEverywhere).toHaveBeenCalledWith(7, 3);
-    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(2);
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(1);
+    expect(switchOf(rowsOf(wrapper)[2]).attributes('aria-checked')).toBe(
+      'false'
+    );
+  });
+
+  // The administrator keeps their place: the list does not go away, does not say it is loading
+  // and does not move while a switch is saved.
+  it('changes only the row of the switch, in place, without reading the list again', async () => {
+    let answer;
+    WhatsappGroupsAPI.setGroupShown.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          answer = resolve;
+        })
+    );
+    const wrapper = await mountPage();
+    const names = () => rowsOf(wrapper).map(row => row.text());
+    const before = names();
+
+    await switchOf(rowsOf(wrapper)[0]).trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain('INBOX_MGMT.WHATSAPP_GROUPS.LOADING');
+    expect(rowsOf(wrapper)).toHaveLength(4);
+    expect(switchOf(rowsOf(wrapper)[0]).attributes('aria-checked')).toBe(
+      'true'
+    );
+
+    answer({
+      data: {
+        payload: { ...GROUPS[0], shown: true, shown_elsewhere_count: 2 },
+      },
+    });
+    await flushPromises();
+
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(1);
+    expect(names()).toHaveLength(before.length);
+    expect(rowsOf(wrapper)[0].text()).toContain('Off here');
+    expect(switchOf(rowsOf(wrapper)[0]).attributes('aria-checked')).toBe(
+      'true'
+    );
+    expect(
+      rowsOf(wrapper)[0]
+        .find('[data-testid="whatsapp-group-also-in"]')
+        .attributes('data-count')
+    ).toBe('2');
+  });
+
+  it('puts the switch back and says so when saving fails', async () => {
+    WhatsappGroupsAPI.setGroupShown.mockRejectedValue(new Error('boom'));
+    const wrapper = await mountPage();
+
+    await switchOf(rowsOf(wrapper)[1]).trigger('click');
+    await flushPromises();
+
+    expect(switchOf(rowsOf(wrapper)[1]).attributes('aria-checked')).toBe(
+      'true'
+    );
+    expect(useAlert).toHaveBeenLastCalledWith(
+      'INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'
+    );
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(1);
+  });
+
+  it('searches the groups by name on the server', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const wrapper = await mountPage();
+      WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
+        data: { payload: [GROUPS[1]], meta: { has_more: false } },
+      });
+
+      await wrapper
+        .find('[data-testid="whatsapp-groups-search"] input')
+        .setValue('on h');
+      vi.advanceTimersByTime(1000);
+      await flushPromises();
+
+      expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
+        page: 1,
+        search: 'on h',
+        onlyShown: false,
+      });
+      expect(rowsOf(wrapper).map(row => row.text())).toEqual([
+        expect.stringContaining('On here'),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Only the groups on here, and turning one off there leaves it in place until the list is read
+  // again.
+  it('lists only the groups on here, without dropping one turned off there', async () => {
+    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({
+      data: { payload: { ...GROUPS[1], shown: false } },
+    });
+    const wrapper = await mountPage();
+    WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
+      data: { payload: [GROUPS[1], GROUPS[2]], meta: { has_more: false } },
+    });
+
+    const onlyShown = wrapper
+      .findAll('[data-testid="whatsapp-groups-filter"] button')
+      .find(button =>
+        button.text().includes('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN')
+      );
+    await onlyShown.trigger('click');
+    await flushPromises();
+
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
+      page: 1,
+      search: '',
+      onlyShown: true,
+    });
+    expect(rowsOf(wrapper)).toHaveLength(2);
+
+    await switchOf(rowsOf(wrapper)[0]).trigger('click');
+    await flushPromises();
+
+    expect(rowsOf(wrapper)).toHaveLength(2);
+    expect(switchOf(rowsOf(wrapper)[0]).attributes('aria-checked')).toBe(
+      'false'
+    );
+  });
+
+  // A filter keeps the rows on screen while it is read, instead of trading them for "Loading".
+  it('keeps the list on screen while a filter is read', async () => {
+    const wrapper = await mountPage();
+    WhatsappGroupsAPI.inboxGroups.mockReturnValue(new Promise(() => {}));
+
+    await wrapper
+      .findAll('[data-testid="whatsapp-groups-filter"] button')
+      .find(button =>
+        button.text().includes('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN')
+      )
+      .trigger('click');
+    await flushPromises();
+
+    expect(rowsOf(wrapper)).toHaveLength(4);
+    expect(wrapper.text()).not.toContain('INBOX_MGMT.WHATSAPP_GROUPS.LOADING');
+  });
+
+  // A group that got activity moves up a page, so the next page can repeat one already shown.
+  it('does not list a group twice when the next page repeats it', async () => {
+    WhatsappGroupsAPI.inboxGroups
+      .mockResolvedValueOnce({
+        data: { payload: GROUPS.slice(0, 2), meta: { has_more: true } },
+      })
+      .mockResolvedValueOnce({
+        data: { payload: GROUPS.slice(1, 3), meta: { has_more: false } },
+      });
+    const wrapper = mount(WhatsappGroupsPage, {
+      props: { inbox: { id: 7 } },
+      global: { stubs },
+    });
+    await flushPromises();
+
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === 'INBOX_MGMT.WHATSAPP_GROUPS.LOAD_MORE')
+      .trigger('click');
+    await flushPromises();
+
+    expect(rowsOf(wrapper).map(row => row.text())).toEqual([
+      expect.stringContaining('Off here'),
+      expect.stringContaining('On here'),
+      expect.stringContaining('On here and elsewhere'),
+    ]);
+  });
+
+  // Switching the filter twice quickly: the answer to the first, arriving last, is dropped.
+  it('keeps the answer to the newest filter when an older one arrives later', async () => {
+    const wrapper = await mountPage();
+    let answerFirst;
+    WhatsappGroupsAPI.inboxGroups
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          answerFirst = resolve;
+        })
+      )
+      .mockResolvedValueOnce({
+        data: { payload: [GROUPS[0]], meta: { has_more: false } },
+      });
+    const tab = label =>
+      wrapper
+        .findAll('[data-testid="whatsapp-groups-filter"] button')
+        .find(button => button.text().includes(label));
+
+    await tab('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN').trigger('click');
+    await tab('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.ALL').trigger('click');
+    await flushPromises();
+    answerFirst({
+      data: { payload: [GROUPS[1], GROUPS[2]], meta: { has_more: false } },
+    });
+    await flushPromises();
+
+    expect(rowsOf(wrapper).map(row => row.text())).toEqual([
+      expect.stringContaining('Off here'),
+    ]);
   });
 
   it('turns showing new groups on and off through the inbox', async () => {
@@ -312,7 +561,11 @@ describe('WhatsappGroupsPage', () => {
     await loadMore.trigger('click');
     await flushPromises();
 
-    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, 2);
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
+      page: 2,
+      search: '',
+      onlyShown: false,
+    });
     expect(rowsOf(wrapper)).toHaveLength(2);
   });
 

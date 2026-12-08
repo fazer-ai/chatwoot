@@ -79,12 +79,89 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(row.reload).not_to be_group_enabled
     end
 
-    it 'lists a group this number left as left' do
+    # A group the number left cannot be turned on here, so the tab does not list it, and it comes
+    # back when the number rejoins.
+    it 'leaves out a group this number left, and lists it again once the number is back' do
       row.mark_group_left!
 
       get base_url, headers: admin.create_new_auth_token, as: :json
+      expect(response.parsed_body['payload']).to eq([])
 
-      expect(response.parsed_body['payload'].first).to include('left' => true)
+      row.reload.mark_group_rejoined!
+
+      get base_url, headers: admin.create_new_auth_token, as: :json
+      expect(response.parsed_body['payload'].pluck('contact_id')).to eq([group_contact.id])
+    end
+
+    # Written by a worker from the release before the column, during a rolling deploy.
+    it 'leaves out a group marked left the old way, on the contact' do
+      group_contact.update!(additional_attributes: { 'group_left' => true })
+
+      get base_url, headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['payload']).to eq([])
+    end
+
+    # Activity first, then when WhatsApp says the group was created, then when this inbox first
+    # saw it (for a group whose creation is unknown), then the name.
+    it 'orders by activity, then by creation, then by when the inbox first saw it, then by name' do
+      same_day = 3.days.ago
+      row.update!(group_last_activity_at: nil, created_at: same_day)
+      group_contact.update!(name: 'Ômega', additional_attributes: {})
+      add = lambda do |n, name, activity: nil, created: nil, seen: same_day|
+        contact = create(:contact, account: account, identifier: ["1203630000000001#{n}", 'g.us'].join('@'), group_type: :group, name: name,
+                                   additional_attributes: { 'group_created_at' => created&.to_i }.compact)
+        create(:contact_inbox, contact: contact, inbox: inbox, source_id: "1203630000000001#{n}", group_last_activity_at: activity,
+                               created_at: seen)
+        contact
+      end
+      older_activity = add.call(10, 'Zeta', activity: 2.hours.ago, created: 1.day.ago)
+      newer_activity = add.call(11, 'Yota', activity: 1.minute.ago)
+      old_group = add.call(12, 'Xis', created: 2.years.ago)
+      new_group = add.call(13, 'Vê', created: 2.days.ago)
+      seen_recently = add.call(14, 'Uva', seen: 1.hour.ago)
+      beta = add.call(15, 'beta')
+      alpha = add.call(16, 'Alfa')
+
+      get base_url, headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['payload'].pluck('contact_id'))
+        .to eq([newer_activity, older_activity, new_group, old_group, seen_recently, alpha, beta, group_contact].map(&:id))
+    end
+
+    it 'finds groups by name, a page at a time' do
+      stub_const("#{Api::V1::Accounts::Inboxes::WhatsappGroupsController}::PER_PAGE", 1)
+      group_contact.update!(name: 'Equipe Norte')
+      south = create(:contact, account: account, identifier: ['120363000000000012', 'g.us'].join('@'), group_type: :group, name: 'Equipe Sul')
+      create(:contact_inbox, contact: south, inbox: inbox, source_id: '120363000000000012', group_last_activity_at: 1.minute.ago)
+      other = create(:contact, account: account, identifier: ['120363000000000013', 'g.us'].join('@'), group_type: :group, name: 'Diretoria')
+      create(:contact_inbox, contact: other, inbox: inbox, source_id: '120363000000000013', group_last_activity_at: Time.current)
+
+      get base_url, params: { q: 'equipe' }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].pluck('contact_id')).to eq([south.id])
+      expect(response.parsed_body['meta']).to include('has_more' => true)
+
+      get base_url, params: { q: 'equipe', page: 2 }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].pluck('contact_id')).to eq([group_contact.id])
+      expect(response.parsed_body['meta']).to include('has_more' => false)
+    end
+
+    # A search is text, not a pattern: `%` and `_` match only themselves.
+    it 'reads the search literally' do
+      get base_url, params: { q: '%' }, headers: admin.create_new_auth_token
+
+      expect(response.parsed_body['payload']).to eq([])
+    end
+
+    it 'lists only the groups on here when asked' do
+      on = create(:contact, account: account, identifier: ['120363000000000012', 'g.us'].join('@'), group_type: :group, name: 'Ligado')
+      create(:contact_inbox, contact: on, inbox: inbox, source_id: '120363000000000012', group_enabled: true)
+
+      get base_url, params: { shown: 'true' }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].pluck('contact_id')).to eq([on.id])
+
+      get base_url, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].pluck('contact_id')).to contain_exactly(on.id, group_contact.id)
     end
 
     it 'lists the groups a page at a time, most recently active first' do
@@ -103,6 +180,25 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
     it 'refuses an agent who cannot see the inbox' do
       get base_url, headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unauthorized)
+    end
+  end
+
+  describe 'GET show' do
+    # What the tab reads for one row when the modal of the other inboxes closes.
+    it 'answers with one row as the list shows it' do
+      create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_enabled: true)
+      create(:inbox_member, user: agent, inbox: inbox)
+
+      get "#{base_url}/#{group_contact.id}", headers: agent.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body['payload']).to include('contact_id' => group_contact.id, 'shown' => false, 'shown_elsewhere_count' => 1)
+    end
+
+    it 'refuses an agent who cannot see the inbox' do
+      get "#{base_url}/#{group_contact.id}", headers: agent.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:unauthorized)
     end
@@ -140,6 +236,7 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
       expect(response).to have_http_status(:ok)
       expect(row.reload).to be_group_enabled
+      expect(response.parsed_body['payload']).to include('contact_id' => group_contact.id, 'shown' => true)
 
       show(false)
 
@@ -165,6 +262,17 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
       expect(response).to have_http_status(:ok)
       expect(row.reload).not_to be_group_enabled
       expect(owner.reload).to be_group_enabled
+    end
+
+    # The tab updates the row in place from this answer instead of reading the list again.
+    it 'answers with the row as the list shows it, the other inboxes included' do
+      create(:contact_inbox, contact: group_contact, inbox: other_inbox, source_id: '120363000000000010', group_enabled: true)
+
+      show(true)
+
+      expect(response.parsed_body['payload']).to include('contact_id' => group_contact.id, 'name' => 'Equipe', 'size' => 12,
+                                                         'shown' => true, 'shown_elsewhere_count' => 1)
+      expect(response.parsed_body['payload']['shown_elsewhere'].pluck('id')).to eq([other_inbox.id])
     end
 
     it 'refuses to show a group whose number left it' do
