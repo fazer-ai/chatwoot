@@ -1,0 +1,118 @@
+require 'rails_helper'
+
+# The hidden inbox WhatsApp groups are kept in (Whatsapp::Groups::SystemInbox) is a storage detail
+# and is never shown to anyone (#1091). Every endpoint that lists inboxes or names a conversation's
+# inbox is read here, by an administrator, who sees the most, and none may carry it: not its id
+# where an inbox is listed, and not its name anywhere. A group's conversation is named after the
+# real inboxes it is seen through instead.
+describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
+  include_context 'with a WhatsApp group in two Baileys inboxes'
+
+  let(:admin) { create(:user, account: account, role: :administrator, name: 'Admin') }
+  let(:agent_x) { agent_of(inbox_x) }
+  let(:base) { "/api/v1/accounts/#{account.id}" }
+  let(:reports) { "/api/v2/accounts/#{account.id}" }
+  let(:range) { { since: 1.day.ago.to_i.to_s, until: 1.day.from_now.to_i.to_s } }
+  let(:system_name) { Whatsapp::Groups::SystemInbox::NAME }
+
+  before do
+    inbox_x.update!(name: 'Vendas')
+    inbox_y.update!(name: 'Suporte')
+    group_on_in(inbox_x, inbox_y)
+    Current.user = admin
+    create(:message, conversation: group_conversation, inbox: system_inbox, account: account, message_type: :outgoing,
+                     content: 'resposta', sender: admin, sent_via_inbox_id: inbox_x.id, source_id: 'WA-OUT-1')
+    Current.reset
+  end
+
+  def read(path, params = {}, user: admin)
+    get path, params: params, headers: user.create_new_auth_token
+    expect(response).to have_http_status(:success), "#{path} answered #{response.status}"
+    response.body
+  end
+
+  def expect_hidden(body, ids: [])
+    expect(body).not_to include(system_name)
+    expect(ids.map(&:to_i)).not_to include(system_inbox.id)
+  end
+
+  describe 'inbox lists' do
+    it 'lists no system inbox, whatever the caller asks for' do
+      asks = [{}, { include_system: true }]
+      [admin, agent_x].each do |user|
+        asks.each do |params|
+          body = read("#{base}/inboxes", params, user: user)
+          expect_hidden(body, ids: JSON.parse(body)['payload'].pluck('id'))
+        end
+      end
+    end
+  end
+
+  describe 'search' do
+    it 'names the group conversation after its real inboxes, for an administrator and for an agent' do
+      { admin => %w[Suporte Vendas], agent_x => %w[Vendas] }.each do |user, names|
+        body = read("#{base}/search/conversations", { q: group_source_id }, user: user)
+        result = JSON.parse(body)['payload']['conversations'].find { |row| row['id'] == group_conversation.display_id }
+        expect(result).to be_present
+        expect_hidden(body, ids: [result.dig('inbox', 'id')].compact)
+        expect(result['inboxes'].pluck('name')).to eq(names)
+      end
+    end
+  end
+
+  describe 'reports' do
+    it 'has no system inbox row in the inbox summary' do
+      body = read("#{reports}/summary_reports/inbox", range)
+      expect_hidden(body, ids: JSON.parse(body).pluck('id'))
+    end
+
+    it 'has no system inbox row in the inbox CSV export' do
+      expect_hidden(read("#{reports}/reports/inboxes", range))
+    end
+
+    it 'has no system inbox row in the outgoing messages by inbox' do
+      body = read("#{reports}/reports/outgoing_messages_count", range.merge(group_by: 'inbox'))
+      expect_hidden(body, ids: JSON.parse(body).pluck('id'))
+    end
+
+    it 'has no system inbox row in the inbox by label matrix' do
+      body = read("#{reports}/reports/inbox_label_matrix", range)
+      expect_hidden(body, ids: JSON.parse(body)['inboxes'].pluck('id'))
+    end
+
+    it 'names the group conversation of a drilldown after its real inboxes' do
+      body = read("#{reports}/reports/drilldown",
+                  range.merge(metric: 'conversations_count', type: 'account', group_by: 'day',
+                              bucket_timestamp: Time.zone.now.beginning_of_day.to_i.to_s))
+      record = JSON.parse(body)['payload'].map { |row| row['conversation'] }.find { |row| row['id'] == group_conversation.id }
+      expect(record).to be_present
+      expect_hidden(body, ids: [record['inbox_id']])
+      expect(record['inbox_name']).to eq('Vendas, Suporte')
+    end
+
+    it 'refuses the system inbox as a drilldown target' do
+      get "#{reports}/reports/drilldown",
+          params: range.merge(metric: 'conversations_count', type: 'inbox', id: system_inbox.id, group_by: 'day',
+                              bucket_timestamp: Time.zone.now.beginning_of_day.to_i.to_s),
+          headers: admin.create_new_auth_token
+      expect(response).to have_http_status(:not_found)
+    end
+  end
+
+  describe 'texts written for a person' do
+    it 'titles the new conversation push after the inboxes the agent sees' do
+      notification = Notification.new(account: account, user: agent_x, notification_type: 'conversation_creation',
+                                      primary_actor: group_conversation)
+      expect(notification.push_message_title).to include('Vendas')
+      expect(notification.push_message_title).not_to include(system_name)
+    end
+
+    it 'names the inboxes the agent sees in the new conversation email' do
+      mail = AgentNotifications::ConversationNotificationsMailer.with(account: account)
+                                                                .conversation_creation(group_conversation, agent_x, nil).deliver_now
+      expect(mail.subject).to include('Vendas')
+      expect(mail.subject).not_to include('Suporte')
+      expect(mail.subject + mail.body.encoded).not_to include(system_name)
+    end
+  end
+end
