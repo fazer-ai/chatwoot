@@ -287,7 +287,8 @@
       "SEARCH_PLACEHOLDER": "Buscar grupos por nombre",
       "FILTER": {
         "ALL": "Todos",
-        "SHOWN": "Activados"
+        "SHOWN": "Activados",
+        "HIDDEN": "Desactivados"
       },
       "LOAD_ERROR": "No se pudieron cargar los grupos de esta bandeja.",
       "SAVE_ERROR": "No se pudo guardar el cambio.",
@@ -310,6 +311,28 @@
         "TOGGLE_ARIA": "Mostrar {groupName} en {inboxName}",
         "SHOWN_IN": "El grupo ahora aparece en {inboxName}.",
         "HIDDEN_IN": "El grupo ya no aparece en {inboxName}."
+      },
+      "BULK": {
+        "TURN_ON_ALL": "Activar todos",
+        "TURN_OFF_ALL": "Desactivar todos",
+        "SCOPE": "Solo los grupos listados con la búsqueda y el filtro actuales.",
+        "CONFIRM_ON_TITLE": "¿Activar {count} grupo? | ¿Activar {count} grupos?",
+        "CONFIRM_OFF_TITLE": "¿Desactivar {count} grupo? | ¿Desactivar {count} grupos?",
+        "CONFIRM_ON_DESCRIPTION": "Los agentes de esta bandeja empiezan a ver la conversación de cada grupo activado. Los grupos de los que salió el número quedan fuera.",
+        "CONFIRM_OFF_DESCRIPTION": "Los agentes de esta bandeja dejan de ver la conversación de cada grupo desactivado.",
+        "CONFIRM_ON": "Activar",
+        "CONFIRM_OFF": "Desactivar",
+        "CANCEL": "Cancelar",
+        "NOTHING_ON": "Todos los grupos listados ya están activados.",
+        "NOTHING_OFF": "Todos los grupos listados ya están desactivados.",
+        "RUNNING_ON": "Activando grupos: {processed} de {total}",
+        "RUNNING_OFF": "Desactivando grupos: {processed} de {total}",
+        "DONE_ON": "{count} grupo activado. | {count} grupos activados.",
+        "DONE_OFF": "{count} grupo desactivado. | {count} grupos desactivados.",
+        "FAILURES": "No se pudo cambiar:",
+        "STOPPED": "La acción se detuvo antes del final.",
+        "SUPERSEDED": "Una acción más nueva reemplazó a esta.",
+        "DISMISS": "Cerrar"
       }
     }
   }

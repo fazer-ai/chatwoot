@@ -17,7 +17,8 @@ import TabBar from 'dashboard/components-next/tabbar/TabBar.vue';
 // The WhatsApp groups this inbox's number is in, and whether each one is on here. Each inbox
 // turns a group on or off on its own, and the group's one conversation is seen through every
 // inbox it is on in (GroupAudience on the server). The other inboxes a group is on in are
-// opened in a modal, where each can be turned off, or all of them at once.
+// opened in a modal, where each can be turned off, or all of them at once. Every group listed
+// can also be turned on or off in one action (Whatsapp::Groups::Bulk on the server).
 const props = defineProps({
   inbox: { type: Object, required: true },
 });
@@ -33,9 +34,9 @@ const isLoadingMore = ref(false);
 const savingIds = ref(new Set());
 const savingAutoShow = ref(false);
 const hasMore = ref(false);
-// Found by name on the server, and narrowed to the groups on here.
+// Found by name on the server, and narrowed to the groups on here (`shown`) or off (`hidden`).
 const search = ref('');
-const onlyShown = ref(false);
+const filter = ref('all');
 
 const elsewhereDialog = ref(null);
 // The group the modal is about, and its other inboxes with their state as changed in the modal.
@@ -68,8 +69,12 @@ const setAutoShow = async value => {
 
 const query = () => ({
   search: search.value.trim(),
-  onlyShown: onlyShown.value,
+  filter: filter.value,
 });
+
+// Under a filter, a group switched to the other state no longer belongs to the list.
+const leavesList = shown =>
+  (filter.value === 'shown' && !shown) || (filter.value === 'hidden' && shown);
 
 // Each search or filter reads the list from its first page again, and an answer to one that was
 // replaced since is dropped, so a slow answer never overwrites a newer one.
@@ -96,8 +101,8 @@ const fetchGroups = async () => {
   }
 };
 
-// Groups turned off under the "On" filter whose save is still on its way: their rows are gone here
-// but the server still counts them.
+// Groups switched out of the filter whose save is still on its way: their rows are gone here but
+// the server still counts them.
 const droppingIds = new Set();
 
 // The next page starts after the rows the server still lists in front of it: those on screen, plus
@@ -140,12 +145,18 @@ onBeforeUnmount(() => clearTimeout(searchTimer));
 const filterTabs = computed(() => [
   { key: 'all', label: t('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.ALL') },
   { key: 'shown', label: t('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN') },
+  { key: 'hidden', label: t('INBOX_MGMT.WHATSAPP_GROUPS.FILTER.HIDDEN') },
 ]);
+const filterIndex = computed(() =>
+  Math.max(
+    filterTabs.value.findIndex(tab => tab.key === filter.value),
+    0
+  )
+);
 
 const setFilter = tab => {
-  const shown = tab.key === 'shown';
-  if (shown === onlyShown.value) return;
-  onlyShown.value = shown;
+  if (tab.key === filter.value) return;
+  filter.value = tab.key;
   fetchGroups();
 };
 
@@ -165,8 +176,9 @@ const replaceRow = row => {
 
 const isSaving = group => savingIds.value.has(group.contact_id);
 
-// Under "On", a group turned off no longer belongs to the list: its row goes at once and the others
-// stay where they are. A failure puts it back where it was, while the same list is still shown.
+// Under a filter, a group switched to the other state no longer belongs to the list: its row goes at
+// once and the others stay where they are. A failure puts it back where it was, while the same list
+// is still shown.
 const dropRow = contactId => {
   const index = groups.value.findIndex(group => group.contact_id === contactId);
   if (index === -1) return null;
@@ -174,13 +186,13 @@ const dropRow = contactId => {
   return { row, index };
 };
 
-// The switch moves at once and, but for a group turned off under "On", the row stays where it is:
+// The switch moves at once and, but for a group switched out of the filter, the row stays where it is:
 // only that row changes, with what the server answered. A failure puts the switch back.
 const setShown = async (group, shown, message) => {
   const contactId = group.contact_id;
   const previous = group.shown;
   const current = listRequest;
-  const dropped = onlyShown.value && !shown ? dropRow(contactId) : null;
+  const dropped = leavesList(shown) ? dropRow(contactId) : null;
   if (dropped) droppingIds.add(contactId);
   else replaceRow({ contact_id: contactId, shown });
   savingIds.value.add(contactId);
@@ -210,15 +222,15 @@ const setShown = async (group, shown, message) => {
   }
 };
 
-// Reads one group again, for its row only. Under "On", a group the modal turned off here (turning
-// it off everywhere does) leaves the list like one turned off on its own switch.
+// Reads one group again, for its row only. Under a filter, a group the modal turned off here (turning
+// it off everywhere does) leaves the list like one switched on its own row.
 const refreshRow = async contactId => {
   try {
     const { data } = await WhatsappGroupsAPI.inboxGroup(
       props.inbox.id,
       contactId
     );
-    if (onlyShown.value && !data.payload.shown) dropRow(contactId);
+    if (leavesList(!!data.payload.shown)) dropRow(contactId);
     else replaceRow(data.payload);
   } catch {
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_ERROR'));
@@ -317,7 +329,7 @@ const disableEverywhere = async () => {
       shown: false,
     }));
     // Off everywhere, this inbox included.
-    if (onlyShown.value) dropRow(group.contact_id);
+    if (leavesList(false)) dropRow(group.contact_id);
     else {
       replaceRow({
         contact_id: group.contact_id,
@@ -364,7 +376,7 @@ const detailsOf = group => {
   return details.join(SEPARATOR);
 };
 
-const isFiltered = computed(() => !!query().search || onlyShown.value);
+const isFiltered = computed(() => !!query().search || filter.value !== 'all');
 // "Loading" only stands in for a list there is not yet: a search or a filter keeps the rows on
 // screen until the answer replaces them.
 const isFirstLoad = computed(
@@ -372,7 +384,151 @@ const isFirstLoad = computed(
 );
 const isEmpty = computed(() => !isLoading.value && groups.value.length === 0);
 
-onMounted(fetchGroups);
+// Turning every listed group on or off. The count asked before running is the server's, under the
+// same search and filter, and the work runs on the server in the background: the tab reads its
+// progress, switches the rows it changed as it goes, and finds it again when the page is opened
+// while it is still running.
+const bulkDialog = ref(null);
+// What the confirmation is about: the target state, the count and the list it was counted for.
+const bulkPending = ref(null);
+const bulkCounting = ref(false);
+const bulkStarting = ref(false);
+// The operation being followed, as the server last answered it.
+const bulkOperation = ref(null);
+const bulkRunning = computed(() => bulkOperation.value?.status === 'running');
+const BULK_POLL = 1000;
+let bulkTimer = null;
+// The groups of the operation already switched here.
+let bulkApplied = new Set();
+
+const applyBulk = operation => {
+  (operation.changed_contact_ids || []).forEach(contactId => {
+    if (bulkApplied.has(contactId)) return;
+    bulkApplied.add(contactId);
+    if (leavesList(operation.shown)) dropRow(contactId);
+    else replaceRow({ contact_id: contactId, shown: operation.shown });
+  });
+};
+
+const bulkMessage = operation => {
+  const count = operation.changed;
+  return operation.shown
+    ? t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.DONE_ON', { count }, count)
+    : t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.DONE_OFF', { count }, count);
+};
+
+const pollBulk = async () => {
+  clearTimeout(bulkTimer);
+  try {
+    const { data } = await WhatsappGroupsAPI.bulkStatus(props.inbox.id);
+    const operation = data.payload;
+    if (!operation) return;
+    if (operation.id !== bulkOperation.value?.id) bulkApplied = new Set();
+    bulkOperation.value = operation;
+    applyBulk(operation);
+    if (operation.status === 'running') {
+      bulkTimer = setTimeout(pollBulk, BULK_POLL);
+    } else if (operation.status === 'done') {
+      useAlert(bulkMessage(operation));
+    }
+  } catch {
+    bulkTimer = setTimeout(pollBulk, BULK_POLL * 5);
+  }
+};
+
+const askBulk = async shown => {
+  const scope = query();
+  bulkCounting.value = true;
+  try {
+    const { data } = await WhatsappGroupsAPI.bulkSetShown(props.inbox.id, {
+      shown,
+      ...scope,
+      dryRun: true,
+    });
+    if (!data.count) {
+      useAlert(
+        shown
+          ? t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.NOTHING_ON')
+          : t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.NOTHING_OFF')
+      );
+      return;
+    }
+    bulkPending.value = { shown, count: data.count, ...scope };
+    bulkDialog.value?.open();
+  } catch {
+    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
+  } finally {
+    bulkCounting.value = false;
+  }
+};
+
+const runBulk = async () => {
+  const pending = bulkPending.value;
+  if (!pending) return;
+  bulkStarting.value = true;
+  try {
+    const { data } = await WhatsappGroupsAPI.bulkSetShown(props.inbox.id, {
+      shown: pending.shown,
+      search: pending.search,
+      filter: pending.filter,
+    });
+    bulkApplied = new Set();
+    bulkOperation.value = data.payload;
+    bulkDialog.value?.close();
+    bulkTimer = setTimeout(pollBulk, BULK_POLL);
+  } catch {
+    useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
+  } finally {
+    bulkStarting.value = false;
+  }
+};
+
+const bulkTitle = computed(() => {
+  const pending = bulkPending.value;
+  if (!pending) return '';
+  const { count } = pending;
+  return pending.shown
+    ? t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_ON_TITLE', { count }, count)
+    : t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_OFF_TITLE', { count }, count);
+});
+
+const bulkProgress = computed(() => {
+  const operation = bulkOperation.value;
+  if (!operation) return '';
+  const params = { processed: operation.processed, total: operation.total };
+  return operation.shown
+    ? t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.RUNNING_ON', params)
+    : t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.RUNNING_OFF', params);
+});
+
+const bulkFailures = computed(() =>
+  (bulkOperation.value?.failures || []).map(failure => failure.name)
+);
+
+const dismissBulk = () => {
+  bulkOperation.value = null;
+};
+
+// An operation still running when the page opens is followed again. A finished one is not shown.
+const resumeBulk = async () => {
+  if (!isAdmin.value) return;
+  try {
+    const { data } = await WhatsappGroupsAPI.bulkStatus(props.inbox.id);
+    if (data.payload?.status !== 'running') return;
+    bulkOperation.value = data.payload;
+    bulkApplied = new Set(data.payload.changed_contact_ids || []);
+    bulkTimer = setTimeout(pollBulk, BULK_POLL);
+  } catch {
+    // The list works without it.
+  }
+};
+
+onBeforeUnmount(() => clearTimeout(bulkTimer));
+
+onMounted(() => {
+  fetchGroups();
+  resumeBulk();
+});
 </script>
 
 <template>
@@ -412,13 +568,77 @@ onMounted(fetchGroups);
             :aria-label="t('INBOX_MGMT.WHATSAPP_GROUPS.SEARCH_PLACEHOLDER')"
           />
         </div>
+        <div
+          v-if="isAdmin"
+          class="flex gap-2"
+          data-testid="whatsapp-groups-bulk"
+        >
+          <NextButton
+            sm
+            faded
+            slate
+            data-testid="whatsapp-groups-bulk-on"
+            :label="t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.TURN_ON_ALL')"
+            :disabled="bulkRunning || bulkCounting"
+            @click="askBulk(true)"
+          />
+          <NextButton
+            sm
+            faded
+            slate
+            data-testid="whatsapp-groups-bulk-off"
+            :label="t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.TURN_OFF_ALL')"
+            :disabled="bulkRunning || bulkCounting"
+            @click="askBulk(false)"
+          />
+        </div>
         <div data-testid="whatsapp-groups-filter">
           <TabBar
             :tabs="filterTabs"
-            :initial-active-tab="onlyShown ? 1 : 0"
+            :initial-active-tab="filterIndex"
             @tab-changed="setFilter"
           />
         </div>
+      </div>
+      <div
+        v-if="bulkOperation"
+        class="flex flex-col gap-1 p-3 mb-2 text-sm rounded-lg bg-n-alpha-2 text-n-slate-12"
+        role="status"
+        data-testid="whatsapp-groups-bulk-status"
+        :data-status="bulkOperation.status"
+      >
+        <div class="flex items-center justify-between gap-3">
+          <span v-if="bulkRunning" data-testid="whatsapp-groups-bulk-progress">
+            {{ bulkProgress }}
+          </span>
+          <span v-else data-testid="whatsapp-groups-bulk-result">
+            {{ bulkMessage(bulkOperation) }}
+            <template v-if="bulkOperation.status === 'failed'">
+              {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.STOPPED') }}
+            </template>
+            <template v-else-if="bulkOperation.status === 'superseded'">
+              {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.SUPERSEDED') }}
+            </template>
+          </span>
+          <NextButton
+            v-if="!bulkRunning"
+            xs
+            ghost
+            slate
+            :label="t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.DISMISS')"
+            @click="dismissBulk"
+          />
+        </div>
+        <span
+          v-if="bulkFailures.length"
+          class="text-xs text-n-ruby-11"
+          data-testid="whatsapp-groups-bulk-failures"
+        >
+          {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.FAILURES') }}
+          <span data-testid="whatsapp-groups-bulk-failure-names">
+            {{ bulkFailures.join(', ') }}
+          </span>
+        </span>
       </div>
       <p v-if="isFirstLoad" class="text-sm text-n-slate-11">
         {{ t('INBOX_MGMT.WHATSAPP_GROUPS.LOADING') }}
@@ -582,6 +802,35 @@ onMounted(fetchGroups);
             notVisibleCount
           )
         }}
+      </p>
+    </Dialog>
+    <Dialog
+      v-if="isAdmin"
+      ref="bulkDialog"
+      :title="bulkTitle"
+      :description="
+        bulkPending?.shown
+          ? t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_ON_DESCRIPTION')
+          : t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_OFF_DESCRIPTION')
+      "
+      :cancel-button-label="t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CANCEL')"
+      :confirm-button-label="
+        bulkPending?.shown
+          ? t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_ON')
+          : t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_OFF')
+      "
+      :is-loading="bulkStarting"
+      data-testid="whatsapp-groups-bulk-dialog"
+      @confirm="runBulk"
+      @close="bulkPending = null"
+    >
+      <p
+        v-if="
+          bulkPending && (bulkPending.search || bulkPending.filter !== 'all')
+        "
+        class="text-xs text-n-slate-11"
+      >
+        {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.SCOPE') }}
       </p>
     </Dialog>
   </div>

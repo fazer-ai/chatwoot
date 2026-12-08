@@ -287,7 +287,8 @@
       "SEARCH_PLACEHOLDER": "Search groups by name",
       "FILTER": {
         "ALL": "All",
-        "SHOWN": "On"
+        "SHOWN": "On",
+        "HIDDEN": "Off"
       },
       "LOAD_ERROR": "Could not load the groups of this inbox.",
       "SAVE_ERROR": "Could not save the change.",
@@ -310,6 +311,28 @@
         "TOGGLE_ARIA": "Show {groupName} in {inboxName}",
         "SHOWN_IN": "The group now shows in {inboxName}.",
         "HIDDEN_IN": "The group no longer shows in {inboxName}."
+      },
+      "BULK": {
+        "TURN_ON_ALL": "Turn on all",
+        "TURN_OFF_ALL": "Turn off all",
+        "SCOPE": "Only the groups listed under the current search and filter.",
+        "CONFIRM_ON_TITLE": "Turn on {count} group? | Turn on {count} groups?",
+        "CONFIRM_OFF_TITLE": "Turn off {count} group? | Turn off {count} groups?",
+        "CONFIRM_ON_DESCRIPTION": "Agents of this inbox start seeing the conversation of each group turned on. Groups the number left are not included.",
+        "CONFIRM_OFF_DESCRIPTION": "Agents of this inbox stop seeing the conversation of each group turned off.",
+        "CONFIRM_ON": "Turn on",
+        "CONFIRM_OFF": "Turn off",
+        "CANCEL": "Cancel",
+        "NOTHING_ON": "Every group listed is already on.",
+        "NOTHING_OFF": "Every group listed is already off.",
+        "RUNNING_ON": "Turning on groups: {processed} of {total}",
+        "RUNNING_OFF": "Turning off groups: {processed} of {total}",
+        "DONE_ON": "{count} group turned on. | {count} groups turned on.",
+        "DONE_OFF": "{count} group turned off. | {count} groups turned off.",
+        "FAILURES": "Could not change:",
+        "STOPPED": "The action stopped before the end.",
+        "SUPERSEDED": "A newer action replaced this one.",
+        "DISMISS": "Dismiss"
       }
     }
   }

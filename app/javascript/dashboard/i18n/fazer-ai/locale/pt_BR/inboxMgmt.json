@@ -287,7 +287,8 @@
       "SEARCH_PLACEHOLDER": "Buscar grupos pelo nome",
       "FILTER": {
         "ALL": "Todos",
-        "SHOWN": "Ligados"
+        "SHOWN": "Ligados",
+        "HIDDEN": "Desligados"
       },
       "LOAD_ERROR": "Não foi possível carregar os grupos desta caixa.",
       "SAVE_ERROR": "Não foi possível salvar a alteração.",
@@ -310,6 +311,28 @@
         "TOGGLE_ARIA": "Mostrar {groupName} em {inboxName}",
         "SHOWN_IN": "O grupo agora aparece em {inboxName}.",
         "HIDDEN_IN": "O grupo não aparece mais em {inboxName}."
+      },
+      "BULK": {
+        "TURN_ON_ALL": "Ligar todos",
+        "TURN_OFF_ALL": "Desligar todos",
+        "SCOPE": "Só os grupos listados com a busca e o filtro atuais.",
+        "CONFIRM_ON_TITLE": "Ligar {count} grupo? | Ligar {count} grupos?",
+        "CONFIRM_OFF_TITLE": "Desligar {count} grupo? | Desligar {count} grupos?",
+        "CONFIRM_ON_DESCRIPTION": "Os agentes desta caixa passam a ver a conversa de cada grupo ligado. Grupos de que o número saiu ficam de fora.",
+        "CONFIRM_OFF_DESCRIPTION": "Os agentes desta caixa deixam de ver a conversa de cada grupo desligado.",
+        "CONFIRM_ON": "Ligar",
+        "CONFIRM_OFF": "Desligar",
+        "CANCEL": "Cancelar",
+        "NOTHING_ON": "Todos os grupos listados já estão ligados.",
+        "NOTHING_OFF": "Todos os grupos listados já estão desligados.",
+        "RUNNING_ON": "Ligando grupos: {processed} de {total}",
+        "RUNNING_OFF": "Desligando grupos: {processed} de {total}",
+        "DONE_ON": "{count} grupo ligado. | {count} grupos ligados.",
+        "DONE_OFF": "{count} grupo desligado. | {count} grupos desligados.",
+        "FAILURES": "Não foi possível mudar:",
+        "STOPPED": "A ação parou antes do fim.",
+        "SUPERSEDED": "Uma ação mais nova substituiu esta.",
+        "DISMISS": "Fechar"
       }
     }
   }

@@ -5,6 +5,8 @@
 # and it is listed again when the number rejoins.
 class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::BaseController
   PER_PAGE = 100
+  # The tab's filter, for a bulk action: all, the groups on here, or those off.
+  BULK_FILTERS = { nil => nil, '' => nil, 'shown' => 'true', 'hidden' => 'false' }.freeze
 
   # Activity is only recorded when a message arrives, so most groups have none for a while: then
   # the most recently created group on WhatsApp first, then, for a group whose creation the
@@ -22,19 +24,18 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
 
   before_action :fetch_inbox
   before_action -> { authorize @inbox, :show? }, only: [:index, :show]
-  before_action -> { authorize @inbox, :update? }, only: [:update, :disable_everywhere]
+  before_action -> { authorize @inbox, :update? }, only: [:update, :disable_everywhere, :bulk, :bulk_status]
 
   rescue_from Whatsapp::Groups::Enable::NotAMember do
     render json: { error: 'not_a_member' }, status: :unprocessable_entity
   end
 
-  # `q` finds groups by name, and `shown=true` keeps only those on here. `offset` says how many rows
-  # the caller already holds, and wins over `page`: the tab drops a group turned off under the shown
-  # filter, so the list shrinks under it and a fixed page would skip a group.
+  # `q` finds groups by name, `shown=true` keeps only those on here and `shown=false` those off.
+  # `offset` says how many rows the caller already holds, and wins over `page`: the tab drops a group
+  # switched out of its filter, so the list shrinks under it and a fixed page would skip a group.
   def index
-    @page = [params[:page].to_i, 1].max
-    offset = params[:offset].present? ? [params[:offset].to_i, 0].max : (@page - 1) * PER_PAGE
-    rows = filtered(group_rows).offset(offset).limit(PER_PAGE + 1).to_a
+    rows = filtered(group_rows, query: params[:q].to_s, shown: params[:shown].to_s.presence)
+           .offset(list_offset).limit(PER_PAGE + 1).to_a
     @has_more = rows.size > PER_PAGE
     @memberships = rows.first(PER_PAGE)
     @elsewhere = enabled_elsewhere(@memberships)
@@ -58,6 +59,26 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     render_row(membership.reload)
   end
 
+  # Turns on (`shown: true`) or off every group the tab lists under the search `q` and the filter
+  # (`filter`: `shown` or `hidden`), in the background (Whatsapp::Groups::Bulk). With `dry_run`, only
+  # counts the groups it would change. Parameters are checked as JSON types, since a string or a list
+  # would otherwise be read as some other scope.
+  def bulk
+    return render json: { error: 'invalid_params' }, status: :unprocessable_entity unless valid_bulk_params?
+
+    rows = filtered(group_scope, query: params[:q].to_s, shown: BULK_FILTERS[params[:filter]])
+    if params[:dry_run]
+      render json: { count: Whatsapp::Groups::Bulk.targets(rows, shown: params[:shown]).unscope(:order).count }
+    else
+      render json: { payload: Whatsapp::Groups::Bulk.start(inbox: @inbox, rows: rows, shown: params[:shown]) }, status: :accepted
+    end
+  end
+
+  # The inbox's current bulk action, running or finished, or null.
+  def bulk_status
+    render json: { payload: Whatsapp::Groups::Bulk.current(@inbox) }
+  end
+
   # Turns the group off in every inbox it is on in, this one included.
   def disable_everywhere
     Whatsapp::Groups::Disable.everywhere(group_membership.contact)
@@ -76,15 +97,28 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     render :show
   end
 
-  def group_rows
-    @inbox.contact_inboxes.joins(:contact).merge(Contact.group_type_group).group_not_left
-          .includes(contact: { avatar_attachment: :blob })
-          .order(*ORDER)
+  def list_offset
+    @page = [params[:page].to_i, 1].max
+    params[:offset].present? ? [params[:offset].to_i, 0].max : (@page - 1) * PER_PAGE
   end
 
-  def filtered(rows)
-    rows = rows.group_enabled if params[:shown].to_s == 'true'
-    query = params[:q].to_s.strip
+  def group_rows
+    group_scope.includes(contact: { avatar_attachment: :blob })
+  end
+
+  def group_scope
+    @inbox.contact_inboxes.joins(:contact).merge(Contact.group_type_group).group_not_left.order(*ORDER)
+  end
+
+  def valid_bulk_params?
+    [true, false].include?(params[:shown]) && BULK_FILTERS.key?(params[:filter]) &&
+      (params[:q].nil? || params[:q].is_a?(String)) && [nil, true, false].include?(params[:dry_run])
+  end
+
+  # `shown` is `'true'`, `'false'` or nil for all.
+  def filtered(rows, query:, shown:)
+    rows = rows.where(group_enabled: shown == 'true') if %w[true false].include?(shown)
+    query = query.strip
     return rows if query.empty?
 
     rows.where('contacts.name ILIKE ?', "%#{ContactInbox.sanitize_sql_like(query)}%")

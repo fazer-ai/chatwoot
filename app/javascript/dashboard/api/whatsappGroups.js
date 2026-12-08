@@ -12,11 +12,12 @@ class WhatsappGroupsAPI extends ApiClient {
   }
 
   // A page of the inbox's groups from `offset` (the rows already listed): `search` finds them by
-  // name, `onlyShown` keeps those on here.
-  inboxGroups(inboxId, { offset = 0, search = '', onlyShown = false } = {}) {
+  // name, `filter` keeps those on here (`shown`) or those off (`hidden`).
+  inboxGroups(inboxId, { offset = 0, search = '', filter = 'all' } = {}) {
     const params = { offset };
     if (search) params.q = search;
-    if (onlyShown) params.shown = true;
+    if (filter === 'shown') params.shown = true;
+    if (filter === 'hidden') params.shown = false;
     return axios.get(`${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups`, {
       params,
     });
@@ -34,6 +35,29 @@ class WhatsappGroupsAPI extends ApiClient {
     return axios.patch(
       `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/${contactId}`,
       { shown }
+    );
+  }
+
+  // Turns on (`shown`) or off every group listed under `search` and `filter`, in the background,
+  // and answers with the operation. With `dryRun`, only counts the groups it would change.
+  bulkSetShown(
+    inboxId,
+    { shown, search = '', filter = 'all', dryRun = false }
+  ) {
+    const body = { shown };
+    if (search) body.q = search;
+    if (filter !== 'all') body.filter = filter;
+    if (dryRun) body.dry_run = true;
+    return axios.post(
+      `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/bulk`,
+      body
+    );
+  }
+
+  // The inbox's current bulk operation, running or finished, or null.
+  bulkStatus(inboxId) {
+    return axios.get(
+      `${this.baseUrl()}/inboxes/${inboxId}/whatsapp_groups/bulk`
     );
   }
 

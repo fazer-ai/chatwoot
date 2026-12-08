@@ -438,6 +438,8 @@ Rails.application.routes.draw do
             resources :agent_bot_observers, only: [:index, :create, :destroy], module: :inboxes
             resources :whatsapp_groups, only: [:index, :show, :update], module: :inboxes do
               post :disable_everywhere, on: :member
+              post :bulk, on: :collection
+              get :bulk, on: :collection, action: :bulk_status
             end
             post :setup_channel_provider, on: :member
             post :request_pairing_code, on: :member
