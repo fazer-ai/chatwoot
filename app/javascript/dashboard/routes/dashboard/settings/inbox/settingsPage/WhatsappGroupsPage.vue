@@ -32,7 +32,6 @@ const isLoadingMore = ref(false);
 // The groups whose switch is being saved. More than one can be at once.
 const savingIds = ref(new Set());
 const savingAutoShow = ref(false);
-const page = ref(1);
 const hasMore = ref(false);
 // Found by name on the server, and narrowed to the groups on here.
 const search = ref('');
@@ -82,11 +81,10 @@ const fetchGroups = async () => {
   isLoading.value = true;
   try {
     const { data } = await WhatsappGroupsAPI.inboxGroups(props.inbox.id, {
-      page: 1,
+      offset: 0,
       ...query(),
     });
     if (current !== listRequest) return;
-    page.value = 1;
     groups.value = [...data.payload];
     hasMore.value = data.meta?.has_more ?? false;
   } catch {
@@ -98,18 +96,27 @@ const fetchGroups = async () => {
   }
 };
 
+// Groups turned off under the "On" filter whose save is still on its way: their rows are gone here
+// but the server still counts them.
+const droppingIds = new Set();
+
+// The next page starts after the rows the server still lists in front of it: those on screen, plus
+// the ones dropped here whose save has not landed yet.
 const loadMore = async () => {
   const current = listRequest;
   isLoadingMore.value = true;
   try {
     const { data } = await WhatsappGroupsAPI.inboxGroups(props.inbox.id, {
-      page: page.value + 1,
+      offset: groups.value.length + droppingIds.size,
       ...query(),
     });
     if (current !== listRequest) return;
-    page.value += 1;
-    // A group that moved up a page since (new activity) is already listed.
-    const listed = new Set(groups.value.map(group => group.contact_id));
+    // A group that moved up a page since (new activity) is already listed, and one being dropped
+    // stays out.
+    const listed = new Set([
+      ...groups.value.map(group => group.contact_id),
+      ...droppingIds,
+    ]);
     groups.value = [
       ...groups.value,
       ...data.payload.filter(group => !listed.has(group.contact_id)),
@@ -158,12 +165,24 @@ const replaceRow = row => {
 
 const isSaving = group => savingIds.value.has(group.contact_id);
 
-// The switch moves at once and the row stays where it is, whatever filter is on: only that row
-// changes, with what the server answered. A failure puts the switch back.
+// Under "On", a group turned off no longer belongs to the list: its row goes at once and the others
+// stay where they are. A failure puts it back where it was, while the same list is still shown.
+const dropRow = contactId => {
+  const index = groups.value.findIndex(group => group.contact_id === contactId);
+  if (index === -1) return null;
+  const [row] = groups.value.splice(index, 1);
+  return { row, index };
+};
+
+// The switch moves at once and, but for a group turned off under "On", the row stays where it is:
+// only that row changes, with what the server answered. A failure puts the switch back.
 const setShown = async (group, shown, message) => {
   const contactId = group.contact_id;
   const previous = group.shown;
-  replaceRow({ contact_id: contactId, shown });
+  const current = listRequest;
+  const dropped = onlyShown.value && !shown ? dropRow(contactId) : null;
+  if (dropped) droppingIds.add(contactId);
+  else replaceRow({ contact_id: contactId, shown });
   savingIds.value.add(contactId);
   try {
     const { data } = await WhatsappGroupsAPI.setGroupShown(
@@ -171,24 +190,36 @@ const setShown = async (group, shown, message) => {
       contactId,
       shown
     );
-    if (data?.payload?.contact_id === contactId) replaceRow(data.payload);
+    if (!dropped && data?.payload?.contact_id === contactId) {
+      replaceRow(data.payload);
+    }
     useAlert(message);
   } catch {
-    replaceRow({ contact_id: contactId, shown: previous });
+    if (dropped && current === listRequest) {
+      groups.value.splice(dropped.index, 0, {
+        ...dropped.row,
+        shown: previous,
+      });
+    } else if (!dropped) {
+      replaceRow({ contact_id: contactId, shown: previous });
+    }
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.SAVE_ERROR'));
   } finally {
+    droppingIds.delete(contactId);
     savingIds.value.delete(contactId);
   }
 };
 
-// Reads one group again, for its row only.
+// Reads one group again, for its row only. Under "On", a group the modal turned off here (turning
+// it off everywhere does) leaves the list like one turned off on its own switch.
 const refreshRow = async contactId => {
   try {
     const { data } = await WhatsappGroupsAPI.inboxGroup(
       props.inbox.id,
       contactId
     );
-    replaceRow(data.payload);
+    if (onlyShown.value && !data.payload.shown) dropRow(contactId);
+    else replaceRow(data.payload);
   } catch {
     useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_ERROR'));
   }

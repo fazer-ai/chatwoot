@@ -28,10 +28,13 @@ class Api::V1::Accounts::Inboxes::WhatsappGroupsController < Api::V1::Accounts::
     render json: { error: 'not_a_member' }, status: :unprocessable_entity
   end
 
-  # `q` finds groups by name, and `shown=true` keeps only those on here.
+  # `q` finds groups by name, and `shown=true` keeps only those on here. `offset` says how many rows
+  # the caller already holds, and wins over `page`: the tab drops a group turned off under the shown
+  # filter, so the list shrinks under it and a fixed page would skip a group.
   def index
     @page = [params[:page].to_i, 1].max
-    rows = filtered(group_rows).offset((@page - 1) * PER_PAGE).limit(PER_PAGE + 1).to_a
+    offset = params[:offset].present? ? [params[:offset].to_i, 0].max : (@page - 1) * PER_PAGE
+    rows = filtered(group_rows).offset(offset).limit(PER_PAGE + 1).to_a
     @has_more = rows.size > PER_PAGE
     @memberships = rows.first(PER_PAGE)
     @elsewhere = enabled_elsewhere(@memberships)
