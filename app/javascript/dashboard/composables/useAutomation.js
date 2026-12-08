@@ -135,11 +135,16 @@ export function useAutomation(startValue = null) {
     const action = automation.value.actions[index];
     const newActions = [...automation.value.actions];
 
-    // For scheduled messages, initialize with default delay
-    const actionParams =
-      action.action_name === 'create_scheduled_message'
-        ? [{ delay_minutes: DEFAULT_SCHEDULED_MESSAGE_DELAY_MINUTES }]
-        : [];
+    // Actions whose params are an object start from a usable shape.
+    const initialParams = {
+      create_scheduled_message: [
+        { delay_minutes: DEFAULT_SCHEDULED_MESSAGE_DELAY_MINUTES },
+      ],
+      send_interactive_list: [
+        { body: '', button_text: '', items: [{ title: '', description: '' }] },
+      ],
+    };
+    const actionParams = initialParams[action.action_name] || [];
 
     newActions[index] = {
       ...newActions[index],

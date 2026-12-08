@@ -108,6 +108,25 @@ RSpec.describe AutomationRules::ActionService do
       end
     end
 
+    describe '#perform with send_interactive_list action' do
+      let(:list_params) { { 'body' => 'Escolha:', 'button_text' => 'Opções', 'items' => [{ 'title' => 'Falar com vendas' }] } }
+
+      before { rule.update!(actions: [{ action_name: 'send_interactive_list', action_params: [list_params] }]) }
+
+      it 'sends the menu configured on the rule' do
+        expect { described_class.new(rule, account, conversation).perform }.to change(conversation.messages, :count).by(1)
+
+        expect(conversation.messages.last.content).to eq("Escolha:\n\n1. Falar com vendas")
+      end
+
+      it 'does not send the menu on a tweet' do
+        twitter_inbox = create(:inbox, channel: create(:channel_twitter_profile, account: account))
+        tweet = create(:conversation, inbox: twitter_inbox, additional_attributes: { type: 'tweet' })
+
+        expect { described_class.new(rule, account, tweet).perform }.not_to change(Message, :count)
+      end
+    end
+
     describe '#perform with send_email_to_team action' do
       let!(:team) { create(:team, account: account) }
 

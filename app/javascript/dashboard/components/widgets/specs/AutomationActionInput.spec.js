@@ -43,4 +43,23 @@ describe('AutomationActionInput', () => {
       false
     );
   });
+
+  it('edits an interactive list action with its own fields', () => {
+    const wrapper = mountInput({
+      modelValue: { action_name: 'send_interactive_list', action_params: [] },
+      actionTypes: [
+        {
+          key: 'send_interactive_list',
+          label: 'Send interactive list',
+          inputType: 'interactive_list',
+        },
+      ],
+    });
+
+    expect(
+      wrapper
+        .findComponent({ name: 'AutomationActionInteractiveListInput' })
+        .exists()
+    ).toBe(true);
+  });
 });

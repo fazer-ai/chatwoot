@@ -242,3 +242,5 @@ app/models/concerns/composed_attachment_checks.rb: Check recorded video notes be
 # widget plays as a rectangle.
 app/builders/messages/message_builder.rb: Keep source-ID-tagged widget replies as ordinary videos  # PR#1018
 app/javascript/dashboard/components/widgets/conversation/ReplyBox.vue: Keep split replies in delivery order in conversation history  # deferred to #1040 (PR#1039 r2)
+app/services/whatsapp/providers/base_service.rb: Send the WhatsApp list action as a JSON object  # PR#1054 r1: pre-existing upstream encoding, unchanged by this PR and already delivering lists from bots
+app/services/automation_rules/interactive_list_service.rb: Fit the numbered fallback to the destination channel  # PR#1054 r1: same as a long send_message on those channels, not a new limit

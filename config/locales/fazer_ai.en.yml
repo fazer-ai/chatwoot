@@ -42,6 +42,17 @@ en:
       scheduled_message:
         delay_out_of_range: Delay must be between 1 minute and 999 days
         content_attachment_or_template_required: Scheduled message must have content, attachment, or template
+      interactive_list:
+        body_required: The interactive list needs a message text
+        body_too_long: The interactive list message can have at most 1024 characters
+        button_text_required: The interactive list needs a button text
+        button_text_too_long: The interactive list button text can have at most 20 characters
+        items_count: The interactive list needs between 1 and 10 options
+        items_invalid: Each interactive list option needs a title
+        item_title_required: Each interactive list option needs a title
+        item_title_too_long: An interactive list option title can have at most 24 characters
+        item_description_too_long: An interactive list option description can have at most 72 characters
+        item_titles_not_unique: The interactive list option titles must be different from each other
     scheduled_messages:
       cannot_delete_processed: Cannot delete a scheduled message that has already been sent or failed
     conversations:

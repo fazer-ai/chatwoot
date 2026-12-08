@@ -149,6 +149,91 @@ describe('validateAutomation', () => {
   });
 });
 
+describe('validateAutomation with an interactive list', () => {
+  const list = {
+    body: 'Escolha o atendimento:',
+    button_text: 'Ver opções',
+    items: [
+      { title: 'Falar com vendas', description: 'Planos e preços' },
+      { title: 'Suporte', description: '' },
+    ],
+  };
+  const errorFor = params =>
+    validateAutomation({
+      name: 'Menu',
+      description: 'Triagem',
+      event_name: 'message_created',
+      conditions: [
+        {
+          attribute_key: 'message_type',
+          filter_operator: 'equal_to',
+          values: 'incoming',
+        },
+      ],
+      actions: [
+        { action_name: 'send_interactive_list', action_params: [params] },
+      ],
+    }).action_0;
+
+  it('accepts a complete list', () => {
+    expect(errorFor(list)).toBeUndefined();
+  });
+
+  it.each([
+    ['a blank body', { body: '  ' }],
+    ['a blank button text', { button_text: '' }],
+    ['no options', { items: [] }],
+    [
+      'an option without a title',
+      { items: [{ title: ' ', description: 'x' }] },
+    ],
+  ])('flags %s as incomplete', (_label, overrides) => {
+    expect(errorFor({ ...list, ...overrides })).toBe(
+      'INTERACTIVE_LIST_INCOMPLETE'
+    );
+  });
+
+  it.each([
+    ['a button text over 20 characters', { button_text: 'b'.repeat(21) }],
+    ['a title over 24 characters', { items: [{ title: 't'.repeat(25) }] }],
+    [
+      'a description over 72 characters',
+      { items: [{ title: 'Suporte', description: 'd'.repeat(73) }] },
+    ],
+    [
+      'more than 10 options',
+      {
+        items: Array.from({ length: 11 }, (_, i) => ({ title: `Opção ${i}` })),
+      },
+    ],
+  ])('flags %s as over the limits', (_label, overrides) => {
+    expect(errorFor({ ...list, ...overrides })).toBe(
+      'INTERACTIVE_LIST_TOO_LONG'
+    );
+  });
+
+  it('counts an emoji as one character, like the API', () => {
+    expect(
+      errorFor({ ...list, items: [{ title: `📦${'a'.repeat(23)}` }] })
+    ).toBeUndefined();
+  });
+
+  it('treats a field that is not text as missing', () => {
+    expect(errorFor({ ...list, button_text: 12 })).toBe(
+      'INTERACTIVE_LIST_INCOMPLETE'
+    );
+  });
+
+  it('flags titles that differ only in case', () => {
+    expect(
+      errorFor({
+        ...list,
+        items: [{ title: 'Suporte' }, { title: 'suporte ' }],
+      })
+    ).toBe('INTERACTIVE_LIST_DUPLICATE_TITLES');
+  });
+});
+
 describe('parseRouteFilters', () => {
   const condition = {
     attribute_key: 'created_at',
