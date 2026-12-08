@@ -1,5 +1,6 @@
 <script setup>
-import { computed, reactive } from 'vue';
+import { computed, reactive, watch } from 'vue';
+import { groupNumberOrder } from './helpers/groupNumberOrder';
 import Message from './Message.vue';
 import CampaignMessage from './CampaignMessage.vue';
 import { MESSAGE_TYPES } from './constants.js';
@@ -176,19 +177,24 @@ const isGroupConversation = computed(
   () => currentChat.value?.group_type === 'group'
 );
 
-// The account's numbers a WhatsApp group thread names, in a fixed order: the inboxes the group is
-// seen through and every number a loaded message went out through, by id, less the hidden inbox
-// that holds the conversation. Each bubble takes its number's color from its place here, so two
-// numbers in one thread never share a color (up to the size of the palette).
+// The account's numbers a WhatsApp group thread names, in the order their colors follow, kept per
+// conversation so loading older pages only appends (helpers/groupNumberOrder).
+const keptGroupNumberOrder = reactive(new Map());
 const groupNumberIds = computed(() => {
   if (!isGroupConversation.value) return [];
-  const ids = new Set(currentChat.value?.audience_inbox_ids || []);
-  visibleMessages.value.forEach(message => {
-    const sentVia = message.sentViaInboxId ?? message.sent_via_inbox_id;
-    if (sentVia) ids.add(sentVia);
+  return groupNumberOrder({
+    kept: keptGroupNumberOrder.get(currentChat.value?.id),
+    audienceInboxIds: currentChat.value?.audience_inbox_ids,
+    messages: visibleMessages.value,
+    hiddenInboxId: currentChat.value?.inbox_id,
   });
-  ids.delete(currentChat.value?.inbox_id);
-  return [...ids].sort((a, b) => a - b);
+});
+watch(groupNumberIds, order => {
+  const chatId = currentChat.value?.id;
+  const kept = keptGroupNumberOrder.get(chatId) || [];
+  if (chatId && order.length > kept.length) {
+    keptGroupNumberOrder.set(chatId, order);
+  }
 });
 
 // Reactions stay out of the timeline: they render as chips on the message they

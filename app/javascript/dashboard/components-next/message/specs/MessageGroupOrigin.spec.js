@@ -136,6 +136,41 @@ describe('Message in a WhatsApp group', () => {
     expect(origin).toMatchObject({ inboxName: 'Suporte', agentName: 'Bruno' });
   });
 
+  it('names the number picked for a reply still on its way', () => {
+    const origin = mountGroupMessage({
+      messageType: 1,
+      status: 'progress',
+      sendAsInboxId: 2,
+      sender: agentFromSupport.sender,
+    }).vm.groupOrigin;
+
+    expect(origin).toMatchObject({ inboxId: 2, inboxName: 'Suporte' });
+  });
+
+  it('keeps the agent and the color of a number deleted since', () => {
+    const origin = mountGroupMessage({
+      ...agentFromSupport,
+      sentViaInboxId: 6,
+      sentViaInboxName: null,
+    }).vm.groupOrigin;
+
+    expect(origin).toMatchObject({ inboxName: '', agentName: 'Bruno' });
+    expect(origin.colorClass).toBeTruthy();
+  });
+
+  // Baileys stores what was typed on the phone sender-less and with no echo flag.
+  it('paints a Baileys phone message as the company’s, not a bot’s', () => {
+    const wrapper = mountGroupMessage({
+      messageType: 1,
+      sentViaInboxId: 1,
+      sender: null,
+      contentAttributes: { externalSenderName: 'WhatsApp' },
+    });
+
+    expect(wrapper.vm.variant).toBe('agent');
+    expect(container(wrapper).classes()).toContain('justify-end');
+  });
+
   it('keeps a participant from outside the account on the left', () => {
     setGroupPerspective(CONVERSATION_ID, 1);
     const wrapper = mountGroupMessage({

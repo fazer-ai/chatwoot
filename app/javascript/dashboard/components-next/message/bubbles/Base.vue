@@ -176,7 +176,9 @@ const replyToPreview = computed(() => {
         data-testid="message-group-origin-inbox"
       >
         <Icon :icon="groupOrigin.inboxIcon" class="size-3.5 shrink-0" />
-        <bdi class="truncate">{{ groupOrigin.inboxName }}</bdi>
+        <bdi v-if="groupOrigin.inboxName" class="truncate">
+          {{ groupOrigin.inboxName }}
+        </bdi>
       </span>
       <span
         v-if="groupOrigin.agentName"

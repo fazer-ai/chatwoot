@@ -157,6 +157,9 @@ const props = defineProps({
   isGroupConversation: { type: Boolean, default: false },
   // The account's numbers the group thread names, in the order their colors follow (MessageList).
   groupNumberIds: { type: Array, default: () => [] },
+  // The number picked in "Send as" for a reply still on its way (the optimistic message the
+  // composer adds before the server answers with sentViaInboxId).
+  sendAsInboxId: { type: Number, default: null },
   private: { type: Boolean, default: false },
   sender: { type: Object, default: null },
   senderId: { type: Number, default: null },
@@ -234,6 +237,7 @@ const GROUP_NUMBER_CLASSES = [
   'bg-n-ruby-4 text-n-ruby-12',
   'bg-n-amber-4 text-n-amber-12',
   'bg-n-iris-4 text-n-iris-12',
+  'bg-n-violet-4 text-n-violet-12',
 ];
 
 // In a WhatsApp group every message one of the account's numbers sent, from Chatwoot or typed on
@@ -245,23 +249,24 @@ const groupOrigin = computed(() => {
   if (!props.isGroupConversation || props.private) return null;
   const sentByAccount = [MESSAGE_TYPES.OUTGOING, MESSAGE_TYPES.TEMPLATE];
   if (!sentByAccount.includes(props.messageType)) return null;
-  if (!props.sentViaInboxId) return null;
+  const inboxId = props.sentViaInboxId ?? props.sendAsInboxId;
+  if (!inboxId) return null;
 
-  const viaInbox = inboxGetter.value(props.sentViaInboxId);
+  // A number deleted since keeps its id on the message but no name: the header still shows the
+  // agent and the number's color.
+  const viaInbox = inboxGetter.value(inboxId);
   const inboxName = viaInbox?.name || props.sentViaInboxName || '';
-  if (!inboxName) return null;
 
   // MessageList camelizes the payload, so the display name arrives as availableName.
   const sender = props.sender || {};
   const agentName =
     sender.availableName || sender.available_name || sender.name || '';
-  const position = props.groupNumberIds.indexOf(props.sentViaInboxId);
+  const position = props.groupNumberIds.indexOf(inboxId);
   const index =
-    (position >= 0 ? position : props.sentViaInboxId) %
-    GROUP_NUMBER_CLASSES.length;
+    (position >= 0 ? position : inboxId) % GROUP_NUMBER_CLASSES.length;
 
   return {
-    inboxId: props.sentViaInboxId,
+    inboxId,
     inboxName,
     agentName,
     // A number the agent has no access to is not in the inbox list, but a group is always WhatsApp.
@@ -299,6 +304,10 @@ const variant = computed(() => {
   if (props.contentAttributes?.externalEcho) {
     return MESSAGE_VARIANTS.AGENT;
   }
+
+  // What one of the account's numbers sent in a group with no sender is a message typed on the
+  // phone (Baileys stores it sender-less, with no echo flag), the company's like any other.
+  if (groupOrigin.value && !props.sender) return MESSAGE_VARIANTS.AGENT;
 
   const isBot =
     props.sender?.type === SENDER_TYPES.AGENT_BOT ||
