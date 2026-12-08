@@ -25,6 +25,8 @@ vi.mock('dashboard/api/whatsappGroups', () => ({
     inboxGroup: vi.fn(),
     setGroupShown: vi.fn(),
     disableEverywhere: vi.fn(),
+    bulkSetShown: vi.fn(),
+    bulkStatus: vi.fn(),
   },
 }));
 
@@ -50,7 +52,13 @@ const stubs = {
   Avatar: true,
   // The native dialog is not rendered by jsdom: its content and buttons are.
   Dialog: {
-    props: ['title', 'confirmButtonLabel', 'showConfirmButton'],
+    props: {
+      title: { type: String, default: '' },
+      description: { type: String, default: '' },
+      confirmButtonLabel: { type: String, default: '' },
+      // As in the real dialog.
+      showConfirmButton: { type: Boolean, default: true },
+    },
     emits: ['confirm', 'close'],
     methods: {
       open() {},
@@ -59,7 +67,7 @@ const stubs = {
       },
     },
     template:
-      '<div data-testid="dialog"><slot /><button v-if="showConfirmButton" data-testid="dialog-confirm" @click="$emit(\'confirm\')">{{ confirmButtonLabel }}</button></div>',
+      '<div data-testid="dialog"><p data-testid="dialog-description">{{ description }}</p><slot /><button v-if="showConfirmButton" data-testid="dialog-confirm" @click="$emit(\'confirm\')">{{ confirmButtonLabel }}</button></div>',
   },
   NextButton: {
     props: ['label'],
@@ -87,6 +95,7 @@ describe('WhatsappGroupsPage', () => {
   beforeEach(() => {
     adminState.admin = true;
     vi.clearAllMocks();
+    WhatsappGroupsAPI.bulkStatus.mockResolvedValue({ data: { payload: null } });
   });
 
   it('offers one switch per group, a blocked one included', async () => {
@@ -488,7 +497,7 @@ describe('WhatsappGroupsPage', () => {
       expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
         offset: 0,
         search: 'on h',
-        onlyShown: false,
+        filter: 'all',
       });
       expect(rowsOf(wrapper).map(row => row.text())).toEqual([
         expect.stringContaining('On here'),
@@ -517,7 +526,7 @@ describe('WhatsappGroupsPage', () => {
     expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
       offset: 0,
       search: '',
-      onlyShown: true,
+      filter: 'shown',
     });
     expect(rowsOf(wrapper)).toHaveLength(2);
   });
@@ -670,7 +679,7 @@ describe('WhatsappGroupsPage', () => {
     expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
       offset: 1,
       search: '',
-      onlyShown: true,
+      filter: 'shown',
     });
     expect(rowsOf(wrapper).map(row => row.text())).toEqual([
       expect.stringContaining('On here and elsewhere'),
@@ -815,7 +824,7 @@ describe('WhatsappGroupsPage', () => {
     expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
       offset: 2,
       search: '',
-      onlyShown: true,
+      filter: 'shown',
     });
     expect(rowsOf(wrapper).map(row => row.text())).toEqual([
       expect.stringContaining('On here and elsewhere'),
@@ -846,7 +855,7 @@ describe('WhatsappGroupsPage', () => {
     expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
       offset: 1,
       search: '',
-      onlyShown: false,
+      filter: 'all',
     });
     expect(rowsOf(wrapper)).toHaveLength(2);
   });
@@ -870,5 +879,228 @@ describe('WhatsappGroupsPage', () => {
         .find('[data-testid="whatsapp-group-elsewhere-row"] button')
         .attributes('disabled')
     ).toBeDefined();
+  });
+
+  it('lists only the groups off here under Off, and drops one turned on there', async () => {
+    const wrapper = await mountPage();
+    WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
+      data: { payload: [GROUPS[0]], meta: { has_more: false } },
+    });
+    WhatsappGroupsAPI.setGroupShown.mockResolvedValue({
+      data: { payload: { ...GROUPS[0], shown: true } },
+    });
+
+    await filterTab(
+      wrapper,
+      'INBOX_MGMT.WHATSAPP_GROUPS.FILTER.HIDDEN'
+    ).trigger('click');
+    await flushPromises();
+    expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenLastCalledWith(7, {
+      offset: 0,
+      search: '',
+      filter: 'hidden',
+    });
+
+    await switchOf(rowsOf(wrapper)[0]).trigger('click');
+    await flushPromises();
+    expect(rowsOf(wrapper)).toHaveLength(0);
+  });
+
+  describe('turning every listed group on or off', () => {
+    const bulkButton = (wrapper, shown) =>
+      wrapper.find(
+        `[data-testid="whatsapp-groups-bulk-${shown ? 'on' : 'off'}"]`
+      );
+    const bulkConfirm = wrapper =>
+      wrapper
+        .findAll('[data-testid="dialog-confirm"]')
+        .find(button =>
+          button.text().startsWith('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM')
+        );
+    const operation = attributes => ({
+      id: 'op-1',
+      shown: false,
+      status: 'running',
+      total: 2,
+      processed: 0,
+      changed: 0,
+      changed_contact_ids: [],
+      failures: [],
+      ...attributes,
+    });
+
+    afterEach(() => vi.useRealTimers());
+
+    it('counts the groups first, under the search and filter of the list, and asks before running', async () => {
+      const wrapper = await mountPage();
+      WhatsappGroupsAPI.bulkSetShown.mockResolvedValueOnce({
+        data: { count: 2 },
+      });
+      await wrapper
+        .find('[data-testid="whatsapp-groups-search"] input')
+        .setValue('On here');
+
+      await bulkButton(wrapper, false).trigger('click');
+      await flushPromises();
+
+      expect(WhatsappGroupsAPI.bulkSetShown).toHaveBeenCalledTimes(1);
+      expect(WhatsappGroupsAPI.bulkSetShown).toHaveBeenLastCalledWith(7, {
+        shown: false,
+        search: 'On here',
+        filter: 'all',
+        dryRun: true,
+      });
+      expect(wrapper.text()).toContain(
+        'INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_OFF_DESCRIPTION'
+      );
+      expect(bulkConfirm(wrapper).exists()).toBe(true);
+    });
+
+    it('runs nothing when no listed group would change', async () => {
+      const wrapper = await mountPage();
+      WhatsappGroupsAPI.bulkSetShown.mockResolvedValueOnce({
+        data: { count: 0 },
+      });
+
+      await bulkButton(wrapper, true).trigger('click');
+      await flushPromises();
+
+      expect(useAlert).toHaveBeenCalledWith(
+        'INBOX_MGMT.WHATSAPP_GROUPS.BULK.NOTHING_ON'
+      );
+      expect(WhatsappGroupsAPI.bulkSetShown).toHaveBeenCalledTimes(1);
+    });
+
+    it('switches the rows as the server changes them, and reports the result with the failures by name', async () => {
+      vi.useFakeTimers();
+      const wrapper = await mountPage();
+      WhatsappGroupsAPI.bulkSetShown
+        .mockResolvedValueOnce({ data: { count: 2 } })
+        .mockResolvedValueOnce({ data: { payload: operation() } });
+      WhatsappGroupsAPI.bulkStatus
+        .mockResolvedValueOnce({
+          data: {
+            payload: operation({
+              processed: 1,
+              changed: 1,
+              changed_contact_ids: [2],
+            }),
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            payload: operation({
+              status: 'done',
+              processed: 2,
+              changed: 1,
+              changed_contact_ids: [2],
+              failures: [{ contact_id: 3, name: 'On here and elsewhere' }],
+            }),
+          },
+        });
+
+      await bulkButton(wrapper, false).trigger('click');
+      await flushPromises();
+      await bulkConfirm(wrapper).trigger('click');
+      await flushPromises();
+
+      expect(WhatsappGroupsAPI.bulkSetShown).toHaveBeenLastCalledWith(7, {
+        shown: false,
+        search: '',
+        filter: 'all',
+      });
+      expect(
+        wrapper.find('[data-testid="whatsapp-groups-bulk-progress"]').exists()
+      ).toBe(true);
+      expect(bulkButton(wrapper, true).attributes('disabled')).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+      expect(switchOf(rowsOf(wrapper)[1]).attributes('aria-checked')).toBe(
+        'false'
+      );
+      expect(switchOf(rowsOf(wrapper)[2]).attributes('aria-checked')).toBe(
+        'true'
+      );
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+      const status = wrapper.find(
+        '[data-testid="whatsapp-groups-bulk-status"]'
+      );
+      expect(status.attributes('data-status')).toBe('done');
+      expect(
+        wrapper
+          .find('[data-testid="whatsapp-groups-bulk-failure-names"]')
+          .text()
+      ).toContain('On here and elsewhere');
+      expect(useAlert).toHaveBeenCalledWith(
+        'INBOX_MGMT.WHATSAPP_GROUPS.BULK.DONE_OFF'
+      );
+      expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(WhatsappGroupsAPI.bulkStatus).toHaveBeenCalledTimes(3);
+    });
+
+    it('drops the rows turned off under the On filter', async () => {
+      vi.useFakeTimers();
+      const wrapper = await mountPage();
+      WhatsappGroupsAPI.inboxGroups.mockResolvedValue({
+        data: { payload: [GROUPS[1], GROUPS[2]], meta: { has_more: false } },
+      });
+      await filterTab(
+        wrapper,
+        'INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN'
+      ).trigger('click');
+      await flushPromises();
+      WhatsappGroupsAPI.bulkSetShown
+        .mockResolvedValueOnce({ data: { count: 2 } })
+        .mockResolvedValueOnce({ data: { payload: operation() } });
+      WhatsappGroupsAPI.bulkStatus.mockResolvedValueOnce({
+        data: {
+          payload: operation({
+            status: 'done',
+            processed: 2,
+            changed: 2,
+            changed_contact_ids: [2, 3],
+          }),
+        },
+      });
+
+      await bulkButton(wrapper, false).trigger('click');
+      await flushPromises();
+      await bulkConfirm(wrapper).trigger('click');
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+
+      expect(rowsOf(wrapper)).toHaveLength(0);
+    });
+
+    it('follows an action still running when the page opens again', async () => {
+      vi.useFakeTimers();
+      WhatsappGroupsAPI.bulkStatus.mockResolvedValue({
+        data: { payload: operation({ processed: 1 }) },
+      });
+
+      const wrapper = await mountPage();
+
+      expect(
+        wrapper.find('[data-testid="whatsapp-groups-bulk-progress"]').exists()
+      ).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(WhatsappGroupsAPI.bulkStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it('is not offered to an agent', async () => {
+      adminState.admin = false;
+      const wrapper = await mountPage();
+
+      expect(
+        wrapper.find('[data-testid="whatsapp-groups-bulk"]').exists()
+      ).toBe(false);
+      expect(WhatsappGroupsAPI.bulkStatus).not.toHaveBeenCalled();
+    });
   });
 });
