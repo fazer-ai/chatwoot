@@ -118,11 +118,9 @@ class Whatsapp::Groups::HistoryMerge
   end
 
   # As a live delivery into the group's conversation names it (Whatsapp::Session::Inbound::MessageAttributes).
+  # Nothing in a real inbox names one yet: only a delivery into the system inbox does.
   def name_delivering_inbox(messages, origin)
-    key = Whatsapp::Groups::Admission::DELIVERED_BY
-    merge_content_attributes(messages.incoming.where(private: false)) do |attributes|
-      attributes.key?(key) ? attributes : attributes.merge(key => origin.id)
-    end
+    merge_content_attributes(messages.incoming) { |attributes| attributes.merge(Whatsapp::Groups::Admission::DELIVERED_BY => origin.id) }
   end
 
   # What another number of the account wrote reached this inbox as a participant's message: it is
