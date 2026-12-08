@@ -64,7 +64,11 @@ import { useCopilotReply } from 'dashboard/composables/useCopilotReply';
 import { useMacroExecution } from 'dashboard/composables/useMacroExecution';
 import ConversationResolveAttributesModal from 'dashboard/components-next/ConversationWorkflow/ConversationResolveAttributesModal.vue';
 import { useKbd } from 'dashboard/composables/utils/useKbd';
-import { isFileTypeAllowedForChannel } from 'shared/helpers/FileHelper';
+import {
+  isAudioAttachment,
+  isFileTypeAllowedForChannel,
+} from 'shared/helpers/FileHelper';
+import getUuid from 'widget/helpers/uuid';
 import { isInboxAdminInGroup } from 'dashboard/helper/phoneHelper';
 import { isAIAssigneeType } from 'dashboard/helper/agentHelper';
 import { getLastMessage } from 'dashboard/helper/conversationHelper';
@@ -1496,12 +1500,18 @@ export default {
       const multipleMessagePayload = [];
 
       const messageWithSignature = this.applySignatureToMessage(message);
+      const textGoesApart = this.isAnInstagramChannel || this.isATiktokChannel;
+      // WhatsApp has no caption on audio, so text typed next to one (and the signature)
+      // goes as its own message after the attachments instead of riding on the audio.
+      // A WhatsApp limit, so only WhatsApp inboxes (Channel::Whatsapp, any provider).
+      const audioTakesNoCaption =
+        this.isAWhatsAppChannel &&
+        !this.isATwilioWhatsAppChannel &&
+        isAudioAttachment(this.attachedFiles?.[0]);
 
       if (this.attachedFiles?.length) {
         let caption =
-          this.isAnInstagramChannel || this.isATiktokChannel
-            ? ''
-            : messageWithSignature;
+          textGoesApart || audioTakesNoCaption ? '' : messageWithSignature;
         this.attachedFiles.forEach(attachment => {
           const attachedFile = this.globalConfig.directUploadsEnabled
             ? attachment.blobSignedId
@@ -1524,12 +1534,13 @@ export default {
 
       const hasNoAttachments = !this.attachedFiles?.length;
       // For Instagram and TikTok, text must always be sent as a separate message (no captions on attachments).
-      // For WhatsApp, we only need a text message if there are no attachments.
+      // For WhatsApp, we only need a text message if there are no attachments, or when the
+      // text could not ride on the first one because it is an audio. Only typed text earns
+      // that message: a signature with nothing typed would arrive as a message of its own.
       if (
-        ((this.isAnInstagramChannel || this.isATiktokChannel) &&
-          this.message) ||
-        (!(this.isAnInstagramChannel || this.isATiktokChannel) &&
-          hasNoAttachments)
+        (textGoesApart && this.message) ||
+        (!textGoesApart && hasNoAttachments) ||
+        (audioTakesNoCaption && (message || '').trim())
       ) {
         let messagePayload = {
           conversationId: this.currentChat.id,
@@ -1543,7 +1554,23 @@ export default {
         multipleMessagePayload.push(messagePayload);
       }
 
+      // The parts are posted at once, and the server sends an attachment a little after
+      // text. Tagging the parts of the reply lets it hold the text until the audio before
+      // it went out (Whatsapp::SplitReplyOrder).
+      if (audioTakesNoCaption && multipleMessagePayload.length > 1) {
+        return this.tagSplitReply(multipleMessagePayload);
+      }
       return multipleMessagePayload;
+    },
+    tagSplitReply(parts) {
+      const id = getUuid();
+      return parts.map((part, index) => ({
+        ...part,
+        contentAttributes: {
+          ...part.contentAttributes,
+          split_reply: { id, part: index, parts: parts.length },
+        },
+      }));
     },
     getMessagePayload(message) {
       // The signature belongs to the reply, so it goes before the appended thread: after it, the

@@ -35,7 +35,9 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
       # with, and dropping the reservation would leave its echo unmatchable — the deleted content
       # would come back as a fresh incoming-looking message. The forward marker survives too, so
       # replies to a deleted forward stay out of this conversation.
-      deleted_attributes = message.content_attributes.slice('forwarded_message_id')
+      # The split-reply tag too, so the text that waits for this part sees it deleted and goes
+      # (Whatsapp::SplitReplyOrder).
+      deleted_attributes = message.content_attributes.slice('forwarded_message_id', Whatsapp::SplitReplyOrder::KEY)
                                   .merge(deleted: true, pending_source_id: message.pending_source_id).compact
       message.update!(content: I18n.t('conversations.messages.deleted'), content_type: :text, content_attributes: deleted_attributes)
       message.attachments.destroy_all
@@ -130,7 +132,10 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   # what it is. An email keeps its recipients, its subject and the forward it carries: without them the
   # resend would go to the contact as a plain reply. It also keeps upstream's `email_quote_appended`, or
   # a transcript would strip a quote the agent wrote in the thread's shape.
-  RETRY_KEPT_CONTENT_ATTRIBUTES = %w[forwarded_message_id to_emails cc_emails bcc_emails email email_quote_appended].freeze
+  # split_reply: a retried audio is still a part of its reply, and the text after it waits for it
+  # (Whatsapp::SplitReplyOrder).
+  RETRY_KEPT_CONTENT_ATTRIBUTES = %w[forwarded_message_id to_emails cc_emails bcc_emails email email_quote_appended
+                                     split_reply].freeze
 
   def retry_content_attributes
     return message.content_attributes if message.content_attributes.dig('whatsapp_contact_info', 'type') == 'request'

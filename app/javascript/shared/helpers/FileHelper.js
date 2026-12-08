@@ -93,3 +93,16 @@ export const isFileTypeAllowedForChannel = (file, options = {}) => {
     return allowedType === file.type;
   });
 };
+
+// A file staged in the reply box is an audio when it was recorded there or its MIME type
+// says so. The type sits on the upload blob (`content_type`) with direct uploads, on the
+// picked file otherwise.
+export const isAudioAttachment = attachment => {
+  if (!attachment) return false;
+  if (attachment.isVoiceMessage) return true;
+
+  const { resource } = attachment;
+  const mime =
+    resource?.content_type || resource?.type || resource?.file?.type || '';
+  return mime.startsWith('audio/');
+};
