@@ -23,7 +23,7 @@ module AttachmentConcern
     return process_scheduled_message_attachment(action, record, blobs) if action[:action_name] == 'create_scheduled_message'
 
     blob_ids = action[:action_params].map do |blob_id|
-      blob = ActiveStorage::Blob.find_signed(blob_id.to_s)
+      blob = AccountBlobFinder.new(Current.account).find_signed(blob_id)
 
       if blob.present?
         blobs << blob
@@ -47,7 +47,7 @@ module AttachmentConcern
     blob_id = scheduled_message_blob_id(action)
     return action if blob_id.blank?
 
-    blob = ActiveStorage::Blob.find_signed(blob_id.to_s)
+    blob = AccountBlobFinder.new(Current.account).find_signed(blob_id)
 
     return action.merge(action_params: scheduled_message_action_params(action, blob.id)).tap { blobs << blob } if blob.present?
     return action if blob_already_attached?(record, blob_id)

@@ -77,7 +77,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def scheduled_message_created(event)
     scheduled_message = event.data[:scheduled_message]
     account = scheduled_message.account
-    tokens = user_tokens(account, scheduled_message.conversation.inbox.members)
+    tokens = inbox_user_tokens(scheduled_message.conversation)
 
     broadcast(account, tokens, SCHEDULED_MESSAGE_CREATED, scheduled_message.push_event_data)
   end
@@ -85,7 +85,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def scheduled_message_updated(event)
     scheduled_message = event.data[:scheduled_message]
     account = scheduled_message.account
-    tokens = user_tokens(account, scheduled_message.conversation.inbox.members)
+    tokens = inbox_user_tokens(scheduled_message.conversation)
 
     broadcast(account, tokens, SCHEDULED_MESSAGE_UPDATED, scheduled_message.push_event_data)
   end
@@ -93,7 +93,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def scheduled_message_deleted(event)
     scheduled_message = event.data[:scheduled_message]
     account = scheduled_message.account
-    tokens = user_tokens(account, scheduled_message.conversation.inbox.members)
+    tokens = inbox_user_tokens(scheduled_message.conversation)
 
     broadcast(account, tokens, SCHEDULED_MESSAGE_DELETED, scheduled_message.push_event_data)
   end
@@ -101,7 +101,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def recurring_scheduled_message_created(event)
     recurring = event.data[:recurring_scheduled_message]
     account = recurring.account
-    tokens = user_tokens(account, recurring.conversation.inbox.members)
+    tokens = inbox_user_tokens(recurring.conversation)
 
     broadcast(account, tokens, RECURRING_SCHEDULED_MESSAGE_CREATED, recurring.push_event_data)
   end
@@ -109,7 +109,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def recurring_scheduled_message_updated(event)
     recurring = event.data[:recurring_scheduled_message]
     account = recurring.account
-    tokens = user_tokens(account, recurring.conversation.inbox.members)
+    tokens = inbox_user_tokens(recurring.conversation)
 
     broadcast(account, tokens, RECURRING_SCHEDULED_MESSAGE_UPDATED, recurring.push_event_data)
   end
@@ -117,17 +117,15 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def recurring_scheduled_message_deleted(event)
     recurring = event.data[:recurring_scheduled_message]
     account = recurring.account
-    tokens = user_tokens(account, recurring.conversation.inbox.members)
+    tokens = inbox_user_tokens(recurring.conversation)
 
     broadcast(account, tokens, RECURRING_SCHEDULED_MESSAGE_DELETED, recurring.push_event_data)
   end
 
   def first_reply_created(event)
     message, account = extract_message_and_account(event)
-    conversation = message.conversation
-    tokens = user_tokens(account, conversation.inbox.members)
 
-    broadcast(account, tokens, FIRST_REPLY_CREATED, message.push_event_data)
+    broadcast(account, inbox_user_tokens(message.conversation), FIRST_REPLY_CREATED, message.push_event_data)
   end
 
   def conversation_created(event)
@@ -173,12 +171,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   def assignee_changed(event)
-    # Model callbacks identify automatic assignment (auto-assignment or automation
-    # rules) by performed_by. The V2 AssignmentService also dispatches an event with
-    # user (the assigned agent, NOT the performer). Neither requires inferring
-    # automation from a missing Current.user.
-    automatic_assignment = [Inbox, AssignmentPolicy, AutomationRule].include?(event.data[:performed_by].class) || event.data[:user].present?
-    broadcast_to_inbox_members(event, ASSIGNEE_CHANGED, automatic_assignment: automatic_assignment)
+    broadcast_to_inbox_members(event, ASSIGNEE_CHANGED, automatic_assignment: automatic_assignment?(event))
   end
 
   def team_changed(event)
@@ -255,7 +248,15 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   def broadcast_to_inbox_members(event, event_name, **metadata)
     conversation, account = extract_conversation_and_account(event)
 
-    broadcast(account, user_tokens(account, conversation.inbox.members), event_name, conversation.push_event_data.merge(metadata))
+    broadcast(account, inbox_user_tokens(conversation), event_name, conversation.push_event_data.merge(metadata))
+  end
+
+  # Model callbacks identify automatic assignment (auto-assignment or automation
+  # rules) by performed_by. The V2 AssignmentService also dispatches an event with
+  # user (the assigned agent, NOT the performer). Neither requires inferring
+  # automation from a missing Current.user.
+  def automatic_assignment?(event)
+    [Inbox, AssignmentPolicy, AutomationRule].include?(event.data[:performed_by].class) || event.data[:user].present?
   end
 
   # Pins are personal, so the event only reaches the sessions of the agent who pinned the conversation.

@@ -8,7 +8,7 @@
       {% if chat_message.sender == user.available_name %}
         {{ 'mailer.common.you' | t }}
       {% else %}
-        {{chat_message.sender}}
+        {{ chat_message.sender | escape }}
       {% endif %}
     </h4>
   </div>
