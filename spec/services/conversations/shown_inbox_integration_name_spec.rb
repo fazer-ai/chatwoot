@@ -7,8 +7,8 @@ require 'rails_helper'
 describe Conversations::ShownInbox, '.integration_name' do
   include_context 'with a WhatsApp group in two Baileys inboxes'
 
-  # A name no other output carries, so any path that still reads the stored name shows up here. The stored name
-  # itself is the neutral 'WhatsApp' (#1100), which an honest output may also print as the channel.
+  # The system inbox has no name (#1100). Giving it one no other output carries makes any path that still reads it
+  # show up here.
   let(:system_name) { 'System inbox sentinel' }
   let(:admin) { create(:user, account: account, role: :administrator) }
   let(:sent) do
@@ -44,13 +44,20 @@ describe Conversations::ShownInbox, '.integration_name' do
       expect(inbox).to include(id: system_inbox.id, name: 'Vendas')
     end
 
-    it 'names a message sent on no inbox after the inboxes the group is on' do
-      expect(note.webhook_data[:inbox][:name]).to eq('Vendas, Suporte')
+    it 'names an outgoing message after the inbox it was sent from, not the one that delivered the copy' do
+      sent.update_columns(content_attributes: { Whatsapp::Groups::Admission::DELIVERED_BY => inbox_y.id.to_s }) # rubocop:disable Rails/SkipsModelValidations
+
+      expect(sent.reload.webhook_data[:inbox][:name]).to eq('Vendas')
     end
 
-    it 'names the group after the account when no real inbox has it any more' do
-      allow(described_class).to receive(:new).and_return(instance_double(described_class, name: ''))
+    it 'names an incoming message after the inbox that delivered it' do
+      incoming = create(:message, conversation: group_conversation, inbox: system_inbox, account: account, message_type: :incoming,
+                                  content: 'oi', content_attributes: { Whatsapp::Groups::Admission::DELIVERED_BY => inbox_y.id.to_s })
 
+      expect(incoming.webhook_data[:inbox][:name]).to eq('Suporte')
+    end
+
+    it 'names a message sent on no inbox after the account, never listing the inboxes the group is on' do
       expect(note.webhook_data[:inbox][:name]).to eq('Conta Exemplo')
     end
 
@@ -71,12 +78,6 @@ describe Conversations::ShownInbox, '.integration_name' do
     end
   end
 
-  describe 'code that reads the stored name' do
-    it 'reads the neutral WhatsApp, as Enterprise exports and alerts do' do
-      expect(Whatsapp::Groups::SystemInbox.for!(create(:account)).name).to eq('WhatsApp')
-    end
-  end
-
   describe 'Slack' do
     let(:hook) { create(:integrations_hook, account: account) }
 
@@ -89,10 +90,11 @@ describe Conversations::ShownInbox, '.integration_name' do
 
     it 'unfurls a group link without the system name' do
       service = Integrations::Slack::SlackLinkUnfurlService.new(params: {}, integration_hook: hook)
-      unfurls = service.send(:generate_unfurls, 'https://example.com/x', { user_name: 'Cliente' }, system_inbox, group_conversation)
+      unfurls = service.send(:generate_unfurls, 'https://example.com/x', { user_name: 'Cliente' }, system_inbox)
 
       expect(unfurls.to_json).not_to include(system_name)
-      expect(unfurls.to_json).to include('Vendas, Suporte')
+      expect(unfurls.to_json).to include('Conta Exemplo')
+      expect(unfurls.to_json).not_to include('Suporte')
     end
   end
 
@@ -105,14 +107,15 @@ describe Conversations::ShownInbox, '.integration_name' do
              })
     end
 
-    it 'names a group after the inboxes it is on' do
+    it 'names a group after the account, never listing the inboxes it is on' do
       sent
       notes = [Crm::Leadsquared::Mappers::ConversationMapper.map_conversation_activity(hook, group_conversation),
                Crm::Leadsquared::Mappers::ConversationMapper.map_transcript_activity(hook, group_conversation)]
 
       notes.each do |note|
         expect(note).not_to include(system_name)
-        expect(note).to include('Vendas, Suporte')
+        expect(note).to include('Conta Exemplo')
+        expect(note).not_to include('Suporte')
       end
     end
   end

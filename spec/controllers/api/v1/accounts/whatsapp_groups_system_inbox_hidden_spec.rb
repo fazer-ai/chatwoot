@@ -13,8 +13,8 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
   let(:base) { "/api/v1/accounts/#{account.id}" }
   let(:reports) { "/api/v2/accounts/#{account.id}" }
   let(:range) { { since: 1.day.ago.to_i.to_s, until: 1.day.from_now.to_i.to_s } }
-  # A name no other output carries, so any path that still reads the stored name shows up here. The stored name
-  # itself is the neutral 'WhatsApp' (#1100), which an honest output may also print as the channel.
+  # The system inbox has no name (#1100). Giving it one no other output carries makes any path that still reads it
+  # show up here.
   let(:system_name) { 'System inbox sentinel' }
 
   before do

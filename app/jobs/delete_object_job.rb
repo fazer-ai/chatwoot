@@ -4,6 +4,7 @@ class DeleteObjectJob < ApplicationJob
   BATCH_SIZE = 5_000
 
   def perform(object, user = nil, ip = nil)
+    refuse_kept_inbox!(object)
     # Pre-purge heavy associations for large objects to avoid
     # timeouts & race conditions due to destroy_async fan-out.
     purge_heavy_associations(object)
@@ -14,6 +15,14 @@ class DeleteObjectJob < ApplicationJob
   def process_post_deletion_tasks(object, user, ip); end
 
   private
+
+  # The WhatsApp groups system inbox refuses its own destroy (Inbox#keep_whatsapp_groups_system_inbox), but the purge
+  # below would empty it of its conversations first (#1100), so the same refusal comes before it.
+  def refuse_kept_inbox!(object)
+    return unless object.is_a?(Inbox) && object.kept_whatsapp_groups_system_inbox?
+
+    raise ActiveRecord::RecordNotDestroyed.new(Inbox::KEPT_SYSTEM_INBOX_ERROR, object)
+  end
 
   def heavy_associations
     {

@@ -286,7 +286,7 @@ class Message < ApplicationRecord
       conversation: conversation.webhook_data,
       created_at: created_at,
       id: id,
-      inbox: Conversations::ShownInbox.webhook_data(inbox, message: self, conversation: conversation),
+      inbox: Conversations::ShownInbox.webhook_data(inbox, message: self),
       message_type: message_type,
       private: private,
       sender: sender.try(:webhook_data),
