@@ -45,6 +45,32 @@ class Conversations::ShownInbox
     conversation.inbox&.whatsapp_groups_system? ? ids - [conversation.inbox_id] : ids
   end
 
+  # How an inbox is named in data that leaves for an integration (account webhooks, agent bots, Slack, a CRM),
+  # which the account's people read in another system (#1100). A group, kept in the system inbox, is named after
+  # the real inbox a message came in or went out on, else after every real inbox the group is on, else after
+  # the account. The id is left alone: integrations route by it.
+  def self.integration_name(inbox, message: nil, conversation: nil)
+    return inbox&.name unless inbox&.whatsapp_groups_system?
+
+    via = message && Whatsapp::Groups::Admission.named_media_inbox(message)
+    return via.name if via
+
+    (conversation && new(conversation).name.presence) || inbox.account.name
+  end
+
+  # The inbox's webhook_data with that name.
+  def self.webhook_data(inbox, message: nil, conversation: nil)
+    data = inbox.webhook_data
+    return data unless inbox&.whatsapp_groups_system?
+
+    data.merge(name: integration_name(inbox, message: message, conversation: conversation))
+  end
+
+  # The channel a group is shown as in an integration: WhatsApp, not the system inbox's API channel.
+  def self.integration_channel(inbox, channel_name)
+    inbox&.whatsapp_groups_system? ? 'WhatsApp' : channel_name
+  end
+
   def self.system?(inbox) = inbox.respond_to?(:whatsapp_groups_system?) && inbox.whatsapp_groups_system?
 
   def initialize(conversation, user = nil)

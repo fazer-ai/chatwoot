@@ -31,18 +31,18 @@ class Integrations::Slack::SlackLinkUnfurlService
     }
   end
 
-  def generate_unfurls(url, user_info, inbox)
+  def generate_unfurls(url, user_info, inbox, conversation = nil)
     Integrations::Slack::LinkUnfurlFormatter.new(
       url: url,
       user_info: user_info,
-      inbox_name: inbox.name,
-      inbox_type: inbox.channel.name
+      inbox_name: Conversations::ShownInbox.integration_name(inbox, conversation: conversation),
+      inbox_type: Conversations::ShownInbox.integration_channel(inbox, inbox.channel.name)
     ).perform
   end
 
   def send_unfurls(url, conversation)
     user_info = contact_attributes(conversation)
-    unfurls = generate_unfurls(url, user_info, conversation.inbox)
+    unfurls = generate_unfurls(url, user_info, conversation.inbox, conversation)
     unfurl_params = {
       unfurl_id: params.dig(:event, :unfurl_id),
       source: params.dig(:event, :source),

@@ -76,7 +76,7 @@ class ContactInbox < ApplicationRecord
     {
       id: id,
       contact: contact.try(:webhook_data),
-      inbox: inbox.webhook_data,
+      inbox: Conversations::ShownInbox.webhook_data(inbox),
       account: inbox.account.webhook_data,
       current_conversation: current_conversation.try(:webhook_data),
       source_id: source_id
