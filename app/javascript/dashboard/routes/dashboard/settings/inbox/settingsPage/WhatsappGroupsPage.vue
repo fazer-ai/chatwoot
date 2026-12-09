@@ -556,6 +556,26 @@ const askBulk = async shown => {
   }
 };
 
+// The operation this browser followed in the inbox, kept until its result is dismissed, so a
+// result that came while the page was closed is still shown when it opens again. Browser storage
+// can be missing or refuse a write: the tab then only loses that result.
+const followedKey = () => `whatsappGroupsBulkFollowed:${props.inbox.id}`;
+const followedBulk = () => {
+  try {
+    return window.localStorage.getItem(followedKey());
+  } catch {
+    return null;
+  }
+};
+const followBulk = id => {
+  try {
+    if (id) window.localStorage.setItem(followedKey(), id);
+    else window.localStorage.removeItem(followedKey());
+  } catch {
+    // Only the result after a return is lost.
+  }
+};
+
 const runBulk = async () => {
   const pending = bulkPending.value;
   if (!pending) return;
@@ -570,6 +590,7 @@ const runBulk = async () => {
     clearSelection();
     bulkApplied = new Set();
     bulkOperation.value = data.payload;
+    followBulk(data.payload?.id);
     schedulePoll(pollBulk, BULK_POLL);
   } catch (error) {
     bulkDialog.value?.close();
@@ -614,16 +635,24 @@ const bulkFailures = computed(() =>
 
 const dismissBulk = () => {
   bulkOperation.value = null;
+  followBulk(null);
 };
 
-// An operation still running when the page opens is followed again. A finished one is not shown.
+// An operation still running when the page opens is followed again. A finished one is shown only
+// when this browser followed it and its result was not dismissed.
 const resumeBulk = async () => {
   if (!isAdmin.value) return;
   try {
     const { data } = await WhatsappGroupsAPI.bulkStatus(props.inbox.id);
-    if (retired || data.payload?.status !== 'running') return;
-    bulkOperation.value = data.payload;
-    schedulePoll(pollBulk, 0);
+    const operation = data.payload;
+    if (retired || !operation) return;
+    if (operation.status === 'running') {
+      followBulk(operation.id);
+      bulkOperation.value = operation;
+      schedulePoll(pollBulk, 0);
+    } else if (operation.id === followedBulk()) {
+      bulkOperation.value = operation;
+    }
   } catch {
     // The list works without it.
   }

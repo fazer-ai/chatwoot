@@ -97,6 +97,19 @@ const mountPage = async (inbox = { id: 7 }, meta = {}) => {
   return wrapper;
 };
 
+// The test environment has no browser storage of its own.
+const useMemoryStorage = () => {
+  const items = new Map();
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: key => (items.has(key) ? items.get(key) : null),
+      setItem: (key, value) => items.set(key, String(value)),
+      removeItem: key => items.delete(key),
+    },
+  });
+};
+
 const rowsOf = wrapper => wrapper.findAll('[data-testid="whatsapp-group-row"]');
 const switchOf = row => row.find('[data-testid="whatsapp-group-shown"] button');
 
@@ -1235,6 +1248,59 @@ describe('WhatsappGroupsPage', () => {
       expect(switchOf(rowsOf(wrapper)[1]).attributes('aria-checked')).toBe(
         'false'
       );
+    });
+
+    it('shows the result of an action it followed that ended while the page was closed, until it is dismissed', async () => {
+      useMemoryStorage();
+      vi.useFakeTimers();
+      WhatsappGroupsAPI.bulkStatus.mockResolvedValue({
+        data: { payload: operation({ changed: 1, changed_contact_ids: [2] }) },
+      });
+      const first = await mountPage();
+      await vi.advanceTimersByTimeAsync(0);
+      first.unmount();
+
+      const done = operation({
+        status: 'done',
+        processed: 2,
+        changed: 2,
+        changed_contact_ids: [2, 3],
+        failures: [{ contact_id: 4, name: 'Grupo Falho' }],
+      });
+      WhatsappGroupsAPI.bulkStatus.mockResolvedValue({
+        data: { payload: done },
+      });
+      const back = await mountPage();
+      await flushPromises();
+
+      expect(
+        back.find('[data-testid="whatsapp-groups-bulk-result"]').exists()
+      ).toBe(true);
+      expect(
+        back.find('[data-testid="whatsapp-groups-bulk-failure-names"]').text()
+      ).toBe('Grupo Falho');
+
+      await back
+        .find('[data-testid="whatsapp-groups-bulk-status"] button')
+        .trigger('click');
+      back.unmount();
+      const later = await mountPage();
+      await flushPromises();
+      expect(
+        later.find('[data-testid="whatsapp-groups-bulk-status"]').exists()
+      ).toBe(false);
+    });
+
+    it('shows no finished action it did not follow', async () => {
+      useMemoryStorage();
+      WhatsappGroupsAPI.bulkStatus.mockResolvedValue({
+        data: { payload: operation({ id: 'other', status: 'done' }) },
+      });
+      const wrapper = await mountPage();
+
+      expect(
+        wrapper.find('[data-testid="whatsapp-groups-bulk-status"]').exists()
+      ).toBe(false);
     });
 
     it('is not offered to an agent', async () => {
