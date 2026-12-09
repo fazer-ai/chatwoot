@@ -10,8 +10,9 @@
 # `messaging-history.set` under the byte budget. Every frame is filed on its own: order
 # between them carries no meaning, since the importer sorts by timestamp and deduplicates
 # by provider id.
-module Whatsapp::BaileysHandlers::MessagingHistorySet
+module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/ModuleLength
   include Whatsapp::BaileysHandlers::Helpers
+  include BaileysHelper
 
   # proto.HistorySync.HistorySyncType, as Baileys forwards it.
   INITIAL_BOOTSTRAP = 0
@@ -43,7 +44,9 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet
     sync_type = data[:syncType]
     return unless importable_sync_type?(sync_type)
 
-    mark_exhausted(data)
+    # A dump the window cuts says nothing about whether the thread holds its whole history,
+    # so it leaves the button to fetch what was cut where it is.
+    mark_exhausted(data) unless window_cutoff(sync_type, true)
 
     batches = importable_batches(data)
     return if batches.empty?
@@ -63,9 +66,70 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet
     # so without this an imported group is filed under its own jid and stays that way until
     # somebody writes in it: 34 of 46 groups on a real pairing.
     group_names = Array(data[:groupNames]).to_h
+    queue_batches(batches, watermark, requested, since: window_cutoff(sync_type, requested)) { |jid| filing(announce, group_names[jid]) }
+  end
+
+  # One job per chat, with what the window lets through and the filing the block says.
+  def queue_batches(batches, watermark, requested, since:)
     batches.each do |jid, batch|
-      Whatsapp::Baileys::HistoryImportJob.perform_later(inbox, batch, watermark, requested, **filing(announce, group_names[jid]))
+      batch = within_window(jid, batch, watermark, since)
+      next if batch.empty?
+
+      Whatsapp::Baileys::HistoryImportJob.perform_later(inbox, batch, watermark, requested, **yield(jid))
     end
+  end
+
+  # The types that are a pairing dump: the bootstrap a newly linked device receives and the
+  # full sync. RECENT is the replay of what arrived while the device was offline, which is
+  # never cut: live traffic can resume before it lands and move the coverage boundary past
+  # the messages it carries. An untyped dump comes from a bridge too old to say, and is not
+  # cut either.
+  PAIRING_SYNC_TYPES = [INITIAL_BOOTSTRAP, FULL].freeze
+
+  # Where the archive of this dump is cut (Whatsapp::Session::HistoryWindow): a pairing dump
+  # filed on standing consent. An answer to a request asked for exactly the older messages.
+  # Nil means no cut.
+  def window_cutoff(sync_type, requested)
+    return unless requested
+    return if sync_type.nil? || PAIRING_SYNC_TYPES.exclude?(sync_type.to_i)
+    return unless inbox.channel.provider_service.try(:history_sync?)
+
+    Whatsapp::Session::HistoryWindow.cutoff(inbox.channel)
+  end
+
+  # What of a chat's slice is worth a job: the archive older than the window is not queued,
+  # and the gap is always kept.
+  #
+  # A group goes through whole. Its import is what registers the group on the inbox, so the
+  # Groups tab can list it to be shown, and what names it; and a group is admitted, or not, by
+  # its own setting there rather than by this window.
+  #
+  # What it leaves out is remembered (HistoryAnchors) so a request for the chat can page back
+  # from where the window ended even when the thread holds no message of its own to anchor on.
+  def within_window(jid, batch, watermark, since)
+    return batch if since.nil? || jid.to_s.end_with?('@g.us')
+
+    kept, dropped = batch.partition do |raw|
+      Whatsapp::Session::HistoryWindow.keep?(sent_at_of(raw), watermark: watermark, cutoff: since)
+    end
+    remember_anchor(jid, dropped)
+    kept
+  end
+
+  def remember_anchor(jid, dropped)
+    raw = dropped.select { |message| message.dig(:key, :id).present? && sent_at_of(message) }.max_by { |message| sent_at_of(message) }
+    key = raw && raw[:key]
+    return if key.nil?
+
+    Whatsapp::Session::HistoryAnchors.store(inbox, jid.to_s, id: key[:id], timestamp: sent_at_of(raw).to_i * 1000, from_me: key[:fromMe] == true)
+  end
+
+  # The timestamp is a number, a string, or the protobuf Long as a {low, high} pair.
+  def sent_at_of(raw)
+    timestamp = raw[:messageTimestamp]
+    timestamp = timestamp.to_h.stringify_keys if timestamp.is_a?(Hash)
+    seconds = baileys_extract_message_timestamp(timestamp).to_i
+    seconds.positive? ? Time.zone.at(seconds) : nil
   end
 
   # One chat's name and not the dump's whole map: a job is enqueued per chat per frame, so

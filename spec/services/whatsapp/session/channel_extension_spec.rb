@@ -128,6 +128,33 @@ RSpec.describe Whatsapp::Session::ChannelExtension do
     end
   end
 
+  # The window of the automatic import (Whatsapp::Session::HistoryWindow), on Baileys and on
+  # the session providers alike.
+  describe 'the history import window setting' do
+    %w[native baileys].each do |provider|
+      context "with #{provider}" do
+        let(:channel) { create(:channel_whatsapp, account: account, provider: provider, validate_provider_config: false, sync_templates: false) }
+
+        it 'keeps a positive whole number of days, or nothing' do
+          channel.provider_config = channel.provider_config.merge('history_sync_days' => 3)
+          expect(channel).to be_valid
+
+          channel.provider_config = channel.provider_config.except('history_sync_days')
+          expect(channel).to be_valid
+        end
+
+        it 'refuses anything else' do
+          refused = [0, -5, '7', 7.5]
+          refused.each do |days|
+            channel.provider_config = channel.provider_config.merge('history_sync_days' => days)
+
+            expect(channel).not_to be_valid, "expected #{days.inspect} to be refused"
+          end
+        end
+      end
+    end
+  end
+
   describe 'the history files settings' do
     let(:channel) { create(:channel_whatsapp, account: account, provider: 'native', validate_provider_config: false, sync_templates: false) }
 
