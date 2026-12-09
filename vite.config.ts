@@ -6,7 +6,9 @@ import yaml from '@rollup/plugin-yaml';
 
 // The dashboard downloads one language at a time (app/javascript/dashboard/i18n/loader.js).
 // Every JSON file of a language goes into one chunk, so switching language is one request.
-const LOCALE_FILE = /\/app\/javascript\/dashboard\/i18n\/locale\/([^/]+)\/[^/]+\.json$/;
+// fazer.ai: the fork strings of a language (i18n/fazer-ai/locale) share that chunk.
+const LOCALE_FILE =
+  /\/app\/javascript\/dashboard\/i18n\/(?:fazer-ai\/)?locale\/([^/]+)\/[^/]+\.json$/;
 
 export const localeChunkName = (id: string) => {
   const match = id.match(LOCALE_FILE);

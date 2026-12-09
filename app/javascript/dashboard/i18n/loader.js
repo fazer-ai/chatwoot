@@ -1,4 +1,6 @@
 import { watch } from 'vue';
+import { deepMerge } from 'shared/helpers/forkTranslations';
+import { englishForkMessages, loadForkLocaleMessages } from './fazer-ai/loader';
 
 // English ships with the entry chunk: it is the fallback for every other language, and the
 // language of every session that has not picked one.
@@ -68,7 +70,11 @@ export const mergeLocaleFiles = translationsList =>
     {}
   );
 
-export const englishMessages = mergeLocaleFiles(Object.values(englishFiles));
+// fazer.ai: the fork strings are deep merged on top of upstream's, per language.
+export const englishMessages = deepMerge(
+  mergeLocaleFiles(Object.values(englishFiles)),
+  englishForkMessages
+);
 
 const loadersByLocale = Object.entries(localeFiles).reduce(
   (byLocale, [filePath, load]) => {
@@ -111,11 +117,14 @@ export const loadLocaleMessages = locale => {
   }
   if (pending.has(locale)) return pending.get(locale);
 
-  const request = Promise.all(loadersByLocale[locale].map(load => load()))
-    .then(translationsList => {
+  const request = Promise.all([
+    Promise.all(loadersByLocale[locale].map(load => load())),
+    loadForkLocaleMessages(locale),
+  ])
+    .then(([translationsList, forkTranslations]) => {
       i18nInstance.global.setLocaleMessage(
         locale,
-        mergeLocaleFiles(translationsList)
+        deepMerge(mergeLocaleFiles(translationsList), forkTranslations)
       );
       loaded.add(locale);
       return true;
