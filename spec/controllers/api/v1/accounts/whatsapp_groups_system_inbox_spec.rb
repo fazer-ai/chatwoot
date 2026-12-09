@@ -203,11 +203,14 @@ describe 'WhatsApp groups system inbox API', type: :request do
       expect(response).not_to have_http_status(:ok)
     end
 
-    it '[A26] [A34] refuses history and history media for a group' do
+    it '[A26] [A34] refuses history sync for a group, and fetches its history files through the inboxes that delivered them' do
       post "#{conversation_path}/sync_history", headers: admin.create_new_auth_token, as: :json
       expect(response).to have_http_status(:unprocessable_entity)
-      post "#{conversation_path}/fetch_history_media", headers: admin.create_new_auth_token, as: :json
-      expect(response).to have_http_status(:unprocessable_entity)
+
+      expect do
+        post "#{conversation_path}/fetch_history_media", headers: admin.create_new_auth_token, as: :json
+      end.to have_enqueued_job(Whatsapp::Session::ConversationHistoryMediaJob)
+      expect(response).to have_http_status(:accepted)
     end
   end
 
