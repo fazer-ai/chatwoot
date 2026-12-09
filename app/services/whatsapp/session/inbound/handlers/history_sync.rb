@@ -58,10 +58,21 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
     kept
   end
 
-  # Only a dump filed on standing consent is cut. An answer to a request, or a pile that a
-  # press of the button opened the window for, asked for the older messages themselves.
+  # Only a pairing dump filed on standing consent is cut, and only when the provider says it
+  # is one. `recent` is the replay of what arrived while the device was offline: live
+  # traffic can resume before it lands and move the coverage boundary past the messages it
+  # carries, so it is never cut. An answer to a request asked for the older messages
+  # themselves. An untyped slice (Uazapi) cannot be told from the answer to a press, so it
+  # is not cut either.
+  #
+  # A group goes through whole. Its import is what registers the group on the inbox, so the
+  # Groups tab can list it to be shown, and what names it; and a group is admitted, or not,
+  # by its own setting there rather than by this window.
+  PAIRING_SYNCS = %w[bootstrap full].freeze
+
   def window_cutoff
-    return unless requested? && !on_demand?
+    return unless requested? && PAIRING_SYNCS.include?(data['sync'])
+    return if data['chat'].to_h.stringify_keys['kind'] == 'group'
     return unless channel.provider_service.try(:history_sync?)
 
     Whatsapp::Session::HistoryWindow.cutoff(channel)

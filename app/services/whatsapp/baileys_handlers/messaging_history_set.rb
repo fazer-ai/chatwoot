@@ -64,46 +64,47 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet
     # so without this an imported group is filed under its own jid and stays that way until
     # somebody writes in it: 34 of 46 groups on a real pairing.
     group_names = Array(data[:groupNames]).to_h
-    since = window_cutoff(sync_type, requested)
-    queue_batches(batches, watermark, requested, since: since) { |jid| filing(announce, group_names[jid], since) }
+    queue_batches(batches, watermark, requested, since: window_cutoff(sync_type, requested)) { |jid| filing(announce, group_names[jid]) }
   end
 
-  # One job per chat, each with what the window lets through and the filing the block says.
+  # One job per chat, with what the window lets through and the filing the block says.
   def queue_batches(batches, watermark, requested, since:)
     batches.each do |jid, batch|
-      filing = yield(jid)
-      batch = within_window(batch, watermark, since, named: filing.key?(:group_name))
+      batch = within_window(jid, batch, watermark, since)
       next if batch.empty?
 
-      Whatsapp::Baileys::HistoryImportJob.perform_later(inbox, batch, watermark, requested, **filing)
+      Whatsapp::Baileys::HistoryImportJob.perform_later(inbox, batch, watermark, requested, **yield(jid))
     end
   end
 
-  # Where the archive of this dump is cut (Whatsapp::Session::HistoryWindow). Only a dump
-  # filed on standing consent is cut: an answer to a request asked for exactly the older
-  # messages, and a window opened by a press is the same act. Nil means no cut.
+  # The types that are a pairing dump: the bootstrap a newly linked device receives and the
+  # full sync. RECENT is the replay of what arrived while the device was offline, which is
+  # never cut: live traffic can resume before it lands and move the coverage boundary past
+  # the messages it carries. An untyped dump comes from a bridge too old to say, and is not
+  # cut either.
+  PAIRING_SYNC_TYPES = [INITIAL_BOOTSTRAP, FULL].freeze
+
+  # Where the archive of this dump is cut (Whatsapp::Session::HistoryWindow): a pairing dump
+  # filed on standing consent. An answer to a request asked for exactly the older messages.
+  # Nil means no cut.
   def window_cutoff(sync_type, requested)
     return unless requested
-    return if sync_type.to_i == ON_DEMAND
+    return if sync_type.nil? || PAIRING_SYNC_TYPES.exclude?(sync_type.to_i)
     return unless inbox.channel.provider_service.try(:history_sync?)
 
     Whatsapp::Session::HistoryWindow.cutoff(inbox.channel)
   end
 
-  # What of a chat's slice is worth a job: on standing consent, the archive older than the
-  # window is not queued. The gap is always kept. Anything else goes through whole, and the
-  # importer decides as it always has (a pile nobody asked for keeps only its gap there).
+  # What of a chat's slice is worth a job: the archive older than the window is not queued,
+  # and the gap is always kept.
   #
-  # A named group keeps its slice even when none of it survives, because the dump is the only
-  # place an imported group gets its name (`rename_group` in the importer, which runs before
-  # anything is filed). The importer still files none of it: it cuts the archive at `since`.
-  def within_window(batch, watermark, since, named:)
-    return batch if since.nil?
+  # A group goes through whole. Its import is what registers the group on the inbox, so the
+  # Groups tab can list it to be shown, and what names it; and a group is admitted, or not, by
+  # its own setting there rather than by this window.
+  def within_window(jid, batch, watermark, since)
+    return batch if since.nil? || jid.to_s.end_with?('@g.us')
 
-    kept = batch.select do |raw|
-      Whatsapp::Session::HistoryWindow.keep?(sent_at_of(raw), watermark: watermark, cutoff: since)
-    end
-    kept.empty? && named ? batch : kept
+    batch.select { |raw| Whatsapp::Session::HistoryWindow.keep?(sent_at_of(raw), watermark: watermark, cutoff: since) }
   end
 
   # The timestamp is a number, a string, or the protobuf Long as a {low, high} pair.
@@ -128,12 +129,9 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet
   # payload intact, to be re-driven; a signature is a serialization contract, and the only
   # thing that would close that window is shipping the tolerant worker a release ahead of
   # the producer.
-  #
-  # `since` is the window's cut, as epoch seconds, and is left off the same way.
-  def filing(announce, group_name, since)
+  def filing(announce, group_name)
     filing = { announce: announce }
     filing[:group_name] = group_name if group_name.present?
-    filing[:since] = since.to_i if since
     filing
   end
 

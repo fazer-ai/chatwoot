@@ -93,7 +93,7 @@ class Whatsapp::Baileys::HistoryImportJob < ApplicationJob
       inbox: inbox,
       params: {
         messages: messages, watermark: watermark, requested: requested,
-        announce: filing.fetch(:announce, false), group_name: filing[:group_name], since: filing[:since]
+        announce: filing.fetch(:announce, false), group_name: filing[:group_name]
       }
     ).perform
   end

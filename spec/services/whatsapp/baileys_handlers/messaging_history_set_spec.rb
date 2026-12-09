@@ -204,7 +204,6 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
       perform({ syncType: 6, messages: [raw_message('OLD', jid, timestamp: 30.days.ago.to_i)] })
 
       expect(queued_ids).to contain_exactly('OLD')
-      expect(Whatsapp::Baileys::HistoryImportJob).to have_been_enqueued.with(inbox, anything, anything, true, hash_excluding(:since))
     end
 
     # The button was pressed for older messages; a press is not standing consent.
@@ -216,36 +215,45 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
       expect(queued_ids).to contain_exactly('OLD')
     end
 
-    it 'hands the worker where the window cuts' do
+    it 'cuts the full sync the same way' do
       consent!(3)
 
-      freeze_time do
-        perform({ syncType: 0, messages: [raw_message('NEW', jid, timestamp: 1.hour.ago.to_i)] })
+      perform({ syncType: 2, messages: [raw_message('NEW', jid, timestamp: 1.hour.ago.to_i), raw_message('OLD', jid, timestamp: 5.days.ago.to_i)] })
 
-        expect(Whatsapp::Baileys::HistoryImportJob)
-          .to have_been_enqueued.with(inbox, anything, anything, true, hash_including(since: 3.days.ago.to_i))
-      end
+      expect(queued_ids).to contain_exactly('NEW')
     end
 
-    # The dump is the only place an imported group gets its name, so the slice still goes
-    # through, and the importer files none of it.
-    it 'still names a group none of whose slice is inside the window' do
+    # The replay of what arrived while the device was offline. Live traffic can resume before
+    # it lands and move the coverage boundary past what it carries, so the window would take
+    # the outage itself.
+    it 'does not cut the replay of what arrived while the device was offline' do
+      consent!(1)
+
+      perform({ syncType: 3, messages: [raw_message('SATURDAY', jid, timestamp: 2.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('SATURDAY')
+    end
+
+    it 'does not cut a dump from a bridge that does not type it' do
       consent!(3)
-      group_id = '120363000000000000'
+
+      perform({ messages: [raw_message('OLD', jid, timestamp: 5.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('OLD')
+    end
+
+    # Its import is what lists the group on the inbox to be shown, and what names it.
+    it 'does not cut a group' do
+      consent!(3)
+      group_id = '120363000000001060'
       group_jid = "#{group_id}@g.us"
-      allow(Whatsapp::Providers::WhatsappBaileysService).to receive(:groups_enabled?).and_return(true)
       old = raw_message('OLD', group_jid, timestamp: 5.days.ago.to_i).deep_merge(key: { participant: jid })
-      perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob) do
-        perform({ syncType: 6, messages: [old.deep_merge(key: { id: 'SEED' }, messageTimestamp: 1.hour.ago.to_i)] })
-      end
-      expect(Contact.find_by(identifier: group_jid).name).not_to eq('Obra da casa')
 
-      perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob) do
-        perform({ syncType: 0, messages: [old], groupNames: { group_jid => 'Obra da casa' } })
-      end
+      perform({ syncType: 0, messages: [old], groupNames: { group_jid => 'Obra da casa' } })
 
-      expect(Contact.find_by(identifier: group_jid).name).to eq('Obra da casa')
-      expect(Message.where(source_id: 'OLD')).to be_empty
+      expect(queued_ids).to contain_exactly('OLD')
+      expect(Whatsapp::Baileys::HistoryImportJob)
+        .to have_been_enqueued.with(inbox, anything, anything, true, hash_including(group_name: 'Obra da casa'))
     end
   end
 
