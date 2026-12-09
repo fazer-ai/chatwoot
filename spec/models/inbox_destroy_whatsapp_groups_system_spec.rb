@@ -14,6 +14,12 @@ describe Inbox, '#destroy' do
     expect(build(:inbox, account: account, name: '')).not_to be_valid
   end
 
+  it 'reads no name even when an older process stored one after the migration' do
+    system_inbox.update_columns(name: 'Grupos do WhatsApp') # rubocop:disable Rails/SkipsModelValidations
+
+    expect(described_class.find(system_inbox.id).name).to eq('')
+  end
+
   describe 'the system inbox' do
     it 'refuses destroy with a clear error and keeps the group conversation' do
       inbox = system_inbox

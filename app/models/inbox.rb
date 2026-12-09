@@ -147,6 +147,12 @@ class Inbox < ApplicationRecord
     whatsapp_groups_system? && Account.exists?(account_id)
   end
 
+  # The system inbox is never named, whatever its row says: a process from before the upgrade can still create it
+  # under the old name after the migration ran (#1100), and Enterprise prints this straight from the model.
+  def name
+    whatsapp_groups_system? ? '' : super
+  end
+
   def sanitized_business_name
     # The hidden WhatsApp groups inbox (#1091) is never named to a customer: its mail goes out under the account.
     return sanitize_raw_name(account.name) || account.name if whatsapp_groups_system?
