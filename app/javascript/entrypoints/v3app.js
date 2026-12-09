@@ -1,7 +1,11 @@
 import { createApp } from 'vue';
 import { createI18n } from 'vue-i18n';
 
-import i18nMessages from 'dashboard/i18n';
+import {
+  englishMessages,
+  installLocaleLoader,
+  setBootLocale,
+} from 'dashboard/i18n/loader';
 import * as Sentry from '@sentry/vue';
 import {
   initializeAnalyticsEvents,
@@ -21,8 +25,11 @@ const i18n = createI18n({
   legacy: false, // https://github.com/intlify/vue-i18n/issues/1902
   locale: 'en',
   fallbackLocale: 'en',
-  messages: i18nMessages,
+  messages: { en: englishMessages },
 });
+installLocaleLoader(i18n);
+// The server-resolved language is downloaded while the page loads, and the app mounts with it.
+const bootLocale = setBootLocale(window.chatwootConfig?.selectedLocale);
 
 const app = createApp(App);
 app.use(i18n);
@@ -62,6 +69,7 @@ initializeChatwootEvents();
 initializeAnalyticsEvents();
 initalizeRouter();
 
-window.onload = () => {
+window.onload = async () => {
+  await bootLocale;
   app.mount('#app');
 };

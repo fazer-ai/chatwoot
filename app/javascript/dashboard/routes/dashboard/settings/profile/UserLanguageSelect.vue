@@ -5,6 +5,7 @@ import { useAlert } from 'dashboard/composables';
 import { useConfig } from 'dashboard/composables/useConfig';
 import { useAccount } from 'dashboard/composables/useAccount';
 import { useUISettings } from 'dashboard/composables/useUISettings';
+import { setLocale as switchLocale } from 'dashboard/i18n/loader';
 
 import FormSelect from 'v3/components/Form/Select.vue';
 
@@ -13,7 +14,7 @@ defineProps({
   description: { type: String, default: '' },
 });
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const { updateUISettings, uiSettings } = useUISettings();
 const { enabledLanguages } = useConfig();
 const { currentAccount } = useAccount();
@@ -35,7 +36,7 @@ const updateLanguage = async languageCode => {
     if (!languageCode) {
       // Clear preference to use account default
       await updateUISettings({ locale: null });
-      locale.value = currentAccount.value.locale;
+      await switchLocale(currentAccount.value.locale);
       useAlert(
         t('PROFILE_SETTINGS.FORM.INTERFACE_SECTION.LANGUAGE.UPDATE_SUCCESS')
       );
@@ -50,8 +51,9 @@ const updateLanguage = async languageCode => {
     }
 
     await updateUISettings({ locale: languageCode });
-    // Apply immediately if the user explicitly chose a preference
-    locale.value = languageCode;
+    // Apply immediately if the user explicitly chose a preference. The new language is
+    // downloaded first, so the screen goes straight from the old language to the new one.
+    await switchLocale(languageCode);
 
     useAlert(
       t('PROFILE_SETTINGS.FORM.INTERFACE_SECTION.LANGUAGE.UPDATE_SUCCESS')

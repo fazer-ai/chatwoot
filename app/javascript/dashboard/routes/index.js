@@ -13,6 +13,7 @@ import {
   requiresShopifyBilling,
 } from 'v3/helpers/AuthHelper';
 import AnalyticsHelper from '../helper/AnalyticsHelper';
+import { setBootLocale } from 'dashboard/i18n/loader';
 
 const ONBOARDING_STEPS = ['account_details', 'enrichment', 'inbox_setup'];
 const routes = [...dashboard.routes];
@@ -171,6 +172,28 @@ export const validateAuthenticateRoutePermission = async (to, next) => {
   return nextRoute ? next(frontendURL(nextRoute)) : next();
 };
 
+// The first screen renders in the session's language: the user's own choice, else the
+// account's. Its catalog is downloaded before the route renders, so the screen does not show
+// English while it arrives.
+let bootLocaleApplied = false;
+const applyBootLocale = async to => {
+  if (bootLocaleApplied) return;
+  bootLocaleApplied = true;
+
+  const userLocale = store.getters.getUISettings?.locale;
+  if (userLocale) {
+    await setBootLocale(userLocale);
+    return;
+  }
+
+  const accountId = Number(to.params.accountId);
+  if (!accountId || !store.getters.getCurrentUser?.id) return;
+  if (!store.getters['accounts/getAccount'](accountId)?.locale) {
+    await store.dispatch('accounts/get', { silent: true, accountId });
+  }
+  await setBootLocale(store.getters['accounts/getAccount'](accountId)?.locale);
+};
+
 export const initalizeRouter = () => {
   const userAuthentication = store.dispatch('setUser');
 
@@ -181,6 +204,7 @@ export const initalizeRouter = () => {
     });
 
     await userAuthentication;
+    await applyBootLocale(to);
     await validateAuthenticateRoutePermission(to, next, store);
   });
 };

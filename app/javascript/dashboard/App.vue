@@ -24,6 +24,7 @@ import {
 } from './helper/pushHelper';
 import ReconnectService from 'dashboard/helper/ReconnectService';
 import { useUISettings } from 'dashboard/composables/useUISettings';
+import { setLocale as switchLocale } from 'dashboard/i18n/loader';
 
 export default {
   name: 'App',
@@ -107,9 +108,8 @@ export default {
       mql.onchange = e => setColorTheme(e.matches);
     },
     setLocale(locale) {
-      if (locale) {
-        this.$root.$i18n.locale = locale;
-      }
+      // Downloads the language before switching, so the screen never shows English in between.
+      return switchLocale(locale);
     },
     async initializeAccount() {
       await this.$store.dispatch('accounts/get');
