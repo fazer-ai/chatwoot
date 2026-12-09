@@ -473,13 +473,38 @@ const schedulePoll = (poll, delay) => {
 // The groups of the operation already switched here.
 let bulkApplied = new Set();
 
-// The rows of the page follow the groups the action changed, where they are.
+// The rows of the page follow the groups the action changed, where they are. True when it changed
+// any since the last read.
 const applyBulk = operation => {
+  let applied = false;
   (operation.changed_contact_ids || []).forEach(contactId => {
     if (bulkApplied.has(contactId)) return;
     bulkApplied.add(contactId);
+    applied = true;
     replaceRow({ contact_id: contactId, shown: operation.shown });
   });
+  return applied;
+};
+
+// While an action changes groups, the totals on the filters are read again for the list on
+// screen, without its rows: the rows follow the action in place, and the page stays as it is until
+// the action ends (endBulk). An answer that lands after the list changed is dropped.
+const refreshTotals = async () => {
+  const current = listRequest;
+  const scope = shownScope.value;
+  if (!scope) return;
+  try {
+    const { data } = await WhatsappGroupsAPI.inboxGroups(props.inbox.id, {
+      page: scope.page,
+      search: scope.search,
+      onlyShown: scope.onlyShown,
+    });
+    if (retired || current !== listRequest) return;
+    total.value = data.meta?.total ?? total.value;
+    shownTotal.value = data.meta?.shown_total ?? shownTotal.value;
+  } catch {
+    // The totals are read again when the action ends.
+  }
 };
 
 const bulkMessage = operation => {
@@ -507,8 +532,9 @@ const pollBulk = async () => {
     };
     if (operation.id !== bulkOperation.value?.id) bulkApplied = new Set();
     bulkOperation.value = operation;
-    applyBulk(operation);
+    const applied = applyBulk(operation);
     if (operation.status === 'running') {
+      if (applied) refreshTotals();
       schedulePoll(pollBulk, operation.stalled ? BULK_POLL * 5 : BULK_POLL);
     } else endBulk(operation);
   } catch {

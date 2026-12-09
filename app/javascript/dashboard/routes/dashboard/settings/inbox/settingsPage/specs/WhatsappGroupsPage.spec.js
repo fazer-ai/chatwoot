@@ -1167,8 +1167,15 @@ describe('WhatsappGroupsPage', () => {
       await rowBox(wrapper, 0).setValue(true);
       expect(bulkButton(wrapper, true).attributes('disabled')).toBeDefined();
 
+      // The totals are read again while it changes groups, the rows staying as they are.
+      WhatsappGroupsAPI.inboxGroups.mockResolvedValueOnce(
+        listOf([], { shown_total: 2 })
+      );
       await vi.advanceTimersByTimeAsync(1000);
       await flushPromises();
+      expect(
+        filterTab(wrapper, 'INBOX_MGMT.WHATSAPP_GROUPS.FILTER.SHOWN').text()
+      ).toContain('(2)');
       expect(rowsOf(wrapper)).toHaveLength(4);
       expect(switchOf(rowsOf(wrapper)[1]).attributes('aria-checked')).toBe(
         'false'
@@ -1192,8 +1199,8 @@ describe('WhatsappGroupsPage', () => {
       expect(useAlert).toHaveBeenCalledWith(
         'INBOX_MGMT.WHATSAPP_GROUPS.BULK.DONE_OFF'
       );
-      // The page and its totals are read again once it ended.
-      expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(2);
+      // The totals once while it ran, and the page and its totals again once it ended.
+      expect(WhatsappGroupsAPI.inboxGroups).toHaveBeenCalledTimes(3);
 
       await vi.advanceTimersByTimeAsync(5000);
       expect(WhatsappGroupsAPI.bulkStatus).toHaveBeenCalledTimes(3);
