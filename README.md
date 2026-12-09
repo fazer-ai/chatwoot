@@ -152,7 +152,7 @@ O banco e os anexos são mantidos, assim como as configurações.
 - Dúvidas de instalação e uso: [perguntas e respostas da Comunidade Lucas Moreira](https://www.lucasmoreira.ai/c/perguntas-e-respostas).
 - Bugs e pedidos de funcionalidade: [issues no GitHub](https://github.com/fazer-ai/chatwoot/issues).
 - Vídeos em português: [canal Lucas Moreira](https://youtube.com/@eulucassmoreira).
-- Documentação da API, inclusive Kanban: [docs-chatwoot.fazer.ai](https://docs-chatwoot.fazer.ai).
+- Documentação da API, inclusive Kanban: [docs.fazer.ai/docs/chatwoot/authentication](https://docs.fazer.ai/docs/chatwoot/authentication).
 
 ## Licença
 
