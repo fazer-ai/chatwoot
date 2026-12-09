@@ -317,6 +317,17 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       expect(cards).to eq(['+5511911110000'])
     end
 
+    # Bug: two people sharing one number were taken for one card.
+    it 'keeps two cards with one phone and different names' do
+      card_in(first_thread, 'Ana', '+5511933330000')
+      card_in(first_thread, 'Bia', '+5511933330000')
+      card_in(second_thread, 'Ana', '+5511933330000')
+
+      merge
+
+      expect(Message.where(source_id: 'SHARE').map { |card| card.attachments.sole.meta['firstName'] }).to contain_exactly('Ana', 'Bia')
+    end
+
     it 'keeps the cards of a share only one inbox stored' do
       card_in(first_thread, 'Ana', '+5511911110000')
       card_in(first_thread, 'Bia', '+5511922220000')
@@ -368,9 +379,9 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
 
     # Bug: a reference whose download gave up keeps its descriptor without the flag, and was taken
     # for one still waiting, on the kept copy and from a dropped one.
-    it 'takes the reference still waiting, not one whose download gave up' do
+    it 'takes the reference still waiting, not one whose download gave up, as a placeholder' do
       sent = message_in(first_thread, source_id: 'STALE', message_type: :outgoing, sender: nil, content: nil,
-                                      content_attributes: { 'is_unsupported' => true, 'pending_media' => { 'id' => 'OLD' } })
+                                      content_attributes: { 'pending_media' => { 'id' => 'OLD' } })
       message_in(second_thread, source_id: 'STALE', sender: participant, content: nil,
                                 content_attributes: { 'is_unsupported' => true, 'pending_media' => { 'id' => 'GAVE_UP' } })
       message_in(second_thread, source_id: 'STALE', sender: participant, content: nil,
@@ -378,8 +389,8 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
 
       merge
 
-      expect(Message.find(sent.id).content_attributes.slice('history_media', 'pending_media'))
-        .to eq('history_media' => true, 'pending_media' => { 'id' => 'REF' })
+      expect(Message.find(sent.id).content_attributes.slice('history_media', 'pending_media', 'is_unsupported'))
+        .to eq('history_media' => true, 'pending_media' => { 'id' => 'REF' }, 'is_unsupported' => true)
     end
 
     # Bug: who wrote an old message was read off the contact's phone today, so a contact edited or

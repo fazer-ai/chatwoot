@@ -57,11 +57,10 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
 
   # Sharing several contacts is one WhatsApp message stored as one message per card, all under the
   # message's id: each inbox stored the share as that many rows, so a copy is the same card of the
-  # same share. A card is its phone, else its name: the providers did not all store the name the
-  # same way (one read it off the vCard, the other did not). Returns { message id => the card }.
+  # same share. Returns { message id => [phone, name] }.
   def shared_cards(copies)
     Attachment.where(message_id: copies.map(&:id), file_type: :contact).pluck(:message_id, :fallback_title, :meta)
-              .to_h { |id, title, meta| [id, title.presence || meta.to_h['firstName']] }
+              .to_h { |id, title, meta| [id, [title.presence, meta.to_h['firstName'].presence]] }
   end
 
   # The copies of each card apart. A copy holding no card (a placeholder a session could not read)
@@ -72,12 +71,22 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     return [same] if held.keys.compact.empty? || same.any?(&:deleted?)
 
     loose = held.delete(nil).to_a
+    fold_unnamed(held)
     groups = held.values
     groups.first.concat(loose)
     groups
   end
 
   REFERENCE = %w[pending_media pending_chat pending_media_inbox].freeze
+  # A card stored without a name is the named card with its phone, when only one card of the share
+  # has that phone: two people can share one number, and then a name is what tells them apart.
+  def fold_unnamed(held)
+    held.keys.select { |phone, name| phone && name.nil? }.each do |key|
+      named = held.keys.select { |phone, name| phone == key.first && name }
+      held[named.first].concat(held.delete(key)) if named.one?
+    end
+  end
+
   FAILED_DOWNLOAD = ['is_unsupported', 'media_unavailable', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].freeze
 
   def completeness(copy, files)
@@ -128,10 +137,11 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
 
     reference = waiting.content_attributes.to_h
     inbox_id = reference['pending_media_inbox'].presence || reference[Whatsapp::Groups::Admission::DELIVERED_BY]
-    # Still a placeholder while the file is pending: the download button lives on it.
-    attributes.except('media_unavailable', *REFERENCE)
+    # A placeholder while the file is pending, as HistoryMedia.defer marks one: the download button
+    # lives on it. A card whose text reads is not one.
+    attributes.except('media_unavailable', 'is_unsupported', *REFERENCE)
               .merge(reference.slice(Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA, *REFERENCE))
-              .merge({ 'pending_media_inbox' => inbox_id }.compact_blank)
+              .merge({ 'pending_media_inbox' => inbox_id, 'is_unsupported' => !Whatsapp::Session::HistoryMedia.readable_card?(kept) }.compact_blank)
   end
 
   # The participant another copy names, for a received message stored without one.
