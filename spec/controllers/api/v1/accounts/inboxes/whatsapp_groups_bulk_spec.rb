@@ -103,7 +103,7 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
     it 'has the effect of the per-row toggle on each group' do
       allow(Whatsapp::Session::Registry).to receive(:groups_enabled?).and_return(true)
       norte = group('Projeto Norte')
-      expect(Whatsapp::Groups::Enable).to receive(:new).with(contact_inbox: norte).and_call_original
+      expect(Whatsapp::Groups::Enable).to receive(:new).with(contact_inbox: norte, contact_id: norte.contact_id).and_call_original
 
       bulk({ all: true, shown: true })
       perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
@@ -128,7 +128,7 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
       norte = group('Projeto Norte')
       sul = group('Projeto Sul')
       allow(Whatsapp::Groups::Enable).to receive(:new).and_call_original
-      allow(Whatsapp::Groups::Enable).to receive(:new).with(contact_inbox: norte).and_raise(ActiveRecord::Deadlocked)
+      allow(Whatsapp::Groups::Enable).to receive(:new).with(contact_inbox: norte, contact_id: norte.contact_id).and_raise(ActiveRecord::Deadlocked)
 
       bulk({ all: true, shown: true })
       perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
@@ -284,6 +284,64 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
 
       expect(norte.reload).not_to be_group_enabled
       expect(status).to include('status' => 'done', 'changed' => 0)
+    end
+  end
+
+  describe 'a membership a contact merge moves while the job writes it' do
+    let(:other) do
+      create(:contact, account: account, identifier: ['120363000000999998', 'g.us'].join('@'), group_type: :group, name: 'Outro')
+    end
+
+    # The merge commits after the job checked the membership's group and before the switch is written.
+    def merge_during(receiver, method, row)
+      allow(receiver).to receive(method).and_wrap_original do |original, *args, **kwargs, &block|
+        row.update_columns(contact_id: other.id) if row.reload.contact_id != other.id # rubocop:disable Rails/SkipsModelValidations
+        original.call(*args, **kwargs, &block)
+      end
+    end
+
+    it 'does not turn it on for the group it moved to' do
+      norte = group('Projeto Norte')
+      bulk({ all: true, shown: true })
+      merge_during(Whatsapp::Groups::Admission, :handles_groups?, norte)
+      perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
+
+      expect(norte.reload).not_to be_group_enabled
+      expect(status).to include('status' => 'done', 'changed' => 0)
+    end
+
+    it 'does not turn it off for the group it moved to' do
+      norte = group('Projeto Norte', enabled: true)
+      bulk({ all: true, shown: false })
+      merge_during(Whatsapp::Groups::Disable, :run, norte)
+      perform_enqueued_jobs(only: Whatsapp::Groups::BulkJob)
+
+      expect(norte.reload).to be_group_enabled
+      expect(status).to include('status' => 'done', 'changed' => 0)
+    end
+  end
+
+  describe 'an action whose worker shut down midway' do
+    it 'stays running, and the requeued job goes on from the first group it had not counted' do
+      norte = group('Projeto Norte')
+      sul = group('Projeto Sul')
+      operation = Whatsapp::Groups::Bulk.start(inbox: inbox, rows: inbox.contact_inboxes, shown: true)
+      targets = [[norte.id, norte.contact_id], [sul.id, sul.contact_id]]
+      calls = 0
+      allow(Whatsapp::Groups::Bulk).to receive(:apply).and_wrap_original do |original, *args, **kwargs|
+        raise Sidekiq::Shutdown if (calls += 1) == 2
+
+        original.call(*args, **kwargs)
+      end
+
+      expect { Whatsapp::Groups::BulkJob.perform_now(operation['id'], targets) }.to raise_error(Sidekiq::Shutdown)
+      expect(status).to include('status' => 'running', 'processed' => 1, 'changed' => 1)
+
+      Whatsapp::Groups::BulkJob.perform_now(operation['id'], targets)
+
+      expect([norte.reload, sul.reload]).to all(be_group_enabled)
+      expect(status).to include('status' => 'done', 'processed' => 2, 'changed' => 2,
+                                'changed_contact_ids' => [norte.contact_id, sul.contact_id])
     end
   end
 

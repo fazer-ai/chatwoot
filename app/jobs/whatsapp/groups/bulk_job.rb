@@ -4,14 +4,19 @@
 class Whatsapp::Groups::BulkJob < ApplicationJob
   queue_as :default
 
-  # `targets` holds each membership with the group it belonged to when the action started.
+  # `targets` holds each membership with the group it belonged to when the action started. A job
+  # Sidekiq requeued after a worker shutdown resumes at the first group it had not counted, under
+  # the same targets, and the operation stays running in between.
   def perform(operation_id, targets)
     operation = Whatsapp::Groups::Bulk.read(operation_id)
     return unless operation && operation['status'] == 'running'
 
-    run(operation, targets)
+    run(operation, targets.drop(operation['processed']))
+  rescue Sidekiq::Shutdown
+    interrupted = true
+    raise
   ensure
-    finish(operation) if operation && operation['status'] == 'running'
+    finish(operation) if !interrupted && operation && operation['status'] == 'running'
   end
 
   private

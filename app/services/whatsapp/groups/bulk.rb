@@ -87,7 +87,7 @@ class Whatsapp::Groups::Bulk
         row.reload
         next false unless row.contact_id == contact_id
 
-        change(row, operation['shown'])
+        change(row, operation['shown'], contact_id)
       end
     end
 
@@ -126,14 +126,15 @@ class Whatsapp::Groups::Bulk
       operation
     end
 
-    def change(row, shown)
+    # `contact_id` is checked again where the switch is written, under the row's lock, since a
+    # contact merge does not take the group's lock.
+    def change(row, shown, contact_id)
       return false if row.group_left? || row.group_enabled? == shown
 
       if shown
-        Whatsapp::Groups::Enable.new(contact_inbox: row).perform
+        Whatsapp::Groups::Enable.new(contact_inbox: row, contact_id: contact_id).perform
       else
-        Whatsapp::Groups::Disable.new(contact_inbox: row).perform
-        !row.reload.group_enabled?
+        Whatsapp::Groups::Disable.new(contact_inbox: row, contact_id: contact_id).tap(&:perform).changed?
       end
     rescue Whatsapp::Groups::Enable::NotAMember
       false
