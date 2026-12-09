@@ -95,6 +95,12 @@ const clearSelection = () => {
 // Each read of the list answers for the page, search and filter it was asked for, and an answer to
 // one that was replaced since is dropped, so a slow answer never overwrites a newer one.
 let listRequest = 0;
+// The page, search and filter the rows on screen belong to. Selecting and acting wait until they
+// are those asked for: a page that failed to load, or a search still being typed or read, would
+// otherwise act on rows the admin is no longer looking for.
+const shownScope = ref(null);
+const requestedScope = () => ({ page: page.value, ...query() });
+const sameScope = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const fetchGroups = async () => {
   listRequest += 1;
@@ -118,12 +124,15 @@ const fetchGroups = async () => {
       return;
     }
     groups.value = [...data.payload];
+    shownScope.value = requestedScope();
     const listed = new Set(groups.value.map(group => group.contact_id));
     selectedIds.value = new Set(
       [...selectedIds.value].filter(id => listed.has(id))
     );
   } catch {
     if (current === listRequest) {
+      // The footer goes back to the page still on screen.
+      if (shownScope.value) page.value = shownScope.value.page;
       useAlert(t('INBOX_MGMT.WHATSAPP_GROUPS.LOAD_ERROR'));
     }
   } finally {
@@ -190,9 +199,16 @@ const isSaving = group => savingIds.value.has(group.contact_id);
 // there leaves the list only when the page, the search or the filter changes. Only that row
 // changes, with what the server answered, and the count of the groups on here follows it. A failure
 // puts the switch back.
+// The count of the groups on here follows a change only while the list it was counted for is shown.
+const countShown = (delta, request) => {
+  if (request !== listRequest) return;
+  shownTotal.value = Math.max(shownTotal.value + delta, 0);
+};
+
 const setShown = async (group, shown, message) => {
   const contactId = group.contact_id;
   const previous = !!group.shown;
+  const request = listRequest;
   replaceRow({ contact_id: contactId, shown });
   savingIds.value.add(contactId);
   try {
@@ -202,9 +218,7 @@ const setShown = async (group, shown, message) => {
       shown
     );
     if (data?.payload?.contact_id === contactId) replaceRow(data.payload);
-    if (previous !== shown) {
-      shownTotal.value = Math.max(shownTotal.value + (shown ? 1 : -1), 0);
-    }
+    if (previous !== shown) countShown(shown ? 1 : -1, request);
     useAlert(message);
   } catch {
     replaceRow({ contact_id: contactId, shown: previous });
@@ -311,9 +325,14 @@ const toggleElsewhere = (row, shown) => {
 // Turns the group off everywhere, this inbox included.
 const disableEverywhere = async () => {
   const group = elsewhereGroup.value;
+  const request = listRequest;
+  const wasShown = !!groups.value.find(
+    row => row.contact_id === group.contact_id
+  )?.shown;
   disablingAll.value = true;
   try {
     await WhatsappGroupsAPI.disableEverywhere(props.inbox.id, group.contact_id);
+    if (wasShown) countShown(-1, request);
     elsewhereRows.value = elsewhereRows.value.map(row => ({
       ...row,
       shown: false,
@@ -372,6 +391,13 @@ const isFirstLoad = computed(
 const isEmpty = computed(() => !isLoading.value && groups.value.length === 0);
 const isSearching = computed(() => !!query().search);
 
+const scopeReady = computed(
+  () =>
+    !isLoading.value &&
+    !!shownScope.value &&
+    sameScope(shownScope.value, requestedScope())
+);
+
 // Selection, in the way of a mail inbox: the header checkbox selects the page, and once the whole
 // page is selected the whole search can be.
 const pageIds = computed(() => groups.value.map(group => group.contact_id));
@@ -414,6 +440,7 @@ const isSelected = group =>
   allSelected.value || selectedIds.value.has(group.contact_id);
 
 const selectAll = () => {
+  if (!scopeReady.value) return;
   selectedIds.value = new Set(pageIds.value);
   allSelected.value = true;
 };
@@ -497,6 +524,7 @@ const toRequest = (shown, scope) =>
     : { shown, contactIds: scope.contactIds };
 
 const askBulk = async shown => {
+  if (!scopeReady.value) return;
   const scope = selection();
   bulkCounting.value = true;
   try {
@@ -722,13 +750,20 @@ onMounted(() => {
         class="flex flex-wrap items-center gap-3 py-2 border-b border-n-weak"
         data-testid="whatsapp-groups-selection"
       >
-        <Checkbox
-          :model-value="pageSelected"
-          :indeterminate="someSelected"
-          :aria-label="t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.SELECT_PAGE')"
+        <label
+          class="flex items-center"
           data-testid="whatsapp-groups-select-page"
-          @update:model-value="togglePage"
-        />
+        >
+          <Checkbox
+            :model-value="pageSelected"
+            :indeterminate="someSelected"
+            :disabled="!scopeReady"
+            @update:model-value="togglePage"
+          />
+          <span class="sr-only">
+            {{ t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.SELECT_PAGE') }}
+          </span>
+        </label>
         <template v-if="selectedCount > 0">
           <span
             class="text-sm text-n-slate-12"
@@ -748,7 +783,7 @@ onMounted(() => {
             slate
             data-testid="whatsapp-groups-bulk-on"
             :label="t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_ON')"
-            :disabled="bulkRunning || bulkCounting"
+            :disabled="bulkRunning || bulkCounting || !scopeReady"
             @click="askBulk(true)"
           />
           <NextButton
@@ -757,7 +792,7 @@ onMounted(() => {
             slate
             data-testid="whatsapp-groups-bulk-off"
             :label="t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.CONFIRM_OFF')"
-            :disabled="bulkRunning || bulkCounting"
+            :disabled="bulkRunning || bulkCounting || !scopeReady"
             @click="askBulk(false)"
           />
         </template>
@@ -797,6 +832,7 @@ onMounted(() => {
             xs
             link
             data-testid="whatsapp-groups-select-all"
+            :disabled="!scopeReady"
             :label="
               t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.SELECT_ALL', {
                 count: listTotal,
@@ -818,17 +854,24 @@ onMounted(() => {
           class="flex items-center gap-3 py-3"
           data-testid="whatsapp-group-row"
         >
-          <Checkbox
+          <label
             v-if="isAdmin"
-            :model-value="isSelected(group)"
-            :aria-label="
-              t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.SELECT_ROW', {
-                groupName: group.name,
-              })
-            "
+            class="flex items-center"
             data-testid="whatsapp-group-select"
-            @update:model-value="checked => toggleRow(group, checked)"
-          />
+          >
+            <Checkbox
+              :model-value="isSelected(group)"
+              :disabled="!scopeReady"
+              @update:model-value="checked => toggleRow(group, checked)"
+            />
+            <span class="sr-only">
+              {{
+                t('INBOX_MGMT.WHATSAPP_GROUPS.BULK.SELECT_ROW', {
+                  groupName: group.name,
+                })
+              }}
+            </span>
+          </label>
           <Avatar
             :name="group.name"
             :src="group.thumbnail"

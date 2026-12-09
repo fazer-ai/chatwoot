@@ -33,8 +33,6 @@ class Whatsapp::Groups::Bulk
       operation = new_operation(inbox, shown)
       return unless acquire(operation)
 
-      write(operation)
-      Redis::Alfred.set(current_key(inbox.id), operation['id'], ex: TTL)
       prepare(operation, rows)
     end
 
@@ -108,10 +106,12 @@ class Whatsapp::Groups::Bulk
       Redis::Alfred.set(running_key(operation['inbox_id']), operation['id'], nx: true, ex: CLAIM_TTL)
     end
 
-    # The memberships with the group each belongs to now, then the job. An operation that could not
-    # get this far would hold the inbox with nothing behind it: it is answered as failed and the
-    # inbox released, so the admin can run it again.
+    # The operation as the inbox's current one, the memberships with the group each belongs to now,
+    # then the job. An operation that could not get this far would hold the inbox with nothing
+    # behind it: it is answered as failed and the inbox released, so the admin can run it again.
     def prepare(operation, rows)
+      write(operation)
+      Redis::Alfred.set(current_key(operation['inbox_id']), operation['id'], ex: TTL)
       pairs = preview(rows, shown: operation['shown']).pluck('contact_inboxes.id', 'contact_inboxes.contact_id')
       operation['total'] = pairs.size
       write(operation)

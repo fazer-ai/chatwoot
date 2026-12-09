@@ -318,6 +318,22 @@ RSpec.describe 'Inbox WhatsApp Groups bulk API', type: :request do
       expect(response).to have_http_status(:accepted)
     end
 
+    it 'releases the inbox when the operation cannot be recorded, and another can be run' do
+      group('Projeto Norte')
+      calls = 0
+      allow(Whatsapp::Groups::Bulk).to receive(:write).and_wrap_original do |original, *args|
+        raise Redis::CannotConnectError if (calls += 1) == 1
+
+        original.call(*args)
+      end
+
+      bulk({ all: true, shown: true })
+      expect(response).to have_http_status(:service_unavailable)
+
+      bulk({ all: true, shown: true })
+      expect(response).to have_http_status(:accepted)
+    end
+
     it 'counts a group as changed when its change was saved and what follows it failed' do
       norte = group('Projeto Norte', enabled: true)
       allow(Whatsapp::Groups::AudienceChange).to receive(:new).and_raise(ActiveRecord::Deadlocked)
