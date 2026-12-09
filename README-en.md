@@ -152,7 +152,7 @@ Your database and attachments are preserved, along with your settings.
 - Installation and usage questions: [Comunidade Lucas Moreira Q&A](https://www.lucasmoreira.ai/c/perguntas-e-respostas).
 - Bugs and feature requests: [GitHub issues](https://github.com/fazer-ai/chatwoot/issues).
 - Videos in Portuguese: [Lucas Moreira's channel](https://youtube.com/@eulucassmoreira).
-- API documentation, including Kanban: [docs-chatwoot.fazer.ai](https://docs-chatwoot.fazer.ai).
+- API documentation, including Kanban: [docs.fazer.ai/en/docs/chatwoot/authentication](https://docs.fazer.ai/en/docs/chatwoot/authentication).
 
 ## License
 
