@@ -51,42 +51,52 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
 
   # The copies of each message, apart from the copies of any other message, each with another copy.
   def copies_of_each(copies)
-    cards = shared_cards(copies)
-    copies.group_by(&:source_id).values.flat_map { |same| by_card(same, cards) }.reject(&:one?)
+    @cards = Attachment.where(message_id: copies.map(&:id), file_type: :contact).index_by(&:message_id)
+    copies.group_by(&:source_id).values.flat_map { |same| by_card(same) }.reject(&:one?)
   end
 
-  # Sharing several contacts is one WhatsApp message stored as one message per card, all under the
-  # message's id: each inbox stored the share as that many rows, so a copy is the same card of the
-  # same share. Returns { message id => [phone, name] }.
-  def shared_cards(copies)
-    Attachment.where(message_id: copies.map(&:id), file_type: :contact).pluck(:message_id, :fallback_title, :meta)
-              .to_h { |id, title, meta| [id, [title.presence, meta.to_h['firstName'].presence]] }
+  # Sharing several contacts is one WhatsApp message that each inbox stored as one row per card, in
+  # the order of the share, all under the message's id. So a copy is the card at the same place in
+  # another inbox's delivery, never another row of the same delivery: two cards of one share can
+  # carry the same phone, or one a name the other lacks, and the providers did not format either the
+  # same way. A copy holding no card (a placeholder a session could not read) goes with the first
+  # card, as the one it stands for. A share deleted in any copy is one message, kept deleted as a
+  # whole, so no card of it comes back from another inbox.
+  def by_card(same)
+    return [same] if same.none? { |copy| @cards.key?(copy.id) } || same.any?(&:deleted?)
+
+    held, loose = same.partition { |copy| @cards.key?(copy.id) }
+    places = places_of(held)
+    places.first.concat(loose)
+    places
   end
 
-  # The copies of each card apart. A copy holding no card (a placeholder a session could not read)
-  # goes with the first card, as the one it stands for. A share deleted in any copy is one message,
-  # kept deleted as a whole, so no card of it comes back from another inbox.
-  def by_card(same, cards)
-    held = same.group_by { |copy| cards[copy.id] }
-    return [same] if held.keys.compact.empty? || same.any?(&:deleted?)
-
-    loose = held.delete(nil).to_a
-    fold_unnamed(held)
-    groups = held.values
-    groups.first.concat(loose)
-    groups
-  end
-
-  REFERENCE = %w[pending_media pending_chat pending_media_inbox].freeze
-  # A card stored without a name is the named card with its phone, when only one card of the share
-  # has that phone: two people can share one number, and then a name is what tells them apart.
-  def fold_unnamed(held)
-    held.keys.select { |phone, name| phone && name.nil? }.each do |key|
-      named = held.keys.select { |phone, name| phone == key.first && name }
-      held[named.first].concat(held.delete(key)) if named.one?
+  # [[the first card of each delivery], [the second], ...].
+  def places_of(cards)
+    cards.group_by { |copy| delivery(copy) }.values.each_with_object([]) do |rows, found|
+      rows.sort_by(&:id).each_with_index { |copy, place| (found[place] ||= []) << copy }
     end
   end
 
+  # The inbox that stored the copy: the one that delivered it (HistoryMerge names it on every
+  # received message), else the number it was sent through.
+  def delivery(copy) = copy.content_attributes.to_h[Whatsapp::Groups::Admission::DELIVERED_BY] || copy.sent_via_inbox_id
+
+  # The name another copy of a card holds, for a kept card one provider stored without it.
+  def carry_card_name(kept, others, changes)
+    card = @cards[kept.id]
+    return if card.nil? || card_name(kept)
+
+    named = others.find { |copy| card_name(copy) }
+    return if named.nil?
+
+    card.update_columns(meta: card.meta.to_h.merge('firstName' => card_name(named))) # rubocop:disable Rails/SkipsModelValidations
+    changes[:content] ||= named.content
+  end
+
+  def card_name(copy) = @cards[copy.id]&.meta.to_h['firstName'].presence
+
+  REFERENCE = %w[pending_media pending_chat pending_media_inbox].freeze
   FAILED_DOWNLOAD = ['is_unsupported', 'media_unavailable', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].freeze
 
   def completeness(copy, files)
@@ -108,6 +118,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
   def complete(kept, others, files)
     changes = author_changes(kept, others)
     attributes = kept.deleted? ? kept.content_attributes.to_h : settle_content(kept, others, files, changes)
+    carry_card_name(kept, others, changes) unless kept.deleted?
     attributes = attributes.merge('deleted_by_contact' => true) if others.any? { |copy| copy.content_attributes.to_h['deleted_by_contact'] }
     changes[:content_attributes] = attributes if attributes != kept.content_attributes.to_h
     kept.update_columns(changes) if changes.any?

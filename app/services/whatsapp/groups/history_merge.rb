@@ -91,6 +91,11 @@ class Whatsapp::Groups::HistoryMerge
   # the group is on in, promoted. With none, a new one is opened, so the notes of an inbox the group
   # is off in stay there, for whatever inbox turns the group on later.
   def target_for(sources, system_row)
+    # Every copy of a message is in one of these while the merge runs.
+    pick_target(sources, system_row).tap { |target| @thread_ids = (sources.map(&:id) << target.id).uniq }
+  end
+
+  def pick_target(sources, system_row)
     current = group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last
     return current if current
 
@@ -157,19 +162,32 @@ class Whatsapp::Groups::HistoryMerge
     # Only who wrote it is asked, which reads the group and the account's numbers, not this row.
     admission = Whatsapp::Groups::Admission.new(inbox: origin, group_contact_inbox: ContactInbox.new(contact: group_contact, inbox: origin))
     authors = {}
-    incoming.reorder(nil).select(:id, :sender_id, :content_attributes).find_in_batches(batch_size: 1000) do |batch|
+    incoming.reorder(nil).select(:id, :sender_id, :source_id, :content_attributes).find_in_batches(batch_size: 1000) do |batch|
       senders = Contact.where(id: batch.map(&:sender_id).uniq).index_by(&:id)
-      batch.group_by { |message| author_key(message) }.each do |key, written|
+      borrowed = recorded_by_copies(batch)
+      batch.group_by { |message| author_key(message, borrowed) }.each do |key, written|
         author = authors.fetch(key) { authors[key] = author_of(admission, key, senders) }
         echo(incoming.where(id: written.map(&:id)), author) if author
       end
     end
   end
 
-  # The author the message recorded (phone and LID, as WhatsApp named them), else its contact.
-  def author_key(message)
-    recorded = message.content_attributes.to_h['external_author'].to_h.slice('phone', 'lid').compact_blank
-    recorded.presence || message.sender_id
+  # The author the message recorded (phone and LID, as WhatsApp named them), else the one another
+  # copy of it recorded (a provider that did not record authors stored this one), else its contact.
+  def author_key(message, borrowed)
+    recorded(message) || borrowed[message.source_id] || message.sender_id
+  end
+
+  def recorded(message) = message.content_attributes.to_h['external_author'].to_h.slice('phone', 'lid').compact_blank.presence
+
+  # { source_id => the author another copy recorded }, for the messages of the batch that recorded none.
+  def recorded_by_copies(batch)
+    missing = batch.reject { |message| recorded(message) }.filter_map(&:source_id).compact_blank.uniq
+    return {} if missing.empty?
+
+    Message.where(conversation_id: @thread_ids, source_id: missing).select(:id, :source_id, :content_attributes).each_with_object({}) do |copy, found|
+      found[copy.source_id] ||= recorded(copy)
+    end.compact
   end
 
   def author_of(admission, key, senders)

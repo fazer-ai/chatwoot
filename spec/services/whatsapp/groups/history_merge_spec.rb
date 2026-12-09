@@ -273,8 +273,8 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
 
   describe 'what the merge lost for good' do
     def card_in(conversation, name, phone, **attrs)
-      message_in(conversation, source_id: 'SHARE', sender: participant, content: "#{name} - #{phone}", **attrs).tap do |card|
-        card.attachments.create!(account: account, file_type: :contact, fallback_title: phone, meta: { firstName: name })
+      message_in(conversation, source_id: 'SHARE', sender: participant, content: [name, phone].compact.join(' - '), **attrs).tap do |card|
+        card.attachments.create!(account: account, file_type: :contact, fallback_title: phone, meta: { firstName: name }.compact)
       end
     end
 
@@ -326,6 +326,27 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       merge
 
       expect(Message.where(source_id: 'SHARE').map { |card| card.attachments.sole.meta['firstName'] }).to contain_exactly('Ana', 'Bia')
+    end
+
+    # Bug: two cards of one delivery with one phone, one of them unnamed, were taken for copies.
+    it 'keeps every card of one delivery, a nameless one beside a named one with its phone' do
+      card_in(first_thread, 'Ana', '+5511933330000')
+      card_in(first_thread, nil, '+5511933330000')
+
+      merge
+
+      expect(Message.where(source_id: 'SHARE').count).to eq(2)
+    end
+
+    # Bug: the nameless copy was the oldest, so it was kept and the name went with the dropped one.
+    it 'keeps the name another copy of a card holds' do
+      kept = card_in(second_thread, nil, '+5511911110000')
+      card_in(first_thread, 'Ana', '+5511911110000')
+
+      merge
+
+      survivor = Message.where(source_id: 'SHARE').sole
+      expect([survivor.id, survivor.content, survivor.attachments.sole.meta['firstName']]).to eq([kept.id, 'Ana - +5511911110000', 'Ana'])
     end
 
     it 'keeps the cards of a share only one inbox stored' do
@@ -407,6 +428,19 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
 
       expect(theirs.reload).to have_attributes(message_type: 'incoming', sender: edited_later, sent_via_inbox_id: nil)
       expect(ours.reload).to have_attributes(message_type: 'outgoing', sender: nil, sent_via_inbox_id: second_inbox.id)
+    end
+
+    # Bug: a copy stored by a provider that records no author fell back to the contact as it is now,
+    # became the account's, and won over the copy that recorded the participant.
+    it 'reads the author another copy of the message recorded' do
+      second_inbox.channel.update_columns(phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      edited_later = create(:contact, account: account, phone_number: '+5511977776666')
+      message_in(first_thread, source_id: 'BOTH', sender: edited_later, content_attributes: { 'external_author' => { 'phone' => '5511955554444' } })
+      message_in(second_thread, source_id: 'BOTH', sender: edited_later)
+
+      merge
+
+      expect(Message.where(source_id: 'BOTH').sole).to have_attributes(message_type: 'incoming', sender: edited_later)
     end
 
     it 'reads a recorded LID the same way' do
