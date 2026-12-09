@@ -102,29 +102,34 @@ const shownScope = ref(null);
 const requestedScope = () => ({ page: page.value, ...query() });
 const sameScope = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// The answer is stamped with the page, search and filter the request was sent for, never with
+// those on screen when it arrives: a search typed while an older answer was on its way must not
+// make the older rows look like the search's.
 const fetchGroups = async () => {
   listRequest += 1;
   const current = listRequest;
+  const scope = requestedScope();
   isLoading.value = true;
   try {
     const { data } = await WhatsappGroupsAPI.inboxGroups(props.inbox.id, {
-      page: page.value,
-      ...query(),
+      page: scope.page,
+      search: scope.search,
+      onlyShown: scope.onlyShown,
     });
     if (current !== listRequest) return;
     total.value = data.meta?.total ?? 0;
     shownTotal.value = data.meta?.shown_total ?? 0;
-    listTotal.value = onlyShown.value ? shownTotal.value : total.value;
+    listTotal.value = scope.onlyShown ? shownTotal.value : total.value;
     // A page past the end (its groups were turned off under "Shown", or the number left them) shows
     // the last one instead.
     const lastPage = Math.max(Math.ceil(listTotal.value / PER_PAGE), 1);
-    if (page.value > lastPage) {
+    if (scope.page > lastPage) {
       page.value = lastPage;
       fetchGroups();
       return;
     }
     groups.value = [...data.payload];
-    shownScope.value = requestedScope();
+    shownScope.value = scope;
     const listed = new Set(groups.value.map(group => group.contact_id));
     selectedIds.value = new Set(
       [...selectedIds.value].filter(id => listed.has(id))

@@ -931,6 +931,39 @@ describe('WhatsappGroupsPage', () => {
       expect(bulkButton(wrapper, true).exists()).toBe(false);
     });
 
+    it('keeps an older answer that lands after a search was typed as the older list', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let first;
+      WhatsappGroupsAPI.inboxGroups
+        .mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              first = resolve;
+            })
+        )
+        .mockRejectedValueOnce(new Error('boom'));
+      WhatsappGroupsAPI.bulkStatus.mockResolvedValue({
+        data: { payload: null },
+      });
+      const wrapper = mount(WhatsappGroupsPage, {
+        props: { inbox: { id: 7 } },
+        global: { stubs },
+      });
+      await flushPromises();
+
+      await wrapper
+        .find('[data-testid="whatsapp-groups-search"] input')
+        .setValue('on h');
+      first(listOf(GROUPS, { total: 30 }));
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+
+      expect(rowsOf(wrapper)).toHaveLength(4);
+      expect(pageBox(wrapper).element.disabled).toBe(true);
+      expect(rowBox(wrapper, 0).element.disabled).toBe(true);
+    });
+
     it('offers no whole search when the page holds all of it', async () => {
       const wrapper = await mountPage();
 
