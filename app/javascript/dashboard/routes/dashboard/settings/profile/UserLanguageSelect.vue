@@ -5,6 +5,7 @@ import { useAlert } from 'dashboard/composables';
 import { useConfig } from 'dashboard/composables/useConfig';
 import { useAccount } from 'dashboard/composables/useAccount';
 import { useUISettings } from 'dashboard/composables/useUISettings';
+import { setLocale as switchLocale } from 'dashboard/i18n/loader';
 
 import FormSelect from 'v3/components/Form/Select.vue';
 
@@ -13,7 +14,7 @@ defineProps({
   description: { type: String, default: '' },
 });
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const { updateUISettings, uiSettings } = useUISettings();
 const { enabledLanguages } = useConfig();
 const { currentAccount } = useAccount();
@@ -30,15 +31,22 @@ const languageOptions = computed(() => [
   ...(enabledLanguages ?? []),
 ]);
 
+// The preference is saved either way. When the new language could not be downloaded the
+// screen keeps the current one, and the user is told to reload instead of reading "updated".
+const alertLanguageApplied = applied => {
+  useAlert(
+    applied
+      ? t('PROFILE_SETTINGS.FORM.INTERFACE_SECTION.LANGUAGE.UPDATE_SUCCESS')
+      : t('PROFILE_SETTINGS.FORM.INTERFACE_SECTION.LANGUAGE.APPLY_ERROR')
+  );
+};
+
 const updateLanguage = async languageCode => {
   try {
     if (!languageCode) {
       // Clear preference to use account default
       await updateUISettings({ locale: null });
-      locale.value = currentAccount.value.locale;
-      useAlert(
-        t('PROFILE_SETTINGS.FORM.INTERFACE_SECTION.LANGUAGE.UPDATE_SUCCESS')
-      );
+      alertLanguageApplied(await switchLocale(currentAccount.value.locale));
       return;
     }
 
@@ -50,12 +58,9 @@ const updateLanguage = async languageCode => {
     }
 
     await updateUISettings({ locale: languageCode });
-    // Apply immediately if the user explicitly chose a preference
-    locale.value = languageCode;
-
-    useAlert(
-      t('PROFILE_SETTINGS.FORM.INTERFACE_SECTION.LANGUAGE.UPDATE_SUCCESS')
-    );
+    // Apply immediately if the user explicitly chose a preference. The new language is
+    // downloaded first, so the screen goes straight from the old language to the new one.
+    alertLanguageApplied(await switchLocale(languageCode));
   } catch (error) {
     useAlert(
       t('PROFILE_SETTINGS.FORM.INTERFACE_SECTION.LANGUAGE.UPDATE_ERROR')

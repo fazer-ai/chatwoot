@@ -1,7 +1,6 @@
-import i18n from 'widget/i18n/index';
-const defaultTranslations = Object.fromEntries(
-  Object.entries(i18n).filter(([key]) => key.includes('en'))
-).en;
+// Only the English widget catalog: importing widget/i18n/index would put every widget language
+// in the dashboard's entry graph.
+import defaultTranslations from 'widget/i18n/locale/en.json';
 
 export const standardFieldKeys = {
   emailAddress: {

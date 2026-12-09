@@ -36,6 +36,11 @@
           "INTERNAL_CHAT_MENTION": "Você é mencionado no chat interno",
           "INTERNAL_CHAT_NEW_MESSAGE": "Uma nova mensagem direta no chat interno"
         }
+      },
+      "INTERFACE_SECTION": {
+        "LANGUAGE": {
+          "APPLY_ERROR": "Seu idioma foi salvo, mas não pôde ser carregado. Recarregue a página para vê-lo."
+        }
       }
     },
     "EMAIL_CONFIRMATION_PENDING": "Enviamos um link de confirmação para {email}. Seu e-mail atual continua valendo até você clicar nele."

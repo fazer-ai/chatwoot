@@ -6,6 +6,7 @@ import { useAlert } from 'dashboard/composables';
 import { useUISettings } from 'dashboard/composables/useUISettings';
 import { useConfig } from 'dashboard/composables/useConfig';
 import { useAccount } from 'dashboard/composables/useAccount';
+import { setLocale as switchLocale } from 'dashboard/i18n/loader';
 import { FEATURE_FLAGS } from '../../../../featureFlags';
 import WithLabel from 'v3/components/Form/WithLabel.vue';
 import NextInput from 'next/input/Input.vue';
@@ -122,9 +123,7 @@ export default {
           this.getAccount(this.accountId);
 
         const effectiveLocale = this.uiSettings?.locale || locale;
-        if (effectiveLocale) {
-          this.$root.$i18n.locale = effectiveLocale;
-        }
+        switchLocale(effectiveLocale);
         this.name = name;
         this.locale = locale;
         this.id = id;
@@ -151,11 +150,13 @@ export default {
         });
         // If user locale is set, update the locale with user locale
         const updatedLocale = this.uiSettings?.locale || this.locale;
-        if (updatedLocale) {
-          this.$root.$i18n.locale = updatedLocale;
-        }
+        const applied = await switchLocale(updatedLocale);
         this.getAccount(this.id).locale = this.locale;
-        useAlert(this.$t('GENERAL_SETTINGS.UPDATE.SUCCESS'));
+        useAlert(
+          applied
+            ? this.$t('GENERAL_SETTINGS.UPDATE.SUCCESS')
+            : this.$t('GENERAL_SETTINGS.UPDATE.LOCALE_APPLY_ERROR')
+        );
       } catch (error) {
         useAlert(this.$t('GENERAL_SETTINGS.UPDATE.ERROR'));
       }

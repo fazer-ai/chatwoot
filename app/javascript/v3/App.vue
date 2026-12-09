@@ -1,5 +1,6 @@
 <script>
 import SnackbarContainer from './components/SnackBar/Container.vue';
+import { setLocale as switchLocale } from 'dashboard/i18n/loader';
 
 export default {
   components: { SnackbarContainer },
@@ -35,9 +36,8 @@ export default {
       };
     },
     setLocale(locale) {
-      if (locale) {
-        this.$root.$i18n.locale = locale;
-      }
+      // Downloads the language before switching, so the screen never shows English in between.
+      return switchLocale(locale);
     },
   },
 };
