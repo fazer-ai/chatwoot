@@ -202,7 +202,15 @@ class Whatsapp::Groups::Admission
     return inbox if from_me
     return if sender.blank?
 
-    member_inboxes.find { |member| Whatsapp::Session::Owner.owns?(member.channel, sender) } || unlisted_number(sender)
+    member_inboxes.find { |member| Whatsapp::Session::Owner.owns?(member.channel, sender) } || unlisted_number(sender.phone_number)
+  end
+
+  # The same question about the author a stored message recorded (`external_author`, as WhatsApp
+  # named them when it arrived), which a contact edited or merged since does not move.
+  def recorded_author(phone:, lid:)
+    return if phone.blank? && lid.blank?
+
+    member_inboxes.find { |member| Whatsapp::Session::Owner.owns_party?(member.channel, phone: phone, lid: lid) } || unlisted_number(phone)
   end
 
   # Joined to the inboxes: a deleted inbox's rows outlive it until its async destroy runs.
@@ -212,8 +220,8 @@ class Whatsapp::Groups::Admission
   end
 
   # By phone only, as one lookup: a LID says nothing until the number's session has seen it.
-  def unlisted_number(sender)
-    phones = Whatsapp::Session::PhoneMatch.variants(sender.phone_number)
+  def unlisted_number(phone)
+    phones = Whatsapp::Session::PhoneMatch.variants(phone)
     return if phones.empty?
 
     Inbox.where(account_id: group_contact.account_id, whatsapp_groups_system: false, channel_type: 'Channel::Whatsapp')

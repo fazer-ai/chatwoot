@@ -30,7 +30,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     duplicated_source_ids.each_slice(SLICE) do |source_ids|
       copies = messages.where(source_id: source_ids).to_a
       files = Attachment.where(message_id: copies.map(&:id)).group(:message_id).count
-      copies.group_by(&:source_id).each_value do |same|
+      copies_of_each(copies).each do |same|
         kept = same.max_by { |copy| completeness(copy, files) }
         complete(kept, same - [kept], files)
         (same - [kept]).each { |copy| replaced[copy.id] = kept.id }
@@ -49,6 +49,54 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     messages.where.not(source_id: [nil, '']).group(:source_id).having('COUNT(*) > 1').pluck(:source_id)
   end
 
+  # The copies of each message, apart from the copies of any other message, each with another copy.
+  def copies_of_each(copies)
+    @cards = Attachment.where(message_id: copies.map(&:id), file_type: :contact).index_by(&:message_id)
+    copies.group_by(&:source_id).values.flat_map { |same| by_card(same) }.reject(&:one?)
+  end
+
+  # Sharing several contacts is one WhatsApp message that each inbox stored as one row per card, in
+  # the order of the share, all under the message's id. So a copy is the card at the same place in
+  # another inbox's delivery, never another row of the same delivery: two cards of one share can
+  # carry the same phone, or one a name the other lacks, and the providers did not format either the
+  # same way. A copy holding no card (a placeholder a session could not read) goes with the first
+  # card, as the one it stands for. A share deleted in any copy is one message, kept deleted as a
+  # whole, so no card of it comes back from another inbox.
+  def by_card(same)
+    return [same] if same.none? { |copy| @cards.key?(copy.id) } || same.any?(&:deleted?)
+
+    held, loose = same.partition { |copy| @cards.key?(copy.id) }
+    places = places_of(held)
+    places.first.concat(loose)
+    places
+  end
+
+  # [[the first card of each delivery], [the second], ...].
+  def places_of(cards)
+    cards.group_by { |copy| delivery(copy) }.values.each_with_object([]) do |rows, found|
+      rows.sort_by(&:id).each_with_index { |copy, place| (found[place] ||= []) << copy }
+    end
+  end
+
+  # The inbox that stored the copy: the one that delivered it (HistoryMerge names it on every
+  # received message), else the number it was sent through.
+  def delivery(copy) = copy.content_attributes.to_h[Whatsapp::Groups::Admission::DELIVERED_BY] || copy.sent_via_inbox_id
+
+  # The name another copy of a card holds, for a kept card one provider stored without it.
+  def carry_card_name(kept, others, changes)
+    card = @cards[kept.id]
+    return if card.nil? || card_name(kept)
+
+    named = others.find { |copy| card_name(copy) }
+    return if named.nil?
+
+    card.update_columns(meta: card.meta.to_h.merge('firstName' => card_name(named))) # rubocop:disable Rails/SkipsModelValidations
+    changes[:content] ||= named.content
+  end
+
+  def card_name(copy) = @cards[copy.id]&.meta.to_h['firstName'].presence
+
+  REFERENCE = %w[pending_media pending_chat pending_media_inbox].freeze
   FAILED_DOWNLOAD = ['is_unsupported', 'media_unavailable', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].freeze
 
   def completeness(copy, files)
@@ -70,6 +118,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
   def complete(kept, others, files)
     changes = author_changes(kept, others)
     attributes = kept.deleted? ? kept.content_attributes.to_h : settle_content(kept, others, files, changes)
+    carry_card_name(kept, others, changes) unless kept.deleted?
     attributes = attributes.merge('deleted_by_contact' => true) if others.any? { |copy| copy.content_attributes.to_h['deleted_by_contact'] }
     changes[:content_attributes] = attributes if attributes != kept.content_attributes.to_h
     kept.update_columns(changes) if changes.any?
@@ -81,10 +130,30 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     return false if files[kept.id].to_i.positive? || with_files.nil?
 
     Attachment.where(message_id: with_files.id).update_all(message_id: kept.id)
+    files[kept.id] = files[with_files.id]
     files[with_files.id] = 0
     true
   end
   # rubocop:enable Rails/SkipsModelValidations
+
+  # What a dropped copy needs to fetch a file that has not come yet, for a kept copy with no file
+  # and no reference of its own: the reference, and the inbox that was given it, the only one whose
+  # session can fetch it (Message.history_media_of, Whatsapp::Session::HistoryMedia).
+  def carry_file_reference(kept, others, files, attributes)
+    return attributes if files[kept.id].to_i.positive? || waiting_file?(kept)
+
+    # Only a reference still waiting: one whose download gave up keeps its descriptor without the flag.
+    waiting = others.find { |copy| waiting_file?(copy) }
+    return attributes if waiting.nil?
+
+    reference = waiting.content_attributes.to_h
+    inbox_id = reference['pending_media_inbox'].presence || reference[Whatsapp::Groups::Admission::DELIVERED_BY]
+    # A placeholder while the file is pending, as HistoryMedia.defer marks one: the download button
+    # lives on it. A card whose text reads is not one.
+    attributes.except('media_unavailable', 'is_unsupported', *REFERENCE)
+              .merge(reference.slice(Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA, *REFERENCE))
+              .merge({ 'pending_media_inbox' => inbox_id, 'is_unsupported' => !Whatsapp::Session::HistoryMedia.readable_card?(kept) }.compact_blank)
+  end
 
   # The participant another copy names, for a received message stored without one.
   def author_changes(kept, others)
@@ -97,6 +166,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
   def settle_content(kept, others, files, changes)
     attributes = kept.content_attributes.to_h
     attributes = attributes.except(*FAILED_DOWNLOAD) if carry_files(kept, others, files)
+    attributes = carry_file_reference(kept, others, files, attributes)
     edit = later_edit(kept, others)
     if edit
       changes[:content] = edit.content

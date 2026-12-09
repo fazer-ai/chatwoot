@@ -271,6 +271,191 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
     end
   end
 
+  describe 'what the merge lost for good' do
+    def card_in(conversation, name, phone, **attrs)
+      message_in(conversation, source_id: 'SHARE', sender: participant, content: [name, phone].compact.join(' - '), **attrs).tap do |card|
+        card.attachments.create!(account: account, file_type: :contact, fallback_title: phone, meta: { firstName: name }.compact)
+      end
+    end
+
+    def cards = Message.where(source_id: 'SHARE').order(:id).map { |card| card.attachments.sole.fallback_title }
+
+    # Bug: every card of one share has the share's WhatsApp id, so all but one were taken for copies.
+    it 'keeps every card of a share, one copy of each' do
+      card_in(first_thread, 'Ana', '+5511911110000')
+      card_in(first_thread, 'Bia', '+5511922220000')
+      card_in(second_thread, 'Ana', '+5511911110000')
+      card_in(second_thread, 'Bia', '+5511922220000')
+
+      merge
+
+      expect(cards).to contain_exactly('+5511911110000', '+5511922220000')
+    end
+
+    # Bug: a share revoked before the upgrade kept its deletion on one card only, and the other cards
+    # came back readable from another inbox.
+    it 'keeps a share deleted in one inbox deleted as a whole' do
+      2.times do
+        message_in(first_thread, source_id: 'SHARE', sender: participant, content: 'Mensagem apagada', content_attributes: { deleted: true })
+      end
+      card_in(second_thread, 'Ana', '+5511911110000')
+      card_in(second_thread, 'Bia', '+5511922220000')
+
+      merge
+
+      expect(Message.where(source_id: 'SHARE').map(&:deleted?)).to eq([true])
+    end
+
+    it 'takes a card one provider stored without a name for the same card' do
+      card_in(first_thread, 'Ana', '+5511911110000')
+      message_in(second_thread, source_id: 'SHARE', sender: participant, content: '+5511911110000').tap do |card|
+        card.attachments.create!(account: account, file_type: :contact, fallback_title: '+5511911110000', meta: {})
+      end
+
+      merge
+
+      expect(cards).to eq(['+5511911110000'])
+    end
+
+    # Bug: two people sharing one number were taken for one card.
+    it 'keeps two cards with one phone and different names' do
+      card_in(first_thread, 'Ana', '+5511933330000')
+      card_in(first_thread, 'Bia', '+5511933330000')
+      card_in(second_thread, 'Ana', '+5511933330000')
+
+      merge
+
+      expect(Message.where(source_id: 'SHARE').map { |card| card.attachments.sole.meta['firstName'] }).to contain_exactly('Ana', 'Bia')
+    end
+
+    # Bug: two cards of one delivery with one phone, one of them unnamed, were taken for copies.
+    it 'keeps every card of one delivery, a nameless one beside a named one with its phone' do
+      card_in(first_thread, 'Ana', '+5511933330000')
+      card_in(first_thread, nil, '+5511933330000')
+
+      merge
+
+      expect(Message.where(source_id: 'SHARE').count).to eq(2)
+    end
+
+    # Bug: the nameless copy was the oldest, so it was kept and the name went with the dropped one.
+    it 'keeps the name another copy of a card holds' do
+      kept = card_in(second_thread, nil, '+5511911110000')
+      card_in(first_thread, 'Ana', '+5511911110000')
+
+      merge
+
+      survivor = Message.where(source_id: 'SHARE').sole
+      expect([survivor.id, survivor.content, survivor.attachments.sole.meta['firstName']]).to eq([kept.id, 'Ana - +5511911110000', 'Ana'])
+    end
+
+    it 'keeps the cards of a share only one inbox stored' do
+      card_in(first_thread, 'Ana', '+5511911110000')
+      card_in(first_thread, 'Bia', '+5511922220000')
+
+      merge
+
+      expect(cards).to contain_exactly('+5511911110000', '+5511922220000')
+    end
+
+    it 'takes a copy of the share a session could not read for a copy of a card, not for a message of its own' do
+      card_in(first_thread, 'Ana', '+5511911110000')
+      card_in(first_thread, 'Bia', '+5511922220000')
+      message_in(second_thread, source_id: 'SHARE', sender: participant, content: nil, content_attributes: { 'is_unsupported' => true })
+
+      merge
+
+      expect(cards).to contain_exactly('+5511911110000', '+5511922220000')
+    end
+
+    # Bug: the copy the account sent was kept over the one still waiting for its history file, and
+    # the reference that could fetch it was dropped with the other copy.
+    it 'keeps the history file reference a dropped copy was waiting on, fetched through the inbox that got it' do
+      sent = message_in(first_thread, source_id: 'LATE', message_type: :outgoing, sender: nil, content: nil,
+                                      content_attributes: { is_unsupported: true })
+      message_in(second_thread, source_id: 'LATE', sender: participant, content: nil,
+                                content_attributes: { 'is_unsupported' => true, 'history_media' => true, 'pending_media' => { 'id' => 'REF' } })
+
+      merge
+
+      kept = Message.where(source_id: 'LATE').sole
+      expect(kept.id).to eq(sent.id)
+      expect(kept.content_attributes.slice('history_media', 'pending_media', 'is_unsupported'))
+        .to eq('history_media' => true, 'pending_media' => { 'id' => 'REF' }, 'is_unsupported' => true)
+      expect(Message.history_media_of(second_inbox).history_media_pending).to include(kept)
+      expect(Message.history_media_of(first_inbox).history_media_pending).not_to include(kept)
+    end
+
+    it 'does not ask for a file the kept copy already took from another copy' do
+      sent = message_in(first_thread, source_id: 'HAS', message_type: :outgoing, sender: nil, content: nil,
+                                      content_attributes: { is_unsupported: true })
+      create(:message, :with_attachment, account: account, inbox: second_inbox, conversation: second_thread, source_id: 'HAS', sender: participant)
+      message_in(second_thread, source_id: 'HAS', sender: participant, content: nil,
+                                content_attributes: { 'history_media' => true, 'pending_media' => { 'id' => 'REF' } })
+
+      merge
+
+      expect(Message.find(sent.id).content_attributes.slice('history_media', 'pending_media')).to be_empty
+    end
+
+    # Bug: a reference whose download gave up keeps its descriptor without the flag, and was taken
+    # for one still waiting, on the kept copy and from a dropped one.
+    it 'takes the reference still waiting, not one whose download gave up, as a placeholder' do
+      sent = message_in(first_thread, source_id: 'STALE', message_type: :outgoing, sender: nil, content: nil,
+                                      content_attributes: { 'pending_media' => { 'id' => 'OLD' } })
+      message_in(second_thread, source_id: 'STALE', sender: participant, content: nil,
+                                content_attributes: { 'is_unsupported' => true, 'pending_media' => { 'id' => 'GAVE_UP' } })
+      message_in(second_thread, source_id: 'STALE', sender: participant, content: nil,
+                                content_attributes: { 'is_unsupported' => true, 'history_media' => true, 'pending_media' => { 'id' => 'REF' } })
+
+      merge
+
+      expect(Message.find(sent.id).content_attributes.slice('history_media', 'pending_media', 'is_unsupported'))
+        .to eq('history_media' => true, 'pending_media' => { 'id' => 'REF' }, 'is_unsupported' => true)
+    end
+
+    # Bug: who wrote an old message was read off the contact's phone today, so a contact edited or
+    # merged into a number of the account turned what a participant wrote into the account's.
+    it 'reads who wrote a message off the author it recorded, not the contact as it is now' do
+      second_inbox.channel.update_columns(phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      edited_later = create(:contact, account: account, phone_number: '+5511977776666')
+      theirs = message_in(first_thread, source_id: 'THEIRS', sender: edited_later,
+                                        content_attributes: { 'external_author' => { 'phone' => '5511955554444' } })
+      ours = message_in(first_thread, source_id: 'OURS', sender: participant,
+                                      content_attributes: { 'external_author' => { 'phone' => '5511977776666' } })
+
+      merge
+
+      expect(theirs.reload).to have_attributes(message_type: 'incoming', sender: edited_later, sent_via_inbox_id: nil)
+      expect(ours.reload).to have_attributes(message_type: 'outgoing', sender: nil, sent_via_inbox_id: second_inbox.id)
+    end
+
+    # Bug: a copy stored by a provider that records no author fell back to the contact as it is now,
+    # became the account's, and won over the copy that recorded the participant.
+    it 'reads the author another copy of the message recorded' do
+      second_inbox.channel.update_columns(phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
+      edited_later = create(:contact, account: account, phone_number: '+5511977776666')
+      message_in(first_thread, source_id: 'BOTH', sender: edited_later, content_attributes: { 'external_author' => { 'phone' => '5511955554444' } })
+      message_in(second_thread, source_id: 'BOTH', sender: edited_later)
+
+      merge
+
+      expect(Message.where(source_id: 'BOTH').sole).to have_attributes(message_type: 'incoming', sender: edited_later)
+    end
+
+    it 'reads a recorded LID the same way' do
+      second_inbox.channel.update_columns(provider_connection: { 'lid' => '99887766' }) # rubocop:disable Rails/SkipsModelValidations
+      merged_later = create(:contact, account: account, identifier: '99887766@lid')
+      theirs = message_in(first_thread, source_id: 'LID', sender: merged_later, content_attributes: { 'external_author' => { 'lid' => '11223344' } })
+      ours = message_in(first_thread, source_id: 'OWN', sender: participant, content_attributes: { 'external_author' => { 'lid' => '99887766@lid' } })
+
+      merge
+
+      expect(theirs.reload).to have_attributes(message_type: 'incoming', sender: merged_later, sent_via_inbox_id: nil)
+      expect(ours.reload).to have_attributes(message_type: 'outgoing', sent_via_inbox_id: second_inbox.id)
+    end
+  end
+
   describe 'what hangs off an old conversation' do
     it 'moves it to the group conversation before the old one is deleted' do
       surveyed = message_in(second_thread, source_id: 'CSAT', message_type: :outgoing, sender: nil)

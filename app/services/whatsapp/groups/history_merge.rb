@@ -91,6 +91,11 @@ class Whatsapp::Groups::HistoryMerge
   # the group is on in, promoted. With none, a new one is opened, so the notes of an inbox the group
   # is off in stay there, for whatever inbox turns the group on later.
   def target_for(sources, system_row)
+    # Every copy of a message is in one of these while the merge runs.
+    pick_target(sources, system_row).tap { |target| @thread_ids = (sources.map(&:id) << target.id).uniq }
+  end
+
+  def pick_target(sources, system_row)
     current = group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last
     return current if current
 
@@ -148,21 +153,54 @@ class Whatsapp::Groups::HistoryMerge
   end
 
   # What another number of the account wrote reached this inbox as a participant's message: it is
-  # stored as the group's conversation stores it, as sent through that number.
+  # stored as the group's conversation stores it, as sent through that number. Who wrote it is the
+  # author the message recorded when it arrived (`external_author`), not the contact as it is now:
+  # a contact edited or merged into a number of the account since did not write as the account. A
+  # message stored before authors were recorded is asked about its contact.
   def mark_account_authors(messages, origin)
     incoming = messages.incoming.where(sender_type: 'Contact')
     # Only who wrote it is asked, which reads the group and the account's numbers, not this row.
     admission = Whatsapp::Groups::Admission.new(inbox: origin, group_contact_inbox: ContactInbox.new(contact: group_contact, inbox: origin))
-    Contact.where(id: incoming.reorder(nil).select(:sender_id)).find_each do |sender|
-      author = admission.account_author(sender, from_me: false)
-      next if author.nil?
-
-      # As a live delivery stores it (Whatsapp::Session::Inbound::MessageAttributes): an echo, which
-      # counts as the account's answer.
-      echoed = incoming.where(sender_id: sender.id)
-      merge_content_attributes(echoed) { |attributes| attributes.merge('external_echo' => true) }
-      echoed.update_all(message_type: Message.message_types[:outgoing], sender_type: nil, sender_id: nil, sent_via_inbox_id: author.id)
+    authors = {}
+    incoming.reorder(nil).select(:id, :sender_id, :source_id, :content_attributes).find_in_batches(batch_size: 1000) do |batch|
+      senders = Contact.where(id: batch.map(&:sender_id).uniq).index_by(&:id)
+      borrowed = recorded_by_copies(batch)
+      batch.group_by { |message| author_key(message, borrowed) }.each do |key, written|
+        author = authors.fetch(key) { authors[key] = author_of(admission, key, senders) }
+        echo(incoming.where(id: written.map(&:id)), author) if author
+      end
     end
+  end
+
+  # The author the message recorded (phone and LID, as WhatsApp named them), else the one another
+  # copy of it recorded (a provider that did not record authors stored this one), else its contact.
+  def author_key(message, borrowed)
+    recorded(message) || borrowed[message.source_id] || message.sender_id
+  end
+
+  def recorded(message) = message.content_attributes.to_h['external_author'].to_h.slice('phone', 'lid').compact_blank.presence
+
+  # { source_id => the author another copy recorded }, for the messages of the batch that recorded none.
+  def recorded_by_copies(batch)
+    missing = batch.reject { |message| recorded(message) }.filter_map(&:source_id).compact_blank.uniq
+    return {} if missing.empty?
+
+    Message.where(conversation_id: @thread_ids, source_id: missing).select(:id, :source_id, :content_attributes).each_with_object({}) do |copy, found|
+      found[copy.source_id] ||= recorded(copy)
+    end.compact
+  end
+
+  def author_of(admission, key, senders)
+    return admission.recorded_author(phone: key['phone'], lid: key['lid']) if key.is_a?(Hash)
+
+    admission.account_author(senders[key], from_me: false)
+  end
+
+  # As a live delivery stores it (Whatsapp::Session::Inbound::MessageAttributes): an echo, which
+  # counts as the account's answer.
+  def echo(echoed, author)
+    merge_content_attributes(echoed) { |attributes| attributes.merge('external_echo' => true) }
+    echoed.update_all(message_type: Message.message_types[:outgoing], sender_type: nil, sender_id: nil, sent_via_inbox_id: author.id)
   end
 
   # Written in bulk, but as Rails writes them: Postgres prints JSON in another form, and a row whose
