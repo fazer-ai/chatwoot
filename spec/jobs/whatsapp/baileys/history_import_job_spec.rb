@@ -175,6 +175,11 @@ RSpec.describe Whatsapp::Baileys::HistoryImportJob do
   # A batch woken out of the waiting queue was handed a slot (ImportSlots#top_up), held for it
   # under its jid until it claims it.
   describe 'a woken batch' do
+    # What a wake leaves behind for the batch it moves (ImportSlots#reserve_once).
+    def reserve(jid)
+      Redis::Alfred.with { |conn| conn.zadd(slots::WAKING_KEY, Time.now.to_f + slots::WAKE_LEASE.to_i, jid) }
+    end
+
     def woken(jid)
       job.tap do |woken_job|
         woken_job.queue_name = slots::WAITING_QUEUE
@@ -183,7 +188,7 @@ RSpec.describe Whatsapp::Baileys::HistoryImportJob do
     end
 
     it 'imports on the slot reserved for it, which nobody else may take' do
-      slots.reserve(['J1'])
+      reserve('J1')
       importing { nil }
 
       expect { job.perform_now }.to have_enqueued_job(described_class).on_queue(slots::WAITING_QUEUE)
@@ -195,7 +200,7 @@ RSpec.describe Whatsapp::Baileys::HistoryImportJob do
     end
 
     it 'gives its reservation back when it is dropped for an inbox that is gone' do
-      slots.reserve(['J2'])
+      reserve('J2')
       dropped = described_class.new(nil, batch, nil, false).tap do |gone|
         gone.queue_name = slots::WAITING_QUEUE
         gone.provider_job_id = 'J2'

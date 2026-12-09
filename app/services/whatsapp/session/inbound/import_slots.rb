@@ -127,32 +127,41 @@ module Whatsapp::Session::Inbound::ImportSlots # rubocop:disable Metrics/ModuleL
   end
 
   # Reserves before it moves, so a batch fetched the instant it lands already finds its
-  # reservation waiting for it.
+  # reservation waiting for it. The count and the reservations are one decision, as in
+  # `claim`: a fresh batch or a media drain that takes a slot in between aborts it and the
+  # wake looks again, so only a batch that holds a reservation is moved.
   def wake(into, limit, waiting)
-    free = limit - taken
-    return 0 unless free.positive?
+    batches = nil
+    ATTEMPTS.times do
+      batches = Redis::Alfred.with { |conn| reserve_once(conn, limit, waiting) }
+      break if batches
+    end
+    return 0 if batches.blank?
 
-    batches = Sidekiq.redis { |conn| conn.call('LRANGE', waiting, -free, -1) }
-    return 0 if batches.empty?
-
-    reserve(batches.filter_map { |batch| jid_of(batch) })
     Sidekiq.redis { |conn| conn.call('EVAL', WAKE, 2, waiting, "queue:#{into}", batches.size) }
+  end
+
+  # The batches it reserved for: [] when there is nothing to wake, nil when a claim got in
+  # between.
+  def reserve_once(conn, limit, waiting)
+    conn.watch(KEY, WAKING_KEY) do
+      now = Time.now.to_f
+      free = limit - conn.zcount(KEY, now, '+inf') - conn.zcount(WAKING_KEY, now, '+inf')
+      batches = free.positive? ? Sidekiq.redis { |sidekiq| sidekiq.call('LRANGE', waiting, -free, -1) } : []
+      next conn.unwatch && [] if batches.empty?
+
+      reserved = conn.multi do |transaction|
+        batches.filter_map { |batch| jid_of(batch) }.each { |jid| transaction.zadd(WAKING_KEY, now + WAKE_LEASE.to_i, jid) }
+        transaction.expire(WAKING_KEY, WAKE_LEASE.to_i)
+      end
+      reserved && batches
+    end
   end
 
   def jid_of(batch)
     JSON.parse(batch)['jid']
   rescue JSON::ParserError
     nil
-  end
-
-  def reserve(jids)
-    return if jids.empty?
-
-    expires = Time.now.to_f + WAKE_LEASE.to_i
-    Redis::Alfred.with do |conn|
-      jids.each { |jid| conn.zadd(WAKING_KEY, expires, jid) }
-      conn.expire(WAKING_KEY, WAKE_LEASE.to_i)
-    end
   end
 
   # For a woken batch that will not claim its slot after all: dropped, skipped, or failed

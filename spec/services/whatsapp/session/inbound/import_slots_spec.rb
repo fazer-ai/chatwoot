@@ -66,6 +66,23 @@ RSpec.describe Whatsapp::Session::Inbound::ImportSlots, :redis_streams do
       expect(redis.llen(waiting)).to eq(2)
     end
 
+    # A claim that lands between the count and the reservation aborts the reservation (WATCH),
+    # and a batch with no reservation is not moved: it would only find the slot gone and go
+    # straight back to waiting.
+    it 'moves nothing when a claim got in before the reservation' do
+      redis.lpush(waiting, batch('woken'))
+      allow(Redis::Alfred).to receive(:with).and_wrap_original do |original, &block|
+        original.call do |conn|
+          allow(conn).to receive(:multi).and_return(nil)
+          block.call(conn)
+        end
+      end
+
+      expect(described_class.top_up(into: queue, limit: 1, waiting: waiting)).to eq(0)
+      expect(redis.llen(waiting)).to eq(1)
+      expect(redis.llen(target)).to eq(0)
+    end
+
     it 'keeps the slot for the batch it woke against a batch that arrives fresh' do
       redis.lpush(waiting, batch('woken'))
       described_class.top_up(into: queue, limit: 1, waiting: waiting)
