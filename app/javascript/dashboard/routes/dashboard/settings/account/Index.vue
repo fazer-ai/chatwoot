@@ -150,9 +150,13 @@ export default {
         });
         // If user locale is set, update the locale with user locale
         const updatedLocale = this.uiSettings?.locale || this.locale;
-        await switchLocale(updatedLocale);
+        const applied = await switchLocale(updatedLocale);
         this.getAccount(this.id).locale = this.locale;
-        useAlert(this.$t('GENERAL_SETTINGS.UPDATE.SUCCESS'));
+        useAlert(
+          applied
+            ? this.$t('GENERAL_SETTINGS.UPDATE.SUCCESS')
+            : this.$t('GENERAL_SETTINGS.UPDATE.LOCALE_APPLY_ERROR')
+        );
       } catch (error) {
         useAlert(this.$t('GENERAL_SETTINGS.UPDATE.ERROR'));
       }
