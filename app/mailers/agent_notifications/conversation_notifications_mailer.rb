@@ -4,7 +4,7 @@ class AgentNotifications::ConversationNotificationsMailer < ApplicationMailer
 
     @agent = agent
     @conversation = conversation
-    inbox_name = @conversation.inbox&.sanitized_name
+    inbox_name = Conversations::ShownInbox.for(@conversation, @agent)&.sanitized_name
     subject = I18n.t('mailer.agent_notifications.conversation_creation.subject',
                      agent_name: @agent.available_name, conversation_id: @conversation.display_id, inbox_name: inbox_name)
     @action_url = app_account_conversation_url(account_id: @conversation.account_id, id: @conversation.display_id)
@@ -70,7 +70,7 @@ class AgentNotifications::ConversationNotificationsMailer < ApplicationMailer
     super.merge({
                   user: @agent,
                   conversation: @conversation,
-                  inbox: @conversation.inbox,
+                  inbox: Conversations::ShownInbox.for(@conversation, @agent),
                   message: @message
                 })
   end

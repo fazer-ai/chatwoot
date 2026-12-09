@@ -25,9 +25,6 @@ export default function useAutomationValues() {
   const campaigns = useMapGetter('campaigns/getAllCampaigns');
   const contacts = useMapGetter('contacts/getContacts');
   const inboxes = useMapGetter('inboxes/getInboxes');
-  // The inbox condition can name the hidden inbox WhatsApp group conversations are kept in, the
-  // only selector that offers it: a rule on a real inbox never runs on a group.
-  const conditionInboxes = useMapGetter('inboxes/getInboxesWithSystem');
   const labels = useMapGetter('labels/getLabels');
   const teams = useMapGetter('teams/getTeams');
   const slaPolicies = useMapGetter('sla/getSLA');
@@ -132,7 +129,7 @@ export default function useAutomationValues() {
           attr.attribute_model
         )
       ),
-      inboxes: conditionInboxes.value,
+      inboxes: inboxes.value,
       labels: labels.value,
       statusFilterOptions: statusFilterOptions.value,
       priorityOptions: priorityOptions.value,

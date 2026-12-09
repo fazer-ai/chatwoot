@@ -11,6 +11,7 @@ import {
   PORTAL_PERMISSIONS,
 } from 'dashboard/constants/permissions';
 import { conversationUrl, frontendURL } from 'dashboard/helper/URLHelper';
+import { combineInboxes, shownInbox } from 'dashboard/helper/shownInbox';
 import { fuzzyScore } from '@chatwoot/jumpbar';
 
 const LIMIT = 6;
@@ -23,6 +24,8 @@ export function useSearchCommands() {
   const accountId = useMapGetter('getCurrentAccountId');
   const loadedConversations = useMapGetter('getAllConversations');
   const getInbox = useMapGetter('inboxes/getInbox');
+  // A WhatsApp group's conversation is named after the real inboxes it is seen through (#1091).
+  const countLabel = count => t('CONVERSATION.SHOWN_INBOXES', { count });
 
   const canSearchConversations = () =>
     checkPermissions([...ROLES, ...CONVERSATION_PERMISSIONS]);
@@ -65,7 +68,7 @@ export function useSearchCommands() {
           id: conversation.id,
           name: conversation.meta.sender.name,
           thumbnail: conversation.meta.sender.thumbnail,
-          inboxName: getInbox.value(conversation.inbox_id)?.name,
+          inboxName: shownInbox(conversation, getInbox.value, countLabel).name,
           snippet: conversation.last_non_activity_message?.content,
         })
       );
@@ -80,7 +83,9 @@ export function useSearchCommands() {
         id: result.id,
         name: result.contact?.name,
         thumbnail: result.contact?.thumbnail,
-        inboxName: result.inbox?.name,
+        inboxName: result.inboxes
+          ? combineInboxes(result.inboxes, countLabel).name
+          : result.inbox?.name,
         snippet: result.message?.content,
       })
     );

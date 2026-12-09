@@ -247,15 +247,10 @@ class Api::V1::Accounts::InboxesController < Api::V1::Accounts::BaseController #
     render_could_not_create_error('reopen_owner_window_hours must be an integer or null')
   end
 
-  # The account's hidden WhatsApp groups inbox (Whatsapp::Groups::SystemInbox) only when asked for,
-  # and only to an administrator, who is the only one who sees a group that is off everywhere: the
-  # dashboard keeps it for reports and never lists it.
+  # The inboxes the requester sees. Account#inboxes never holds the hidden WhatsApp groups inbox
+  # (Whatsapp::Groups::SystemInbox), which is listed to nobody (#1091). Enterprise extends it.
   def inbox_scope
-    visible = policy_scope(Current.account.inboxes)
-    return visible unless params[:include_system].to_s == 'true' && Current.account_user&.administrator?
-
-    all = Current.account.inboxes_with_system
-    all.where(id: visible.select(:id)).or(all.where(whatsapp_groups_system: true))
+    policy_scope(Current.account.inboxes)
   end
 
   def fetch_inbox

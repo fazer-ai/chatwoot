@@ -6,27 +6,21 @@ vi.mock('dashboard/composables/store');
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: key => key }) }));
 
 const REAL = { id: 1, name: 'Vendas' };
-const SYSTEM = {
-  id: 99,
-  name: 'Grupos do WhatsApp',
-  whatsapp_groups_system: true,
-};
 
 describe('useAutomationValues', () => {
   beforeEach(() => {
     const getters = {
       'inboxes/getInboxes': ref([REAL]),
-      'inboxes/getInboxesWithSystem': ref([REAL, SYSTEM]),
     };
     useMapGetter.mockImplementation(name => getters[name] || ref([]));
     useStoreGetters.mockReturnValue({ 'attributes/getAttributes': ref([]) });
   });
 
-  it('[B13] offers the hidden WhatsApp groups inbox in the inbox condition, and nowhere else', () => {
+  it('offers only the real inboxes in the inbox condition, never the hidden WhatsApp groups inbox (#1091)', () => {
     const { getConditionDropdownValues, inboxes } = useAutomationValues();
 
     expect(getConditionDropdownValues('inbox_id').map(({ id }) => id)).toEqual([
-      1, 99,
+      1,
     ]);
     expect(inboxes.value).toEqual([REAL]);
   });

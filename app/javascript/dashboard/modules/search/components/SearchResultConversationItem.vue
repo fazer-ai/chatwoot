@@ -87,6 +87,8 @@ const visibleInfoItems = computed(() =>
 );
 
 const inboxName = computed(() => props.inbox?.name);
+// A group seen through several inboxes lists them all on hover (dashboard/helper/shownInbox).
+const inboxTitle = computed(() => props.inbox?.title || inboxName.value);
 
 const inboxIcon = computed(() => {
   if (!inbox.value) return null;
@@ -125,7 +127,7 @@ const inboxIcon = computed(() => {
                 class="flex-shrink-0 text-n-slate-11 size-2.5"
               />
             </div>
-            <span class="text-sm leading-4 text-n-slate-12">
+            <span :title="inboxTitle" class="text-sm leading-4 text-n-slate-12">
               {{ inboxName }}
             </span>
           </div>

@@ -184,7 +184,7 @@ class ScheduledMessage < ApplicationRecord
     {
       'contact' => ContactDrop.new(conversation.contact),
       'conversation' => ConversationDrop.new(conversation),
-      'inbox' => InboxDrop.new(inbox),
+      'inbox' => InboxDrop.new(Conversations::ShownInbox.sending(self)),
       'account' => AccountDrop.new(account)
     }
   end

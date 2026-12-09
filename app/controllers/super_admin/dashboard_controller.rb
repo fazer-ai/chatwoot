@@ -16,7 +16,7 @@ class SuperAdmin::DashboardController < SuperAdmin::ApplicationController
         chartData: Conversation.unscoped.group_by_day(:created_at, range: 30.days.ago..2.seconds.ago).count.to_a,
         accountsCount: number_with_delimiter(Account.count),
         usersCount: number_with_delimiter(User.count),
-        inboxesCount: number_with_delimiter(Inbox.count),
+        inboxesCount: number_with_delimiter(Inbox.where(whatsapp_groups_system: false).count),
         conversationsCount: number_with_delimiter(conversations_count_estimate)
       }
     end

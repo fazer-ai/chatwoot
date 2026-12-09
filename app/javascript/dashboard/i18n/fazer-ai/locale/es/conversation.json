@@ -143,7 +143,8 @@
       "DISCONNECTED": "{inboxName} (desconectada)",
       "SENT_VIA": "Enviado por {inboxName}"
     },
-    "GROUP_DISABLED_BANNER": "Grupo desactivado en todas las bandejas. Sus mensajes nuevos no se guardan."
+    "GROUP_DISABLED_BANNER": "Grupo desactivado en todas las bandejas. Sus mensajes nuevos no se guardan.",
+    "SHOWN_INBOXES": "{count} bandejas de entrada"
   },
   "CONVERSATION_SIDEBAR": {
     "ACCORDION": {
