@@ -87,7 +87,11 @@
             },
             "HISTORY_SYNC": {
               "LABEL": "Importar conversas antigas ao parear",
-              "DESCRIPTION": "Traz o histórico que o celular oferece no pareamento, todo como conversas resolvidas. Mensagens recebidas enquanto a conexão esteve fora são recuperadas sempre, independente desta opção."
+              "DESCRIPTION": "Traz como conversas resolvidas o histórico que o celular oferece no pareamento, até o limite de dias abaixo. Mensagens recebidas enquanto a conexão esteve fora são recuperadas sempre, independente desta opção. Conversas mais antigas podem ser buscadas pela própria conversa.",
+              "DESCRIPTION_WHOLE": "Traz o histórico que o celular oferece no pareamento, todo como conversas resolvidas. Mensagens recebidas enquanto a conexão esteve fora são recuperadas sempre, independente desta opção.",
+              "DAYS_LABEL": "Importar só os últimos (dias)",
+              "DAYS_ERROR": "Informe um número inteiro de dias maior que zero.",
+              "SAVE": "Salvar"
             },
             "PROXY_URL": {
               "LABEL": "Proxy (opcional)",

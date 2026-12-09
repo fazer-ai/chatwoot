@@ -64,6 +64,69 @@ describe('WhatsappHistorySync', () => {
     expect(wrapper.find('.SettingsSection-stub').exists()).toBe(true);
   });
 
+  // How far back the import on pairing reaches, beside the switch it limits, on every
+  // provider that imports history.
+  describe('the window of the import', () => {
+    it('shows an inbox that never saved it with the default', async () => {
+      const wrapper = await mountSection();
+
+      expect(wrapper.find('#history_sync_days').exists()).toBe(true);
+      expect(wrapper.vm.syncDays).toBe(7);
+    });
+
+    it('shows the window saved on the inbox', async () => {
+      const wrapper = await mountSection({
+        ...INBOX,
+        provider_config: { history_sync: true, history_sync_days: 3 },
+      });
+
+      expect(wrapper.vm.syncDays).toBe(3);
+    });
+
+    it('saves it with the rest of the config', async () => {
+      const wrapper = await mountSection();
+      wrapper.vm.editSyncDays(3);
+
+      await wrapper.vm.saveSyncDays();
+
+      expect(mockDispatch).toHaveBeenCalledWith('inboxes/updateInbox', {
+        id: INBOX.id,
+        formData: false,
+        channel: {
+          provider_config: { history_sync: false, history_sync_days: 3 },
+        },
+      });
+    });
+
+    it('does not send a window that is not a positive whole number', async () => {
+      const wrapper = await mountSection();
+
+      await Promise.all(
+        [0, -5, '', 2.5].map(days => {
+          wrapper.vm.editSyncDays(days);
+          return wrapper.vm.saveSyncDays();
+        })
+      );
+
+      expect(mockDispatch).not.toHaveBeenCalled();
+    });
+
+    // Uazapi does not say which slice is a pairing dump, so nothing on it is cut and a
+    // window there would be saved and never applied.
+    it('is not offered on a provider that cannot tell a pairing dump apart', async () => {
+      const wrapper = await mountSection({ ...INBOX, provider: 'uazapi' });
+
+      expect(wrapper.find('#history_sync_days').exists()).toBe(false);
+      expect(wrapper.find('.Switch-stub').exists()).toBe(true);
+    });
+
+    it('is offered on the native provider', async () => {
+      const wrapper = await mountSection({ ...INBOX, provider: 'native' });
+
+      expect(wrapper.find('#history_sync_days').exists()).toBe(true);
+    });
+  });
+
   describe('the standing setting', () => {
     it('saves the operator turning it on', async () => {
       const wrapper = await mountSection();

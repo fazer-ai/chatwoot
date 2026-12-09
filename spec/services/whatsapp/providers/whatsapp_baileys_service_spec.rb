@@ -2074,6 +2074,20 @@ describe Whatsapp::Providers::WhatsappBaileysService do
         expect(request).to have_been_requested
       end
 
+      # The import window cut the chat's whole dump, so the thread holds nothing of its own.
+      it 'pages back from where the import window ended when the thread has nothing to anchor on' do
+        Whatsapp::Session::HistoryAnchors.store(whatsapp_channel.inbox, '99887766@lid', id: 'CUT', timestamp: 300_000, from_me: true)
+        request = stub_request(:post, history_url)
+                  .with(body: { count: 50, oldestMsgKey: { id: 'CUT', remoteJid: '99887766@lid', fromMe: true },
+                                oldestMsgTimestamp: 300_000 }.to_json)
+                  .to_return(status: 200)
+
+        expect(service.request_history(contact)).to be(true)
+        expect(request).to have_been_requested
+      ensure
+        Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(whatsapp_channel.inbox))
+      end
+
       it 'asks nothing for a contact with no stored message to anchor on' do
         expect(service.request_history(contact)).to be(false)
         expect(a_request(:post, history_url)).not_to have_been_made

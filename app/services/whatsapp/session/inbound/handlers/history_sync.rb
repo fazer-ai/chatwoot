@@ -28,7 +28,11 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   # a job that is already done holding every deferred event of the inbox for a day.
   def queue_import
     importer = Whatsapp::Session::HistoryImportJob
-    job = importer.new(inbox, messages, inbound::Coverage.watermark(inbox), requested?, **filing)
+    watermark = inbound::Coverage.watermark(inbox)
+    slice = within_window(watermark)
+    return if slice.empty? && !filing.key?(:exhausted)
+
+    job = importer.new(inbox, slice, watermark, requested?, **filing)
     importer.queued(inbox, job.job_id)
     importer.finished(inbox, job.job_id) unless job.enqueue
   rescue StandardError
@@ -37,6 +41,50 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   end
 
   def data = @data ||= payload.data.to_h.stringify_keys
+
+  # What of the slice is worth a job (Whatsapp::Session::HistoryWindow): on standing consent,
+  # the archive older than the window is not queued. The gap is always kept, and anything
+  # else goes through whole for the importer to decide as before. What the window leaves
+  # out is remembered the way the importer remembers a dropped archive (HistoryAnchors), so
+  # a later request for the chat pages back from where it ended.
+  def within_window(watermark)
+    cutoff = window_cutoff
+    return messages if cutoff.nil?
+
+    kept, dropped = messages.partition do |raw|
+      Whatsapp::Session::HistoryWindow.keep?(model::InboundMessage.from_h(raw).sent_at, watermark: watermark, cutoff: cutoff)
+    end
+    remember_anchor(dropped)
+    kept
+  end
+
+  # Only a pairing dump filed on standing consent is cut, and only when the provider says it
+  # is one. `recent` is the replay of what arrived while the device was offline: live
+  # traffic can resume before it lands and move the coverage boundary past the messages it
+  # carries, so it is never cut. An answer to a request asked for the older messages
+  # themselves. An untyped slice (Uazapi) cannot be told from the answer to a press, so it
+  # is not cut either.
+  #
+  # A group goes through whole. Its import is what registers the group on the inbox, so the
+  # Groups tab can list it to be shown, and what names it; and a group is admitted, or not,
+  # by its own setting there rather than by this window.
+  PAIRING_SYNCS = %w[bootstrap full].freeze
+
+  def window_cutoff
+    return @window_cutoff if defined?(@window_cutoff)
+
+    @window_cutoff = (Whatsapp::Session::HistoryWindow.cutoff(channel) if cut_by_window?)
+  end
+
+  def cut_by_window?
+    requested? && PAIRING_SYNCS.include?(data['sync']) && data['chat'].to_h.stringify_keys['kind'] != 'group' &&
+      channel.provider_service.try(:history_sync?)
+  end
+
+  def remember_anchor(dropped)
+    newest = dropped.map { |raw| model::InboundMessage.from_h(raw) }.max_by { |message| message.timestamp.to_i }
+    Whatsapp::Session::HistoryAnchors.remember(inbox, newest) if newest
+  end
 
   # WhatsApp's own account (0@s.whatsapp.net), which files years of notices in a dump. It is
   # nobody to talk to, and +0 is not a number a contact can hold, so every slice of it failed
@@ -65,11 +113,16 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   # Left off when there is nothing to say, so a job queued by this build stays readable by
   # the build before it for everything but what this build added.
   def filing
+    @filing ||= build_filing
+  end
+
+  def build_filing
     filing = { announce: on_demand?, identity: Whatsapp::Session::HistoryImportJob.identity(channel) }
     filing[:group_name] = data['name'] if data['name'].present?
     # Only with the archive it closes: marking a chat finished on a dump whose archive was
-    # dropped would take the button away from the only way left to fetch that archive.
-    filing[:exhausted] = exhausted.to_h if exhausted && requested?
+    # dropped would take the button away from the only way left to fetch that archive. A dump
+    # the window cuts is such a dump, whether this slice or an earlier one lost the archive.
+    filing[:exhausted] = exhausted.to_h if exhausted && requested? && window_cutoff.nil?
     filing
   end
 

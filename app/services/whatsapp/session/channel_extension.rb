@@ -11,6 +11,7 @@ module Whatsapp::Session::ChannelExtension # rubocop:disable Metrics/ModuleLengt
   def self.prepended(base)
     base.validate :validate_provider_eligible
     base.validate :validate_history_media_settings, if: :session_provider?
+    base.validate :validate_history_window_setting
     base.after_update_commit :resume_history_media, if: :saved_change_to_provider_config?
     base.after_update_commit :handle_provider_config_change, if: :saved_change_to_provider_config?
     # Prepended so it runs before the model's own teardown callback. It is the only thing
@@ -258,6 +259,15 @@ module Whatsapp::Session::ChannelExtension # rubocop:disable Metrics/ModuleLengt
     days = config[Whatsapp::Session::HistoryMedia::WINDOW_KEY]
     errors.add(:provider_config, 'history_media_fetch must be true or false') unless fetch.nil? || [true, false].include?(fetch)
     errors.add(:provider_config, 'history_media_days must be a positive whole number') unless days.nil? || (days.is_a?(Integer) && days.positive?)
+  end
+
+  # The automatic import's window (Whatsapp::Session::HistoryWindow), on every provider
+  # that imports history, Baileys included. Checked only when it is set, so an inbox that
+  # never saved it keeps saving.
+  def validate_history_window_setting
+    return if Whatsapp::Session::HistoryWindow.valid_setting?(provider_config)
+
+    errors.add(:provider_config, "#{Whatsapp::Session::HistoryWindow::KEY} must be a positive whole number")
   end
 
   def validate_provider_eligible

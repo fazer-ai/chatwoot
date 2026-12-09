@@ -623,17 +623,19 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
   # `messaging-history.set` webhook, typed ON_DEMAND, and only if it is awake to answer at
   # all; `count` is a hint the phone routinely overshoots.
   def request_history(contact, count: nil, before: nil)
-    anchor = before || oldest_stored_message(contact)
     jid = history_jid(contact)
-    return false if anchor.blank? || anchor.source_id.blank? || jid.blank?
+    return false if jid.blank?
+
+    key = history_anchor_key(before || oldest_stored_message(contact), jid)
+    return false if key.nil?
 
     response = HTTParty.post(
       "#{provider_url}/connections/#{whatsapp_channel.phone_number}/fetch-message-history",
       headers: api_headers,
       body: {
         count: (count || HISTORY_REQUEST_COUNT).to_i.clamp(1, HISTORY_REQUEST_COUNT),
-        oldestMsgKey: { id: anchor.source_id, remoteJid: jid, fromMe: anchor.outgoing? },
-        oldestMsgTimestamp: history_anchor_timestamp(anchor)
+        oldestMsgKey: { id: key[:id], remoteJid: jid, fromMe: key[:from_me] },
+        oldestMsgTimestamp: key[:timestamp]
       }.to_json,
       **BAILEYS_REQUEST_OPTIONS
     )
@@ -816,6 +818,17 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
 
     phone = contact.phone_number.to_s.delete('+')
     "#{phone}@s.whatsapp.net" if phone.present?
+  end
+
+  # A stored message of the thread, or else where the import window ended for the chat
+  # (HistoryAnchors), so a thread whose dump was cut whole can still page back from it.
+  def history_anchor_key(anchor, jid)
+    if anchor.present? && anchor.source_id.present?
+      return { id: anchor.source_id, from_me: anchor.outgoing?, timestamp: history_anchor_timestamp(anchor) }
+    end
+
+    known = Whatsapp::Session::HistoryAnchors.read(whatsapp_channel.inbox, jid)
+    { id: known['id'], from_me: known['from_me'] == true, timestamp: known['timestamp'].to_i } if known
   end
 
   def oldest_stored_message(contact)

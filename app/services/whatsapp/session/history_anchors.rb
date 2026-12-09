@@ -24,11 +24,16 @@ module Whatsapp::Session::HistoryAnchors
   # `message` is an InboundMessage from a dump. Kept only if newer than what is there, so
   # the slices of one chat can arrive in any order.
   def remember(inbox, message)
-    field = message.chat.to_jid
-    known = read(inbox, field)
-    return if known && known['timestamp'].to_i >= message.timestamp.to_i
+    store(inbox, message.chat.to_jid, id: message.id, timestamp: message.timestamp.to_i, from_me: message.from_me == true)
+  end
 
-    anchor = { 'id' => message.id, 'timestamp' => message.timestamp.to_i, 'from_me' => message.from_me == true }
+  # The same, from parts: `field` is the chat's jid and `timestamp` is in milliseconds. The
+  # Baileys import has no InboundMessage to hand over.
+  def store(inbox, field, id:, timestamp:, from_me:)
+    known = read(inbox, field)
+    return if known && known['timestamp'].to_i >= timestamp.to_i
+
+    anchor = { 'id' => id, 'timestamp' => timestamp.to_i, 'from_me' => from_me == true }
     Redis::Alfred.with do |conn|
       conn.hset(key(inbox), field, anchor.to_json)
       conn.expire(key(inbox), TTL.to_i)

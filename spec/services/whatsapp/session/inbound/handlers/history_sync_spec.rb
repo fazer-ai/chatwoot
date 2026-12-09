@@ -275,6 +275,96 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
     end
   end
 
+  # The pairing dump filed on standing consent is cut at the inbox's window before it is
+  # queued (Whatsapp::Session::HistoryWindow).
+  describe 'the window of the automatic import' do
+    let(:covered_until) { 1.hour.ago }
+    let(:messages) do
+      [historical(id: 'INSIDE', at: 2.days.ago, body: 'dentro'), historical(id: 'OUTSIDE', at: 5.days.ago, body: 'fora')]
+    end
+    let(:event) { slice(messages) }
+
+    def slice(list, sync: 'bootstrap', **extra)
+      data = { 'messages' => list.map(&:to_h) }.merge(extra)
+      data['sync'] = sync if sync
+      model::Event.build(model::Events::HistorySync.new(kind: 'messages', data: data))
+    end
+
+    before do
+      cover!
+      channel.update!(provider_config: channel.provider_config.merge('history_sync_days' => 3))
+    end
+
+    after { Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox)) }
+
+    it 'files the archive inside the window and leaves out what is older' do
+      dispatch
+
+      expect(inbox.messages.find_by(source_id: 'INSIDE')).to be_present
+      expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_nil
+    end
+
+    it 'cuts the full sync the same way' do
+      deliver(slice(messages, sync: 'full'))
+
+      expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_nil
+    end
+
+    # So a request from the thread pages back from where the window ended.
+    it 'remembers where what it left out ended' do
+      allow(Whatsapp::Session::HistoryAnchors).to receive(:remember).and_call_original
+
+      dispatch
+
+      expect(Whatsapp::Session::HistoryAnchors).to have_received(:remember).with(inbox, having_attributes(id: 'OUTSIDE'))
+    end
+
+    it 'queues nothing for a slice with nothing inside the window' do
+      expect { Whatsapp::Session::Inbound::Dispatcher.dispatch(channel, slice([messages.last])) }
+        .not_to have_enqueued_job(Whatsapp::Session::HistoryImportJob)
+    end
+
+    it 'never cuts the gap, whatever its age' do
+      Message.where(source_id: 'LIVE01').update_all(created_at: 20.days.ago) # rubocop:disable Rails/SkipsModelValidations
+
+      deliver(slice([historical(id: 'GAP', at: 10.days.ago, body: 'atrasada')]))
+
+      expect(inbox.messages.find_by(source_id: 'GAP')).to be_present
+    end
+
+    it 'does not cut the answer to a request' do
+      deliver(slice(messages, sync: 'on_demand'))
+
+      expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_present
+    end
+
+    # The replay of what arrived while the device was offline. Live traffic can resume before
+    # it lands and move the coverage boundary past what it carries, so the window would take
+    # the outage itself.
+    it 'does not cut the replay of what arrived while the device was offline' do
+      deliver(slice(messages, sync: 'recent'))
+
+      expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_present
+    end
+
+    # An untyped slice cannot be told from the answer to a press of the button.
+    it 'does not cut a slice the provider did not type' do
+      deliver(slice(messages, sync: nil))
+
+      expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_present
+    end
+
+    # Its import is what lists the group on the inbox to be shown.
+    it 'does not cut a group' do
+      allow(Whatsapp::Session::HistoryWindow).to receive(:cutoff).and_call_original
+      group = model::Address.new(kind: 'group', id: '120363000000001060')
+
+      expect { Whatsapp::Session::Inbound::Dispatcher.dispatch(channel, slice([messages.last], chat: group.to_h)) }
+        .to have_enqueued_job(Whatsapp::Session::HistoryImportJob)
+      expect(Whatsapp::Session::HistoryWindow).not_to have_received(:cutoff)
+    end
+  end
+
   describe 'the gap half' do
     before { cover! }
 
