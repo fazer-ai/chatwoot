@@ -57,17 +57,19 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
 
   # Sharing several contacts is one WhatsApp message stored as one message per card, all under the
   # message's id: each inbox stored the share as that many rows, so a copy is the same card of the
-  # same share. Returns { message id => the card it holds }.
+  # same share. A card is its phone, else its name: the providers did not all store the name the
+  # same way (one read it off the vCard, the other did not). Returns { message id => the card }.
   def shared_cards(copies)
     Attachment.where(message_id: copies.map(&:id), file_type: :contact).pluck(:message_id, :fallback_title, :meta)
-              .to_h { |id, title, meta| [id, [title, meta.to_h['firstName']]] }
+              .to_h { |id, title, meta| [id, title.presence || meta.to_h['firstName']] }
   end
 
   # The copies of each card apart. A copy holding no card (a placeholder a session could not read)
-  # goes with the first card, as the one it stands for.
+  # goes with the first card, as the one it stands for. A share deleted in any copy is one message,
+  # kept deleted as a whole, so no card of it comes back from another inbox.
   def by_card(same, cards)
     held = same.group_by { |copy| cards[copy.id] }
-    return [same] if held.keys.compact.empty?
+    return [same] if held.keys.compact.empty? || same.any?(&:deleted?)
 
     loose = held.delete(nil).to_a
     groups = held.values
@@ -75,6 +77,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     groups
   end
 
+  REFERENCE = %w[pending_media pending_chat pending_media_inbox].freeze
   FAILED_DOWNLOAD = ['is_unsupported', 'media_unavailable', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].freeze
 
   def completeness(copy, files)
@@ -117,15 +120,17 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
   # and no reference of its own: the reference, and the inbox that was given it, the only one whose
   # session can fetch it (Message.history_media_of, Whatsapp::Session::HistoryMedia).
   def carry_file_reference(kept, others, files, attributes)
-    return attributes if files[kept.id].to_i.positive? || attributes['pending_media'].present?
+    return attributes if files[kept.id].to_i.positive? || waiting_file?(kept)
 
-    waiting = others.find { |copy| copy.content_attributes.to_h['pending_media'].present? }
+    # Only a reference still waiting: one whose download gave up keeps its descriptor without the flag.
+    waiting = others.find { |copy| waiting_file?(copy) }
     return attributes if waiting.nil?
 
     reference = waiting.content_attributes.to_h
     inbox_id = reference['pending_media_inbox'].presence || reference[Whatsapp::Groups::Admission::DELIVERED_BY]
-    attributes.except(*FAILED_DOWNLOAD)
-              .merge(reference.slice(Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA, 'pending_media', 'pending_chat'))
+    # Still a placeholder while the file is pending: the download button lives on it.
+    attributes.except('media_unavailable', *REFERENCE)
+              .merge(reference.slice(Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA, *REFERENCE))
               .merge({ 'pending_media_inbox' => inbox_id }.compact_blank)
   end
 

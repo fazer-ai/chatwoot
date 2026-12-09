@@ -292,6 +292,31 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       expect(cards).to contain_exactly('+5511911110000', '+5511922220000')
     end
 
+    # Bug: a share revoked before the upgrade kept its deletion on one card only, and the other cards
+    # came back readable from another inbox.
+    it 'keeps a share deleted in one inbox deleted as a whole' do
+      2.times do
+        message_in(first_thread, source_id: 'SHARE', sender: participant, content: 'Mensagem apagada', content_attributes: { deleted: true })
+      end
+      card_in(second_thread, 'Ana', '+5511911110000')
+      card_in(second_thread, 'Bia', '+5511922220000')
+
+      merge
+
+      expect(Message.where(source_id: 'SHARE').map(&:deleted?)).to eq([true])
+    end
+
+    it 'takes a card one provider stored without a name for the same card' do
+      card_in(first_thread, 'Ana', '+5511911110000')
+      message_in(second_thread, source_id: 'SHARE', sender: participant, content: '+5511911110000').tap do |card|
+        card.attachments.create!(account: account, file_type: :contact, fallback_title: '+5511911110000', meta: {})
+      end
+
+      merge
+
+      expect(cards).to eq(['+5511911110000'])
+    end
+
     it 'keeps the cards of a share only one inbox stored' do
       card_in(first_thread, 'Ana', '+5511911110000')
       card_in(first_thread, 'Bia', '+5511922220000')
@@ -324,7 +349,7 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       kept = Message.where(source_id: 'LATE').sole
       expect(kept.id).to eq(sent.id)
       expect(kept.content_attributes.slice('history_media', 'pending_media', 'is_unsupported'))
-        .to eq('history_media' => true, 'pending_media' => { 'id' => 'REF' })
+        .to eq('history_media' => true, 'pending_media' => { 'id' => 'REF' }, 'is_unsupported' => true)
       expect(Message.history_media_of(second_inbox).history_media_pending).to include(kept)
       expect(Message.history_media_of(first_inbox).history_media_pending).not_to include(kept)
     end
@@ -339,6 +364,22 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       merge
 
       expect(Message.find(sent.id).content_attributes.slice('history_media', 'pending_media')).to be_empty
+    end
+
+    # Bug: a reference whose download gave up keeps its descriptor without the flag, and was taken
+    # for one still waiting, on the kept copy and from a dropped one.
+    it 'takes the reference still waiting, not one whose download gave up' do
+      sent = message_in(first_thread, source_id: 'STALE', message_type: :outgoing, sender: nil, content: nil,
+                                      content_attributes: { 'is_unsupported' => true, 'pending_media' => { 'id' => 'OLD' } })
+      message_in(second_thread, source_id: 'STALE', sender: participant, content: nil,
+                                content_attributes: { 'is_unsupported' => true, 'pending_media' => { 'id' => 'GAVE_UP' } })
+      message_in(second_thread, source_id: 'STALE', sender: participant, content: nil,
+                                content_attributes: { 'is_unsupported' => true, 'history_media' => true, 'pending_media' => { 'id' => 'REF' } })
+
+      merge
+
+      expect(Message.find(sent.id).content_attributes.slice('history_media', 'pending_media'))
+        .to eq('history_media' => true, 'pending_media' => { 'id' => 'REF' })
     end
 
     # Bug: who wrote an old message was read off the contact's phone today, so a contact edited or

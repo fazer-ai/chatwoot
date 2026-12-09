@@ -156,33 +156,33 @@ class Whatsapp::Groups::HistoryMerge
     incoming = messages.incoming.where(sender_type: 'Contact')
     # Only who wrote it is asked, which reads the group and the account's numbers, not this row.
     admission = Whatsapp::Groups::Admission.new(inbox: origin, group_contact_inbox: ContactInbox.new(contact: group_contact, inbox: origin))
-    authors_of(incoming).each do |(recorded, sender_id), ids|
-      author = recorded ? admission.recorded_author(phone: recorded['phone'], lid: recorded['lid']) : contact_author(admission, sender_id)
-      next if author.nil?
-
-      ids.each_slice(1000) do |slice|
-        # As a live delivery stores it (Whatsapp::Session::Inbound::MessageAttributes): an echo, which
-        # counts as the account's answer.
-        echoed = incoming.where(id: slice)
-        merge_content_attributes(echoed) { |attributes| attributes.merge('external_echo' => true) }
-        echoed.update_all(message_type: Message.message_types[:outgoing], sender_type: nil, sender_id: nil, sent_via_inbox_id: author.id)
+    authors = {}
+    incoming.reorder(nil).select(:id, :sender_id, :content_attributes).find_in_batches(batch_size: 1000) do |batch|
+      senders = Contact.where(id: batch.map(&:sender_id).uniq).index_by(&:id)
+      batch.group_by { |message| author_key(message) }.each do |key, written|
+        author = authors.fetch(key) { authors[key] = author_of(admission, key, senders) }
+        echo(incoming.where(id: written.map(&:id)), author) if author
       end
     end
   end
 
-  # { [recorded author, nil] or [nil, sender id] => message ids }.
-  def authors_of(incoming)
-    recorded = Arel.sql("(content_attributes #>> '{}')::jsonb ->> 'external_author'")
-    incoming.reorder(nil).pluck(:id, :sender_id, recorded).each_with_object(Hash.new { |hash, key| hash[key] = [] }) do |(id, sender_id, author), by|
-      author = JSON.parse(author).slice('phone', 'lid').compact_blank.presence if author.present?
-      by[author ? [author, nil] : [nil, sender_id]] << id
-    end
+  # The author the message recorded (phone and LID, as WhatsApp named them), else its contact.
+  def author_key(message)
+    recorded = message.content_attributes.to_h['external_author'].to_h.slice('phone', 'lid').compact_blank
+    recorded.presence || message.sender_id
   end
 
-  def contact_author(admission, sender_id)
-    @senders ||= {}
-    sender = @senders.fetch(sender_id) { @senders[sender_id] = Contact.find_by(id: sender_id) }
-    admission.account_author(sender, from_me: false)
+  def author_of(admission, key, senders)
+    return admission.recorded_author(phone: key['phone'], lid: key['lid']) if key.is_a?(Hash)
+
+    admission.account_author(senders[key], from_me: false)
+  end
+
+  # As a live delivery stores it (Whatsapp::Session::Inbound::MessageAttributes): an echo, which
+  # counts as the account's answer.
+  def echo(echoed, author)
+    merge_content_attributes(echoed) { |attributes| attributes.merge('external_echo' => true) }
+    echoed.update_all(message_type: Message.message_types[:outgoing], sender_type: nil, sender_id: nil, sent_via_inbox_id: author.id)
   end
 
   # Written in bulk, but as Rails writes them: Postgres prints JSON in another form, and a row whose
