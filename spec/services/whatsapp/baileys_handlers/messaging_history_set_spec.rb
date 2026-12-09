@@ -144,6 +144,111 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
     end
   end
 
+  # The archive volunteered on standing consent is cut at the inbox's window
+  # (Whatsapp::Session::HistoryWindow) before anything is queued: the cost of a large
+  # pairing is the number of batches as much as the rows.
+  describe 'the window of the automatic import' do
+    let(:jid) { '5511912345678@s.whatsapp.net' }
+
+    def consent!(days = nil)
+      config = whatsapp_channel.provider_config.merge('history_sync' => true)
+      config['history_sync_days'] = days if days
+      whatsapp_channel.update!(provider_config: config)
+    end
+
+    def queued_ids
+      enqueued = ActiveJob::Base.queue_adapter.enqueued_jobs.select { |job| job['job_class'] == 'Whatsapp::Baileys::HistoryImportJob' }
+      enqueued.flat_map { |job| job['arguments'][1].map { |raw| raw.dig('key', 'id') } }
+    end
+
+    it 'queues only what is inside the window saved on the inbox' do
+      consent!(3)
+
+      perform({ syncType: 0, messages: [raw_message('NEW', jid, timestamp: 1.hour.ago.to_i),
+                                        raw_message('MID', jid, timestamp: 2.days.ago.to_i),
+                                        raw_message('OLD', jid, timestamp: 5.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('NEW', 'MID')
+    end
+
+    it 'holds an inbox that never saved a window to the default' do
+      consent!
+      past = (Whatsapp::Session::HistoryWindow::DEFAULT_DAYS + 2).days.ago.to_i
+
+      perform({ syncType: 0, messages: [raw_message('NEW', jid, timestamp: 1.hour.ago.to_i), raw_message('OLD', jid, timestamp: past)] })
+
+      expect(queued_ids).to contain_exactly('NEW')
+    end
+
+    it 'queues no job for a chat with nothing inside the window' do
+      consent!(3)
+
+      expect do
+        perform({ syncType: 0, messages: [raw_message('OLD', jid, timestamp: 5.days.ago.to_i)] })
+      end.not_to have_enqueued_job(Whatsapp::Baileys::HistoryImportJob)
+    end
+
+    it 'never cuts the gap, whatever its age' do
+      consent!(3)
+      conversation = create(:conversation, inbox: inbox, account: inbox.account)
+      create(:message, conversation: conversation, inbox: inbox, source_id: 'LIVE', created_at: 20.days.ago)
+
+      perform({ syncType: 0, messages: [raw_message('GAP', jid, timestamp: 10.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('GAP')
+    end
+
+    it 'does not cut the answer to a request' do
+      consent!(3)
+
+      perform({ syncType: 6, messages: [raw_message('OLD', jid, timestamp: 30.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('OLD')
+      expect(Whatsapp::Baileys::HistoryImportJob).to have_been_enqueued.with(inbox, anything, anything, true, hash_excluding(:since))
+    end
+
+    # The button was pressed for older messages; a press is not standing consent.
+    it 'does not cut a pile the backfill button let in' do
+      Whatsapp::Session::HistoryBackfill.open!(whatsapp_channel)
+
+      perform({ syncType: 0, messages: [raw_message('OLD', jid, timestamp: 30.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('OLD')
+    end
+
+    it 'hands the worker where the window cuts' do
+      consent!(3)
+
+      freeze_time do
+        perform({ syncType: 0, messages: [raw_message('NEW', jid, timestamp: 1.hour.ago.to_i)] })
+
+        expect(Whatsapp::Baileys::HistoryImportJob)
+          .to have_been_enqueued.with(inbox, anything, anything, true, hash_including(since: 3.days.ago.to_i))
+      end
+    end
+
+    # The dump is the only place an imported group gets its name, so the slice still goes
+    # through, and the importer files none of it.
+    it 'still names a group none of whose slice is inside the window' do
+      consent!(3)
+      group_id = '120363000000000000'
+      group_jid = "#{group_id}@g.us"
+      allow(Whatsapp::Providers::WhatsappBaileysService).to receive(:groups_enabled?).and_return(true)
+      old = raw_message('OLD', group_jid, timestamp: 5.days.ago.to_i).deep_merge(key: { participant: jid })
+      perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob) do
+        perform({ syncType: 6, messages: [old.deep_merge(key: { id: 'SEED' }, messageTimestamp: 1.hour.ago.to_i)] })
+      end
+      expect(Contact.find_by(identifier: group_jid).name).not_to eq('Obra da casa')
+
+      perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob) do
+        perform({ syncType: 0, messages: [old], groupNames: { group_jid => 'Obra da casa' } })
+      end
+
+      expect(Contact.find_by(identifier: group_jid).name).to eq('Obra da casa')
+      expect(Message.where(source_id: 'OLD')).to be_empty
+    end
+  end
+
   # ON_DEMAND only ever answers a request we sent, and the only thing that sends one is an
   # operator pressing for older messages inside a thread. So the archive it carries lands
   # announced, or the press does nothing visible until the page is reloaded.

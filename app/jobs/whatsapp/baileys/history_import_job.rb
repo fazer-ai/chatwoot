@@ -24,8 +24,13 @@ class Whatsapp::Baileys::HistoryImportJob < ApplicationJob
   # longer deserialize. ApplicationJob drops such a job, and this one does too, but a woken
   # batch dropped there took no slot and gives none back, so the batch behind it is woken
   # here rather than by the sweep a minute later.
+  #
+  # A woken batch also had a slot reserved for it (ImportSlots#top_up), which it gives back.
   discard_on ActiveJob::DeserializationError do |job, error|
     Rails.logger.info("Skipping #{job.class} because of ActiveJob::DeserializationError (#{error.message})")
+    if job.queue_name == Whatsapp::Session::Inbound::ImportSlots::WAITING_QUEUE
+      Whatsapp::Session::Inbound::ImportSlots.release_wake(job.provider_job_id)
+    end
     Whatsapp::Session::Inbound::ImportSlots.top_up(into: job.class.queue_name)
   end
 
@@ -39,19 +44,22 @@ class Whatsapp::Baileys::HistoryImportJob < ApplicationJob
   # importer falls back to naming a group by its jid, exactly as before.
   def perform(inbox, messages, watermark, requested, **filing)
     # A woken batch comes out of the waiting queue still naming it, and anything it files
-    # from here -- the chat lock's retries above -- has to run rather than wait again.
+    # from here -- the chat lock's retries above -- has to run rather than wait again. Woken,
+    # it has a slot reserved under its jid.
+    woken = woken_jid
     self.queue_name = self.class.queue_name
-    channel = inbox&.channel
-    # Dropped without taking a slot, so it gives none back: the batch behind it is woken here
-    # or it waits for the sweep.
-    return slots.top_up(into: queue_name) unless channel.is_a?(Channel::Whatsapp) && channel.provider == 'baileys'
+    # Dropped without taking a slot, so it gives none back, only the reservation it was woken
+    # with: the batch behind it is woken here or it waits for the sweep.
+    return drop(woken) unless baileys?(inbox)
 
     held = false
-    slots.with_slot do
+    slots.with_slot(woken: woken) do
       held = true
       import(inbox, messages, watermark, requested, filing)
     end
   rescue Whatsapp::Session::Inbound::ImportSlots::Full
+    # Only when its reservation ran out before it was fetched, if it was woken at all.
+    slots.release_wake(woken)
     # `retry_job` and not `retry_on`: it files the same job without touching the
     # per-exception counters, so a batch that waited through a long dump still has the
     # whole chat lock budget above when its turn comes. Into the waiting queue, with no
@@ -68,12 +76,24 @@ class Whatsapp::Baileys::HistoryImportJob < ApplicationJob
 
   def slots = Whatsapp::Session::Inbound::ImportSlots
 
+  def woken_jid = (provider_job_id if queue_name == slots::WAITING_QUEUE)
+
+  def baileys?(inbox)
+    channel = inbox&.channel
+    channel.is_a?(Channel::Whatsapp) && channel.provider == 'baileys'
+  end
+
+  def drop(woken)
+    slots.release_wake(woken)
+    slots.top_up(into: queue_name)
+  end
+
   def import(inbox, messages, watermark, requested, filing)
     Whatsapp::Baileys::HistoryImporter.new(
       inbox: inbox,
       params: {
         messages: messages, watermark: watermark, requested: requested,
-        announce: filing.fetch(:announce, false), group_name: filing[:group_name]
+        announce: filing.fetch(:announce, false), group_name: filing[:group_name], since: filing[:since]
       }
     ).perform
   end

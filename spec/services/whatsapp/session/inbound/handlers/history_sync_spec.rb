@@ -13,7 +13,10 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
 
   let(:channel) do
     create(:channel_whatsapp, provider: 'uazapi', validate_provider_config: false, sync_templates: false,
-                              provider_config: { 'base_url' => 'https://uazapi.test', 'token' => 'x', 'history_sync' => true })
+                              provider_config: { 'base_url' => 'https://uazapi.test', 'token' => 'x', 'history_sync' => true,
+                                                 # Wide enough for the two-year-old archive these examples file: the
+                                                 # window is exercised on its own below.
+                                                 'history_sync_days' => 3650 })
   end
   let(:inbox) { channel.inbox }
   let(:model) { Whatsapp::Session::Model }
@@ -272,6 +275,65 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
       dispatch
 
       expect(Redis::Alfred.zcard(queue)).to eq(2)
+    end
+  end
+
+  # The archive volunteered on standing consent is cut at the inbox's window before it is
+  # queued (Whatsapp::Session::HistoryWindow).
+  describe 'the window of the automatic import' do
+    let(:covered_until) { 1.hour.ago }
+    let(:messages) do
+      [historical(id: 'INSIDE', at: 2.days.ago, body: 'dentro'), historical(id: 'OUTSIDE', at: 5.days.ago, body: 'fora')]
+    end
+
+    before do
+      cover!
+      channel.update!(provider_config: channel.provider_config.merge('history_sync_days' => 3))
+    end
+
+    after { Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox)) }
+
+    it 'files the archive inside the window and leaves out what is older' do
+      dispatch
+
+      expect(inbox.messages.find_by(source_id: 'INSIDE')).to be_present
+      expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_nil
+    end
+
+    # So a request from the thread pages back from where the window ended.
+    it 'remembers where what it left out ended' do
+      allow(Whatsapp::Session::HistoryAnchors).to receive(:remember).and_call_original
+
+      dispatch
+
+      expect(Whatsapp::Session::HistoryAnchors).to have_received(:remember).with(inbox, having_attributes(id: 'OUTSIDE'))
+    end
+
+    it 'queues nothing for a slice with nothing inside the window' do
+      frame = model::Event.build(model::Events::HistorySync.new(kind: 'messages', data: { 'messages' => [messages.last.to_h] }))
+
+      expect { Whatsapp::Session::Inbound::Dispatcher.dispatch(channel, frame) }.not_to have_enqueued_job(Whatsapp::Session::HistoryImportJob)
+    end
+
+    it 'never cuts the gap, whatever its age' do
+      Message.where(source_id: 'LIVE01').update_all(created_at: 20.days.ago) # rubocop:disable Rails/SkipsModelValidations
+      gap = historical(id: 'GAP', at: 10.days.ago, body: 'atrasada')
+      frame = model::Event.build(model::Events::HistorySync.new(kind: 'messages', data: { 'messages' => [gap.to_h] }))
+
+      deliver(frame)
+
+      expect(inbox.messages.find_by(source_id: 'GAP')).to be_present
+    end
+
+    it 'does not cut the answer to a request' do
+      frame = model::Event.build(model::Events::HistorySync.new(kind: 'messages',
+                                                                data: {
+                                                                  'sync' => 'on_demand', 'messages' => messages.map(&:to_h)
+                                                                }))
+
+      deliver(frame)
+
+      expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_present
     end
   end
 

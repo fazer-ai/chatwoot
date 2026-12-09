@@ -87,7 +87,10 @@
             },
             "HISTORY_SYNC": {
               "LABEL": "Import older conversations when pairing",
-              "DESCRIPTION": "Brings in the history the phone offers at pairing, all of it as resolved conversations. Messages received while the connection was down are recovered either way."
+              "DESCRIPTION": "Brings in the history the phone offers at pairing as resolved conversations, up to the number of days below. Messages received while the connection was down are recovered either way. Older messages can be fetched from the conversation itself.",
+              "DAYS_LABEL": "Only import the last (days)",
+              "DAYS_ERROR": "Enter a whole number of days greater than zero.",
+              "SAVE": "Save"
             },
             "PROXY_URL": {
               "LABEL": "Proxy (optional)",

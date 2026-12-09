@@ -24,6 +24,9 @@ class Whatsapp::Session::HistoryImportJob < ApplicationJob
 
   discard_on ActiveJob::DeserializationError do |job, error|
     Rails.logger.info("Skipping #{job.class} because of ActiveJob::DeserializationError (#{error.message})")
+    if job.queue_name == Whatsapp::Session::Inbound::ImportSlots::WAITING_QUEUE
+      Whatsapp::Session::Inbound::ImportSlots.release_wake(job.provider_job_id)
+    end
     Whatsapp::Session::Inbound::ImportSlots.top_up(into: job.class.queue_name)
   end
 
@@ -69,21 +72,21 @@ class Whatsapp::Session::HistoryImportJob < ApplicationJob
   # listed for the reason the Baileys job gives: a job's arguments outlive the deploy that
   # queued them.
   def perform(inbox, messages, watermark, requested, **filing)
+    # Woken out of the waiting queue, it has a slot reserved under its jid (ImportSlots).
+    @woken = woken_jid
     self.queue_name = self.class.queue_name
-    channel = inbox&.channel
-    # Dropped without taking a slot, so it gives none back: the batch behind it is woken
-    # here or it waits for the sweep.
-    return skip(inbox) unless same_account?(channel, filing[:identity])
+    # Dropped without taking a slot, so it gives none back, only its reservation: the batch
+    # behind it is woken here or it waits for the sweep.
+    return skip(inbox) unless same_account?(inbox&.channel, filing[:identity])
 
     held = false
-    slots.with_slot do
+    slots.with_slot(woken: @woken) do
       held = true
-      import(channel, messages, watermark, requested, filing)
+      import(inbox.channel, messages, watermark, requested, filing)
     end
     self.class.finished(inbox, job_id)
   rescue Whatsapp::Session::Inbound::ImportSlots::Full
-    retry_job(queue: slots::WAITING_QUEUE)
-    slots.top_up(into: self.class.queue_name)
+    wait_for_slot
   # A slice that failed stops holding the inbox's deferred events: Sidekiq retries it for
   # weeks, and they would wait on it for the whole PENDING_TTL. Only the chat lock sends it
   # back to wait as the same job, so only that keeps it pending, until its last attempt
@@ -98,6 +101,15 @@ class Whatsapp::Session::HistoryImportJob < ApplicationJob
   private
 
   def slots = Whatsapp::Session::Inbound::ImportSlots
+  def woken_jid = (provider_job_id if queue_name == slots::WAITING_QUEUE)
+
+  # Back to the waiting queue, giving up the reservation it was woken with if it still had
+  # one, and waking whoever a slot given back meanwhile is for.
+  def wait_for_slot
+    slots.release_wake(@woken)
+    retry_job(queue: slots::WAITING_QUEUE)
+    slots.top_up(into: self.class.queue_name)
+  end
 
   def let_go(inbox, error)
     self.class.finished(inbox, job_id) if inbox && !error.is_a?(Whatsapp::Session::Inbound::Locks::Busy)
@@ -105,6 +117,7 @@ class Whatsapp::Session::HistoryImportJob < ApplicationJob
 
   def skip(inbox)
     self.class.finished(inbox, job_id) if inbox
+    slots.release_wake(@woken)
     slots.top_up(into: queue_name)
   end
 

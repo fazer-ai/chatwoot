@@ -92,7 +92,7 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
     # The archive is silent because a pairing dump is a year of somebody else's
     # conversations arriving at once, and nobody asked to watch that. An answer to a press
     # is the opposite: the operator is looking at the thread it lands in.
-    archived = requested ? maybe_announcing { import_run(runs[false], archived: true) } : []
+    archived = requested ? maybe_announcing { import_run(within_window(runs[false]), archived: true) } : []
     gap = announcing { import_run(runs[true], archived: false) }
     settle(archived, gap)
   end
@@ -103,6 +103,20 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   def announce = processed_params[:announce]
   def maybe_announcing(&) = announce ? announcing(&) : yield
   def watermark = processed_params[:watermark]
+
+  # The window's cut for an archive filed on standing consent (Whatsapp::Session::HistoryWindow),
+  # as epoch seconds. The handler already left out what is older, except for a named group,
+  # whose slice is queued whole so the group still gets its name; this is where that slice's
+  # archive is cut. Nil when the dump is not cut at all.
+  def since = processed_params[:since]
+
+  def within_window(run)
+    return run if since.blank? || run.blank?
+
+    cutoff = Time.zone.at(since.to_i)
+    run.select { |raw| (sent_at = sent_at_of(raw)).nil? || sent_at >= cutoff }
+  end
+
   def inbound = Whatsapp::Session::Inbound
 
   # The live path answers this with nil -- a `messages.upsert` says nothing about what the

@@ -28,7 +28,11 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   # a job that is already done holding every deferred event of the inbox for a day.
   def queue_import
     importer = Whatsapp::Session::HistoryImportJob
-    job = importer.new(inbox, messages, inbound::Coverage.watermark(inbox), requested?, **filing)
+    watermark = inbound::Coverage.watermark(inbox)
+    slice = within_window(watermark)
+    return if slice.empty? && exhausted.nil?
+
+    job = importer.new(inbox, slice, watermark, requested?, **filing)
     importer.queued(inbox, job.job_id)
     importer.finished(inbox, job.job_id) unless job.enqueue
   rescue StandardError
@@ -37,6 +41,36 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   end
 
   def data = @data ||= payload.data.to_h.stringify_keys
+
+  # What of the slice is worth a job (Whatsapp::Session::HistoryWindow): on standing consent,
+  # the archive older than the window is not queued. The gap is always kept, and anything
+  # else goes through whole for the importer to decide as before. What the window leaves
+  # out is remembered the way the importer remembers a dropped archive (HistoryAnchors), so
+  # a later request for the chat pages back from where it ended.
+  def within_window(watermark)
+    cutoff = window_cutoff
+    return messages if cutoff.nil?
+
+    kept, dropped = messages.partition do |raw|
+      Whatsapp::Session::HistoryWindow.keep?(model::InboundMessage.from_h(raw).sent_at, watermark: watermark, cutoff: cutoff)
+    end
+    remember_anchor(dropped)
+    kept
+  end
+
+  # Only a dump filed on standing consent is cut. An answer to a request, or a pile that a
+  # press of the button opened the window for, asked for the older messages themselves.
+  def window_cutoff
+    return unless requested? && !on_demand?
+    return unless channel.provider_service.try(:history_sync?)
+
+    Whatsapp::Session::HistoryWindow.cutoff(channel)
+  end
+
+  def remember_anchor(dropped)
+    newest = dropped.map { |raw| model::InboundMessage.from_h(raw) }.max_by { |message| message.timestamp.to_i }
+    Whatsapp::Session::HistoryAnchors.remember(inbox, newest) if newest
+  end
 
   # WhatsApp's own account (0@s.whatsapp.net), which files years of notices in a dump. It is
   # nobody to talk to, and +0 is not a number a contact can hold, so every slice of it failed
