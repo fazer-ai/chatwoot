@@ -89,10 +89,10 @@ export default {
   mounted() {
     this.initializeColorTheme();
     this.listenToThemeChanges();
-    // If user locale is set, use it; otherwise use account locale
-    this.setLocale(
-      this.uiSettings?.locale || window.chatwootConfig.selectedLocale
-    );
+    // The boot already applied the server locale, and the router the user's or the account's
+    // language. Only the user's own choice is reapplied here: falling back to the server locale
+    // would replace the account language the router just put on screen.
+    if (this.uiSettings?.locale) this.setLocale(this.uiSettings.locale);
   },
   unmounted() {
     if (this.reconnectService) {

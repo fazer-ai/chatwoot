@@ -143,14 +143,16 @@ export const loadLocaleMessages = locale => {
 /**
  * Switches the app language after its catalog is in, so the screen goes from the old language
  * straight to the new one, without English in between. When the download fails the screen stays
- * in the current language. When two switches overlap, the last one requested wins.
+ * in the current language and the promise resolves to false. Nothing to switch to resolves to true. When two switches overlap, the last
+ * one requested wins.
  */
 export const setLocale = async locale => {
-  if (!locale) return;
+  if (!locale) return true;
   requestedLocale = locale;
   const usable = await loadLocaleMessages(locale);
-  if (!usable || requestedLocale !== locale) return;
-  writeLocale(i18nInstance, locale);
+  if (!usable) return false;
+  if (requestedLocale === locale) writeLocale(i18nInstance, locale);
+  return true;
 };
 
 // How long boot waits for a catalog before rendering in English. A download that arrives later
@@ -158,13 +160,16 @@ export const setLocale = async locale => {
 export const BOOT_LOCALE_TIMEOUT_MS = 10000;
 
 /** `setLocale` for boot paths: never holds the first render longer than the timeout. */
-export const setBootLocale = (locale, timeoutMs = BOOT_LOCALE_TIMEOUT_MS) =>
+export const withBootTimeout = (promise, timeoutMs = BOOT_LOCALE_TIMEOUT_MS) =>
   Promise.race([
-    setLocale(locale),
+    promise,
     new Promise(resolve => {
       setTimeout(resolve, timeoutMs);
     }),
   ]);
+
+export const setBootLocale = (locale, timeoutMs = BOOT_LOCALE_TIMEOUT_MS) =>
+  withBootTimeout(setLocale(locale), timeoutMs);
 
 /**
  * Wires the loader to the app's i18n instance. Anything that still assigns the locale directly

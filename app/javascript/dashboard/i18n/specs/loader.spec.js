@@ -140,11 +140,11 @@ describe('dashboard locale loader', () => {
   });
 
   it('stays in the current language when the download fails', async () => {
-    await setLocale('pt_BR');
+    expect(await setLocale('pt_BR')).toBe(true);
     setLocaleLoadersForTest('zz', [() => Promise.reject(new Error('offline'))]);
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    await setLocale('zz');
+    expect(await setLocale('zz')).toBe(false);
 
     expect(i18n.global.locale.value).toBe('pt_BR');
     expect(i18n.global.t('CONVERSATION.404')).toBe(
