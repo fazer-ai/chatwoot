@@ -188,6 +188,23 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
       end.not_to have_enqueued_job(Whatsapp::Baileys::HistoryImportJob)
     end
 
+    # A thread whose dump the window cut whole has no message of its own to page back from.
+    it 'leaves the chat it cut whole a place for the button to page back from' do
+      consent!(3)
+      perform({ syncType: 0, messages: [raw_message('OLD', jid, timestamp: 5.days.ago.to_i),
+                                        raw_message('OLDER', jid, timestamp: 9.days.ago.to_i)] })
+      contact = create(:contact, account: inbox.account, phone_number: '+5511912345678')
+      create(:contact_inbox, inbox: inbox, contact: contact, source_id: '5511912345678')
+      request = stub_request(:post, %r{/fetch-message-history\z})
+                .with { |req| JSON.parse(req.body).dig('oldestMsgKey', 'id') == 'OLD' }
+                .to_return(status: 200)
+
+      expect(whatsapp_channel.provider_service.request_history(contact)).to be(true)
+      expect(request).to have_been_requested
+    ensure
+      Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox))
+    end
+
     it 'never cuts the gap, whatever its age' do
       consent!(3)
       conversation = create(:conversation, inbox: inbox, account: inbox.account)

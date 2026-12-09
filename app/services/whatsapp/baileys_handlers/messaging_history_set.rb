@@ -10,7 +10,7 @@
 # `messaging-history.set` under the byte budget. Every frame is filed on its own: order
 # between them carries no meaning, since the importer sorts by timestamp and deduplicates
 # by provider id.
-module Whatsapp::BaileysHandlers::MessagingHistorySet
+module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/ModuleLength
   include Whatsapp::BaileysHandlers::Helpers
   include BaileysHelper
 
@@ -103,10 +103,25 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet
   # A group goes through whole. Its import is what registers the group on the inbox, so the
   # Groups tab can list it to be shown, and what names it; and a group is admitted, or not, by
   # its own setting there rather than by this window.
+  #
+  # What it leaves out is remembered (HistoryAnchors) so a request for the chat can page back
+  # from where the window ended even when the thread holds no message of its own to anchor on.
   def within_window(jid, batch, watermark, since)
     return batch if since.nil? || jid.to_s.end_with?('@g.us')
 
-    batch.select { |raw| Whatsapp::Session::HistoryWindow.keep?(sent_at_of(raw), watermark: watermark, cutoff: since) }
+    kept, dropped = batch.partition do |raw|
+      Whatsapp::Session::HistoryWindow.keep?(sent_at_of(raw), watermark: watermark, cutoff: since)
+    end
+    remember_anchor(jid, dropped)
+    kept
+  end
+
+  def remember_anchor(jid, dropped)
+    raw = dropped.select { |message| message.dig(:key, :id).present? && sent_at_of(message) }.max_by { |message| sent_at_of(message) }
+    key = raw && raw[:key]
+    return if key.nil?
+
+    Whatsapp::Session::HistoryAnchors.store(inbox, jid.to_s, id: key[:id], timestamp: sent_at_of(raw).to_i * 1000, from_me: key[:fromMe] == true)
   end
 
   # The timestamp is a number, a string, or the protobuf Long as a {low, high} pair.
