@@ -342,6 +342,15 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
       end
     end
 
+    # What the window cut is what the button fetches.
+    it 'leaves the thread alone on a dump the window cuts' do
+      whatsapp_channel.update!(provider_config: whatsapp_channel.provider_config.merge('history_sync' => true))
+
+      perform({ syncType: 0, messages: [], exhausted: ['5511912345678@s.whatsapp.net'] })
+
+      expect(conversation.reload.additional_attributes).not_to have_key('history_exhausted')
+    end
+
     it 'leaves the thread alone when no chat was flagged' do
       perform({ syncType: 6, messages: [raw_message('A', '5511912345678@s.whatsapp.net')] })
 

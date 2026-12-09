@@ -44,7 +44,9 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet
     sync_type = data[:syncType]
     return unless importable_sync_type?(sync_type)
 
-    mark_exhausted(data)
+    # A dump the window cuts says nothing about whether the thread holds its whole history,
+    # so it leaves the button to fetch what was cut where it is.
+    mark_exhausted(data) unless window_cutoff(sync_type, true)
 
     batches = importable_batches(data)
     return if batches.empty?

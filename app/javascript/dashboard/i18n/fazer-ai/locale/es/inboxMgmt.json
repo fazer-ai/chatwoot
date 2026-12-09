@@ -88,6 +88,7 @@
             "HISTORY_SYNC": {
               "LABEL": "Importar conversaciones antiguas al vincular",
               "DESCRIPTION": "Trae como conversaciones resueltas el historial que el teléfono ofrece al vincular, hasta el número de días de abajo. Los mensajes recibidos mientras la conexión estuvo caída se recuperan igual. Los mensajes más antiguos se pueden buscar desde la propia conversación.",
+              "DESCRIPTION_WHOLE": "Trae el historial que el teléfono ofrece al vincular, todo como conversaciones resueltas. Los mensajes recibidos mientras la conexión estuvo caída se recuperan igual.",
               "DAYS_LABEL": "Importar solo los últimos (días)",
               "DAYS_ERROR": "Ingresa un número entero de días mayor que cero.",
               "SAVE": "Guardar"

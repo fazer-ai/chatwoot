@@ -30,7 +30,7 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
     importer = Whatsapp::Session::HistoryImportJob
     watermark = inbound::Coverage.watermark(inbox)
     slice = within_window(watermark)
-    return if slice.empty? && exhausted.nil?
+    return if slice.empty? && !filing.key?(:exhausted)
 
     job = importer.new(inbox, slice, watermark, requested?, **filing)
     importer.queued(inbox, job.job_id)
@@ -71,11 +71,14 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   PAIRING_SYNCS = %w[bootstrap full].freeze
 
   def window_cutoff
-    return unless requested? && PAIRING_SYNCS.include?(data['sync'])
-    return if data['chat'].to_h.stringify_keys['kind'] == 'group'
-    return unless channel.provider_service.try(:history_sync?)
+    return @window_cutoff if defined?(@window_cutoff)
 
-    Whatsapp::Session::HistoryWindow.cutoff(channel)
+    @window_cutoff = (Whatsapp::Session::HistoryWindow.cutoff(channel) if cut_by_window?)
+  end
+
+  def cut_by_window?
+    requested? && PAIRING_SYNCS.include?(data['sync']) && data['chat'].to_h.stringify_keys['kind'] != 'group' &&
+      channel.provider_service.try(:history_sync?)
   end
 
   def remember_anchor(dropped)
@@ -110,11 +113,16 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   # Left off when there is nothing to say, so a job queued by this build stays readable by
   # the build before it for everything but what this build added.
   def filing
+    @filing ||= build_filing
+  end
+
+  def build_filing
     filing = { announce: on_demand?, identity: Whatsapp::Session::HistoryImportJob.identity(channel) }
     filing[:group_name] = data['name'] if data['name'].present?
     # Only with the archive it closes: marking a chat finished on a dump whose archive was
-    # dropped would take the button away from the only way left to fetch that archive.
-    filing[:exhausted] = exhausted.to_h if exhausted && requested?
+    # dropped would take the button away from the only way left to fetch that archive. A dump
+    # the window cuts is such a dump, whether this slice or an earlier one lost the archive.
+    filing[:exhausted] = exhausted.to_h if exhausted && requested? && window_cutoff.nil?
     filing
   end
 

@@ -110,6 +110,21 @@ describe('WhatsappHistorySync', () => {
 
       expect(mockDispatch).not.toHaveBeenCalled();
     });
+
+    // Uazapi does not say which slice is a pairing dump, so nothing on it is cut and a
+    // window there would be saved and never applied.
+    it('is not offered on a provider that cannot tell a pairing dump apart', async () => {
+      const wrapper = await mountSection({ ...INBOX, provider: 'uazapi' });
+
+      expect(wrapper.find('#history_sync_days').exists()).toBe(false);
+      expect(wrapper.find('.Switch-stub').exists()).toBe(true);
+    });
+
+    it('is offered on the native provider', async () => {
+      const wrapper = await mountSection({ ...INBOX, provider: 'native' });
+
+      expect(wrapper.find('#history_sync_days').exists()).toBe(true);
+    });
   });
 
   describe('the standing setting', () => {

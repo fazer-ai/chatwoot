@@ -106,6 +106,14 @@ const saveConfig = async (changes, rollback) => {
   }
 };
 
+// The providers that say which slice is a pairing dump, which is the only slice the window
+// cuts (Whatsapp::Session::HistoryWindow). The others cannot tell a dump from the answer to a
+// press, so they import the whole archive and get no window to set.
+const WINDOWED_PROVIDERS = ['baileys', 'native'];
+const windowSupported = computed(() =>
+  WINDOWED_PROVIDERS.includes(props.inbox.provider)
+);
+
 // How far back the import on pairing reaches. Mirrors Whatsapp::Session::HistoryWindow::
 // DEFAULT_DAYS: what an inbox that never saved the option is held to.
 const DEFAULT_HISTORY_SYNC_DAYS = 7;
@@ -161,7 +169,13 @@ const saveWindowDays = async () => {
     <SettingsSection
       :title="$t('INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.LABEL')"
       :sub-title="
-        $t('INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.DESCRIPTION')
+        windowSupported
+          ? $t(
+              'INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.DESCRIPTION'
+            )
+          : $t(
+              'INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.DESCRIPTION_WHOLE'
+            )
       "
     >
       <div class="flex items-center gap-2">
@@ -175,7 +189,7 @@ const saveWindowDays = async () => {
           {{ $t('INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.LABEL') }}
         </span>
       </div>
-      <div class="flex items-end gap-2 mt-4">
+      <div v-if="windowSupported" class="flex items-end gap-2 mt-4">
         <Input
           id="history_sync_days"
           :model-value="syncDays"
