@@ -88,29 +88,33 @@ const flatten = (tree, prefix = '') =>
       : [[`${prefix}${key}`, String(value)]]
   );
 
-const catalogOf = locale => {
+const catalogOf = (locale, dir) => {
   const strings = new Map();
-  LOCALE_DIRS.forEach(dir => {
-    const localeDir = path.join(ROOT, dir, locale);
-    if (!fs.existsSync(localeDir)) return;
-    fs.readdirSync(localeDir)
-      .filter(file => file.endsWith('.json'))
-      .forEach(file => {
-        flatten(readJson(path.join(localeDir, file))).forEach(([key, value]) =>
-          strings.set(`${file}:${key}`, value)
-        );
-      });
-  });
+  const localeDir = path.join(ROOT, dir, locale);
+  if (!fs.existsSync(localeDir)) return strings;
+  fs.readdirSync(localeDir)
+    .filter(file => file.endsWith('.json'))
+    .forEach(file => {
+      flatten(readJson(path.join(localeDir, file))).forEach(([key, value]) =>
+        strings.set(`${file}:${key}`, value)
+      );
+    });
   return strings;
 };
 
-const english = catalogOf('en');
-const allEnglishValues = new Set(english.values());
+const englishByDir = new Map(
+  LOCALE_DIRS.map(dir => [dir, catalogOf('en', dir)])
+);
+const allEnglishValues = new Set(
+  [...englishByDir.values()].flatMap(catalog => [...catalog.values()])
+);
 
-// Up to three long ASCII strings that only this locale has. Strings with quotes, backslashes or
-// interpolation are skipped, since the build may escape or rewrite them.
-const sentinelsOf = locale => {
-  const candidates = [...catalogOf(locale).entries()]
+// Up to three long ASCII strings that only this locale has, picked separately from each tree
+// (upstream and fork), so a catalog from either tree in the entry graph is caught. Strings with
+// quotes, backslashes or interpolation are skipped, since the build may escape or rewrite them.
+const sentinelsOf = (locale, dir) => {
+  const english = englishByDir.get(dir);
+  const candidates = [...catalogOf(locale, dir).entries()]
     .filter(([key, value]) => value !== english.get(key))
     .map(([, value]) => value)
     .filter(
@@ -123,6 +127,8 @@ const sentinelsOf = locale => {
     .sort((a, b) => b.length - a.length);
   return candidates.slice(0, 3);
 };
+
+const treeLabel = dir => (dir.includes('fazer-ai') ? 'fork' : 'upstream');
 
 const staticFiles = [
   ...new Set(ENTRIES.flatMap(entry => walk([entry], false))),
@@ -146,13 +152,20 @@ const report = {
 enabledLocales
   .filter(locale => locale !== 'en')
   .forEach(locale => {
-    const sentinels = sentinelsOf(locale);
-    if (!sentinels.length) {
-      report.localesWithoutSentinel.push(locale);
-      return;
-    }
-    const found = sentinels.filter(sentinel => staticSource.includes(sentinel));
-    if (found.length) report.localesInStaticGraph.push({ locale, found });
+    LOCALE_DIRS.forEach(dir => {
+      const label = `${locale} (${treeLabel(dir)})`;
+      if (!fs.existsSync(path.join(ROOT, dir, locale))) return;
+      const sentinels = sentinelsOf(locale, dir);
+      if (!sentinels.length) {
+        report.localesWithoutSentinel.push(label);
+        return;
+      }
+      const found = sentinels.filter(sentinel =>
+        staticSource.includes(sentinel)
+      );
+      if (found.length)
+        report.localesInStaticGraph.push({ locale: label, found });
+    });
   });
 
 const failures = [];
