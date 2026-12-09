@@ -58,7 +58,8 @@ class Inbox < ApplicationRecord
   include InboxCsat
 
   # Not allowing characters:
-  validates :name, presence: true
+  # The WhatsApp groups system inbox has no name: it is never shown, and the column identifies it (#1100).
+  validates :name, presence: true, unless: :whatsapp_groups_system?
   validates :account_id, presence: true
   validates :timezone, inclusion: { in: TZInfo::Timezone.all_identifiers }
   validates :out_of_office_message, length: { maximum: Limits::OUT_OF_OFFICE_MESSAGE_MAX_LENGTH }
@@ -101,7 +102,11 @@ class Inbox < ApplicationRecord
 
   enum :sender_name_type, { friendly: 0, professional: 1 }
 
+  KEPT_SYSTEM_INBOX_ERROR = 'This is the internal inbox that keeps the account\'s WhatsApp group conversations; ' \
+                            'it is deleted only with the account'
+
   before_destroy :capture_filtered_unread_count_user_ids, prepend: true
+  before_destroy :keep_whatsapp_groups_system_inbox, prepend: true
   after_destroy :delete_round_robin_agents
 
   after_create_commit :dispatch_create_event
@@ -134,6 +139,19 @@ class Inbox < ApplicationRecord
 
     sanitized = apply_sanitization_rules(name)
     sanitized.blank? && email? ? display_name_from_email : sanitized
+  end
+
+  # The WhatsApp groups system inbox holds every group conversation of its account, so it goes only with the account
+  # (#1100): the async destroy of Account#whatsapp_groups_inbox runs once the account row is gone.
+  def kept_whatsapp_groups_system_inbox?
+    whatsapp_groups_system? && Account.exists?(account_id)
+  end
+
+  # The system inbox is read as its account, whatever its row says (#1100): it is never shown as an inbox, a process
+  # from before the upgrade can still create it under the old name after the migration ran, and Enterprise exports
+  # and alerts print this straight from the model, where the account is what the issue names a group after.
+  def name
+    whatsapp_groups_system? ? account.name : super
   end
 
   def sanitized_business_name
@@ -269,6 +287,13 @@ class Inbox < ApplicationRecord
   end
 
   private
+
+  def keep_whatsapp_groups_system_inbox
+    return unless kept_whatsapp_groups_system_inbox?
+
+    errors.add(:base, KEPT_SYSTEM_INBOX_ERROR)
+    throw :abort
+  end
 
   def default_name_for_blank_name
     email? ? display_name_from_email : ''

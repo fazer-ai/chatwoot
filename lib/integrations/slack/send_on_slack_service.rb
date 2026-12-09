@@ -76,7 +76,9 @@ class Integrations::Slack::SendOnSlackService < Base::SendOnChannelService
   end
 
   def formatted_inbox_name
-    "\n*Inbox:* #{message.inbox.name} (#{message.inbox.inbox_type})\n"
+    inbox = message.inbox
+    name = Conversations::ShownInbox.integration_name(inbox, message: message)
+    "\n*Inbox:* #{name} (#{Conversations::ShownInbox.integration_channel(inbox, inbox.inbox_type)})\n"
   end
 
   def formatted_conversation_link

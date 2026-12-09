@@ -16,7 +16,7 @@ describe 'WhatsApp groups system inbox configuration and visibility' do # ruboco
 
     it '[M1] [A19] [B1] is an API inbox with no members, bot, assignment, greeting, CSAT or working hours' do
       expect(system_inbox).to have_attributes(
-        whatsapp_groups_system: true, name: Whatsapp::Groups::SystemInbox::NAME, enable_auto_assignment: false,
+        whatsapp_groups_system: true, name: system_inbox.account.name, enable_auto_assignment: false,
         greeting_enabled: false, csat_survey_enabled: false, working_hours_enabled: false, lock_to_single_conversation: true
       )
       expect(system_inbox.channel).to be_a(Channel::Api)

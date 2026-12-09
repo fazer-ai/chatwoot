@@ -9,8 +9,6 @@
 # channel, which talks to no provider, and Account#inboxes leaves it out, so no listing, settings
 # page, channel picker or inbox filter shows it. Reports do, through Account#inboxes_with_system.
 module Whatsapp::Groups::SystemInbox
-  NAME = 'Grupos do WhatsApp'.freeze
-
   module_function
 
   # The account's system inbox, created the first time a group is turned on. Written past the
@@ -117,7 +115,7 @@ module Whatsapp::Groups::SystemInbox
       now = Time.current
       # rubocop:disable Rails/SkipsModelValidations
       id = Inbox.insert!(
-        { account_id: account.id, name: NAME, channel_type: channel.class.name, channel_id: channel.id,
+        { account_id: account.id, name: '', channel_type: channel.class.name, channel_id: channel.id,
           whatsapp_groups_system: true, enable_auto_assignment: false, greeting_enabled: false,
           csat_survey_enabled: false, working_hours_enabled: false, enable_email_collect: false,
           lock_to_single_conversation: true, allow_messages_after_resolved: true, created_at: now, updated_at: now },

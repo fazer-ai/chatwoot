@@ -31,11 +31,22 @@ class Channel::Api < ApplicationRecord
   validate :ensure_valid_agent_reply_time_window
   validates :webhook_url, length: { maximum: Limits::URL_LENGTH_LIMIT }
 
+  # Deleting the channel takes its inbox with it (Channelable), so the WhatsApp groups system inbox's rule covers
+  # this path too (#1100).
+  before_destroy :keep_whatsapp_groups_system_inbox, prepend: true
+
   def name
     'API'
   end
 
   private
+
+  def keep_whatsapp_groups_system_inbox
+    return unless inbox&.kept_whatsapp_groups_system_inbox?
+
+    errors.add(:base, Inbox::KEPT_SYSTEM_INBOX_ERROR)
+    throw :abort
+  end
 
   def ensure_valid_agent_reply_time_window
     return if additional_attributes['agent_reply_time_window'].blank?

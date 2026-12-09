@@ -23,7 +23,7 @@ class Crm::Leadsquared::Mappers::ConversationMapper
   def conversation_activity
     I18n.t('crm.created_activity',
            brand_name: brand_name,
-           channel_info: conversation.inbox.name,
+           channel_info: Conversations::ShownInbox.integration_name(conversation.inbox),
            formatted_creation_time: formatted_creation_time,
            display_id: conversation.display_id,
            url: conversation_url)
@@ -34,7 +34,7 @@ class Crm::Leadsquared::Mappers::ConversationMapper
 
     I18n.t('crm.transcript_activity',
            brand_name: brand_name,
-           channel_info: conversation.inbox.name,
+           channel_info: Conversations::ShownInbox.integration_name(conversation.inbox),
            display_id: conversation.display_id,
            url: conversation_url,
            format_messages: format_messages)

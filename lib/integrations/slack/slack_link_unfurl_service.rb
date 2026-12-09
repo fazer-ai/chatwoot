@@ -35,8 +35,8 @@ class Integrations::Slack::SlackLinkUnfurlService
     Integrations::Slack::LinkUnfurlFormatter.new(
       url: url,
       user_info: user_info,
-      inbox_name: inbox.name,
-      inbox_type: inbox.channel.name
+      inbox_name: Conversations::ShownInbox.integration_name(inbox),
+      inbox_type: Conversations::ShownInbox.integration_channel(inbox, inbox.channel.name)
     ).perform
   end
 
