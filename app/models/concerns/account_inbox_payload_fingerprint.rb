@@ -20,7 +20,9 @@ module AccountInboxPayloadFingerprint
   # until something happens to write the inbox row.
   # 5: the connector's `voice_calls` capability and its calling flag were withdrawn, which a
   # cached payload would go on offering.
-  PAYLOAD_VERSION = 5
+  # 6: the WhatsApp groups system inbox leaves the list. .177.1 (and the Community .156.1) listed it
+  # as an ordinary inbox under 5, and a browser that cached that list would go on showing it (#1097).
+  PAYLOAD_VERSION = 6
 
   def cache_keys
     keys = super

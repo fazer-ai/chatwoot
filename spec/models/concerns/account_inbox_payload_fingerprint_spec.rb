@@ -40,6 +40,16 @@ RSpec.describe AccountInboxPayloadFingerprint do
     expect(inbox_key).not_to eq(before_bump)
   end
 
+  # Bug: .177.1 (and the Community .156.1) listed the WhatsApp groups system inbox under version 5,
+  # and a browser that cached that list kept the key and went on showing it after the upgrade (#1097).
+  it 'does not accept the inbox list the interim releases cached' do
+    current = inbox_key
+
+    stub_const('AccountInboxPayloadFingerprint::PAYLOAD_VERSION', 5)
+
+    expect(inbox_key).not_to eq(current)
+  end
+
   # Not a capability, and older than this concern: the same gap applies to anything in the
   # payload that comes from configuration rather than from the record.
   it 'changes when the inbound email domain is configured' do

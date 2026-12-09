@@ -13,6 +13,9 @@
 #   So do the bots that only observed it, the webhooks and integrations (Dialogflow) scoped to it and,
 #   on Enterprise, its Captain assistant: each would be sent the account's group messages or
 #   resolved group transcripts. A conversation left waiting on any of them is open for a person.
+# - an automation rule saved for it on .177.1 would run on every group, a webhook action sending each
+#   group's messages: the inbox condition stops naming it, and a rule it named alone is turned off,
+#   kept as it was for an administrator to read. Rules on other inboxes are left as they are.
 # - no Client API session survives: its contact sessions lose their verification and their tokens,
 #   so an integration .177.1 let open one there can neither reconnect nor be broadcast to.
 # - a message an agent, an automation or a satisfaction survey sent in it names no number to leave
@@ -41,6 +44,7 @@ class Whatsapp::Groups::UpgradeRestore::SystemInboxReset
       Webhook.where(inbox_id: @inbox.id).delete_all
       Integrations::Hook.where(inbox_id: @inbox.id).delete_all
       revoke_client_sessions
+      retire_automation_rules
       release_bot
       mark_unsent
     end
@@ -64,6 +68,36 @@ class Whatsapp::Groups::UpgradeRestore::SystemInboxReset
     Conversation.where(inbox_id: @inbox.id, status: :pending).update_all(status: Conversation.statuses[:open])
     Conversation.where(inbox_id: @inbox.id).where('assignee_agent_bot_id IS NOT NULL OR ai_assignee_type IS NOT NULL')
                 .update_all(assignee_agent_bot_id: nil, ai_assignee_type: nil)
+  end
+
+  def retire_automation_rules
+    AutomationRule.where(account_id: @inbox.account_id).find_each do |rule|
+      conditions = Array(rule.conditions)
+      next if conditions.none? { |condition| names_inbox?(condition) }
+
+      if named_alone?(conditions)
+        rule.update_columns(active: false) if rule.active?
+      else
+        rule.update_columns(conditions: conditions.map { |condition| without_inbox(condition) })
+      end
+    end
+  end
+
+  # Every inbox condition naming it names nothing else.
+  def named_alone?(conditions)
+    conditions.select { |condition| names_inbox?(condition) }
+              .all? { |condition| (Array(condition['values']).map(&:to_s) - [@inbox.id.to_s]).empty? }
+  end
+
+  def names_inbox?(condition)
+    condition['attribute_key'] == 'inbox_id' && condition['filter_operator'] == 'equal_to' &&
+      Array(condition['values']).map(&:to_s).include?(@inbox.id.to_s)
+  end
+
+  def without_inbox(condition)
+    return condition unless names_inbox?(condition)
+
+    condition.merge('values' => Array(condition['values']).reject { |value| value.to_s == @inbox.id.to_s })
   end
 
   def revoke_client_sessions

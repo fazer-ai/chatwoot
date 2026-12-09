@@ -223,6 +223,28 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(waiting.reload).to be_open
     end
 
+    # Bug: a rule saved for it on .177.1 went on matching every group of the account, and its webhook
+    # action sent each group's messages.
+    it 'turns off the rules saved for it alone and stops naming it in the others' do
+      inbox_rule = lambda do |*ids|
+        create(:automation_rule, account: account, event_name: 'message_created',
+                                 conditions: [{ 'attribute_key' => 'inbox_id', 'filter_operator' => 'equal_to', 'values' => ids,
+                                                'query_operator' => nil }],
+                                 actions: [{ 'action_name' => 'send_webhook_event', 'action_params' => ['https://example.com/rule'] }])
+      end
+      alone = inbox_rule.call(system_inbox.id)
+      shared = inbox_rule.call(system_inbox.id, first_inbox.id)
+      elsewhere = inbox_rule.call(first_inbox.id)
+
+      restore
+
+      expect(alone.reload).not_to be_active
+      expect(shared.reload).to be_active
+      expect(shared.conditions.sole['values']).to eq([first_inbox.id])
+      expect(elsewhere.reload.attributes).to eq(elsewhere.attributes)
+      expect(elsewhere).to be_active
+    end
+
     # Bug: on Enterprise its Captain assistant went on being sent resolved group transcripts.
     it 'drops its Captain assistant', if: defined?(CaptainInbox) do
       build(:captain_inbox, inbox: system_inbox, captain_assistant: create(:captain_assistant, account: account)).save!(validate: false)
@@ -322,6 +344,20 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
     expect(by_hand.reload.contact_inbox).to eq(system_row)
     expect(by_hand).to be_group_type_group
+  end
+
+  # Bug: a delivery that arrived before the restore retyped that conversation as the group's but left
+  # it under the generated row, and with nothing else to merge the restore never picked it again.
+  it 'files the conversation kept under a generated row even once a delivery has typed it' do
+    turned_on_in_v3
+    stray_row = create(:contact_inbox, contact: group_contact, inbox: system_inbox, source_id: SecureRandom.uuid)
+    retyped = written_by_interim(:conversation, inbox: system_inbox, contact: group_contact, contact_inbox: stray_row, group_type: :group)
+
+    restore
+
+    expect(retyped.reload.contact_inbox).to eq(system_row)
+    restore
+    expect(retyped.reload.contact_inbox).to eq(system_row)
   end
 
   # The Community path: .156 had the owner model (one conversation in the owner inbox, a filing

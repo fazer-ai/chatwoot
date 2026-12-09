@@ -61,13 +61,20 @@ class Whatsapp::Groups::UpgradeRestore
   end
 
   # A group with more than one conversation in the system inbox, which .177.1 can leave (#1097), one
-  # opened there by hand not typed as a group's included, or whose only one there was opened by hand.
+  # opened there by hand not typed as a group's included, or whose only one there was opened by hand:
+  # untyped, or filed under a row of the system inbox that names no group (a generated source id),
+  # which a delivery that retyped it before this run leaves as it was.
   def split_in_system
     Conversation.where(inbox_id: system_inbox_ids, contact_id: Contact.group_type_group.select(:id))
+                .left_joins(:contact_inbox)
                 .group(:contact_id)
-                .having('COUNT(*) > 1 OR BOOL_OR(conversations.group_type <> ?)', Conversation.group_types[:group])
+                .having('COUNT(*) > 1 OR BOOL_OR(conversations.group_type <> ?) OR BOOL_OR(COALESCE(contact_inboxes.source_id, \'\') !~ ?)',
+                        Conversation.group_types[:group], GROUP_ROW)
                 .select(:contact_id)
   end
+
+  # The source id of a group's row in the system inbox (Whatsapp::Groups::SendAs::GROUP_ID, then any domain).
+  GROUP_ROW = '^([0-9]{16,}|[0-9]+-[0-9]+)(@.*)?$'.freeze
 
   # Asked of the conversation policy, as Whatsapp::Groups::Disable asks it. Runs with groups on only,
   # since #perform defers the whole restore while they are off: then nobody but an administrator sees
