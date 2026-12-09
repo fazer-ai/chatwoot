@@ -19,7 +19,7 @@ class CsatSurveys::LiquidResolver
     @drops ||= {
       'contact' => ContactDrop.new(conversation.contact),
       'conversation' => ConversationDrop.new(conversation),
-      'inbox' => InboxDrop.new(conversation.inbox),
+      'inbox' => InboxDrop.new(Conversations::ShownInbox.for_everyone(conversation)),
       'account' => AccountDrop.new(conversation.account)
     }
   end

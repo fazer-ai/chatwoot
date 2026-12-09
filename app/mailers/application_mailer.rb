@@ -62,7 +62,7 @@ class ApplicationMailer < ActionMailer::Base
       account: Current.account,
       user: @agent,
       conversation: @conversation,
-      inbox: @conversation&.inbox
+      inbox: Conversations::ShownInbox.for(@conversation, @agent)
     }
   end
 

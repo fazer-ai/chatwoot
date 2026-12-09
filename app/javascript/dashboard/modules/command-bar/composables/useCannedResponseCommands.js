@@ -1,3 +1,4 @@
+import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
@@ -57,7 +58,8 @@ export function useCannedResponseCommands() {
     return getReplyVariables({
       conversation: chat,
       contact: getContact.value(chat.meta.sender.id),
-      inbox: getInbox.value(chat.inbox_id),
+      // A WhatsApp group's {{inbox.*}} is left for the server (getReplyVariables, #1091).
+      inbox: getInbox.value(chatInboxId(chat)),
       user: currentUser.value,
     });
   });

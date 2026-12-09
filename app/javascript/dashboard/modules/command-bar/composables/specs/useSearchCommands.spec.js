@@ -30,7 +30,7 @@ describe('useSearchCommands', () => {
     getters = {
       getCurrentAccountId: 1,
       getAllConversations: [conversation],
-      'inboxes/getInbox': () => ({ name: 'Support' }),
+      'inboxes/getInbox': id => ({ id, name: 'Support' }),
     };
     useI18n.mockReturnValue({ t: key => key });
     useRouter.mockReturnValue({ push: vi.fn() });

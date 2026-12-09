@@ -137,6 +137,9 @@ class Inbox < ApplicationRecord
   end
 
   def sanitized_business_name
+    # The hidden WhatsApp groups inbox (#1091) is never named to a customer: its mail goes out under the account.
+    return sanitize_raw_name(account.name) || account.name if whatsapp_groups_system?
+
     sanitize_raw_name(business_name) || sanitized_name
   end
 

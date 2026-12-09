@@ -17,6 +17,7 @@ import {
   findSignatureInBody,
   getAgentVariables,
   getReplyVariables,
+  resolveVariablesInMessage,
   getContactVariables,
   getContentNode,
   getFormattingForEditor,
@@ -1433,6 +1434,23 @@ describe('getReplyVariables', () => {
     expect(variables['inbox.name']).toBe('Support');
     expect(variables['agent.name']).toBe('John Doe');
     expect(variables['agent.email']).toBe('john@example.com');
+  });
+});
+
+describe('getReplyVariables in a WhatsApp group (#1091)', () => {
+  it('leaves the inbox variables of a group for the server to fill', () => {
+    const variables = getReplyVariables({
+      conversation: { id: 7, group_type: 'group', meta: { sender: {} } },
+      contact: { name: 'Equipe' },
+      inbox: { id: 3, name: 'Vendas' },
+      user: { name: 'john doe', email: 'john@example.com' },
+    });
+
+    expect(variables['inbox.name']).toBeUndefined();
+    expect(variables['inbox.id']).toBeUndefined();
+    expect(resolveVariablesInMessage('Aqui é {{inbox.name}}', variables)).toBe(
+      'Aqui é {{inbox.name}}'
+    );
   });
 });
 

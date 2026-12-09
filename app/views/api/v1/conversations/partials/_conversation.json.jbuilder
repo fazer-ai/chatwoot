@@ -88,7 +88,9 @@ json.group_type conversation.group_type
 json.group_disabled conversation.group_disabled? if conversation.group_type_group?
 # The inboxes the group's conversation is seen through (GroupAudience), for the list filtered by inbox,
 # among those the requester sees (Conversations::AudienceNarrowing).
-json.audience_inbox_ids Conversations::AudienceNarrowing.ids_for(conversation, Current.user) if conversation.group_type_group?
+if conversation.group_type_group?
+  json.audience_inbox_ids Conversations::ShownInbox.audience_ids(conversation, Conversations::AudienceNarrowing.ids_for(conversation, Current.user))
+end
 # When this number's session last answered that it has no WhatsApp account, which is what the
 # conversation warns about. Only WhatsApp inboxes carry it; nil once the number is known to exist.
 json.whatsapp_missing_checked_at conversation.contact_inbox&.whatsapp_missing_checked_at&.to_i if conversation.inbox.whatsapp?

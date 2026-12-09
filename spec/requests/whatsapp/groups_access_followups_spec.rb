@@ -197,13 +197,13 @@ describe 'WhatsApp group access follow-ups', type: :request do
       response.parsed_body['audience_inbox_ids']
     end
 
-    it 'names to an agent only the inboxes the agent sees, and the system inbox' do
-      expect(audience_for(agent_x)).to contain_exactly(system_inbox.id, inbox_x.id)
-      expect(audience_for(agent_xy)).to contain_exactly(system_inbox.id, inbox_x.id, inbox_y.id)
+    it 'names to an agent only the inboxes the agent sees, never the system inbox (#1091)' do
+      expect(audience_for(agent_x)).to contain_exactly(inbox_x.id)
+      expect(audience_for(agent_xy)).to contain_exactly(inbox_x.id, inbox_y.id)
     end
 
     it 'names every inbox to an administrator' do
-      expect(audience_for(admin)).to contain_exactly(system_inbox.id, inbox_x.id, inbox_y.id)
+      expect(audience_for(admin)).to contain_exactly(inbox_x.id, inbox_y.id)
     end
 
     it 'names in the notification list only the inboxes the agent sees' do
@@ -212,14 +212,14 @@ describe 'WhatsApp group access follow-ups', type: :request do
       get "/api/v1/accounts/#{account.id}/notifications", headers: agent_x.create_new_auth_token, as: :json
 
       row = response.parsed_body.dig('data', 'payload').find { |item| item['primary_actor_id'] == group_conversation.id }
-      expect(row.dig('primary_actor', 'audience_inbox_ids')).to contain_exactly(system_inbox.id, inbox_x.id)
+      expect(row.dig('primary_actor', 'audience_inbox_ids')).to contain_exactly(inbox_x.id)
     end
 
     it 'names in the conversation list only the inboxes the agent sees' do
       get "/api/v1/accounts/#{account.id}/conversations", params: { status: 'all' }, headers: agent_x.create_new_auth_token, as: :json
 
       row = response.parsed_body.dig('data', 'payload').find { |conversation| conversation['id'] == group_conversation.display_id }
-      expect(row['audience_inbox_ids']).to contain_exactly(system_inbox.id, inbox_x.id)
+      expect(row['audience_inbox_ids']).to contain_exactly(inbox_x.id)
     end
   end
 
@@ -235,20 +235,20 @@ describe 'WhatsApp group access follow-ups', type: :request do
 
     it 'names to each agent only the inboxes that agent sees' do
       x_payload = received_by(agent_x.pubsub_token, 'conversation.updated', conversation_data)
-      expect(x_payload[:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id)
+      expect(x_payload[:audience_inbox_ids]).to contain_exactly(inbox_x.id)
 
       xy_payload = received_by(agent_xy.pubsub_token, 'conversation.updated', conversation_data)
-      expect(xy_payload[:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id, inbox_y.id)
+      expect(xy_payload[:audience_inbox_ids]).to contain_exactly(inbox_x.id, inbox_y.id)
 
       admin_payload = received_by(admin.pubsub_token, 'conversation.updated', conversation_data)
-      expect(admin_payload[:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id, inbox_y.id)
+      expect(admin_payload[:audience_inbox_ids]).to contain_exactly(inbox_x.id, inbox_y.id)
     end
 
     it 'narrows the conversation a typing event carries too' do
       data = { conversation: group_conversation.push_event_data, user: agent_xy.push_event_data, account_id: account.id }
 
       payload = received_by(agent_x.pubsub_token, 'conversation.typing_on', data)
-      expect(payload[:conversation][:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id)
+      expect(payload[:conversation][:audience_inbox_ids]).to contain_exactly(inbox_x.id)
     end
 
     it 'narrows the conversation a notification carries' do
@@ -257,7 +257,7 @@ describe 'WhatsApp group access follow-ups', type: :request do
       data = { notification: notification.push_event_data, unread_count: 1, count: 1, account_id: account.id }
 
       payload = received_by(agent_x.pubsub_token, 'notification.created', data)
-      expect(payload[:notification][:primary_actor][:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id)
+      expect(payload[:notification][:primary_actor][:audience_inbox_ids]).to contain_exactly(inbox_x.id)
     end
 
     it 'leaves a custom attribute that happens to share the name alone' do
@@ -265,7 +265,7 @@ describe 'WhatsApp group access follow-ups', type: :request do
 
       payload = received_by(agent_x.pubsub_token, 'conversation.mentioned', data)
       expect(payload[:custom_attributes]).to eq('audience_inbox_ids' => [999])
-      expect(payload[:audience_inbox_ids]).to contain_exactly(system_inbox.id, inbox_x.id)
+      expect(payload[:audience_inbox_ids]).to contain_exactly(inbox_x.id)
     end
 
     it 'leaves an event about anything else as it was' do

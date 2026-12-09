@@ -150,8 +150,26 @@ const statusOptions = computed(() =>
     .map(option => ({ value: option.id, label: option.name }))
 );
 
-const inboxOptions = computed(
-  () => props.getConditionDropdownValues('inbox_id') || []
+// The inboxes a saved condition names that the account no longer offers (useEditableAutomation),
+// shown with a neutral name so the rule stays readable, editable and savable (#1091).
+const withUnavailableInboxes = options => {
+  const known = options.map(option => option.id);
+  const missing = (automation.value?.conditions || [])
+    .filter(condition => condition.attribute_key === 'inbox_id')
+    .flatMap(condition => [condition.values].flat())
+    // The instant editor keeps option objects and the wait editor raw ids (AutomationWaitCondition),
+    // so a value is read either way.
+    .map(value => (value && typeof value === 'object' ? value.id : value))
+    .filter(id => id != null && id !== '' && !known.includes(id))
+    .map(id => ({ id, name: t('AUTOMATION.CONDITION.UNAVAILABLE_INBOX') }));
+  const unique = missing.filter(
+    (option, index) => missing.findIndex(o => o.id === option.id) === index
+  );
+  return [...options, ...unique];
+};
+
+const inboxOptions = computed(() =>
+  withUnavailableInboxes(props.getConditionDropdownValues('inbox_id') || [])
 );
 
 const cloneConditions = conditions => JSON.parse(JSON.stringify(conditions));
@@ -278,7 +296,9 @@ const filterTypes = computed(() => {
     }
 
     const mappedInputType = INPUT_TYPE_MAP[attr.inputType] || 'plainText';
-    const options = props.getConditionDropdownValues(attr.key) || [];
+    const dropdown = props.getConditionDropdownValues(attr.key) || [];
+    const options =
+      attr.key === 'inbox_id' ? withUnavailableInboxes(dropdown) : dropdown;
 
     const filterOperators = (attr.filterOperators || []).map(op => {
       const enriched = operators.value[op.value];

@@ -67,6 +67,42 @@ describe('useEditableAutomation', () => {
     ]);
   });
 
+  it('keeps an inbox the account no longer offers in the condition, marked (#1091)', () => {
+    useAutomationValues.mockReturnValue({
+      getConditionDropdownValues: vi.fn(key =>
+        key === 'inbox_id' ? [{ id: 1, name: 'Sales' }] : []
+      ),
+      getActionDropdownValues: vi.fn(() => []),
+    });
+    const automation = {
+      event_name: 'conversation_created',
+      conditions: [
+        {
+          attribute_key: 'inbox_id',
+          filter_operator: 'equal_to',
+          values: [99, 1],
+          query_operator: null,
+        },
+      ],
+      actions: [],
+    };
+    const automationTypes = {
+      conversation_created: {
+        conditions: [{ key: 'inbox_id', inputType: 'multi_select' }],
+      },
+    };
+
+    const { formatAutomation } = useEditableAutomation();
+    const result = formatAutomation(automation, [], automationTypes, []);
+
+    expect(result.conditions[0].values).toEqual([
+      { id: 1, name: 'Sales' },
+      { id: 99, unavailable: true },
+    ]);
+    const payload = generateAutomationPayload(result);
+    expect(payload.conditions[0].values).toEqual([1, 99]);
+  });
+
   it('rehydrates a long text condition as its text', () => {
     const automation = {
       event_name: 'message_created',

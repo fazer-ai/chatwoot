@@ -1,6 +1,8 @@
 <script setup>
 import { computed, ref, watch, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
+import { useI18n } from 'vue-i18n';
+import { shownInbox } from 'dashboard/helper/shownInbox';
 import { useStore, useMapGetter } from 'dashboard/composables/store';
 import { useConversationRoutePath } from 'dashboard/composables/useConversationRoutePath';
 import ConversationCard from 'dashboard/components/widgets/conversation/ConversationCard.vue';
@@ -14,6 +16,7 @@ const props = defineProps({
 });
 
 const store = useStore();
+const { t } = useI18n();
 const router = useRouter();
 const { buildConversationPath } = useConversationRoutePath();
 
@@ -22,6 +25,11 @@ const uiFlags = useMapGetter('contactConversations/getUIFlags');
 
 const contactGetter = useMapGetter('contacts/getContact');
 const inboxGetter = useMapGetter('inboxes/getInbox');
+// A WhatsApp group's conversation is named after the real inboxes it is seen through (#1091).
+const cardInbox = conversation =>
+  shownInbox(conversation, inboxGetter.value, count =>
+    t('CONVERSATION.SHOWN_INBOXES', { count })
+  );
 
 const activeInbox = useMapGetter('getSelectedInbox');
 const inboxesList = useMapGetter('inboxes/getInboxes');
@@ -114,7 +122,7 @@ onMounted(() => {
         :chat="conversation"
         :current-contact="contactGetter(conversation.meta?.sender?.id) || {}"
         :assignee="conversation.meta?.assignee || {}"
-        :inbox="inboxGetter(conversation.inbox_id) || {}"
+        :inbox="cardInbox(conversation)"
         :is-active-chat="currentChat.id === conversation.id"
         :show-inbox-name="showInboxName"
         hide-thumbnail
