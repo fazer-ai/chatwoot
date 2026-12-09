@@ -7,10 +7,11 @@
 # What WhatsApp did to the message after it was stored is settled first: a copy an agent deleted is
 # the one kept, as it is, so a file or text another copy still holds does not come back. Otherwise
 # the copy kept is the most complete: the one a number of the account sent, then one with a file, one
-# still waiting for its history file, an edit, an author, and the oldest of those alike. What another
-# copy has and the kept one lacks is carried over rather than lost: its files (clearing the failed
-# download the kept one recorded), the latest edit any copy stored (by the provider's `edited_at`),
-# its text, its author, and a revoke.
+# still waiting for its history file, one a session could read (not a placeholder), an edit, an
+# author, and the oldest of those alike. What another copy has and the kept one lacks is carried
+# over rather than lost: its files (clearing the failed download the kept one recorded), the latest
+# edit any copy stored (by the provider's `edited_at`), its text unless an edit emptied it, its
+# author, and a revoke.
 # Everything that pointed at a dropped copy points at the kept one: replies and reactions
 # (`in_reply_to`), scheduled messages, calls, survey answers, notifications and any other table with a
 # `message_id`. The dropped copies leave the advanced search index once the merge commits, since the
@@ -51,8 +52,8 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
   FAILED_DOWNLOAD = ['is_unsupported', 'media_unavailable', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].freeze
 
   def completeness(copy, files)
-    [copy.deleted? ? 1 : 0, copy.outgoing? ? 1 : 0, files[copy.id].to_i.positive? ? 1 : 0, waiting_file?(copy) ? 1 : 0, edited?(copy) ? 1 : 0,
-     copy.sender_id ? 1 : 0, -copy.id]
+    [copy.deleted?, copy.outgoing?, files[copy.id].to_i.positive?, waiting_file?(copy), !copy.content_attributes.to_h['is_unsupported'],
+     edited?(copy), copy.sender_id.present?].map { |held| held ? 1 : 0 } << -copy.id
   end
 
   # A history file still to be fetched: its reference is good only for the inbox that was given it
@@ -101,7 +102,8 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
       changes[:content] = edit.content
       return attributes.merge(edit_attributes(edit, kept, attributes))
     end
-    texted = others.find { |copy| copy.content.present? } if kept.content.blank?
+    # An edit that left it empty removed the caption: only a copy never edited takes another's text.
+    texted = others.find { |copy| copy.content.present? } if kept.content.blank? && !edited?(kept)
     changes[:content] = texted.content if texted
     attributes
   end

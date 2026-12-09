@@ -47,10 +47,11 @@ const mountMoreActions = ({
   autoTranslate,
   setAutoTranslate = vi.fn(),
   inbox = {},
+  chat = {},
 }) => {
   const store = createStore({
     getters: {
-      getSelectedChat: () => ({ id: 1, status: 'open', muted: false }),
+      getSelectedChat: () => ({ id: 1, status: 'open', muted: false, ...chat }),
       'conversationPins/isPinned': () => () => false,
       'inboxes/getInbox': () => () => inbox,
       getAutoTranslate: () => ({
@@ -162,10 +163,8 @@ describe('MoreActions auto-translate switch', () => {
 // A group's conversation is kept in the system inbox, an API inbox, and its files are fetched
 // through the inboxes that delivered them.
 describe('MoreActions history files', () => {
-  it('offers to download them in a group conversation of the system inbox', async () => {
-    const wrapper = mountMoreActions({
-      inbox: { provider: null, whatsapp_groups_system: true },
-    });
+  it('offers to download them in a group conversation, whose inbox an agent does not load', async () => {
+    const wrapper = mountMoreActions({ chat: { group_type: 'group' } });
     await openMenu(wrapper);
 
     expect(wrapper.find('[data-action="fetch_history_media"]').exists()).toBe(

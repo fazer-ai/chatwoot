@@ -12,10 +12,12 @@
 #   (ConversationParticipant#ensure_inbox_access).
 # - Captain's outcome episodes are all kept, as one chain of the group's conversation: the earliest
 #   stays its `initial` episode and every later `initial` becomes a `reopen`, and an episode still
-#   open closes where the next one starts, so the one-initial and one-open indexes hold.
+#   open closes where the next one starts, so the one-initial and one-open indexes hold. Two that
+#   started at the same moment (one group message, recorded by two inboxes) are set a microsecond
+#   apart, so the unique boundary holds too.
 # - where the group's conversation already holds the equivalent row (the same agent participating,
 #   mentioned or pinning, the same SLA applied, a monitor's or Captain's verdict), that row stands
-#   and the old one goes.
+#   and the old one goes. The events of an SLA applied twice move to the one that stays first.
 # - automation runs waiting on an old conversation are dropped, as deleting that conversation
 #   always does (Conversation#automation_rule_pending_executions): it no longer exists to act on.
 # - notifications about an old conversation point at the group's.
@@ -46,6 +48,7 @@ class Whatsapp::Groups::HistoryMerge::Dependents
 
     leave_out_unseen_participants
     chain_outcomes
+    keep_sla_events
     DROPPED.each { |table| Repoint.connection.exec_delete("DELETE FROM #{table} WHERE conversation_id IN (#{ids.join(', ')})") }
     mapping = ids.index_with { @target.id }
     Repoint.tables_with('conversation_id', except: %w[messages]).each do |table|
@@ -81,14 +84,38 @@ class Whatsapp::Groups::HistoryMerge::Dependents
     return unless Repoint.connection.table_exists?('conversation_outcomes')
 
     Repoint.connection.exec_update(<<~SQL.squish)
+      WITH alike AS (
+        SELECT id, ROW_NUMBER() OVER (PARTITION BY started_at ORDER BY id) - 1 AS shift
+        FROM conversation_outcomes WHERE conversation_id IN (#{chained_ids})
+      )
+      UPDATE conversation_outcomes AS o SET started_at = o.started_at + alike.shift * INTERVAL '1 microsecond'
+      FROM alike WHERE o.id = alike.id AND alike.shift > 0
+    SQL
+    Repoint.connection.exec_update(<<~SQL.squish)
       WITH chain AS (
         SELECT id, ROW_NUMBER() OVER (ORDER BY started_at, id) AS position, LEAD(started_at) OVER (ORDER BY started_at, id) AS next_start
-        FROM conversation_outcomes WHERE conversation_id IN (#{(ids + [@target.id]).map { |id| Integer(id) }.join(', ')})
+        FROM conversation_outcomes WHERE conversation_id IN (#{chained_ids})
       )
       UPDATE conversation_outcomes AS o
       SET episode_trigger = CASE WHEN chain.position > 1 AND o.episode_trigger = 'initial' THEN 'reopen' ELSE o.episode_trigger END,
           ended_at = CASE WHEN o.ended_at IS NULL THEN chain.next_start ELSE o.ended_at END
       FROM chain WHERE o.id = chain.id
+    SQL
+  end
+
+  def chained_ids = (ids + [@target.id]).map { |id| Integer(id) }.join(', ')
+
+  # The SLA applied to the group's conversation, else the first of the old ones, stands for every
+  # application of the same policy, and the others' events move to it before they are dropped.
+  def keep_sla_events
+    return unless Repoint.connection.table_exists?('applied_slas') && Repoint.connection.table_exists?('sla_events')
+
+    Repoint.connection.exec_update(<<~SQL.squish)
+      WITH applied AS (
+        SELECT id, FIRST_VALUE(id) OVER (PARTITION BY sla_policy_id ORDER BY conversation_id = #{Integer(@target.id)} DESC, id) AS kept
+        FROM applied_slas WHERE conversation_id IN (#{chained_ids})
+      )
+      UPDATE sla_events AS e SET applied_sla_id = applied.kept FROM applied WHERE e.applied_sla_id = applied.id AND applied.id <> applied.kept
     SQL
   end
 

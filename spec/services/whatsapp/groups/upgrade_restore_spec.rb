@@ -314,10 +314,12 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
   it 'tells the open dashboards about the group conversation that now holds the history of a group nobody has on' do
     create(:user, account: account, role: :administrator)
-    thread = thread_in(second_row)
+    thread_in(second_row)
     second_row.update!(group_left_at: 1.day.ago)
 
-    expect { restore }.to have_enqueued_job(ActionCableBroadcastJob).with(anything, 'conversation.updated', hash_including(id: thread.display_id))
+    restore
+
+    expect(ActionCableBroadcastJob).to have_been_enqueued.with(anything, 'conversation.updated', hash_including(id: group_threads.sole.display_id))
   end
 
   it 'removes the file of a spare copy along with it' do

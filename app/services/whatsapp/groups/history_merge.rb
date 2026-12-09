@@ -44,7 +44,12 @@ class Whatsapp::Groups::HistoryMerge
     # transaction per group: a merge that fails half way leaves the old conversations as they were,
     # with their messages, assignee, labels and status, for the next run to merge whole.
     Whatsapp::Groups::SystemInbox.under_group_lock(group_contact, ttl: Whatsapp::Session::Inbound::Locks::IMPORT_CHAT_LOCK_TTL) do
-      Conversation.transaction { merge(sources, system_row) }
+      Conversation.transaction do
+        # The row lock every path that opens the group's conversation takes (ConversationBuilder,
+        # Admission#group_conversation), so none of them opens a second one while this picks it.
+        system_row.lock!
+        merge(sources, system_row)
+      end
     end
   end
 
@@ -61,11 +66,11 @@ class Whatsapp::Groups::HistoryMerge
     threads.reject { |thread| only_notes.include?(thread.id) && !on?(thread.inbox_id) }
   end
 
-  # On as GroupAudience counts it: turned on, and the number still in the group.
-  def on?(inbox_id) = on_inbox_ids.include?(inbox_id)
-
-  def on_inbox_ids
-    @on_inbox_ids ||= ContactInbox.where(contact_id: group_contact.id, group_enabled: true, group_left_at: nil).pluck(:inbox_id)
+  # On as GroupAudience counts it: turned on, the number still in the group, and a provider that takes
+  # part in groups.
+  def on?(inbox_id)
+    @on_inbox_ids ||= GroupAudience.visible_rows.where(contact_id: group_contact.id).pluck(:inbox_id)
+    @on_inbox_ids.include?(inbox_id)
   end
 
   def merge(sources, system_row)
@@ -83,20 +88,25 @@ class Whatsapp::Groups::HistoryMerge
   def notes_stay?(source, target, origins) = source != target && !on?(origins.fetch(source.id).id)
 
   # The one ConversationFinder files the group's next message in, else the newest thread of an inbox
-  # the group is on in, promoted. With none, a new one is opened, as the group's next message would
-  # open it, so the notes of an inbox the group is off in stay there. Only when the group is on in
-  # no inbox at all is the newest thread promoted anyway: no inbox sees the group through it.
+  # the group is on in, promoted. With none, a new one is opened, so the notes of an inbox the group
+  # is off in stay there, for whatever inbox turns the group on later.
   def target_for(sources, system_row)
     current = group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last
     return current if current
 
     promoted = sources.reverse.find { |source| on?(source.inbox_id) }
-    promoted ||= sources.last if on_inbox_ids.empty?
     promoted ? promote(promoted, system_row) : open_group_conversation(system_row)
   end
 
+  # Written past the model callbacks, as the history it restores rather than a customer opening one:
+  # no webhook or automation fires for it. The database numbers it (`display_id`).
   def open_group_conversation(system_row)
-    Whatsapp::Session::Inbound::ConversationFinder.new(inbox: system_row.inbox, contact: group_contact, contact_inbox: system_row).perform
+    now = Time.current
+    id = Conversation.insert!({ account_id: group_contact.account_id, inbox_id: system_row.inbox_id, contact_id: group_contact.id, # rubocop:disable Rails/SkipsModelValidations
+                                contact_inbox_id: system_row.id, group_type: Conversation.group_types[:group],
+                                status: Conversation.statuses[:open], created_at: now, updated_at: now, last_activity_at: now },
+                              returning: :id).rows.first.first
+    Conversation.find(id)
   end
 
   # Copies first, so the handling reads the history as kept. Emptied, the old conversations go.
@@ -122,16 +132,19 @@ class Whatsapp::Groups::HistoryMerge
   def move(source, target, origin, keep_notes:)
     messages = Message.where(conversation_id: source.id)
     messages = messages.where(private: false) if keep_notes
-    mark_account_authors(messages, origin)
-    messages.where(message_type: :outgoing, private: false, sent_via_inbox_id: nil).update_all(sent_via_inbox_id: origin.id)
+    # Before an echo of another number of the account becomes outgoing: its file was delivered here too.
     name_delivering_inbox(messages, origin)
+    mark_account_authors(messages, origin)
+    messages.where(message_type: %i[outgoing template], private: false, sent_via_inbox_id: nil).update_all(sent_via_inbox_id: origin.id)
     messages.update_all(conversation_id: target.id, inbox_id: target.inbox_id)
   end
 
   # As a live delivery into the group's conversation names it (Whatsapp::Session::Inbound::MessageAttributes).
-  # Nothing in a real inbox names one yet: only a delivery into the system inbox does.
+  # A message the owner model relayed into the owner's conversation already names the inbox that
+  # delivered it, which stays.
   def name_delivering_inbox(messages, origin)
-    merge_content_attributes(messages.incoming) { |attributes| attributes.merge(Whatsapp::Groups::Admission::DELIVERED_BY => origin.id) }
+    key = Whatsapp::Groups::Admission::DELIVERED_BY
+    merge_content_attributes(messages.incoming) { |attributes| attributes.key?(key) ? attributes : attributes.merge(key => origin.id) }
   end
 
   # What another number of the account wrote reached this inbox as a participant's message: it is
@@ -157,7 +170,8 @@ class Whatsapp::Groups::HistoryMerge
   # `with_lock` on it (a file download, an edit, a revoke) then refuses.
   def merge_content_attributes(messages)
     type = Message.type_for_attribute('content_attributes')
-    messages.reorder(nil).select(:id, :content_attributes).find_in_batches(batch_size: 500) do |batch|
+    # Locked as read, so a delete or an edit an agent makes meanwhile is not written over.
+    messages.reorder(nil).lock.select(:id, :content_attributes).find_in_batches(batch_size: 500) do |batch|
       rows = batch.filter_map do |message|
         attributes = message.content_attributes.to_h
         merged = yield(attributes)
