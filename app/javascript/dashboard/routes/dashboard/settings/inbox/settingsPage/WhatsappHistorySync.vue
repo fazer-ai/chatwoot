@@ -106,10 +106,47 @@ const saveConfig = async (changes, rollback) => {
   }
 };
 
+// The providers that say which slice is a pairing dump, which is the only slice the window
+// cuts (Whatsapp::Session::HistoryWindow). The others cannot tell a dump from the answer to a
+// press, so they import the whole archive and get no window to set.
+const WINDOWED_PROVIDERS = ['baileys', 'native'];
+const windowSupported = computed(() =>
+  WINDOWED_PROVIDERS.includes(props.inbox.provider)
+);
+
+// How far back the import on pairing reaches. Mirrors Whatsapp::Session::HistoryWindow::
+// DEFAULT_DAYS: what an inbox that never saved the option is held to.
+const DEFAULT_HISTORY_SYNC_DAYS = 7;
+const syncDays = ref(DEFAULT_HISTORY_SYNC_DAYS);
+// As with the files' window: a value typed and not saved yet stays the operator's.
+const syncDaysEdited = ref(false);
+const readSyncDays = config => {
+  if (!syncDaysEdited.value)
+    syncDays.value = config?.history_sync_days ?? DEFAULT_HISTORY_SYNC_DAYS;
+};
+watch(() => props.inbox.provider_config, readSyncDays, { immediate: true });
+const editSyncDays = value => {
+  syncDaysEdited.value = true;
+  syncDays.value = value;
+};
+const syncDaysValid = computed(
+  () => Number.isInteger(syncDays.value) && syncDays.value > 0
+);
+
 const saveSetting = () =>
   saveConfig({ history_sync: enabled.value }, () => {
     enabled.value = Boolean(props.inbox.provider_config?.history_sync);
   });
+
+const saveSyncDays = async () => {
+  if (!syncDaysValid.value) return;
+  await saveConfig({ history_sync_days: syncDays.value }, () => {
+    syncDaysEdited.value = false;
+    readSyncDays(props.inbox.provider_config);
+  });
+  if (props.inbox.provider_config?.history_sync_days === syncDays.value)
+    syncDaysEdited.value = false;
+};
 
 const saveFetchMedia = () =>
   saveConfig({ history_media_fetch: fetchMedia.value }, () =>
@@ -132,7 +169,13 @@ const saveWindowDays = async () => {
     <SettingsSection
       :title="$t('INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.LABEL')"
       :sub-title="
-        $t('INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.DESCRIPTION')
+        windowSupported
+          ? $t(
+              'INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.DESCRIPTION'
+            )
+          : $t(
+              'INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.DESCRIPTION_WHOLE'
+            )
       "
     >
       <div class="flex items-center gap-2">
@@ -145,6 +188,37 @@ const saveWindowDays = async () => {
         <span class="text-sm">
           {{ $t('INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.LABEL') }}
         </span>
+      </div>
+      <div v-if="windowSupported" class="flex items-end gap-2 mt-4">
+        <Input
+          id="history_sync_days"
+          :model-value="syncDays"
+          type="number"
+          min="1"
+          class="w-48"
+          :disabled="saving"
+          :label="
+            $t('INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.DAYS_LABEL')
+          "
+          :message="
+            syncDaysValid
+              ? ''
+              : $t(
+                  'INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.DAYS_ERROR'
+                )
+          "
+          :message-type="syncDaysValid ? 'info' : 'error'"
+          @update:model-value="editSyncDays"
+          @enter="saveSyncDays"
+        />
+        <NextButton
+          :disabled="!syncDaysValid || saving"
+          :is-loading="saving"
+          :label="
+            $t('INBOX_MGMT.ADD.WHATSAPP.SESSION.FIELDS.HISTORY_SYNC.SAVE')
+          "
+          @click="saveSyncDays"
+        />
       </div>
     </SettingsSection>
     <SettingsSection

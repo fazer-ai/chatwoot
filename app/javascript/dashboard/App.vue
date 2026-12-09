@@ -24,6 +24,7 @@ import {
 } from './helper/pushHelper';
 import ReconnectService from 'dashboard/helper/ReconnectService';
 import { useUISettings } from 'dashboard/composables/useUISettings';
+import { setLocale as switchLocale } from 'dashboard/i18n/loader';
 
 export default {
   name: 'App',
@@ -88,10 +89,10 @@ export default {
   mounted() {
     this.initializeColorTheme();
     this.listenToThemeChanges();
-    // If user locale is set, use it; otherwise use account locale
-    this.setLocale(
-      this.uiSettings?.locale || window.chatwootConfig.selectedLocale
-    );
+    // The boot already applied the server locale, and the router the user's or the account's
+    // language. Only the user's own choice is reapplied here: falling back to the server locale
+    // would replace the account language the router just put on screen.
+    if (this.uiSettings?.locale) this.setLocale(this.uiSettings.locale);
   },
   unmounted() {
     if (this.reconnectService) {
@@ -107,9 +108,8 @@ export default {
       mql.onchange = e => setColorTheme(e.matches);
     },
     setLocale(locale) {
-      if (locale) {
-        this.$root.$i18n.locale = locale;
-      }
+      // Downloads the language before switching, so the screen never shows English in between.
+      return switchLocale(locale);
     },
     async initializeAccount() {
       await this.$store.dispatch('accounts/get');

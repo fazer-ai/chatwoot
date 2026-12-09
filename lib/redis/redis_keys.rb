@@ -88,6 +88,11 @@ module Redis::RedisKeys
   # When the newest message a delivery or read receipt answered was sent, per contact and
   # inbox, for a number lookup that was still waiting on the provider when it arrived.
   WHATSAPP_RECEIPT_SEEN = 'WHATSAPP_RECEIPT_SEEN::%<inbox_id>d::%<contact_id>d'.freeze
+  # A bulk change of the Groups tab (Whatsapp::Groups::Bulk): the operation by id, the inbox's last
+  # one, and the claim of the one whose job runs now, which expires when the job stops writing.
+  WHATSAPP_GROUPS_BULK = 'WHATSAPP_GROUPS_BULK::%<id>s'.freeze
+  WHATSAPP_GROUPS_BULK_CURRENT = 'WHATSAPP_GROUPS_BULK_CURRENT::%<inbox_id>d'.freeze
+  WHATSAPP_GROUPS_BULK_RUNNING = 'WHATSAPP_GROUPS_BULK_RUNNING::%<inbox_id>d'.freeze
   # An automation rule that has already acted on one message, so the content arriving after the
   # placeholder it was stored as does not run that rule a second time.
   AUTOMATION_RULE_MESSAGE_RUN = 'AUTOMATION_RULE_MESSAGE_RUN::%<rule_id>d::%<message_id>d'.freeze

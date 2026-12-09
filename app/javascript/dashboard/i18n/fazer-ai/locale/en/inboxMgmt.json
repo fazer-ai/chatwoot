@@ -87,7 +87,11 @@
             },
             "HISTORY_SYNC": {
               "LABEL": "Import older conversations when pairing",
-              "DESCRIPTION": "Brings in the history the phone offers at pairing, all of it as resolved conversations. Messages received while the connection was down are recovered either way."
+              "DESCRIPTION": "Brings in the history the phone offers at pairing as resolved conversations, up to the number of days below. Messages received while the connection was down are recovered either way. Older messages can be fetched from the conversation itself.",
+              "DESCRIPTION_WHOLE": "Brings in the history the phone offers at pairing, all of it as resolved conversations. Messages received while the connection was down are recovered either way.",
+              "DAYS_LABEL": "Only import the last (days)",
+              "DAYS_ERROR": "Enter a whole number of days greater than zero.",
+              "SAVE": "Save"
             },
             "PROXY_URL": {
               "LABEL": "Proxy (optional)",
@@ -284,21 +288,21 @@
       "LOADING": "Loading groups…",
       "EMPTY": "No group has had activity on this number yet.",
       "NO_MATCH": "No group matches this search or filter.",
+      "FOUND": "{count} group found | {count} groups found",
       "SEARCH_PLACEHOLDER": "Search groups by name",
       "FILTER": {
         "ALL": "All",
-        "SHOWN": "On"
+        "SHOWN": "Shown"
       },
       "LOAD_ERROR": "Could not load the groups of this inbox.",
       "SAVE_ERROR": "Could not save the change.",
       "MEMBERS": "{count} members",
       "LAST_ACTIVITY": "active {time}",
-      "SHOW_LABEL": "Show in Chatwoot",
-      "SHOW_ARIA": "Show {groupName} in Chatwoot",
+      "SHOW_LABEL": "Show in conversations",
+      "SHOW_ARIA": "Show {groupName} in conversations",
       "SHOWN": "The group now shows in this inbox.",
       "HIDDEN": "The group no longer shows in this inbox.",
       "BLOCKED": "Group blocked, messages are not kept",
-      "LOAD_MORE": "Load more groups",
       "ALSO_IN": "also in {count} inbox | also in {count} inboxes",
       "ELSEWHERE": {
         "TITLE": "{groupName} in other inboxes",
@@ -310,6 +314,34 @@
         "TOGGLE_ARIA": "Show {groupName} in {inboxName}",
         "SHOWN_IN": "The group now shows in {inboxName}.",
         "HIDDEN_IN": "The group no longer shows in {inboxName}."
+      },
+      "BULK": {
+        "SELECTED": "{count} selected",
+        "SELECT_PAGE": "Select every group on this page",
+        "SELECT_ROW": "Select {groupName}",
+        "PAGE_SELECTED": "The group on this page is selected. | All {count} groups on this page are selected.",
+        "SELECT_ALL": "Select all {count} groups of this search",
+        "ALL_SELECTED": "All {count} groups of this search are selected.",
+        "CLEAR": "Clear selection",
+        "CONFIRM_ON_TITLE": "Turn on {count} group? | Turn on {count} groups?",
+        "CONFIRM_OFF_TITLE": "Turn off {count} group? | Turn off {count} groups?",
+        "CONFIRM_ON_DESCRIPTION": "Agents of this inbox start seeing the conversation of each group turned on. Groups the number left are not included.",
+        "CONFIRM_OFF_DESCRIPTION": "Agents of this inbox stop seeing the conversation of each group turned off.",
+        "CONFIRM_ON": "Turn on",
+        "CONFIRM_OFF": "Turn off",
+        "CANCEL": "Cancel",
+        "NOTHING_ON": "Every selected group is already on.",
+        "NOTHING_OFF": "Every selected group is already off.",
+        "RUNNING_ON": "Turning on groups: {changed} turned on, {processed} of {total} checked",
+        "RUNNING_OFF": "Turning off groups: {changed} turned off, {processed} of {total} checked",
+        "DONE_ON": "{count} group turned on. | {count} groups turned on.",
+        "DONE_OFF": "{count} group turned off. | {count} groups turned off.",
+        "FAILURES": "Could not change:",
+        "STOPPED": "The action stopped before the end.",
+        "SUPERSEDED": "A newer action replaced this one.",
+        "DISMISS": "Dismiss",
+        "ALREADY_RUNNING": "Another bulk action is running in this inbox.",
+        "STALLED": "It stopped responding. You can start another action."
       }
     }
   }

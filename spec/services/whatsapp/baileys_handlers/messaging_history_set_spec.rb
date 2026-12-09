@@ -144,6 +144,136 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
     end
   end
 
+  # The archive volunteered on standing consent is cut at the inbox's window
+  # (Whatsapp::Session::HistoryWindow) before anything is queued: the cost of a large
+  # pairing is the number of batches as much as the rows.
+  describe 'the window of the automatic import' do
+    let(:jid) { '5511912345678@s.whatsapp.net' }
+
+    def consent!(days = nil)
+      config = whatsapp_channel.provider_config.merge('history_sync' => true)
+      config['history_sync_days'] = days if days
+      whatsapp_channel.update!(provider_config: config)
+    end
+
+    def queued_ids
+      enqueued = ActiveJob::Base.queue_adapter.enqueued_jobs.select { |job| job['job_class'] == 'Whatsapp::Baileys::HistoryImportJob' }
+      enqueued.flat_map { |job| job['arguments'][1].map { |raw| raw.dig('key', 'id') } }
+    end
+
+    it 'queues only what is inside the window saved on the inbox' do
+      consent!(3)
+
+      perform({ syncType: 0, messages: [raw_message('NEW', jid, timestamp: 1.hour.ago.to_i),
+                                        raw_message('MID', jid, timestamp: 2.days.ago.to_i),
+                                        raw_message('OLD', jid, timestamp: 5.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('NEW', 'MID')
+    end
+
+    it 'holds an inbox that never saved a window to the default' do
+      consent!
+      past = (Whatsapp::Session::HistoryWindow::DEFAULT_DAYS + 2).days.ago.to_i
+
+      perform({ syncType: 0, messages: [raw_message('NEW', jid, timestamp: 1.hour.ago.to_i), raw_message('OLD', jid, timestamp: past)] })
+
+      expect(queued_ids).to contain_exactly('NEW')
+    end
+
+    it 'queues no job for a chat with nothing inside the window' do
+      consent!(3)
+
+      expect do
+        perform({ syncType: 0, messages: [raw_message('OLD', jid, timestamp: 5.days.ago.to_i)] })
+      end.not_to have_enqueued_job(Whatsapp::Baileys::HistoryImportJob)
+    end
+
+    # A thread whose dump the window cut whole has no message of its own to page back from.
+    it 'leaves the chat it cut whole a place for the button to page back from' do
+      consent!(3)
+      perform({ syncType: 0, messages: [raw_message('OLD', jid, timestamp: 5.days.ago.to_i),
+                                        raw_message('OLDER', jid, timestamp: 9.days.ago.to_i)] })
+      contact = create(:contact, account: inbox.account, phone_number: '+5511912345678')
+      create(:contact_inbox, inbox: inbox, contact: contact, source_id: '5511912345678')
+      request = stub_request(:post, %r{/fetch-message-history\z})
+                .with { |req| JSON.parse(req.body).dig('oldestMsgKey', 'id') == 'OLD' }
+                .to_return(status: 200)
+
+      expect(whatsapp_channel.provider_service.request_history(contact)).to be(true)
+      expect(request).to have_been_requested
+    ensure
+      Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox))
+    end
+
+    it 'never cuts the gap, whatever its age' do
+      consent!(3)
+      conversation = create(:conversation, inbox: inbox, account: inbox.account)
+      create(:message, conversation: conversation, inbox: inbox, source_id: 'LIVE', created_at: 20.days.ago)
+
+      perform({ syncType: 0, messages: [raw_message('GAP', jid, timestamp: 10.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('GAP')
+    end
+
+    it 'does not cut the answer to a request' do
+      consent!(3)
+
+      perform({ syncType: 6, messages: [raw_message('OLD', jid, timestamp: 30.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('OLD')
+    end
+
+    # The button was pressed for older messages; a press is not standing consent.
+    it 'does not cut a pile the backfill button let in' do
+      Whatsapp::Session::HistoryBackfill.open!(whatsapp_channel)
+
+      perform({ syncType: 0, messages: [raw_message('OLD', jid, timestamp: 30.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('OLD')
+    end
+
+    it 'cuts the full sync the same way' do
+      consent!(3)
+
+      perform({ syncType: 2, messages: [raw_message('NEW', jid, timestamp: 1.hour.ago.to_i), raw_message('OLD', jid, timestamp: 5.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('NEW')
+    end
+
+    # The replay of what arrived while the device was offline. Live traffic can resume before
+    # it lands and move the coverage boundary past what it carries, so the window would take
+    # the outage itself.
+    it 'does not cut the replay of what arrived while the device was offline' do
+      consent!(1)
+
+      perform({ syncType: 3, messages: [raw_message('SATURDAY', jid, timestamp: 2.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('SATURDAY')
+    end
+
+    it 'does not cut a dump from a bridge that does not type it' do
+      consent!(3)
+
+      perform({ messages: [raw_message('OLD', jid, timestamp: 5.days.ago.to_i)] })
+
+      expect(queued_ids).to contain_exactly('OLD')
+    end
+
+    # Its import is what lists the group on the inbox to be shown, and what names it.
+    it 'does not cut a group' do
+      consent!(3)
+      group_id = '120363000000001060'
+      group_jid = "#{group_id}@g.us"
+      old = raw_message('OLD', group_jid, timestamp: 5.days.ago.to_i).deep_merge(key: { participant: jid })
+
+      perform({ syncType: 0, messages: [old], groupNames: { group_jid => 'Obra da casa' } })
+
+      expect(queued_ids).to contain_exactly('OLD')
+      expect(Whatsapp::Baileys::HistoryImportJob)
+        .to have_been_enqueued.with(inbox, anything, anything, true, hash_including(group_name: 'Obra da casa'))
+    end
+  end
+
   # ON_DEMAND only ever answers a request we sent, and the only thing that sends one is an
   # operator pressing for older messages inside a thread. So the archive it carries lands
   # announced, or the press does nothing visible until the page is reloaded.
@@ -227,6 +357,15 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
 
         expect(conversation.reload.additional_attributes['history_exhausted']).to be(true)
       end
+    end
+
+    # What the window cut is what the button fetches.
+    it 'leaves the thread alone on a dump the window cuts' do
+      whatsapp_channel.update!(provider_config: whatsapp_channel.provider_config.merge('history_sync' => true))
+
+      perform({ syncType: 0, messages: [], exhausted: ['5511912345678@s.whatsapp.net'] })
+
+      expect(conversation.reload.additional_attributes).not_to have_key('history_exhausted')
     end
 
     it 'leaves the thread alone when no chat was flagged' do

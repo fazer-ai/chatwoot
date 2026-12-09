@@ -87,7 +87,11 @@
             },
             "HISTORY_SYNC": {
               "LABEL": "Importar conversaciones antiguas al vincular",
-              "DESCRIPTION": "Trae el historial que el teléfono ofrece al vincular, todo como conversaciones resueltas. Los mensajes recibidos mientras la conexión estuvo caída se recuperan igual."
+              "DESCRIPTION": "Trae como conversaciones resueltas el historial que el teléfono ofrece al vincular, hasta el número de días de abajo. Los mensajes recibidos mientras la conexión estuvo caída se recuperan igual. Los mensajes más antiguos se pueden buscar desde la propia conversación.",
+              "DESCRIPTION_WHOLE": "Trae el historial que el teléfono ofrece al vincular, todo como conversaciones resueltas. Los mensajes recibidos mientras la conexión estuvo caída se recuperan igual.",
+              "DAYS_LABEL": "Importar solo los últimos (días)",
+              "DAYS_ERROR": "Ingresa un número entero de días mayor que cero.",
+              "SAVE": "Guardar"
             },
             "PROXY_URL": {
               "LABEL": "Proxy (opcional)",
@@ -284,21 +288,21 @@
       "LOADING": "Cargando grupos…",
       "EMPTY": "Ningún grupo ha tenido actividad en este número todavía.",
       "NO_MATCH": "Ningún grupo coincide con esta búsqueda o filtro.",
+      "FOUND": "{count} grupo encontrado | {count} grupos encontrados",
       "SEARCH_PLACEHOLDER": "Buscar grupos por nombre",
       "FILTER": {
         "ALL": "Todos",
-        "SHOWN": "Activados"
+        "SHOWN": "Mostrados"
       },
       "LOAD_ERROR": "No se pudieron cargar los grupos de esta bandeja.",
       "SAVE_ERROR": "No se pudo guardar el cambio.",
       "MEMBERS": "{count} participantes",
       "LAST_ACTIVITY": "activo {time}",
-      "SHOW_LABEL": "Mostrar en Chatwoot",
-      "SHOW_ARIA": "Mostrar {groupName} en Chatwoot",
+      "SHOW_LABEL": "Mostrar en conversaciones",
+      "SHOW_ARIA": "Mostrar {groupName} en conversaciones",
       "SHOWN": "El grupo ahora aparece en esta bandeja.",
       "HIDDEN": "El grupo ya no aparece en esta bandeja.",
       "BLOCKED": "Grupo bloqueado, los mensajes no se guardan",
-      "LOAD_MORE": "Cargar más grupos",
       "ALSO_IN": "también en {count} bandeja | también en {count} bandejas",
       "ELSEWHERE": {
         "TITLE": "{groupName} en otras bandejas",
@@ -310,6 +314,34 @@
         "TOGGLE_ARIA": "Mostrar {groupName} en {inboxName}",
         "SHOWN_IN": "El grupo ahora aparece en {inboxName}.",
         "HIDDEN_IN": "El grupo ya no aparece en {inboxName}."
+      },
+      "BULK": {
+        "SELECTED": "{count} seleccionado | {count} seleccionados",
+        "SELECT_PAGE": "Seleccionar todos los grupos de esta página",
+        "SELECT_ROW": "Seleccionar {groupName}",
+        "PAGE_SELECTED": "El grupo de esta página está seleccionado. | Los {count} grupos de esta página están seleccionados.",
+        "SELECT_ALL": "Seleccionar los {count} grupos de esta búsqueda",
+        "ALL_SELECTED": "Los {count} grupos de esta búsqueda están seleccionados.",
+        "CLEAR": "Borrar selección",
+        "CONFIRM_ON_TITLE": "¿Activar {count} grupo? | ¿Activar {count} grupos?",
+        "CONFIRM_OFF_TITLE": "¿Desactivar {count} grupo? | ¿Desactivar {count} grupos?",
+        "CONFIRM_ON_DESCRIPTION": "Los agentes de esta bandeja empiezan a ver la conversación de cada grupo activado. Los grupos de los que salió el número quedan fuera.",
+        "CONFIRM_OFF_DESCRIPTION": "Los agentes de esta bandeja dejan de ver la conversación de cada grupo desactivado.",
+        "CONFIRM_ON": "Activar",
+        "CONFIRM_OFF": "Desactivar",
+        "CANCEL": "Cancelar",
+        "NOTHING_ON": "Todos los grupos seleccionados ya están activados.",
+        "NOTHING_OFF": "Todos los grupos seleccionados ya están desactivados.",
+        "RUNNING_ON": "Activando grupos: {changed} activados, {processed} de {total} revisados",
+        "RUNNING_OFF": "Desactivando grupos: {changed} desactivados, {processed} de {total} revisados",
+        "DONE_ON": "{count} grupo activado. | {count} grupos activados.",
+        "DONE_OFF": "{count} grupo desactivado. | {count} grupos desactivados.",
+        "FAILURES": "No se pudo cambiar:",
+        "STOPPED": "La acción se detuvo antes del final.",
+        "SUPERSEDED": "Una acción más nueva reemplazó a esta.",
+        "DISMISS": "Cerrar",
+        "ALREADY_RUNNING": "Otra acción masiva está en curso en esta bandeja.",
+        "STALLED": "Dejó de responder. Puedes iniciar otra acción."
       }
     }
   }

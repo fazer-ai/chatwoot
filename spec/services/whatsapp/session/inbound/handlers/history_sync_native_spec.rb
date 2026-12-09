@@ -198,6 +198,20 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
       expect(exhausted?(thread)).to be(false)
     end
 
+    # The window cuts a dump on standing consent, and what it cut is what the button fetches,
+    # so a cut dump cannot say the chat is done either, even on a slice that kept everything:
+    # an earlier slice of the same chat may be the one the window cut.
+    it 'does not mark the chat from a dump the window cuts' do
+      channel.update!(provider_config: channel.provider_config.merge('history_sync' => true, 'history_sync_days' => 3))
+      thread = threads_of(a_contact, phone, %i[open]).first
+      cover!(1.hour.ago)
+
+      deliver(slice([historical('3EB0INSIDE', 1.day.ago)], sync: 'full', exhausted: true))
+
+      expect(inbox.messages.where(source_id: '3EB0INSIDE')).to be_present
+      expect(exhausted?(thread)).to be(false)
+    end
+
     it 'marks only when the slice says so, and after its messages are filed' do
       thread = threads_of(a_contact, phone, %i[open]).first
       first = [0, 1, 2].map { |minute| historical("3EB0A#{minute}", 5.days.ago + minute.minutes) }

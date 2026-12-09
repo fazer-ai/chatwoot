@@ -34,6 +34,9 @@
           "LOGO_ERROR": "Could not update the logo"
         }
       }
+    },
+    "UPDATE": {
+      "LOCALE_APPLY_ERROR": "Account settings saved, but the new language could not be loaded. Reload the page to see it."
     }
   },
   "NOTIFICATIONS_PAGE": {

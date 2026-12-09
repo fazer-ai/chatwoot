@@ -10,7 +10,7 @@ RSpec.describe Whatsapp::Baileys::HistoryImportJob do
   let(:batch) { [{ key: { id: 'A1', remoteJid: '5511912345678@s.whatsapp.net', fromMe: false } }] }
 
   # A slot is instance-wide state and MockRedis is not flushed between examples.
-  after { Redis::Alfred.delete(slots::KEY) }
+  after { [slots::KEY, slots::WAKING_KEY, slots::WAKE_LOCK, slots::WAKE_AGAIN].each { |key| Redis::Alfred.delete(key) } }
 
   def job(watermark = nil) = described_class.new(inbox, batch, watermark, false)
 
@@ -172,10 +172,50 @@ RSpec.describe Whatsapp::Baileys::HistoryImportJob do
     end
   end
 
+  # A batch woken out of the waiting queue was handed a slot (ImportSlots#top_up), held for it
+  # under its jid until it claims it.
+  describe 'a woken batch' do
+    # What a wake leaves behind for the batch it moves (ImportSlots#reserve_once).
+    def reserve(jid)
+      Redis::Alfred.with { |conn| conn.zadd(slots::WAKING_KEY, Time.now.to_f + slots::WAKE_LEASE.to_i, jid) }
+    end
+
+    def woken(jid)
+      job.tap do |woken_job|
+        woken_job.queue_name = slots::WAITING_QUEUE
+        woken_job.provider_job_id = jid
+      end
+    end
+
+    it 'imports on the slot reserved for it, which nobody else may take' do
+      reserve('J1')
+      importing { nil }
+
+      expect { job.perform_now }.to have_enqueued_job(described_class).on_queue(slots::WAITING_QUEUE)
+      expect(Whatsapp::Baileys::HistoryImporter).not_to have_received(:new)
+
+      woken('J1').perform_now
+      expect(Whatsapp::Baileys::HistoryImporter).to have_received(:new).once
+      expect(slots.taken).to eq(0)
+    end
+
+    it 'gives its reservation back when it is dropped for an inbox that is gone' do
+      reserve('J2')
+      dropped = described_class.new(nil, batch, nil, false).tap do |gone|
+        gone.queue_name = slots::WAITING_QUEUE
+        gone.provider_job_id = 'J2'
+      end
+
+      dropped.perform_now
+
+      expect(slots.taken).to eq(0)
+    end
+  end
+
   describe 'the cap setting' do
-    it 'defaults to a handful' do
+    it 'defaults to one import at a time' do
       expect(slots.concurrency).to eq(slots::DEFAULT_CONCURRENCY)
-      expect(slots::DEFAULT_CONCURRENCY).to be_between(1, 8)
+      expect(slots::DEFAULT_CONCURRENCY).to eq(1)
     end
 
     it 'reads the setting' do
