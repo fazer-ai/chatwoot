@@ -44,7 +44,7 @@ RSpec.describe AddWhatsappGroupsSystemInbox do
 
   def upgrade
     migrate(:up)
-    require Rails.root.join('db/migrate/20261208120000_restore_whatsapp_groups_after_upgrade.rb')
+    require Rails.root.join('db/migrate/20261208120347_restore_whatsapp_groups_after_upgrade.rb')
     ActiveRecord::Migration.suppress_messages { RestoreWhatsappGroupsAfterUpgrade.new.migrate(:up) }
   end
 
