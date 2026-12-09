@@ -1,0 +1,53 @@
+# Fork-only workflow: measures the dashboard bundle of a production build.
+# See docs/dashboard-bundle-size.md.
+name: fazer.ai dashboard bundle size
+
+on:
+  push:
+    tags:
+      - '*'
+  # No branch filter: stacked PRs target another feature branch.
+  pull_request:
+    paths:
+      - 'app/javascript/**'
+      - 'vite.config.ts'
+      - 'vite.shared.ts'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'config/initializers/languages.rb'
+      - 'scripts/fazer-ai/dashboard-bundle-report.mjs'
+      - '.github/workflows/fazer_ai_bundle_size.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle-size:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: 'pnpm'
+
+      - name: Install pnpm dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the production assets
+        run: pnpm exec vite build
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+
+      # Fails when a chunk passes the limit or a non-en catalog reaches the entry graph.
+      - name: Measure the dashboard bundle
+        run: |
+          status=0
+          node scripts/fazer-ai/dashboard-bundle-report.mjs --max-kb 5120 > bundle-report.txt || status=$?
+          cat bundle-report.txt
+          { echo '```'; cat bundle-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+/**
+ * Measures the dashboard bundle of a production build and checks where its translations live.
+ *
+ *   pnpm exec vite build && node scripts/fazer-ai/dashboard-bundle-report.mjs [--max-kb 4096] [--json]
+ *
+ * Reads public/vite/.vite/manifest.json and walks the dashboard and v3app entrypoints:
+ *
+ * - the static graph (the entry plus every static import, recursively) is what a browser must
+ *   download before the app can render
+ * - the dynamic graph adds every chunk reachable through a dynamic import
+ *
+ * It prints the largest JS chunk of the static and of the dynamic graph, and fails when:
+ *
+ * - the largest chunk of either graph is above --max-kb (raw, uncompressed bytes)
+ * - the static graph carries a catalog of a language other than en
+ *
+ * A catalog is found by content, not by file name: for every enabled locale the script picks a
+ * few ASCII strings that only that locale's JSON has (the minifier escapes non-ASCII, so an
+ * ASCII sentinel survives the build byte for byte) and looks for them in the built JS.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = process.cwd();
+const VITE_DIR = path.join(ROOT, 'public/vite');
+const MANIFEST = path.join(VITE_DIR, '.vite/manifest.json');
+const ENTRIES = ['entrypoints/dashboard.js', 'entrypoints/v3app.js'];
+const LOCALE_DIRS = [
+  'app/javascript/dashboard/i18n/locale',
+  'app/javascript/dashboard/i18n/fazer-ai/locale',
+];
+const LANGUAGES_RB = 'config/initializers/languages.rb';
+
+const args = process.argv.slice(2);
+const argValue = name => {
+  const index = args.indexOf(name);
+  return index === -1 ? undefined : args[index + 1];
+};
+const maxKb = Number(argValue('--max-kb') ?? 4096);
+const asJson = args.includes('--json');
+
+const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const kb = bytes => `${(bytes / 1024).toFixed(1)} KB`;
+
+if (!fs.existsSync(MANIFEST)) {
+  process.stderr.write(
+    `no manifest at ${MANIFEST}: run a production build first\n`
+  );
+  process.exit(2);
+}
+const manifest = readJson(MANIFEST);
+
+const walk = (keys, followDynamic) => {
+  const seen = new Set();
+  const stack = [...keys];
+  while (stack.length) {
+    const key = stack.pop();
+    if (!seen.has(key) && manifest[key]) {
+      seen.add(key);
+      const chunk = manifest[key];
+      stack.push(...(chunk.imports ?? []));
+      if (followDynamic) stack.push(...(chunk.dynamicImports ?? []));
+    }
+  }
+  return [...seen]
+    .map(key => manifest[key].file)
+    .filter(file => file.endsWith('.js'));
+};
+
+const sizeOf = file => fs.statSync(path.join(VITE_DIR, file)).size;
+const largest = files =>
+  files
+    .map(file => ({ file, bytes: sizeOf(file) }))
+    .sort((a, b) => b.bytes - a.bytes)[0];
+
+const enabledLocales = Array.from(
+  fs
+    .readFileSync(path.join(ROOT, LANGUAGES_RB), 'utf8')
+    .matchAll(/iso_639_1_code: '([^']+)', enabled: true/g),
+  match => match[1]
+);
+
+const flatten = (tree, prefix = '') =>
+  Object.entries(tree).flatMap(([key, value]) =>
+    value && typeof value === 'object'
+      ? flatten(value, `${prefix}${key}.`)
+      : [[`${prefix}${key}`, String(value)]]
+  );
+
+const catalogOf = locale => {
+  const strings = new Map();
+  LOCALE_DIRS.forEach(dir => {
+    const localeDir = path.join(ROOT, dir, locale);
+    if (!fs.existsSync(localeDir)) return;
+    fs.readdirSync(localeDir)
+      .filter(file => file.endsWith('.json'))
+      .forEach(file => {
+        flatten(readJson(path.join(localeDir, file))).forEach(([key, value]) =>
+          strings.set(`${file}:${key}`, value)
+        );
+      });
+  });
+  return strings;
+};
+
+const english = catalogOf('en');
+const allEnglishValues = new Set(english.values());
+
+// Up to three long ASCII strings that only this locale has. Strings with quotes, backslashes or
+// interpolation are skipped, since the build may escape or rewrite them.
+const sentinelsOf = locale => {
+  const candidates = [...catalogOf(locale).entries()]
+    .filter(([key, value]) => value !== english.get(key))
+    .map(([, value]) => value)
+    .filter(
+      value =>
+        value.length >= 16 &&
+        /^[\x20-\x7e]+$/.test(value) &&
+        !/["'\\{}@|<>`$]/.test(value) &&
+        !allEnglishValues.has(value)
+    )
+    .sort((a, b) => b.length - a.length);
+  return candidates.slice(0, 3);
+};
+
+const staticFiles = [
+  ...new Set(ENTRIES.flatMap(entry => walk([entry], false))),
+];
+const dynamicFiles = [
+  ...new Set(ENTRIES.flatMap(entry => walk([entry], true))),
+];
+const staticSource = staticFiles
+  .map(file => fs.readFileSync(path.join(VITE_DIR, file), 'utf8'))
+  .join('\n');
+
+const report = {
+  static: { chunks: staticFiles.length, largest: largest(staticFiles) },
+  dynamic: { chunks: dynamicFiles.length, largest: largest(dynamicFiles) },
+  staticBytes: staticFiles.reduce((total, file) => total + sizeOf(file), 0),
+  maxKb,
+  localesInStaticGraph: [],
+  localesWithoutSentinel: [],
+};
+
+enabledLocales
+  .filter(locale => locale !== 'en')
+  .forEach(locale => {
+    const sentinels = sentinelsOf(locale);
+    if (!sentinels.length) {
+      report.localesWithoutSentinel.push(locale);
+      return;
+    }
+    const found = sentinels.filter(sentinel => staticSource.includes(sentinel));
+    if (found.length) report.localesInStaticGraph.push({ locale, found });
+  });
+
+const failures = [];
+if (report.static.largest.bytes > maxKb * 1024)
+  failures.push(
+    `largest static chunk ${report.static.largest.file} is ${kb(report.static.largest.bytes)}, above ${maxKb} KB`
+  );
+if (report.dynamic.largest.bytes > maxKb * 1024)
+  failures.push(
+    `largest dashboard chunk ${report.dynamic.largest.file} is ${kb(report.dynamic.largest.bytes)}, above ${maxKb} KB`
+  );
+if (report.localesInStaticGraph.length)
+  failures.push(
+    `the entry graph carries ${report.localesInStaticGraph.length} non-en catalogs: ${report.localesInStaticGraph
+      .map(({ locale }) => locale)
+      .join(', ')}`
+  );
+report.failures = failures;
+
+if (asJson) {
+  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+} else {
+  process.stdout.write(
+    [
+      `entry graph (dashboard + v3app): ${report.static.chunks} JS chunks, ${kb(report.staticBytes)}`,
+      `largest chunk in the entry graph: ${report.static.largest.file} ${kb(report.static.largest.bytes)}`,
+      `largest chunk of the dashboard: ${report.dynamic.largest.file} ${kb(report.dynamic.largest.bytes)}`,
+      `non-en catalogs in the entry graph: ${report.localesInStaticGraph.map(({ locale }) => locale).join(', ') || 'none'}`,
+      `locales with no ASCII sentinel (not checked): ${report.localesWithoutSentinel.join(', ') || 'none'}`,
+      ...failures.map(failure => `FAIL: ${failure}`),
+      '',
+    ].join('\n')
+  );
+}
+
+process.exit(failures.length ? 1 : 0);
