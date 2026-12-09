@@ -40,7 +40,7 @@ class Whatsapp::Groups::HistoryMerge
   end
 
   def perform
-    return if sources.none?
+    return retype_lone_system_thread if sources.none?
 
     system_row = Whatsapp::Groups::SystemInbox.row_for!(group_contact)
     # Under the group's lock, which every live delivery takes too, leased for as long as a history
@@ -141,6 +141,14 @@ class Whatsapp::Groups::HistoryMerge
 
   # Typed as the group's, as ConversationFinder repairs it when it files the next message: one opened
   # by hand in the system inbox while .177.1 showed it as an ordinary inbox is not (#1097).
+  # Nothing to merge, but the group's one conversation in the system inbox may have been opened there
+  # by hand on .177.1 (#1097), typed as an individual one, which no agent of a real inbox can open.
+  def retype_lone_system_thread
+    system_inbox = Whatsapp::Groups::SystemInbox.find(group_contact.account)
+    as_group(group_contact.conversations.where(inbox_id: system_inbox.id).order(:id).last) if system_inbox
+    nil
+  end
+
   def as_group(conversation)
     conversation.update_columns(group_type: Conversation.group_types[:group]) if conversation && !conversation.group_type_group? # rubocop:disable Rails/SkipsModelValidations
     conversation

@@ -61,10 +61,12 @@ class Whatsapp::Groups::UpgradeRestore
   end
 
   # A group with more than one conversation in the system inbox, which .177.1 can leave (#1097), one
-  # opened there by hand not typed as a group's included.
+  # opened there by hand not typed as a group's included, or whose only one there was opened by hand.
   def split_in_system
     Conversation.where(inbox_id: system_inbox_ids, contact_id: Contact.group_type_group.select(:id))
-                .group(:contact_id).having('COUNT(*) > 1').select(:contact_id)
+                .group(:contact_id)
+                .having('COUNT(*) > 1 OR BOOL_OR(conversations.group_type <> ?)', Conversation.group_types[:group])
+                .select(:contact_id)
   end
 
   # Asked of the conversation policy, as Whatsapp::Groups::Disable asks it. Runs with groups on only,

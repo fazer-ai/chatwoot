@@ -5,7 +5,7 @@ class Public::Api::V1::InboxesController < PublicController
   before_action :set_conversation
 
   def show
-    @inbox_channel = ::Channel::Api.find_by!(identifier: params[:id])
+    @inbox_channel = client_api_channel(params[:id])
   end
 
   private
@@ -13,7 +13,13 @@ class Public::Api::V1::InboxesController < PublicController
   def set_inbox_channel
     return if params[:inbox_id].blank?
 
-    @inbox_channel = ::Channel::Api.find_by!(identifier: params[:inbox_id])
+    @inbox_channel = client_api_channel(params[:inbox_id])
+  end
+
+  # The WhatsApp groups system inbox is an API channel no client is given (#1097): an installation
+  # back from .177.1, which showed it as an ordinary API inbox, may have handed its identifier out.
+  def client_api_channel(identifier)
+    ::Channel::Api.joins(:inbox).where(inboxes: { whatsapp_groups_system: false }).find_by!(identifier: identifier)
   end
 
   def set_contact_inbox

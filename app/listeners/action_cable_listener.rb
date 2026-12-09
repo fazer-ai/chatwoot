@@ -328,7 +328,9 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   # Web widget sessions get the widget payload, Client API sessions the contact's copy.
+  # No client session is served by the WhatsApp groups system inbox, whatever .177.1 let an integration open there (#1097).
   def split_contact_tokens(contact_inboxes)
+    contact_inboxes = contact_inboxes.reject { |contact_inbox| contact_inbox.inbox.try(:whatsapp_groups_system?) }
     widget_inboxes, client_inboxes = contact_inboxes.partition { |contact_inbox| contact_inbox.inbox.web_widget? }
     [widget_inboxes.filter_map(&:pubsub_token), client_inboxes.filter_map(&:pubsub_token)]
   end

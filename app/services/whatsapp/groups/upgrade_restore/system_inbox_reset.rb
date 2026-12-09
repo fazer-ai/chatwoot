@@ -10,6 +10,8 @@
 #   (GroupAudience), so they would see every group of the account.
 # - its bot goes, and comes off every conversation it was put on, a conversation waiting on it
 #   open for a person, as when an old conversation becomes the group's (Whatsapp::Groups::HistoryMerge).
+#   So do the bots that only observed it and, on Enterprise, its Captain assistant: each would be sent
+#   every group message or resolved group transcript of the account.
 # - a message an agent, an automation or a satisfaction survey sent in it names no number to leave
 #   through, and none of them left: each is marked failed, with the reason, as a send this version
 #   refuses is.
@@ -31,6 +33,8 @@ class Whatsapp::Groups::UpgradeRestore::SystemInboxReset
       reset_setup
       InboxMember.where(inbox_id: @inbox.id).delete_all
       AgentBotInbox.where(inbox_id: @inbox.id).delete_all
+      AgentBotObserver.where(inbox_id: @inbox.id).delete_all
+      CaptainInbox.where(inbox_id: @inbox.id).delete_all if defined?(CaptainInbox)
       release_bot
       mark_unsent
     end

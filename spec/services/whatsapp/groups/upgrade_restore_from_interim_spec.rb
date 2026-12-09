@@ -206,6 +206,18 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(Conversations::PermissionFilterService.new(account.conversations, stranger, account).perform).to be_empty
     end
 
+    # Bug: a bot that only observed it, and on Enterprise its Captain assistant, went on being sent
+    # every group message and resolved group transcript of the account.
+    it 'drops the bots observing it and its Captain assistant' do
+      create(:agent_bot_observer, inbox: system_inbox, agent_bot: bot)
+      build(:captain_inbox, inbox: system_inbox, captain_assistant: create(:captain_assistant, account: account)).save!(validate: false)
+
+      restore
+
+      expect(AgentBotObserver.where(inbox: system_inbox)).to be_empty
+      expect(CaptainInbox.where(inbox: system_inbox)).to be_empty
+    end
+
     # Bug: its webhook went on receiving every group message of the account, and its assignment
     # policy went on assigning them.
     it 'drops its webhook and its assignment policy' do
@@ -257,6 +269,18 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(thread.reload.assignee_agent_bot_id).to be_nil
       expect(thread).to be_open
     end
+  end
+
+  # Bug: a group whose only conversation in the system inbox was opened there by hand on .177.1 had
+  # nothing to merge, so it stayed typed as an individual one that no agent of a real inbox could open.
+  it 'types the lone conversation opened by hand in the system inbox as the group one' do
+    turned_on_in_v3
+    by_hand = written_by_interim(:conversation, inbox: system_inbox, contact: group_contact, contact_inbox: system_row, group_type: :individual)
+
+    restore
+
+    expect(by_hand.reload).to be_group_type_group
+    expect(Conversation.where(contact_id: group_contact.id).sole).to eq(by_hand)
   end
 
   # The Community path: .156 had the owner model (one conversation in the owner inbox, a filing
