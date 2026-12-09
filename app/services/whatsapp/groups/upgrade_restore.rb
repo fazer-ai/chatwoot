@@ -39,7 +39,7 @@ class Whatsapp::Groups::UpgradeRestore
     group_ids.each_slice(100) do |ids|
       Contact.where(id: ids).order(:id).each { |group_contact| failed << group_contact.id unless restore_safely(group_contact) }
     end
-    release_unseen_assignees
+    release_unseen_assignees(failed)
     raise Incomplete, "WhatsApp groups not restored, contact ids: #{failed.join(', ')}. Run Whatsapp::Groups::UpgradeRestoreJob again." if failed.any?
 
     InstallationConfig.where(name: DEFERRED).delete_all
@@ -72,8 +72,11 @@ class Whatsapp::Groups::UpgradeRestore
   # Asked of the conversation policy, as Whatsapp::Groups::Disable asks it. Runs with groups on only,
   # since #perform defers the whole restore while they are off: then nobody but an administrator sees
   # a group's conversation, and turning them back on must find the assignees where they were.
-  def release_unseen_assignees
-    Conversation.group_type_group.where(inbox_id: system_inbox_ids).where.not(assignee_id: nil).includes(:assignee).find_each do |conversation|
+  # A group that could not be restored is left out: its audience is not complete yet, and the retry
+  # must find its assignee where it was.
+  def release_unseen_assignees(failed)
+    conversations = Conversation.group_type_group.where(inbox_id: system_inbox_ids).where.not(assignee_id: nil)
+    conversations.where.not(contact_id: failed).includes(:assignee).find_each do |conversation|
       next if Whatsapp::Groups::Disable.sees?(conversation.assignee, conversation)
 
       Whatsapp::Groups::Disable.quietly(announce: true) { conversation.update!(assignee_id: nil) }

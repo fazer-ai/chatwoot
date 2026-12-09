@@ -291,7 +291,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   # subset of the agents', never a fresher read. `metadata` is per-event (eg. `event_metadata`)
   # and survives the contact's narrowing.
   def broadcast_conversation_event(conversation, event_name, metadata = {})
-    widget_tokens, client_tokens = split_contact_tokens(session_contact_inboxes(conversation.contact_inbox))
+    widget_tokens, client_tokens = split_contact_tokens(conversation_contact_inboxes(conversation))
     # The web widget has no handler for conversation.updated
     widget_tokens = [] if event_name == CONVERSATION_UPDATED
     payload = conversation.push_event_data.merge(metadata)
@@ -364,7 +364,17 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   def typing_contact_inboxes(conversation, user)
-    user.is_a?(Contact) ? [] : [conversation.contact_inbox]
+    user.is_a?(Contact) || system_inbox_conversation?(conversation) ? [] : [conversation.contact_inbox]
+  end
+
+  def conversation_contact_inboxes(conversation)
+    system_inbox_conversation?(conversation) ? [] : session_contact_inboxes(conversation.contact_inbox)
+  end
+
+  # No contact session is served by the WhatsApp groups system inbox (#1097), nor expanded from it to
+  # the contact's sessions elsewhere.
+  def system_inbox_conversation?(conversation)
+    conversation.inbox.try(:whatsapp_groups_system?)
   end
 
   def user_tokens(account, agents)
@@ -374,7 +384,7 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
   end
 
   def message_contact_inboxes(conversation, message)
-    return [] if message.private? || message.activity? || conversation.contact_inbox.nil?
+    return [] if message.private? || message.activity? || conversation.contact_inbox.nil? || system_inbox_conversation?(conversation)
 
     session_contact_inboxes(conversation.contact_inbox)
   end

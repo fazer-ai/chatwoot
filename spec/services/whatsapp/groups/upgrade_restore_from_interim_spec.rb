@@ -206,16 +206,44 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(Conversations::PermissionFilterService.new(account.conversations, stranger, account).perform).to be_empty
     end
 
-    # Bug: a bot that only observed it, and on Enterprise its Captain assistant, went on being sent
-    # every group message and resolved group transcript of the account.
-    it 'drops the bots observing it and its Captain assistant' do
+    # Bug: a bot that only observed it went on being sent every group message of the account, and so
+    # did a webhook or a Dialogflow integration scoped to it, which also kept conversations waiting.
+    it 'drops the bots observing it and the webhooks and integrations scoped to it' do
       create(:agent_bot_observer, inbox: system_inbox, agent_bot: bot)
-      build(:captain_inbox, inbox: system_inbox, captain_assistant: create(:captain_assistant, account: account)).save!(validate: false)
+      create(:webhook, account: account, inbox: system_inbox, url: 'https://example.com/scoped')
+      account_wide = create(:webhook, account: account, inbox: nil, url: 'https://example.com/account')
+      build(:integrations_hook, :dialogflow, account: account, inbox: system_inbox, hook_type: 'inbox').save!(validate: false)
+      waiting = system_thread(status: :pending)
 
       restore
 
       expect(AgentBotObserver.where(inbox: system_inbox)).to be_empty
+      expect(Webhook.where(account: account)).to contain_exactly(account_wide)
+      expect(Integrations::Hook.where(inbox_id: system_inbox.id)).to be_empty
+      expect(waiting.reload).to be_open
+    end
+
+    # Bug: on Enterprise its Captain assistant went on being sent resolved group transcripts.
+    it 'drops its Captain assistant', if: defined?(CaptainInbox) do
+      build(:captain_inbox, inbox: system_inbox, captain_assistant: create(:captain_assistant, account: account)).save!(validate: false)
+
+      restore
+
       expect(CaptainInbox.where(inbox: system_inbox)).to be_empty
+    end
+
+    # Bug: a Client API session opened there on .177.1 kept its token and its verification, so it
+    # could reconnect and be broadcast to.
+    it 'revokes its contact sessions' do
+      row = system_row
+      row.update_columns(hmac_verified: true) # rubocop:disable Rails/SkipsModelValidations
+      old_token = row.pubsub_token
+
+      restore
+
+      expect(row.reload.hmac_verified).to be(false)
+      expect(row.pubsub_token).to be_present
+      expect(row.pubsub_token).not_to eq(old_token)
     end
 
     # Bug: its webhook went on receiving every group message of the account, and its assignment
@@ -281,6 +309,19 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
     expect(by_hand.reload).to be_group_type_group
     expect(Conversation.where(contact_id: group_contact.id).sole).to eq(by_hand)
+  end
+
+  # Bug: a conversation opened by hand on .177.1 could hang off a second row of the system inbox,
+  # with a generated source id, which no reply could be sent to and no delivery looked under.
+  it 'files the conversation kept under the group row of the system inbox' do
+    turned_on_in_v3
+    stray_row = create(:contact_inbox, contact: group_contact, inbox: system_inbox, source_id: SecureRandom.uuid)
+    by_hand = written_by_interim(:conversation, inbox: system_inbox, contact: group_contact, contact_inbox: stray_row, group_type: :individual)
+
+    restore
+
+    expect(by_hand.reload.contact_inbox).to eq(system_row)
+    expect(by_hand).to be_group_type_group
   end
 
   # The Community path: .156 had the owner model (one conversation in the owner inbox, a filing

@@ -10,8 +10,11 @@
 #   (GroupAudience), so they would see every group of the account.
 # - its bot goes, and comes off every conversation it was put on, a conversation waiting on it
 #   open for a person, as when an old conversation becomes the group's (Whatsapp::Groups::HistoryMerge).
-#   So do the bots that only observed it and, on Enterprise, its Captain assistant: each would be sent
-#   every group message or resolved group transcript of the account.
+#   So do the bots that only observed it, the webhooks and integrations (Dialogflow) scoped to it and,
+#   on Enterprise, its Captain assistant: each would be sent the account's group messages or
+#   resolved group transcripts. A conversation left waiting on any of them is open for a person.
+# - no Client API session survives: its contact sessions lose their verification and their tokens,
+#   so an integration .177.1 let open one there can neither reconnect nor be broadcast to.
 # - a message an agent, an automation or a satisfaction survey sent in it names no number to leave
 #   through, and none of them left: each is marked failed, with the reason, as a send this version
 #   refuses is.
@@ -35,6 +38,9 @@ class Whatsapp::Groups::UpgradeRestore::SystemInboxReset
       AgentBotInbox.where(inbox_id: @inbox.id).delete_all
       AgentBotObserver.where(inbox_id: @inbox.id).delete_all
       CaptainInbox.where(inbox_id: @inbox.id).delete_all if defined?(CaptainInbox)
+      Webhook.where(inbox_id: @inbox.id).delete_all
+      Integrations::Hook.where(inbox_id: @inbox.id).delete_all
+      revoke_client_sessions
       release_bot
       mark_unsent
     end
@@ -55,11 +61,15 @@ class Whatsapp::Groups::UpgradeRestore::SystemInboxReset
   end
 
   def release_bot
-    ids = Conversation.where(inbox_id: @inbox.id).where('assignee_agent_bot_id IS NOT NULL OR ai_assignee_type IS NOT NULL').pluck(:id)
-    return if ids.empty?
+    Conversation.where(inbox_id: @inbox.id, status: :pending).update_all(status: Conversation.statuses[:open])
+    Conversation.where(inbox_id: @inbox.id).where('assignee_agent_bot_id IS NOT NULL OR ai_assignee_type IS NOT NULL')
+                .update_all(assignee_agent_bot_id: nil, ai_assignee_type: nil)
+  end
 
-    Conversation.where(id: ids, status: :pending).update_all(status: Conversation.statuses[:open])
-    Conversation.where(id: ids).update_all(assignee_agent_bot_id: nil, ai_assignee_type: nil)
+  def revoke_client_sessions
+    ContactInbox.where(inbox_id: @inbox.id).find_each do |row|
+      row.update_columns(hmac_verified: false, pubsub_token: ContactInbox.generate_unique_secure_token)
+    end
   end
 
   # A message with a WhatsApp id reached WhatsApp, however it got there: only the others.

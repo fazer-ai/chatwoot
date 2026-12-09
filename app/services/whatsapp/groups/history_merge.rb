@@ -121,7 +121,7 @@ class Whatsapp::Groups::HistoryMerge
   end
 
   def pick_target(sources, system_row)
-    current = as_group(group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last)
+    current = as_group(group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last, system_row)
     return current if current
 
     promoted = sources.reverse.find { |source| on?(source.inbox_id) }
@@ -139,18 +139,31 @@ class Whatsapp::Groups::HistoryMerge
     Conversation.find(id)
   end
 
-  # Typed as the group's, as ConversationFinder repairs it when it files the next message: one opened
-  # by hand in the system inbox while .177.1 showed it as an ordinary inbox is not (#1097).
   # Nothing to merge, but the group's one conversation in the system inbox may have been opened there
   # by hand on .177.1 (#1097), typed as an individual one, which no agent of a real inbox can open.
+  # Retyped, it is seen through other inboxes than before: [] has the audience refreshed, nil is a no-op.
   def retype_lone_system_thread
-    system_inbox = Whatsapp::Groups::SystemInbox.find(group_contact.account)
-    as_group(group_contact.conversations.where(inbox_id: system_inbox.id).order(:id).last) if system_inbox
-    nil
+    return unless Whatsapp::Groups::SystemInbox.find(group_contact.account)
+
+    system_row = Whatsapp::Groups::SystemInbox.row_for!(group_contact)
+    thread = group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last
+    return if thread.nil? || (thread.group_type_group? && thread.contact_inbox_id == system_row.id)
+
+    as_group(thread, system_row)
+    []
   end
 
-  def as_group(conversation)
-    conversation.update_columns(group_type: Conversation.group_types[:group]) if conversation && !conversation.group_type_group? # rubocop:disable Rails/SkipsModelValidations
+  # Typed as the group's, as ConversationFinder repairs it when it files the next message, and filed
+  # under the group's own row of the system inbox: one opened by hand there while .177.1 showed it as
+  # an ordinary inbox is neither, and may hang off a second row with a generated source id, which no
+  # reply can be sent to and no delivery looks under (#1097).
+  def as_group(conversation, system_row)
+    return conversation if conversation.nil?
+
+    changes = {}
+    changes[:group_type] = Conversation.group_types[:group] unless conversation.group_type_group?
+    changes[:contact_inbox_id] = system_row.id unless conversation.contact_inbox_id == system_row.id
+    conversation.update_columns(changes) if changes.any? # rubocop:disable Rails/SkipsModelValidations
     conversation
   end
 

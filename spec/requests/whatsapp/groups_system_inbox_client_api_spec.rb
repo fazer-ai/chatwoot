@@ -35,4 +35,17 @@ RSpec.describe 'WhatsApp groups system inbox and the Client API' do
 
     expect(ContactSessionBroadcastJob).not_to have_received(:perform_later)
   end
+
+  it 'does not reach the group conversation from a verified session in another API inbox' do
+    thread = create(:conversation, account: account, inbox: system_inbox, contact: group_contact, contact_inbox: system_row, group_type: :group)
+    api_inbox = create(:channel_api, account: account).inbox
+    session = create(:contact_inbox, contact: group_contact, inbox: api_inbox, hmac_verified: true)
+
+    get "/public/api/v1/inboxes/#{api_inbox.channel.identifier}/contacts/#{session.source_id}/conversations"
+    listed = response.parsed_body.pluck('id')
+    get "/public/api/v1/inboxes/#{api_inbox.channel.identifier}/contacts/#{session.source_id}/conversations/#{thread.display_id}"
+
+    expect(listed).not_to include(thread.display_id)
+    expect(response).to have_http_status(:not_found)
+  end
 end
