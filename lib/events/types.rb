@@ -37,6 +37,8 @@ module Events::Types
   CONVERSATION_TYPING_ON = 'conversation.typing_on'
   CONVERSATION_RECORDING = 'conversation.recording'
   CONVERSATION_TYPING_OFF = 'conversation.typing_off'
+  # Agents currently looking at this conversation in the dashboard (Intercom-style)
+  CONVERSATION_VIEWERS_CHANGED = 'conversation.viewers_changed'
   CONVERSATION_MENTIONED = 'conversation.mentioned'
   CONVERSATION_UNREAD = 'conversation.unread'
   CONVERSATION_PINNED = 'conversation.pinned'

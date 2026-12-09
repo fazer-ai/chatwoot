@@ -170,6 +170,20 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
     broadcast_typing_event(event, CONVERSATION_TYPING_OFF)
   end
 
+  def conversation_viewers_changed(event)
+    conversation = event.data[:conversation]
+    account = conversation.account
+    tokens = user_tokens(account, conversation.inbox.members)
+
+    broadcast(
+      account,
+      tokens,
+      CONVERSATION_VIEWERS_CHANGED,
+      { conversation: conversation.contact_push_event_data,
+        users: event.data[:users] || [] }
+    )
+  end
+
   def assignee_changed(event)
     broadcast_to_inbox_members(event, ASSIGNEE_CHANGED, automatic_assignment: automatic_assignment?(event))
   end
@@ -394,6 +408,12 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
     end
   end
 
+  # Viewer presence is ephemeral and chatty; run inline so the dashboard stays live
+  # without flooding Sidekiq the way typing would under load.
+  EPHEMERAL_BROADCAST_EVENTS = [
+    CONVERSATION_VIEWERS_CHANGED
+  ].freeze
+
   # widget: { tokens:, data: } sends web widget sessions their payload in the same job
   def broadcast(account, tokens, event_name, data, widget: {})
     widget_tokens = widget[:tokens].to_a
@@ -401,7 +421,13 @@ class ActionCableListener < BaseListener # rubocop:disable Metrics/ClassLength
 
     widget_options = {}
     widget_options = { widget_members: widget_tokens.uniq, widget_data: broadcast_payload(account, widget[:data]) } if widget_tokens.present?
-    ::ActionCableBroadcastJob.perform_later(tokens.uniq, event_name, broadcast_payload(account, data), **widget_options)
+    payload = broadcast_payload(account, data)
+    members = tokens.uniq
+    if EPHEMERAL_BROADCAST_EVENTS.include?(event_name)
+      ::ActionCableBroadcastJob.perform_now(members, event_name, payload, **widget_options)
+    else
+      ::ActionCableBroadcastJob.perform_later(members, event_name, payload, **widget_options)
+    end
   end
 
   def broadcast_payload(account, data)

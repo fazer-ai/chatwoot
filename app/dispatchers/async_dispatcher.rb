@@ -1,5 +1,13 @@
 class AsyncDispatcher < BaseDispatcher
+  # Viewer presence is handled only by ActionCableListener via SyncDispatcher.
+  # Skip the async fan-out so heartbeats do not enqueue no-op Sidekiq jobs.
+  PRESENCE_EVENTS = [
+    Events::Types::CONVERSATION_VIEWERS_CHANGED
+  ].freeze
+
   def dispatch(event_name, timestamp, data)
+    return if PRESENCE_EVENTS.include?(event_name)
+
     EventDispatcherJob.perform_later(event_name, timestamp, data)
   end
 

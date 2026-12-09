@@ -71,6 +71,7 @@ class ActionCableConnector extends BaseActionCableConnector {
       'assignee.changed': this.onAssigneeChanged,
       'conversation.typing_on': this.onTypingOn,
       'conversation.typing_off': this.onTypingOff,
+      'conversation.viewers_changed': this.onConversationViewersChanged,
       'conversation.recording': this.onRecording,
       'conversation.contact_changed': this.onConversationContactChange,
       'presence.update': this.onPresenceUpdate,
@@ -481,6 +482,14 @@ class ActionCableConnector extends BaseActionCableConnector {
     this.app.$store.dispatch('conversationTypingStatus/destroy', {
       conversationId: conversation.id,
       user,
+    });
+  };
+
+  onConversationViewersChanged = ({ conversation, users }) => {
+    if (!conversation?.id) return;
+    this.app.$store.dispatch('conversationViewers/set', {
+      conversationId: conversation.id,
+      users: users || [],
     });
   };
 

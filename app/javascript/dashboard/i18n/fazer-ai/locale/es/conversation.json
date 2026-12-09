@@ -121,7 +121,14 @@
       "UNAVAILABLE": "Este archivo ya no está disponible en WhatsApp.",
       "DOWNLOAD_ALL": "Descargar archivos del historial",
       "DOWNLOAD_ALL_REQUESTED": "Descargando los archivos del historial de esta conversación. Aparecerán a medida que lleguen.",
-      "DOWNLOAD_ALL_ERROR": "No se pudieron solicitar los archivos del historial. Inténtalo de nuevo."
+      "DOWNLOAD_ALL_ERROR": "No se pudieron solicitar los archivos del historial. Inténtalo de nuevo.",
+    "HEADER": {
+      "VIEWERS": {
+        "ONE": "{name} está viendo",
+        "TWO": "{name} y {name2} están viendo",
+        "MANY": "{name} y {count} más están viendo"
+      }
+    }
     },
     "CATALOG": {
       "PRODUCT_LABEL": "Producto del catálogo",

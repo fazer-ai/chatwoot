@@ -255,6 +255,7 @@ Rails.application.routes.draw do
               post :toggle_status
               post :toggle_priority
               post :toggle_typing_status
+              post :update_viewer_presence
               post :presence_subscribe
               post :update_last_seen
               post :unread
