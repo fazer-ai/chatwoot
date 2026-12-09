@@ -30,7 +30,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     duplicated_source_ids.each_slice(SLICE) do |source_ids|
       copies = messages.where(source_id: source_ids).to_a
       files = Attachment.where(message_id: copies.map(&:id)).group(:message_id).count
-      copies.group_by(&:source_id).each_value do |same|
+      copies_of_each(copies).each do |same|
         kept = same.max_by { |copy| completeness(copy, files) }
         complete(kept, same - [kept], files)
         (same - [kept]).each { |copy| replaced[copy.id] = kept.id }
@@ -47,6 +47,32 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
 
   def duplicated_source_ids
     messages.where.not(source_id: [nil, '']).group(:source_id).having('COUNT(*) > 1').pluck(:source_id)
+  end
+
+  # The copies of each message, apart from the copies of any other message, each with another copy.
+  def copies_of_each(copies)
+    cards = shared_cards(copies)
+    copies.group_by(&:source_id).values.flat_map { |same| by_card(same, cards) }.reject(&:one?)
+  end
+
+  # Sharing several contacts is one WhatsApp message stored as one message per card, all under the
+  # message's id: each inbox stored the share as that many rows, so a copy is the same card of the
+  # same share. Returns { message id => the card it holds }.
+  def shared_cards(copies)
+    Attachment.where(message_id: copies.map(&:id), file_type: :contact).pluck(:message_id, :fallback_title, :meta)
+              .to_h { |id, title, meta| [id, [title, meta.to_h['firstName']]] }
+  end
+
+  # The copies of each card apart. A copy holding no card (a placeholder a session could not read)
+  # goes with the first card, as the one it stands for.
+  def by_card(same, cards)
+    held = same.group_by { |copy| cards[copy.id] }
+    return [same] if held.keys.compact.empty?
+
+    loose = held.delete(nil).to_a
+    groups = held.values
+    groups.first.concat(loose)
+    groups
   end
 
   FAILED_DOWNLOAD = ['is_unsupported', 'media_unavailable', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].freeze
@@ -81,10 +107,27 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     return false if files[kept.id].to_i.positive? || with_files.nil?
 
     Attachment.where(message_id: with_files.id).update_all(message_id: kept.id)
+    files[kept.id] = files[with_files.id]
     files[with_files.id] = 0
     true
   end
   # rubocop:enable Rails/SkipsModelValidations
+
+  # What a dropped copy needs to fetch a file that has not come yet, for a kept copy with no file
+  # and no reference of its own: the reference, and the inbox that was given it, the only one whose
+  # session can fetch it (Message.history_media_of, Whatsapp::Session::HistoryMedia).
+  def carry_file_reference(kept, others, files, attributes)
+    return attributes if files[kept.id].to_i.positive? || attributes['pending_media'].present?
+
+    waiting = others.find { |copy| copy.content_attributes.to_h['pending_media'].present? }
+    return attributes if waiting.nil?
+
+    reference = waiting.content_attributes.to_h
+    inbox_id = reference['pending_media_inbox'].presence || reference[Whatsapp::Groups::Admission::DELIVERED_BY]
+    attributes.except(*FAILED_DOWNLOAD)
+              .merge(reference.slice(Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA, 'pending_media', 'pending_chat'))
+              .merge({ 'pending_media_inbox' => inbox_id }.compact_blank)
+  end
 
   # The participant another copy names, for a received message stored without one.
   def author_changes(kept, others)
@@ -97,6 +140,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
   def settle_content(kept, others, files, changes)
     attributes = kept.content_attributes.to_h
     attributes = attributes.except(*FAILED_DOWNLOAD) if carry_files(kept, others, files)
+    attributes = carry_file_reference(kept, others, files, attributes)
     edit = later_edit(kept, others)
     if edit
       changes[:content] = edit.content

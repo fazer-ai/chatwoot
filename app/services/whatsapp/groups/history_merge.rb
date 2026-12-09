@@ -148,21 +148,41 @@ class Whatsapp::Groups::HistoryMerge
   end
 
   # What another number of the account wrote reached this inbox as a participant's message: it is
-  # stored as the group's conversation stores it, as sent through that number.
+  # stored as the group's conversation stores it, as sent through that number. Who wrote it is the
+  # author the message recorded when it arrived (`external_author`), not the contact as it is now:
+  # a contact edited or merged into a number of the account since did not write as the account. A
+  # message stored before authors were recorded is asked about its contact.
   def mark_account_authors(messages, origin)
     incoming = messages.incoming.where(sender_type: 'Contact')
     # Only who wrote it is asked, which reads the group and the account's numbers, not this row.
     admission = Whatsapp::Groups::Admission.new(inbox: origin, group_contact_inbox: ContactInbox.new(contact: group_contact, inbox: origin))
-    Contact.where(id: incoming.reorder(nil).select(:sender_id)).find_each do |sender|
-      author = admission.account_author(sender, from_me: false)
+    authors_of(incoming).each do |(recorded, sender_id), ids|
+      author = recorded ? admission.recorded_author(phone: recorded['phone'], lid: recorded['lid']) : contact_author(admission, sender_id)
       next if author.nil?
 
-      # As a live delivery stores it (Whatsapp::Session::Inbound::MessageAttributes): an echo, which
-      # counts as the account's answer.
-      echoed = incoming.where(sender_id: sender.id)
-      merge_content_attributes(echoed) { |attributes| attributes.merge('external_echo' => true) }
-      echoed.update_all(message_type: Message.message_types[:outgoing], sender_type: nil, sender_id: nil, sent_via_inbox_id: author.id)
+      ids.each_slice(1000) do |slice|
+        # As a live delivery stores it (Whatsapp::Session::Inbound::MessageAttributes): an echo, which
+        # counts as the account's answer.
+        echoed = incoming.where(id: slice)
+        merge_content_attributes(echoed) { |attributes| attributes.merge('external_echo' => true) }
+        echoed.update_all(message_type: Message.message_types[:outgoing], sender_type: nil, sender_id: nil, sent_via_inbox_id: author.id)
+      end
     end
+  end
+
+  # { [recorded author, nil] or [nil, sender id] => message ids }.
+  def authors_of(incoming)
+    recorded = Arel.sql("(content_attributes #>> '{}')::jsonb ->> 'external_author'")
+    incoming.reorder(nil).pluck(:id, :sender_id, recorded).each_with_object(Hash.new { |hash, key| hash[key] = [] }) do |(id, sender_id, author), by|
+      author = JSON.parse(author).slice('phone', 'lid').compact_blank.presence if author.present?
+      by[author ? [author, nil] : [nil, sender_id]] << id
+    end
+  end
+
+  def contact_author(admission, sender_id)
+    @senders ||= {}
+    sender = @senders.fetch(sender_id) { @senders[sender_id] = Contact.find_by(id: sender_id) }
+    admission.account_author(sender, from_me: false)
   end
 
   # Written in bulk, but as Rails writes them: Postgres prints JSON in another form, and a row whose
