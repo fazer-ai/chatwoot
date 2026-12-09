@@ -139,11 +139,11 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
       get base_url, params: { q: 'equipe' }, headers: admin.create_new_auth_token
       expect(response.parsed_body['payload'].pluck('contact_id')).to eq([south.id])
-      expect(response.parsed_body['meta']).to include('has_more' => true)
+      expect(response.parsed_body['meta']).to include('page' => 1, 'total' => 2)
 
       get base_url, params: { q: 'equipe', page: 2 }, headers: admin.create_new_auth_token
       expect(response.parsed_body['payload'].pluck('contact_id')).to eq([group_contact.id])
-      expect(response.parsed_body['meta']).to include('has_more' => false)
+      expect(response.parsed_body['meta']).to include('page' => 2, 'total' => 2)
     end
 
     # A search is text, not a pattern: `%` and `_` match only themselves.
@@ -171,34 +171,47 @@ RSpec.describe 'Inbox WhatsApp Groups API', type: :request do
 
       get base_url, headers: admin.create_new_auth_token, as: :json
       expect(response.parsed_body['payload'].pluck('contact_id')).to eq([newer.id])
-      expect(response.parsed_body['meta']).to include('has_more' => true)
 
       get base_url, params: { page: 2 }, headers: admin.create_new_auth_token
       expect(response.parsed_body['payload'].pluck('contact_id')).to eq([group_contact.id])
-      expect(response.parsed_body['meta']).to include('has_more' => false)
+
+      get base_url, params: { page: 3 }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload']).to eq([])
     end
 
-    # The tab drops a group turned off under the shown filter, so the list on the server shrinks
-    # under it: the next read starts after the rows the tab still holds, not at a fixed page.
-    it 'reads from an offset, so a group turned off under the shown filter skips nothing' do
-      stub_const("#{Api::V1::Accounts::Inboxes::WhatsappGroupsController}::PER_PAGE", 2)
-      row.update!(group_enabled: true)
-      others = [2.minutes.ago, 3.minutes.ago].each_with_index.map do |at, i|
-        contact = create(:contact, account: account, identifier: ["12036300000000002#{i}", 'g.us'].join('@'), group_type: :group)
-        create(:contact_inbox, contact: contact, inbox: inbox, source_id: "12036300000000002#{i}", group_enabled: true,
-                               group_last_activity_at: at)
-        contact
+    it 'pages 25 groups at a time' do
+      26.times do |i|
+        contact = create(:contact, account: account, identifier: ["1203630000001#{format('%05d', i)}", 'g.us'].join('@'), group_type: :group)
+        create(:contact_inbox, contact: contact, inbox: inbox, source_id: "1203630000001#{format('%05d', i)}")
       end
 
-      get base_url, params: { shown: 'true', offset: 0 }, headers: admin.create_new_auth_token
-      expect(response.parsed_body['payload'].pluck('contact_id')).to eq(others.map(&:id))
-      expect(response.parsed_body['meta']).to include('has_more' => true)
+      get base_url, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].size).to eq(25)
+      expect(response.parsed_body['meta']).to include('page' => 1, 'per_page' => 25, 'total' => 27)
 
-      patch "#{base_url}/#{others.first.id}", params: { shown: false }, headers: admin.create_new_auth_token, as: :json
+      get base_url, params: { page: 2 }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].size).to eq(2)
+    end
 
-      get base_url, params: { shown: 'true', offset: 1 }, headers: admin.create_new_auth_token
-      expect(response.parsed_body['payload'].pluck('contact_id')).to eq([group_contact.id])
-      expect(response.parsed_body['meta']).to include('has_more' => false)
+    # Both totals are those of the search, whatever the filter, so the tab can show them on both
+    # filters. A group the number left is not counted.
+    it 'counts the groups of the search, all of them and those on here' do
+      row.update!(group_enabled: true)
+      [['Equipe Sul', true, nil], ['Equipe Leste', false, nil], ['Equipe Oeste', true, 1.hour.ago], ['Diretoria', true, nil]]
+        .each_with_index do |(name, enabled, left_at), i|
+          contact = create(:contact, account: account, identifier: ["12036300000000002#{i}", 'g.us'].join('@'), group_type: :group, name: name)
+          create(:contact_inbox, contact: contact, inbox: inbox, source_id: "12036300000000002#{i}", group_enabled: enabled, group_left_at: left_at)
+        end
+
+      get base_url, params: { q: 'equipe' }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['meta']).to include('total' => 3, 'shown_total' => 2)
+
+      get base_url, params: { q: 'equipe', shown: 'true' }, headers: admin.create_new_auth_token
+      expect(response.parsed_body['payload'].size).to eq(2)
+      expect(response.parsed_body['meta']).to include('total' => 3, 'shown_total' => 2)
+
+      get base_url, headers: admin.create_new_auth_token
+      expect(response.parsed_body['meta']).to include('total' => 4, 'shown_total' => 3)
     end
 
     it 'refuses an agent who cannot see the inbox' do

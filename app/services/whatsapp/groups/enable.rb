@@ -14,8 +14,11 @@ class Whatsapp::Groups::Enable
   # `filed_since`, when given, is where the group's boundary starts if this makes it kept again:
   # an inbox showing new groups on its own keeps the message that showed it (Whatsapp::Groups::AutoShow),
   # unless the group was turned off by hand after it (#since), and syncs the roster `sync_wait` later, after that message opened the conversation.
-  def initialize(contact_inbox:, filed_since: nil, sync_wait: nil)
+  # `contact_id`, when given, is the group the membership must still belong to when the switch is
+  # written: a membership a contact merge moved meanwhile is left alone.
+  def initialize(contact_inbox:, filed_since: nil, sync_wait: nil, contact_id: nil)
     @contact_inbox = contact_inbox
+    @contact_id = contact_id
     @filed_since = filed_since
     @sync_wait = sync_wait
   end
@@ -38,19 +41,25 @@ class Whatsapp::Groups::Enable
 
   private
 
-  def group_contact = contact_inbox.contact
+  def group_contact = @group_contact ||= contact_inbox.contact
   def inbox = contact_inbox.inbox
 
-  # Under the group's lock, which every delivery holds while it files (Admission#with_lock).
+  # Under the group's lock, which every delivery holds while it files (Admission#with_lock), and the
+  # row's, which a contact merge waits on.
   def enable
-    contact_inbox.reload
-    raise NotAMember, "inbox ##{inbox.id} has left the group" if contact_inbox.group_left?
-    return false if contact_inbox.group_enabled?
+    ContactInbox.transaction do
+      contact_inbox.lock!
+      raise NotAMember, "inbox ##{inbox.id} has left the group" if contact_inbox.group_left?
 
-    Whatsapp::Groups::SystemInbox.resume_filing!(group_contact, since: since) do
-      contact_inbox.update!(group_enabled: true)
+      if contact_inbox.group_enabled? || (@contact_id && contact_inbox.contact_id != @contact_id)
+        false
+      else
+        Whatsapp::Groups::SystemInbox.resume_filing!(group_contact, since: since) do
+          contact_inbox.update!(group_enabled: true)
+        end
+        true
+      end
     end
-    true
   end
 
   # Never before the last time an administrator turned the group off by hand in any inbox

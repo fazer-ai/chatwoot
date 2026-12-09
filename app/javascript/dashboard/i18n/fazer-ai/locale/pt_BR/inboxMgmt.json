@@ -288,21 +288,21 @@
       "LOADING": "Carregando grupos…",
       "EMPTY": "Nenhum grupo teve atividade neste número ainda.",
       "NO_MATCH": "Nenhum grupo corresponde a esta busca ou filtro.",
+      "FOUND": "{count} grupo encontrado | {count} grupos encontrados",
       "SEARCH_PLACEHOLDER": "Buscar grupos pelo nome",
       "FILTER": {
         "ALL": "Todos",
-        "SHOWN": "Ligados"
+        "SHOWN": "Exibidos"
       },
       "LOAD_ERROR": "Não foi possível carregar os grupos desta caixa.",
       "SAVE_ERROR": "Não foi possível salvar a alteração.",
       "MEMBERS": "{count} participantes",
       "LAST_ACTIVITY": "ativo {time}",
-      "SHOW_LABEL": "Mostrar no Chatwoot",
-      "SHOW_ARIA": "Mostrar {groupName} no Chatwoot",
+      "SHOW_LABEL": "Mostrar nas conversas",
+      "SHOW_ARIA": "Mostrar {groupName} nas conversas",
       "SHOWN": "O grupo agora aparece nesta caixa.",
       "HIDDEN": "O grupo não aparece mais nesta caixa.",
       "BLOCKED": "Grupo bloqueado, mensagens não são guardadas",
-      "LOAD_MORE": "Carregar mais grupos",
       "ALSO_IN": "também em {count} caixa | também em {count} caixas",
       "ELSEWHERE": {
         "TITLE": "{groupName} em outras caixas",
@@ -314,6 +314,34 @@
         "TOGGLE_ARIA": "Mostrar {groupName} em {inboxName}",
         "SHOWN_IN": "O grupo agora aparece em {inboxName}.",
         "HIDDEN_IN": "O grupo não aparece mais em {inboxName}."
+      },
+      "BULK": {
+        "SELECTED": "{count} selecionado | {count} selecionados",
+        "SELECT_PAGE": "Selecionar todos os grupos desta página",
+        "SELECT_ROW": "Selecionar {groupName}",
+        "PAGE_SELECTED": "O grupo desta página está selecionado. | Os {count} grupos desta página estão selecionados.",
+        "SELECT_ALL": "Selecionar todos os {count} grupos desta busca",
+        "ALL_SELECTED": "Todos os {count} grupos desta busca estão selecionados.",
+        "CLEAR": "Limpar seleção",
+        "CONFIRM_ON_TITLE": "Ligar {count} grupo? | Ligar {count} grupos?",
+        "CONFIRM_OFF_TITLE": "Desligar {count} grupo? | Desligar {count} grupos?",
+        "CONFIRM_ON_DESCRIPTION": "Os agentes desta caixa passam a ver a conversa de cada grupo ligado. Grupos de que o número saiu ficam de fora.",
+        "CONFIRM_OFF_DESCRIPTION": "Os agentes desta caixa deixam de ver a conversa de cada grupo desligado.",
+        "CONFIRM_ON": "Ligar",
+        "CONFIRM_OFF": "Desligar",
+        "CANCEL": "Cancelar",
+        "NOTHING_ON": "Todos os grupos selecionados já estão ligados.",
+        "NOTHING_OFF": "Todos os grupos selecionados já estão desligados.",
+        "RUNNING_ON": "Ligando grupos: {changed} ligados, {processed} de {total} conferidos",
+        "RUNNING_OFF": "Desligando grupos: {changed} desligados, {processed} de {total} conferidos",
+        "DONE_ON": "{count} grupo ligado. | {count} grupos ligados.",
+        "DONE_OFF": "{count} grupo desligado. | {count} grupos desligados.",
+        "FAILURES": "Não foi possível mudar:",
+        "STOPPED": "A ação parou antes do fim.",
+        "SUPERSEDED": "Uma ação mais nova substituiu esta.",
+        "DISMISS": "Fechar",
+        "ALREADY_RUNNING": "Outra ação em massa está em andamento nesta caixa.",
+        "STALLED": "Ela parou de responder. Você pode iniciar outra ação."
       }
     }
   }
