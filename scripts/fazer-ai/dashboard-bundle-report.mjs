@@ -29,6 +29,8 @@ const ENTRIES = ['entrypoints/dashboard.js', 'entrypoints/v3app.js'];
 const LOCALE_DIRS = [
   'app/javascript/dashboard/i18n/locale',
   'app/javascript/dashboard/i18n/fazer-ai/locale',
+  // The widget keeps one file per language. The dashboard may use its English strings only.
+  'app/javascript/widget/i18n/locale',
 ];
 const LANGUAGES_RB = 'config/initializers/languages.rb';
 
@@ -88,17 +90,25 @@ const flatten = (tree, prefix = '') =>
       : [[`${prefix}${key}`, String(value)]]
   );
 
+// A tree keeps a language either in a folder of JSON files or in a single `<locale>.json`.
+const localeFilesOf = (locale, dir) => {
+  const localeDir = path.join(ROOT, dir, locale);
+  if (fs.existsSync(localeDir) && fs.statSync(localeDir).isDirectory())
+    return fs
+      .readdirSync(localeDir)
+      .filter(file => file.endsWith('.json'))
+      .map(file => [file, path.join(localeDir, file)]);
+  const localeFile = `${localeDir}.json`;
+  return fs.existsSync(localeFile) ? [[`${locale}.json`, localeFile]] : [];
+};
+
 const catalogOf = (locale, dir) => {
   const strings = new Map();
-  const localeDir = path.join(ROOT, dir, locale);
-  if (!fs.existsSync(localeDir)) return strings;
-  fs.readdirSync(localeDir)
-    .filter(file => file.endsWith('.json'))
-    .forEach(file => {
-      flatten(readJson(path.join(localeDir, file))).forEach(([key, value]) =>
-        strings.set(`${file}:${key}`, value)
-      );
-    });
+  localeFilesOf(locale, dir).forEach(([file, filePath]) => {
+    flatten(readJson(filePath)).forEach(([key, value]) =>
+      strings.set(`${file.replace(`${locale}.json`, 'catalog')}:${key}`, value)
+    );
+  });
   return strings;
 };
 
@@ -128,7 +138,11 @@ const sentinelsOf = (locale, dir) => {
   return candidates.slice(0, 3);
 };
 
-const treeLabel = dir => (dir.includes('fazer-ai') ? 'fork' : 'upstream');
+const treeLabel = dir => {
+  if (dir.includes('fazer-ai')) return 'fork';
+  if (dir.includes('widget')) return 'widget';
+  return 'upstream';
+};
 
 const staticFiles = [
   ...new Set(ENTRIES.flatMap(entry => walk([entry], false))),
@@ -154,7 +168,7 @@ enabledLocales
   .forEach(locale => {
     LOCALE_DIRS.forEach(dir => {
       const label = `${locale} (${treeLabel(dir)})`;
-      if (!fs.existsSync(path.join(ROOT, dir, locale))) return;
+      if (!localeFilesOf(locale, dir).length) return;
       const sentinels = sentinelsOf(locale, dir);
       if (!sentinels.length) {
         report.localesWithoutSentinel.push(label);
