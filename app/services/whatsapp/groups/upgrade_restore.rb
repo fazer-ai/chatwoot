@@ -67,12 +67,10 @@ class Whatsapp::Groups::UpgradeRestore
                 .group(:contact_id).having('COUNT(*) > 1').select(:contact_id)
   end
 
-  # Asked of the conversation policy, as Whatsapp::Groups::Disable asks it. Only with groups on: with
-  # them off nobody but an administrator sees a group's conversation, and turning them back on must
-  # find the assignees where they were.
+  # Asked of the conversation policy, as Whatsapp::Groups::Disable asks it. Runs with groups on only,
+  # since #perform defers the whole restore while they are off: then nobody but an administrator sees
+  # a group's conversation, and turning them back on must find the assignees where they were.
   def release_unseen_assignees
-    return unless GroupAudience.groups_enabled?
-
     Conversation.group_type_group.where(inbox_id: system_inbox_ids).where.not(assignee_id: nil).includes(:assignee).find_each do |conversation|
       next if Whatsapp::Groups::Disable.sees?(conversation.assignee, conversation)
 
