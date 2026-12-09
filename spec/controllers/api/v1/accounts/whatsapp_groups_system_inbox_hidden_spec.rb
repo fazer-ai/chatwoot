@@ -13,12 +13,15 @@ describe 'WhatsApp groups system inbox hidden everywhere', type: :request do
   let(:base) { "/api/v1/accounts/#{account.id}" }
   let(:reports) { "/api/v2/accounts/#{account.id}" }
   let(:range) { { since: 1.day.ago.to_i.to_s, until: 1.day.from_now.to_i.to_s } }
-  let(:system_name) { Whatsapp::Groups::SystemInbox::NAME }
+  # A name no other output carries, so any path that still reads the stored name shows up here. The stored name
+  # itself is the neutral 'WhatsApp' (#1100), which an honest output may also print as the channel.
+  let(:system_name) { 'System inbox sentinel' }
 
   before do
     inbox_x.update!(name: 'Vendas')
     inbox_y.update!(name: 'Suporte')
     group_on_in(inbox_x, inbox_y)
+    system_inbox.update!(name: system_name)
     Current.user = admin
     create(:message, conversation: group_conversation, inbox: system_inbox, account: account, message_type: :outgoing,
                      content: 'resposta', sender: admin, sent_via_inbox_id: inbox_x.id, source_id: 'WA-OUT-1')

@@ -7,7 +7,9 @@ require 'rails_helper'
 describe Conversations::ShownInbox, '.integration_name' do
   include_context 'with a WhatsApp group in two Baileys inboxes'
 
-  let(:system_name) { Whatsapp::Groups::SystemInbox::NAME }
+  # A name no other output carries, so any path that still reads the stored name shows up here. The stored name
+  # itself is the neutral 'WhatsApp' (#1100), which an honest output may also print as the channel.
+  let(:system_name) { 'System inbox sentinel' }
   let(:admin) { create(:user, account: account, role: :administrator) }
   let(:sent) do
     as_admin do
@@ -32,6 +34,7 @@ describe Conversations::ShownInbox, '.integration_name' do
     inbox_x.update!(name: 'Vendas')
     inbox_y.update!(name: 'Suporte')
     group_on_in(inbox_x, inbox_y)
+    system_inbox.update!(name: system_name)
   end
 
   describe 'account webhook and agent bot payloads' do
@@ -65,6 +68,12 @@ describe Conversations::ShownInbox, '.integration_name' do
 
       expect(contact_inbox.webhook_data.to_json).not_to include(system_name)
       expect(contact_inbox.webhook_data[:inbox][:id]).to eq(system_inbox.id)
+    end
+  end
+
+  describe 'code that reads the stored name' do
+    it 'reads the neutral WhatsApp, as Enterprise exports and alerts do' do
+      expect(Whatsapp::Groups::SystemInbox.for!(create(:account)).name).to eq('WhatsApp')
     end
   end
 

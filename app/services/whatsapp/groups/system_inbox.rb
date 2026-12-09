@@ -9,7 +9,9 @@
 # channel, which talks to no provider, and Account#inboxes leaves it out, so no listing, settings
 # page, channel picker or inbox filter shows it. Reports do, through Account#inboxes_with_system.
 module Whatsapp::Groups::SystemInbox
-  NAME = 'Grupos do WhatsApp'.freeze
+  # Neutral on purpose (#1100): the inbox is never shown, but code that names a conversation's inbox without going
+  # through Conversations::ShownInbox (Enterprise SLA exports and alerts, anything added later) reads this.
+  NAME = 'WhatsApp'.freeze
 
   module_function
 
