@@ -198,7 +198,7 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       restore
 
       inbox = system_inbox.reload
-      expect(inbox.name).to eq(Whatsapp::Groups::SystemInbox::NAME)
+      expect(inbox.read_attribute(:name)).to eq(Whatsapp::Groups::SystemInbox::NAME)
       expect(inbox.slice(*Whatsapp::Groups::SystemInbox::SETTINGS.keys.map(&:to_s)).symbolize_keys).to eq(Whatsapp::Groups::SystemInbox::SETTINGS)
       expect(inbox.working_hours).to be_empty
       expect(inbox.inbox_members).to be_empty
@@ -256,6 +256,35 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
       expect(thread.reload.assignee_agent_bot_id).to be_nil
       expect(thread).to be_open
+    end
+  end
+
+  # The Community path: .156 had the owner model (one conversation in the owner inbox, a filing
+  # boundary on its row), .157 moved it to v3 and .156.1 went back to filing in the owner's old
+  # conversation, with messages other inboxes delivered stamped as theirs.
+  context 'when the group came from the owner model through .157 and .156.1' do
+    let(:owner_thread) { thread_in(first_row, last_activity_at: 2.days.ago) }
+
+    before do
+      first_row.update_columns(group_filed_since: 3.days.ago) # rubocop:disable Rails/SkipsModelValidations
+      owner_thread
+      turned_on_in_v3
+    end
+
+    it 'keeps one conversation with the owner era, v3 and the interim, each message once' do
+      at_owner = message_in(owner_thread, source_id: 'WA-O1', sender: participant, content: 'na dona',
+                                          content_attributes: { 'group_delivered_by_inbox_id' => second_inbox.id })
+      in_v3 = message_in(system_thread, source_id: 'WA-V3', sender: participant, content: 'na v3')
+      message_in(system_thread, source_id: 'WA-DUP', sender: participant, content: 'nas duas')
+      after_back = message_in(owner_thread, source_id: 'WA-I1', sender: participant, content: 'na interina')
+      message_in(owner_thread, source_id: 'WA-DUP', sender: participant, content: 'nas duas')
+
+      restore
+
+      thread = group_threads.sole
+      expect(thread.messages.where(source_id: 'WA-DUP').count).to eq(1)
+      expect(thread.messages.pluck(:id)).to include(at_owner.id, in_v3.id, after_back.id)
+      expect(at_owner.reload.content_attributes['group_delivered_by_inbox_id']).to eq(second_inbox.id)
     end
   end
 end
