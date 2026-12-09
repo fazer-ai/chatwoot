@@ -147,10 +147,11 @@ class Inbox < ApplicationRecord
     whatsapp_groups_system? && Account.exists?(account_id)
   end
 
-  # The system inbox is never named, whatever its row says: a process from before the upgrade can still create it
-  # under the old name after the migration ran (#1100), and Enterprise prints this straight from the model.
+  # The system inbox is read as its account, whatever its row says (#1100): it is never shown as an inbox, a process
+  # from before the upgrade can still create it under the old name after the migration ran, and Enterprise exports
+  # and alerts print this straight from the model, where the account is what the issue names a group after.
   def name
-    whatsapp_groups_system? ? '' : super
+    whatsapp_groups_system? ? account.name : super
   end
 
   def sanitized_business_name

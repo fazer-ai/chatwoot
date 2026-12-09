@@ -1,7 +1,7 @@
 require 'rails_helper'
 
 # Enterprise names a conversation's inbox straight from the model. A WhatsApp group's conversation is kept in the
-# system inbox, which has no name (#1100), so those outputs print nothing internal. Enterprise code is unchanged, so
+# system inbox, which reads as its account (#1100), so those outputs name the account. Enterprise code is unchanged, so
 # this spec lives in CE (spec/enterprise mirrors upstream) and runs only when Enterprise is loaded.
 RSpec.describe 'WhatsApp groups system inbox in Enterprise outputs', if: ChatwootApp.enterprise? do # rubocop:disable RSpec/DescribeClass
   include_context 'with a WhatsApp group in two Baileys inboxes'
@@ -21,7 +21,7 @@ RSpec.describe 'WhatsApp groups system inbox in Enterprise outputs', if: Chatwoo
 
     expect(slack_client).to have_received(:chat_postMessage) do |payload|
       expect(payload.to_json).not_to include(old_name)
-      expect(payload[:blocks][3][:fields].first[:text]).to eq("*Inbox*\n")
+      expect(payload[:blocks][3][:fields].first[:text]).to eq("*Inbox*\n#{account.name}")
     end
   end
 
@@ -37,7 +37,7 @@ RSpec.describe 'WhatsApp groups system inbox in Enterprise outputs', if: Chatwoo
       expect(response.body).not_to include(old_name)
       row = CSV.parse(response.body).compact_blank.last
       expect(row[0].to_i).to eq(group_conversation.display_id)
-      expect(row[4]).to be_blank
+      expect(row[4]).to eq(account.name)
     end
   end
 end

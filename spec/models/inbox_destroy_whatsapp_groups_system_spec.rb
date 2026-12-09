@@ -8,8 +8,9 @@ describe Inbox, '#destroy' do
 
   before { group_on_in(inbox_x, inbox_y) }
 
-  it 'keeps the system inbox nameless and valid' do
-    expect(system_inbox.name).to eq('')
+  it 'reads the system inbox as its account and keeps it valid with an empty stored name' do
+    expect(system_inbox.read_attribute(:name)).to eq('')
+    expect(system_inbox.name).to eq(account.name)
     expect(system_inbox).to be_valid
     expect(build(:inbox, account: account, name: '')).not_to be_valid
   end
@@ -17,7 +18,7 @@ describe Inbox, '#destroy' do
   it 'reads no name even when an older process stored one after the migration' do
     system_inbox.update_columns(name: 'Grupos do WhatsApp') # rubocop:disable Rails/SkipsModelValidations
 
-    expect(described_class.find(system_inbox.id).name).to eq('')
+    expect(described_class.find(system_inbox.id).name).to eq(account.name)
   end
 
   describe 'the system inbox' do
