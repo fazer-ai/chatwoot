@@ -48,15 +48,29 @@ RSpec.describe AddWhatsappGroupsSystemInbox do
     ActiveRecord::Migration.suppress_messages { RestoreWhatsappGroupsAfterUpgrade.new.migrate(:up) }
   end
 
+  # Rows as the owner-model release wrote them, created with today's code on that release's schema.
+  # Today's conversation broadcast adds the group reply notice (Whatsapp::Groups::ReplyNotice), which
+  # reads `group_enabled`, a column that schema does not have and that release never computed, so it
+  # is left out while they are written. The migrations create no conversation before the column
+  # exists, so this only concerns how the spec builds the old data.
+  def on_old_schema
+    allow(Whatsapp::Groups::ReplyNotice).to receive(:reason_for).and_return(nil)
+    yield
+  ensure
+    allow(Whatsapp::Groups::ReplyNotice).to receive(:reason_for).and_call_original
+  end
+
   it 'keeps a group on where it was owned or answered, moves its history and leaves the rest off' do
     migrate(:down)
     owner_row = membership(owner_inbox, role: :owner)
     reply_row = membership(reply_inbox, role: :reply)
     hidden_row = membership(hidden_inbox, role: :hidden)
     [ContactInbox, Conversation].each(&:reset_column_information)
-    owner_thread = create(:conversation, account: account, inbox: owner_inbox, contact: group_contact, contact_inbox_id: owner_row,
-                                         group_type: :group)
-    create(:message, account: account, inbox: owner_inbox, conversation: owner_thread, source_id: 'WA-1', sender: participant)
+    on_old_schema do
+      owner_thread = create(:conversation, account: account, inbox: owner_inbox, contact: group_contact, contact_inbox_id: owner_row,
+                                           group_type: :group)
+      create(:message, account: account, inbox: owner_inbox, conversation: owner_thread, source_id: 'WA-1', sender: participant)
+    end
 
     upgrade
 
@@ -73,8 +87,10 @@ RSpec.describe AddWhatsappGroupsSystemInbox do
     kept_row = membership(owner_inbox, role: :hidden)
     left_row = membership(reply_inbox, role: :hidden, left_at: 1.day.ago)
     [ContactInbox, Conversation].each(&:reset_column_information)
-    create(:conversation, account: account, inbox: owner_inbox, contact: group_contact, contact_inbox_id: kept_row, group_type: :group)
-    create(:conversation, account: account, inbox: reply_inbox, contact: group_contact, contact_inbox_id: left_row, group_type: :group)
+    on_old_schema do
+      create(:conversation, account: account, inbox: owner_inbox, contact: group_contact, contact_inbox_id: kept_row, group_type: :group)
+      create(:conversation, account: account, inbox: reply_inbox, contact: group_contact, contact_inbox_id: left_row, group_type: :group)
+    end
 
     upgrade
 
