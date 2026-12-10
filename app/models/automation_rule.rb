@@ -41,8 +41,6 @@ class AutomationRule < ApplicationRecord
   has_many :pending_executions, class_name: 'AutomationRulePendingExecution', dependent: :delete_all
   has_many_attached :files
 
-  # contains and does_not_contain on the inbox are saved as the operators the editor shows (AutomationRules::InboxCondition).
-  before_validation { self.conditions = AutomationRules::InboxCondition.canonical_all(conditions) }
   validate :json_conditions_format
   validate :group_type_condition_values
   validate :captain_conditions_feature
@@ -222,10 +220,9 @@ class AutomationRule < ApplicationRecord
 
   # Deactivating counts: without it a rule turned off and back on before its due time would still
   # run the actions the admin turned it off to stop.
-  # An inbox alias saved as the operator it means (InboxCondition.canonical_all) is not a change.
   def execution_config_changed?
-    saved_change_to_active? || saved_change_to_execution_delay? || saved_change_to_event_name? || saved_change_to_actions? ||
-      saved_change_to_execution_delay_trigger? || AutomationRules::InboxCondition.canonical_all(conditions_before_last_save) != conditions
+    saved_change_to_active? || saved_change_to_execution_delay? || saved_change_to_event_name? ||
+      saved_change_to_conditions? || saved_change_to_actions? || saved_change_to_execution_delay_trigger?
   end
 
   def discard_stale_pending_executions

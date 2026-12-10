@@ -3,7 +3,7 @@ require 'rails_helper'
 # A WhatsApp group's conversation is kept in the account's system inbox, which no rule can name. The
 # Inbox condition asks about the inboxes the conversation is seen through instead: the real ones
 # the group is on in (GroupAudience), for every operator the condition takes (#1087).
-describe AutomationRules::ConditionsFilterService do
+describe AutomationRules::ConditionsFilterService, type: :request do
   include_context 'with a WhatsApp group in two Baileys inboxes'
 
   let(:inbox_z) { groups_baileys_channel('+5511900000003', 'https://z.baileys.test').inbox }
@@ -55,12 +55,15 @@ describe AutomationRules::ConditionsFilterService do
       expect(matches?(rule('equal_to', [inbox_x]))).to be(true)
     end
 
-    it 'is valid with contains, saved as equal_to, the operator the editor shows' do
+    it 'is valid with contains, and the rules API reads the alias back as the operator the editor offers' do
       expect(AutomationRules::ConditionValidationService.new(rule('contains', [inbox_x])).perform).to be(true)
 
-      saved = rule('does_not_contain', [inbox_x]).tap(&:save!).reload
-      expect(saved.conditions.first['filter_operator']).to eq('not_equal_to')
-      expect(rule('contains', [inbox_x]).tap(&:save!).reload.conditions.first['filter_operator']).to eq('equal_to')
+      saved = rule('does_not_contain', [inbox_x]).tap(&:save!)
+      admin = create(:user, account: account, role: :administrator)
+      get "/api/v1/accounts/#{account.id}/automation_rules/#{saved.id}", headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body.dig('payload', 'conditions', 0, 'filter_operator')).to eq('not_equal_to')
+      expect(saved.reload.conditions.first['filter_operator']).to eq('does_not_contain')
     end
 
     it 'has an inbox while the group is on somewhere, and none once it is off everywhere' do
@@ -92,19 +95,6 @@ describe AutomationRules::ConditionsFilterService do
       expect(GroupAudience).to have_received(:visible_rows).once
     end
 
-    it 'keeps the armed waits of a rule whose stored alias is only rewritten on save' do
-      legacy = rule('equal_to', [inbox_x], event: 'conversation_updated').tap(&:save!)
-      legacy.update_column(:conditions, [legacy.conditions.first.merge('filter_operator' => 'contains')]) # rubocop:disable Rails/SkipsModelValidations
-      legacy.reload.update!(execution_delay: 30)
-      create(:automation_rule_pending_execution, account: account, automation_rule: legacy, conversation: group_conversation)
-      legacy.update_column(:conditions, [legacy.conditions.first.merge('filter_operator' => 'contains')]) # rubocop:disable Rails/SkipsModelValidations
-
-      legacy.reload.update!(name: 'renomeada')
-
-      expect(legacy.reload.conditions.first['filter_operator']).to eq('equal_to')
-      expect(legacy.pending_executions.armed.count).to eq(1)
-    end
-
     it 'never counts the system inbox, with groups switched off too' do
       conversation = group_conversation
       with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
@@ -119,6 +109,12 @@ describe AutomationRules::ConditionsFilterService do
     let(:conversation) { create(:conversation, account: account, inbox: inbox_y, contact: contact) }
 
     before { create(:message, conversation: conversation, account: account, inbox: inbox_y, message_type: :incoming) }
+
+    it 'answers from its inbox id, without asking whether its inbox is the system one' do
+      allow(Whatsapp::Groups::SystemInbox).to receive(:system?).and_call_original
+      expect(matches?(rule('equal_to', [inbox_y]), conversation)).to be(true)
+      expect(Whatsapp::Groups::SystemInbox).not_to have_received(:system?)
+    end
 
     it 'keeps asking about its own inbox' do
       expect(matches?(rule('equal_to', [inbox_y]), conversation)).to be(true)
