@@ -144,6 +144,13 @@
       "SENT_VIA": "Sent via {inboxName}"
     },
     "GROUP_DISABLED_BANNER": "Group disabled in every inbox. Its new messages are not kept.",
+    "GROUP_REPLY_NOTICE": {
+      "NUMBER_LEFT": "This inbox's number left the group, so this conversation can no longer be answered here.",
+      "UNSUPPORTED": "This inbox does not take part in WhatsApp groups, so this group conversation cannot be answered here.",
+      "GROUP_OFF": "This group is turned off in this inbox. To answer it, turn it on in the inbox settings, Groups tab.",
+      "ELSEWHERE": "This group is answered in its own conversation, not in this one.",
+      "OPEN_GROUP": "Open the group conversation"
+    },
     "SHOWN_INBOXES": "{count} inboxes"
   },
   "CONVERSATION_SIDEBAR": {

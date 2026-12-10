@@ -144,6 +144,13 @@
       "SENT_VIA": "Enviado por {inboxName}"
     },
     "GROUP_DISABLED_BANNER": "Grupo desactivado en todas las bandejas. Sus mensajes nuevos no se guardan.",
+    "GROUP_REPLY_NOTICE": {
+      "NUMBER_LEFT": "El número de esta bandeja salió del grupo, así que esta conversación ya no se puede responder aquí.",
+      "UNSUPPORTED": "Esta bandeja no participa en grupos de WhatsApp, así que esta conversación de grupo no se puede responder aquí.",
+      "GROUP_OFF": "Este grupo está desactivado en esta bandeja. Para responder, actívalo en la configuración de la bandeja, pestaña Grupos.",
+      "ELSEWHERE": "Este grupo se responde en su propia conversación, no en esta.",
+      "OPEN_GROUP": "Abrir la conversación del grupo"
+    },
     "SHOWN_INBOXES": "{count} bandejas de entrada"
   },
   "CONVERSATION_SIDEBAR": {

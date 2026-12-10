@@ -40,6 +40,7 @@ import { mapGetters } from 'vuex';
 
 // mixins
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
+import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
 import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
 import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
 
@@ -353,7 +354,30 @@ export default {
     instagramRestrictionStatusUrl() {
       return META_RESTRICTION_STATUS_URL;
     },
+    // Why a WhatsApp group's conversation left in a real inbox is closed there
+    // (Whatsapp::Groups::ReplyNotice on the server). A phone-paired inbox has no
+    // 24-hour window, so it takes the place of the reply window's notice.
+    groupReplyNotice() {
+      return (
+        (this.isGroupConversation && this.currentChat?.group_reply_notice) ||
+        null
+      );
+    },
+    groupReplyThreadId() {
+      return this.groupReplyNotice?.thread_id || null;
+    },
     replyWindowBannerMessage() {
+      if (this.groupReplyNotice) {
+        const messages = {
+          number_left: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.NUMBER_LEFT'),
+          unsupported: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.UNSUPPORTED'),
+          group_off: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.GROUP_OFF'),
+        };
+        return (
+          messages[this.groupReplyNotice.reason] ||
+          this.$t('CONVERSATION.GROUP_REPLY_NOTICE.ELSEWHERE')
+        );
+      }
       if (this.isAWhatsAppChannel) {
         return this.$t('CONVERSATION.TWILIO_WHATSAPP_CAN_REPLY');
       }
@@ -376,6 +400,7 @@ export default {
       return this.$t('CONVERSATION.CANNOT_REPLY');
     },
     replyWindowLink() {
+      if (this.groupReplyNotice) return '';
       if (this.isAFacebookInbox || this.isAnInstagramChannel) {
         return REPLY_POLICY.FACEBOOK;
       }
@@ -391,6 +416,7 @@ export default {
       return '';
     },
     replyWindowLinkText() {
+      if (this.groupReplyNotice) return '';
       if (
         this.isAWhatsAppChannel ||
         this.isAFacebookInbox ||
@@ -972,6 +998,16 @@ export default {
         return false;
       });
     },
+    onOpenGroupThread() {
+      this.$router.push(
+        frontendURL(
+          conversationUrl({
+            accountId: this.currentChat.account_id,
+            id: this.groupReplyThreadId,
+          })
+        )
+      );
+    },
     onOpenGroupsEnabledLink() {
       window.open(wootConstants.FAZER_AI_GUIDES_URL, '_blank');
     },
@@ -1064,6 +1100,10 @@ export default {
         :banner-message="replyWindowBannerMessage"
         :href-link="replyWindowLink"
         :href-link-text="replyWindowLinkText"
+        :has-action-button="!!groupReplyThreadId"
+        :action-button-label="$t('CONVERSATION.GROUP_REPLY_NOTICE.OPEN_GROUP')"
+        data-testid="reply-window-banner"
+        @primary-action="onOpenGroupThread"
       />
       <Banner
         v-if="hasDuplicateInstagramInbox"
