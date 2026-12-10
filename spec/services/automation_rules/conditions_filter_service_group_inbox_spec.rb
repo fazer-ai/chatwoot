@@ -55,8 +55,37 @@ describe AutomationRules::ConditionsFilterService do
       expect(matches?(rule('equal_to', [inbox_x]))).to be(true)
     end
 
-    it 'is valid with contains, which the rule validation accepts for the inbox' do
+    it 'is valid with contains, saved as equal_to, the operator the editor shows' do
       expect(AutomationRules::ConditionValidationService.new(rule('contains', [inbox_x])).perform).to be(true)
+
+      saved = rule('does_not_contain', [inbox_x]).tap(&:save!).reload
+      expect(saved.conditions.first['filter_operator']).to eq('not_equal_to')
+      expect(rule('contains', [inbox_x]).tap(&:save!).reload.conditions.first['filter_operator']).to eq('equal_to')
+    end
+
+    it 'has an inbox while the group is on somewhere, and none once it is off everywhere' do
+      expect(matches?(rule('is_present', []))).to be(true)
+      expect(matches?(rule('is_not_present', []))).to be(false)
+
+      group_off_in(inbox_x)
+      group_off_in(inbox_y)
+      expect(matches?(rule('is_present', []))).to be(false)
+      expect(matches?(rule('is_not_present', []))).to be(true)
+    end
+
+    it 'meets nothing with an empty list or one that holds something other than an id' do
+      expect(matches?(rule('not_equal_to', []))).to be(false)
+      bad = rule('not_equal_to', [inbox_z])
+      bad.conditions.first['values'] = [inbox_z.id, 'abc']
+      expect(matches?(bad)).to be(false)
+    end
+
+    it 'never counts the system inbox, with groups switched off too' do
+      conversation = group_conversation
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
+        expect(matches?(rule('equal_to', [system_inbox]), conversation)).to be(false)
+        expect(matches?(rule('not_equal_to', [system_inbox]), conversation)).to be(true)
+      end
     end
   end
 

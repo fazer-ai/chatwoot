@@ -55,8 +55,8 @@ class AutomationRules::ConditionValidationService
 
     # attribute changed is a special case
     return true if filter_operator == 'attribute_changed'
-    # The inbox takes every membership operator in a rule (AutomationRules::InboxCondition).
-    return true if AutomationRules::InboxCondition.membership?(condition)
+    # The inbox takes the membership aliases too, saved as equal_to and not_equal_to (AutomationRules::InboxCondition).
+    return true if AutomationRules::InboxCondition.handles?(condition)
 
     filter['filter_operators'].include?(filter_operator)
   end

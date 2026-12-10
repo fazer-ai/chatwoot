@@ -7,7 +7,7 @@ module AutomationRules::BoundConditions
   module_function
 
   def applies?(condition)
-    AutomationRules::GroupTypeCondition.off?(condition['attribute_key']) || AutomationRules::InboxCondition.membership?(condition)
+    AutomationRules::GroupTypeCondition.off?(condition['attribute_key']) || AutomationRules::InboxCondition.handles?(condition)
   end
 
   def answer(conversation, condition)
