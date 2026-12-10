@@ -719,9 +719,17 @@ function openForwardEmail() {
   showForwardEmail.value = true;
 }
 
+const selectedChat = useMapGetter('getSelectedChat');
+
 function handleReplyTo() {
   const replyStorageKey = LOCAL_STORAGE_KEYS.MESSAGE_REPLY_TO;
-  const { conversationId, id: replyTo } = props;
+  const { id: replyTo } = props;
+  // In a group's consolidated view the row may belong to another replica: the composer reads the
+  // reply under the conversation open on screen, which is what keeps a reply to a note in note mode.
+  const conversationId =
+    props.consolidatedGroup && selectedChat.value?.id
+      ? selectedChat.value.id
+      : props.conversationId;
 
   LocalStorage.updateJsonStore(replyStorageKey, conversationId, replyTo);
   emitter.emit(BUS_EVENTS.TOGGLE_REPLY_TO_MESSAGE, props);

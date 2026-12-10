@@ -33,30 +33,45 @@ const panelStyle = ref({});
 const busyId = ref(null);
 let latestAsk = 0;
 
-const load = async ({ markSeen = false } = {}) => {
+const load = async () => {
   latestAsk += 1;
   const ask = latestAsk;
-  const id = props.chat.id;
-  let found = [];
   try {
-    found = await store.dispatch('fetchGroupReplicas', id);
+    await store.dispatch('fetchGroupReplicas', props.chat.id);
   } catch {
-    found = [];
+    // The panel keeps what it had.
   }
-  if (ask !== latestAsk || !markSeen || found.length < 2) return;
-  store
-    .dispatch('markGroupReplicasSeen', {
-      id,
-      replicaIds: found.map(replica => replica.id),
-    })
-    .catch(() => {});
+  return ask === latestAsk;
 };
 
 watch(
   () => props.chat.id,
   () => {
     isOpen.value = false;
-    load({ markSeen: true });
+    load();
+  },
+  { immediate: true }
+);
+
+// Every visible replica is marked seen once the consolidated timeline has loaded for this chat, not
+// when the list of replicas arrives: a timeline that failed to load leaves them unread.
+const seenFor = ref(null);
+watch(
+  () => [
+    props.chat.id,
+    props.chat.dataFetched,
+    props.chat.messagesConsolidated,
+    replicas.value.length,
+  ],
+  ([id, fetched, consolidated, count]) => {
+    if (seenFor.value === id || !fetched || !consolidated || count < 2) return;
+    seenFor.value = id;
+    store
+      .dispatch('markGroupReplicasSeen', {
+        id,
+        replicaIds: replicas.value.map(replica => replica.id),
+      })
+      .catch(() => {});
   },
   { immediate: true }
 );
@@ -115,6 +130,7 @@ const toggle = () => {
     };
   }
   isOpen.value = true;
+  load();
   loadAssignable();
 };
 

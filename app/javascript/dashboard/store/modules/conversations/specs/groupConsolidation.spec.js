@@ -131,3 +131,24 @@ describe('fetchGroupReplicas', () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 });
+
+describe('routeGroupMessage paging boundary', () => {
+  it("keeps a sibling's older row out until the timeline is loaded back to it", () => {
+    const open = chat(10, {
+      consolidatedReplicaIds: [10, 11],
+      dataFetched: true,
+      allMessagesLoaded: false,
+      messages: Array.from({ length: 20 }, (_, i) => ({
+        id: 100 + i,
+        conversation_id: 10,
+        created_at: 1000 + i,
+      })),
+    });
+    const state = { allConversations: [open], selectedChatId: 10 };
+
+    routeGroupMessage(state, { id: 500, conversation_id: 11, created_at: 5 });
+
+    expect(open.messages[0].id).toBe(100);
+    expect(open.messages).toHaveLength(20);
+  });
+});

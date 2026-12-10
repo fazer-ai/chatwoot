@@ -465,7 +465,11 @@ const actions = {
           // the fetch still resolves and SET_CHAT_DATA_FETCHED runs — reading
           // `.id` off `undefined` here used to throw and leave the chat stuck
           // with `dataFetched` unset, which also blocks scroll pagination.
-          before: data.messages[0]?.id,
+          // A group's consolidated view starts at the group's newest page: the seed is the opened
+          // replica's last message, and another replica may hold newer rows.
+          before: isConsolidatedChat(state, data)
+            ? undefined
+            : data.messages[0]?.id,
           conversationId: data.id,
         });
         commit(types.SET_CHAT_DATA_FETCHED, data.id);

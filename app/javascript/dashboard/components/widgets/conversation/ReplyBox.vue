@@ -335,8 +335,14 @@ export default {
     },
     isInboxAdminInCurrentGroup() {
       const meta = this.groupMembersMeta;
-      if (meta.is_inbox_admin != null) return meta.is_inbox_admin;
-      const inboxPhone = meta.inbox_phone_number || this.inboxPhoneNumber;
+      // The metadata answers for the opened replica's number: a consolidated reply sent through
+      // another replica is checked against that replica's number.
+      if (meta.is_inbox_admin != null && !this.sendingReplica) {
+        return meta.is_inbox_admin;
+      }
+      const inboxPhone = this.sendingReplica
+        ? this.inboxPhoneNumber
+        : meta.inbox_phone_number || this.inboxPhoneNumber;
       return isInboxAdminInGroup(inboxPhone, this.groupMembers);
     },
     isGroupMembersLoaded() {
@@ -402,7 +408,7 @@ export default {
     },
     isWithinMessagingWindow() {
       return !!(
-        this.currentChat?.can_reply ||
+        this.canReplyThroughSendingReplica ||
         this.isAWhatsAppChannel ||
         this.isAPIInbox
       );
@@ -477,6 +483,11 @@ export default {
     // The inbox the reply leaves through decides how it is composed: in a WhatsApp group, the
     // number picked, which may be the only one the agent has.
     inbox() {
+      if (this.sendingReplica) {
+        return this.$store.getters['inboxes/getInbox'](
+          this.sendingReplica.inbox_id
+        );
+      }
       const sendingInboxId = this.isGroupSendAsThread
         ? this.sendAsInboxId
         : this.inboxId;
@@ -656,7 +667,9 @@ export default {
       return !this.isPrivate && this.sendWithSignature;
     },
     messageSignature() {
-      return this.getSignatureForInbox(this.inboxId);
+      return this.getSignatureForInbox(
+        this.sendingReplica?.inbox_id || this.inboxId
+      );
     },
     isSignatureAvailable() {
       return !!this.messageSignature;
@@ -678,11 +691,17 @@ export default {
         null
       );
     },
+    // Whether the conversation the reply goes to can be answered: the replica picked under "Send
+    // as" in a consolidated group, the opened conversation otherwise.
+    canReplyThroughSendingReplica() {
+      if (this.sendingReplica) return this.sendingReplica.reply_open === true;
+      return !!this.currentChat?.can_reply;
+    },
     sendingConversationId() {
       return this.sendingReplica?.id || this.conversationId;
     },
     sendingInboxId() {
-      return this.sendingReplica?.inbox_id || this.inbox.id;
+      return this.sendingReplica?.inbox_id || this.inbox?.id;
     },
     conversationIdByRoute() {
       return this.conversationId;
@@ -778,7 +797,7 @@ export default {
       return (
         (this.isAWhatsAppChannel || this.isAPIInbox) &&
         !this.isOnPrivateNote &&
-        !this.currentChat.can_reply
+        !this.canReplyThroughSendingReplica
       );
     },
     // Signature preview for non-rich editor (WhatsApp, etc.)
@@ -1159,7 +1178,10 @@ export default {
       this.showMacrosMenu = value;
     },
     onExecuteMacro(macro) {
-      const pending = this.macroExecution.execute(macro, this.currentChat.id);
+      const pending = this.macroExecution.execute(
+        macro,
+        this.sendingConversationId
+      );
       if (pending) {
         this.$refs.resolveAttributesModal?.open(
           pending.missing,
@@ -1315,14 +1337,14 @@ export default {
     },
     async onSendWhatsAppReply(messagePayload) {
       this.sendMessage({
-        conversationId: this.currentChat.id,
+        conversationId: this.sendingConversationId,
         ...messagePayload,
       });
       this.hideWhatsappTemplatesModal();
     },
     async onSendContentTemplateReply(messagePayload) {
       this.sendMessage({
-        conversationId: this.currentChat.id,
+        conversationId: this.sendingConversationId,
         ...messagePayload,
       });
       this.hideContentTemplatesModal();

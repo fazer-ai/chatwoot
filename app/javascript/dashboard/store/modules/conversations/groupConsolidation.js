@@ -1,7 +1,7 @@
 // The store's side of a WhatsApp group's consolidated view (dashboard/helper/groupConsolidation and
 // Whatsapp::Groups::Consolidation on the server, #1131).
 import ConversationApi from 'dashboard/api/inbox/conversation';
-import { findPendingMessageIndex } from './helpers';
+import { findPendingMessageIndex, insertImported } from './helpers';
 import {
   betterGroupRow,
   dedupeGroupMessages,
@@ -12,13 +12,10 @@ import {
 export const isConsolidatedChat = (state, chat) =>
   chat?.group_replica === true && !state.currentInbox;
 
-const placeByTime = (chat, message) => {
-  const index = chat.messages.findIndex(
-    existing => existing.created_at > message.created_at
-  );
-  if (index === -1) chat.messages.push(message);
-  else chat.messages.splice(index, 0, message);
-};
+// A sibling's row goes in by time, the way ADD_MESSAGE files imported history: one older than the
+// first loaded message waits for the paging back unless the thread is loaded to its start, because
+// that first message is the cursor of the next page.
+const placeByTime = insertImported;
 
 // A row of another replica, for the consolidated timeline open on `chat`.
 const mergeSiblingRow = (chat, message) => {
