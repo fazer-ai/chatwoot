@@ -25,6 +25,10 @@ class Whatsapp::Groups::ReplicasOffJob < ApplicationJob
     return if Whatsapp::Groups::SystemInbox.row_for(group_contact)
 
     since = ContactInbox.where(contact_id: group_contact.id, group_enabled: true).minimum(:group_filed_since) || Time.current
-    Whatsapp::Groups::SystemInbox.move_boundary!(Whatsapp::Groups::SystemInbox.row_for!(group_contact), since)
+    # The row and its boundary together: a retry finds the row and returns, so a row committed
+    # without one would admit the group's whole history.
+    ContactInbox.transaction do
+      Whatsapp::Groups::SystemInbox.move_boundary!(Whatsapp::Groups::SystemInbox.row_for!(group_contact), since)
+    end
   end
 end

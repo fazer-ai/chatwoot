@@ -6,10 +6,27 @@ module ConversationGroupReplica
   extend ActiveSupport::Concern
 
   MARKER = 'whatsapp_group_replica'.freeze
+  # A replica opened by another of the account's numbers speaking (Whatsapp::Groups::Replicas::
+  # ACCOUNT_AUTHOR): nobody outside the account is waiting, and no conversation rule fires for it.
+  ECHO_OPENED = 'whatsapp_group_echo_opened'.freeze
 
   included do
     before_create :mark_group_replica
+    after_create :clear_echo_wait, if: :opened_by_account_echo?
     scope :group_replicas, -> { where("conversations.additional_attributes ->> '#{MARKER}' = 'true'") }
+  end
+
+  # Runs the block with the conversations it opens marked as opened by an account echo.
+  def self.opening_for_echo
+    previous = Thread.current[ECHO_OPENED]
+    Thread.current[ECHO_OPENED] = true
+    yield
+  ensure
+    Thread.current[ECHO_OPENED] = previous
+  end
+
+  def opened_by_account_echo?
+    additional_attributes.to_h[ECHO_OPENED] == true
   end
 
   private
@@ -17,6 +34,13 @@ module ConversationGroupReplica
   def mark_group_replica
     return unless Whatsapp::Groups::Replicas.conversation?(self)
 
-    self.additional_attributes = additional_attributes.to_h.merge(MARKER => true)
+    marks = { MARKER => true }
+    marks[ECHO_OPENED] = true if Thread.current[ECHO_OPENED]
+    self.additional_attributes = additional_attributes.to_h.merge(marks)
+  end
+
+  # After Conversation#ensure_waiting_since, which every new conversation runs.
+  def clear_echo_wait
+    update_column(:waiting_since, nil) # rubocop:disable Rails/SkipsModelValidations
   end
 end

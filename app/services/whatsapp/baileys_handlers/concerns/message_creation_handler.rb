@@ -43,7 +43,9 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   def webhook_message_attributes(sender)
     {
       account_id: filing_inbox.account_id,
-      inbox_id: filing_inbox.id,
+      # A reaction to a message a replica filed before the account turned replicas off goes in that
+      # replica, with its conversation (GroupRelayHandler#relayed_reaction_conversation).
+      inbox_id: @filing_admission && @conversation ? @conversation.inbox_id : filing_inbox.id,
       source_id: raw_message_id,
       sender: incoming? ? sender : nil,
       message_type: incoming? ? :incoming : :outgoing,

@@ -84,7 +84,10 @@ class Whatsapp::Groups::Enable
   # off is not kept. Read under the group's lock, after any disable that held it.
   def since
     since = @filed_since || Time.current
-    turned_off = ContactInbox.where(contact_id: group_contact.id).maximum(:group_hidden_at)
+    # A replica answers only for its own inbox: another inbox turning the group off says nothing
+    # about what this one files.
+    rows = replica? ? ContactInbox.where(id: contact_inbox.id) : ContactInbox.where(contact_id: group_contact.id)
+    turned_off = rows.maximum(:group_hidden_at)
     turned_off && since < turned_off ? Time.current : since
   end
 

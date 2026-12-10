@@ -257,4 +257,110 @@ RSpec.describe Whatsapp::Groups::Replicas do
       expect(rows('3EB0LATE').map(&:inbox)).to eq([Whatsapp::Groups::SystemInbox.find(account)])
     end
   end
+
+  it 'keeps an edit back to an earlier text that another inbox overwrote meanwhile' do
+    deliver_message(channel_x, inbound('3EB0BACK', text: 'um'))
+    deliver_message(channel_y, inbound('3EB0BACK', text: 'um'))
+    edit = lambda do |channel, body, at|
+      deliver(channel, model::Events::MessageEdited.new(chat: group, message_id: '3EB0BACK', content: model::Content::Text.new(body: body),
+                                                        timestamp: at))
+    end
+
+    edit.call(channel_x, 'verde', 1_000_000)
+    edit.call(channel_y, 'roxo', 2_000_000)
+    edit.call(channel_x, 'verde', 3_000_000)
+
+    expect(rows('3EB0BACK').map { |row| row.reload.content }).to all(eq('verde'))
+  end
+
+  it "shows a contact's revoke in every replica, and a later edit through another inbox changes nothing" do
+    deliver_message(channel_x, inbound('3EB0REV', text: 'ops'))
+    deliver_message(channel_y, inbound('3EB0REV', text: 'ops'))
+
+    deliver(channel_x, model::Events::MessageRevoked.new(chat: group, sender: author, message_id: '3EB0REV', message_author: author,
+                                                         by: 'sender', timestamp: (2.minutes.from_now.to_f * 1000).to_i))
+    deliver(channel_y, model::Events::MessageEdited.new(chat: group, message_id: '3EB0REV', content: model::Content::Text.new(body: 'outra')))
+
+    expect(rows('3EB0REV').map { |row| row.reload.deleted_by_contact }).to all(be_truthy)
+    expect(rows('3EB0REV').map(&:content)).to all(eq('ops'))
+  end
+
+  it "opens a replica for another number's message with nobody waiting and no conversation rule" do
+    Conversation.where(inbox: inbox_y).destroy_all
+    create(:automation_rule, account: account, event_name: 'conversation_created', conditions: [],
+                             actions: [{ 'action_name' => 'add_label', 'action_params' => ['eco'] }])
+
+    deliver_message(channel_y, inbound('3EB0FIRST', sender: number_x, text: 'Equipe, bom dia'))
+
+    conversation = rows('3EB0FIRST').first.conversation
+    expect(conversation.waiting_since).to be_nil
+    expect(conversation).to be_opened_by_account_echo
+    expect(AutomationRules::ActionService).not_to receive(:new)
+    AutomationRuleListener.instance.conversation_created(Events::Base.new('conversation_created', Time.zone.now, conversation: conversation))
+  end
+
+  it "does not arm inactivity or tell the bot about another number's message" do
+    deliver_message(channel_y, inbound('3EB0ARM', sender: number_x, text: 'automático'))
+    echo = rows('3EB0ARM').first
+    event = Events::Base.new('message_created', Time.zone.now, message: echo)
+
+    expect(AutomationRules::InactivityArmingService).not_to receive(:new)
+    AutomationRuleListener.instance.message_created(event)
+    expect(AgentBots::WebhookJob).not_to receive(:perform_later)
+    AgentBotListener.instance.message_updated(Events::Base.new('message_updated', Time.zone.now, message: echo))
+  end
+
+  it "stamps another number's reaction in a replica, and this phone's own reaction removes the dashboard's" do
+    deliver_message(channel_y, inbound('3EB0RX'))
+    react = lambda do |id, sender, from_me, emoji, at|
+      deliver(channel_y, model::Events::MessageReaction.new(id: id, chat: group, sender: sender, from_me: from_me, target_id: '3EB0RX',
+                                                            emoji: emoji, timestamp: (at.to_f * 1000).to_i))
+    end
+
+    react.call('3EB0RXA', number_x, false, '👍', 2.minutes.from_now)
+    expect(Message.find_by(source_id: '3EB0RXA').content_attributes[described_class::ACCOUNT_AUTHOR]).to eq(inbox_x.id)
+
+    conversation = rows('3EB0RX').first.conversation
+    dashboard = conversation.messages.create!(account: account, inbox: inbox_y, message_type: :outgoing, content: '❤️', source_id: '3EB0RXD',
+                                              content_attributes: { is_reaction: true, in_reply_to_external_id: '3EB0RX' })
+    react.call('3EB0RXR', nil, true, '', 3.minutes.from_now)
+    expect(dashboard.reload.content_attributes['deleted']).to be_truthy
+  end
+
+  context 'when the switch goes off, for reactions and the system row' do
+    def switch_off!
+      account.update!(settings: account.settings.merge('whatsapp_group_replicas' => false))
+      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
+    end
+
+    it "files a reaction to a replica-era message in that message's inbox and conversation" do
+      deliver_message(channel_x, inbound('3EB0OFR'))
+      switch_off!
+
+      deliver(channel_x, model::Events::MessageReaction.new(id: '3EB0OFRR', chat: group, sender: author, from_me: false, target_id: '3EB0OFR',
+                                                            emoji: '👍', timestamp: (2.minutes.from_now.to_f * 1000).to_i))
+
+      reaction = Message.find_by(source_id: '3EB0OFRR')
+      expect([reaction.inbox_id, reaction.conversation_id]).to eq([inbox_x.id, rows('3EB0OFR').first.conversation_id])
+    end
+
+    it 'creates the system row with its boundary or not at all' do
+      allow(Whatsapp::Groups::SystemInbox).to receive(:move_boundary!).and_raise(ActiveRecord::StatementInvalid, 'down')
+
+      group_contact = inbox_x.contact_inboxes.find_by!(source_id: group.id).contact
+      expect { switch_off! }.to raise_error(ActiveRecord::StatementInvalid)
+      expect(ContactInbox.where(contact: group_contact, inbox: Inbox.where(whatsapp_groups_system: true))).to be_empty
+    end
+  end
+
+  it "starts a replica from its own inbox's history, not from another inbox turning the group off" do
+    filed_since = 1.hour.ago
+    inbox_x.contact_inboxes.find_by!(source_id: group.id).update!(group_enabled: false, group_hidden_at: Time.current)
+    row_y = inbox_y.contact_inboxes.find_by!(source_id: group.id)
+    row_y.update!(group_enabled: false, group_filed_since: nil)
+
+    Whatsapp::Groups::Enable.new(contact_inbox: row_y, filed_since: filed_since).perform
+
+    expect(row_y.reload.group_filed_since.to_i).to eq(filed_since.to_i)
+  end
 end

@@ -101,9 +101,10 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   def relay(admission)
     outcome = admission.with_lock(sent_at: reacted_at) do
       sender = group_result&.sender_contact unless payload.from_me
-      author = reaction_author(admission, sender)
+      account_author = admission.account_author(sender, from_me: payload.from_me)
+      author = reaction_author(admission, account_author)
       reactor = sender if author.nil?
-      store = group_reaction_store(admission, reactor, author)
+      store = group_reaction_store(admission, reactor, author, account_author)
       payload.removal? ? relay_removal(group_reaction_scope(admission, reactor, author), store) : relay_addition(admission, store, author.present?)
     end
     outcome || :ignored
@@ -111,21 +112,33 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
 
   # In a replica (Whatsapp::Groups::Replicas) only this inbox's own number reacts as the account:
   # another of the account's numbers is one more member of the group there, filed as its contact.
-  def reaction_author(admission, sender)
-    author = admission.account_author(sender, from_me: payload.from_me)
+  def reaction_author(admission, author)
     return author unless admission.replica? && author && author.id != inbox.id
 
     nil
   end
 
   def group_reaction_scope(admission, reactor, author)
-    { inbox: admission.filing_inbox, target_id: payload.target_id, sender: reactor, from_me: author.present?, sent_via: author }
+    { inbox: reaction_inbox(admission), target_id: payload.target_id, sender: reactor, from_me: author.present?,
+      sent_via: reaction_sent_via(admission, author) }
   end
 
-  def group_reaction_store(admission, reactor, author)
-    inbound::ReactionStore.new(inbox: admission.filing_inbox, reaction: payload.with(from_me: author.present?), sender: reactor,
-                               delivered_by: inbox, sent_via: author)
+  # In a replica, another of the account's numbers is stamped like its messages (Replicas::ACCOUNT_AUTHOR).
+  def group_reaction_store(admission, reactor, author, account_author)
+    stamp = admission.replica? ? admission.replica_author_stamp(account_author) : nil
+    inbound::ReactionStore.new(inbox: reaction_inbox(admission), reaction: payload.with(from_me: author.present?), sender: reactor,
+                               delivered_by: inbox, sent_via: reaction_sent_via(admission, author)).stamped(stamp)
   end
+
+  # The inbox of the message reacted to: after the account turned replicas off, a message a replica
+  # filed before stays there, and so do its reactions.
+  def reaction_inbox(admission)
+    admission.stored_message(payload.target_id)&.inbox || admission.filing_inbox
+  end
+
+  # A replica has one number, its own, which reacts like a 1:1 chat's (no `sent_via`, as the
+  # dashboard stores it). The system inbox tells the account's numbers apart by it.
+  def reaction_sent_via(admission, author) = admission.replica? ? nil : author
 
   # The group's half of `remove`, with the same reading of what is recorded: nothing at all is a
   # removal that overtook its reaction, and waits for it.

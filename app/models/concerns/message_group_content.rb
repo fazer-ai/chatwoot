@@ -16,6 +16,9 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   extend ActiveSupport::Concern
 
   SHARED_COLUMNS = %w[content processed_message_content].freeze
+  # How WhatsApp marks a message its author revoked (`deleted`, the account's number) or a contact
+  # deleted for everyone (`deleted_by_contact`).
+  REVOKE_FLAGS = %w[deleted deleted_by_contact].freeze
 
   class_methods do
     # A search predicate on the message's text that finds a group replica's row by the text its
@@ -42,12 +45,14 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     belongs_to :group_message_content, optional: true, inverse_of: :messages
 
     before_create :share_group_content!, if: :group_content_shareable?
+    before_update :note_group_revoke, if: :group_shared?
     before_update :route_group_content_change, if: :group_shared?
     before_destroy :hand_off_group_content, prepend: true, if: :group_shared?
     after_create :claim_group_file, if: -> { @group_file_holder }
     after_destroy_commit :drop_orphan_group_content, if: :group_shared?
     after_update_commit :announce_group_content_change, if: -> { @group_content_changed }
     after_update_commit :drop_left_group_content, if: -> { @left_group_content_id }
+    after_update_commit :spread_group_revoke, if: -> { @group_revoke }
   end
 
   # Written into a group replica by another of the account's numbers (Whatsapp::Groups::Replicas).
@@ -208,6 +213,26 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     return if record.nil?
 
     record.with_lock { record.destroy! unless Message.unscoped.exists?(group_message_content_id: record.id) }
+  end
+
+  # A revoke from WhatsApp (no person acting) is the message's, whichever inbox heard it: every row
+  # shows it, and an edit that arrives later through another inbox finds its row revoked.
+  def note_group_revoke
+    return if Current.user.present? || !will_save_change_to_content_attributes?
+
+    before, after = content_attributes_change_to_be_saved.map(&:to_h)
+    flags = after.slice(*REVOKE_FLAGS).select { |flag, value| value.present? && before[flag].blank? }
+    @group_revoke = flags if flags.any?
+  end
+
+  def spread_group_revoke
+    flags = @group_revoke
+    @group_revoke = nil
+    return if group_message_content.nil?
+
+    group_message_content.messages.where.not(id: id).find_each do |sibling|
+      sibling.with_lock { sibling.update!(content_attributes: sibling.content_attributes.to_h.merge(flags)) }
+    end
   end
 
   def announce_group_content_change

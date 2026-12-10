@@ -33,8 +33,8 @@ class CreateGroupMessageContents < ActiveRecord::Migration[7.2]
   def down
     if table_exists?(:group_message_contents) && select_value('SELECT 1 FROM group_message_contents LIMIT 1')
       raise ActiveRecord::IrreversibleMigration,
-            'group_message_contents holds the text of WhatsApp group replica messages; turn the replicas off and migrate their ' \
-            'messages before rolling this back'
+            'group_message_contents holds the text and files of WhatsApp group replica messages. Turn the replicas off in every ' \
+            'account and run `rails whatsapp_groups:materialize_replicas` before rolling this back'
     end
 
     remove_index :messages, :group_message_content_id, if_exists: true

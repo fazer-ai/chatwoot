@@ -55,7 +55,8 @@ module Whatsapp::Groups::ReplicaFiling
   # it is, since such a message reopens nothing (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR), else a
   # new one.
   def echo_conversation(occurred_at: nil)
-    Conversation.where(contact_inbox_id: group_contact_inbox.id).order(:id).last || replica_conversation(occurred_at: occurred_at)
+    Conversation.where(contact_inbox_id: group_contact_inbox.id).order(:id).last ||
+      ConversationGroupReplica.opening_for_echo { replica_conversation(occurred_at: occurred_at) }
   end
 
   # How a message the account's number `author` wrote is filed in this replica: outgoing when it is

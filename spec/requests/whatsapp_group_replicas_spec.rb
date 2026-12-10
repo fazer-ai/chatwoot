@@ -68,6 +68,19 @@ RSpec.describe 'WhatsApp group replicas', type: :request do
       expect(response.parsed_body['replicas'].pluck('inbox_id')).to eq(inboxes[1..].map(&:id))
     end
 
+    it 'refuses to edit or revoke on WhatsApp from a replica that is read only in its inbox' do
+      sent = create(:message, account: account, inbox: inboxes[0], conversation: replicas[0], message_type: :outgoing, content: 'oi',
+                              source_id: '3EB0RO')
+      ContactInbox.find_by!(inbox: inboxes[0], contact: group).update!(group_enabled: false)
+      base = "/api/v1/accounts/#{account.id}/conversations/#{replicas[0].display_id}/messages/#{sent.id}"
+
+      patch "#{base}/edit_content", params: { content: 'outro' }, headers: admin.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      delete base, headers: admin.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(sent.reload.content).to eq('oi')
+    end
+
     it 'marks the replica as answered through its own inbox, with no Send as' do
       get "/api/v1/accounts/#{account.id}/conversations/#{replicas[0].display_id}", headers: agent.create_new_auth_token, as: :json
 

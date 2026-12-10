@@ -37,6 +37,7 @@ class AgentBotListener < BaseListener
   def message_updated(event)
     message = extract_message_and_account(event)[0]
     return unless message.webhook_sendable?
+    return if message.account_echo?
 
     deliver(message.inbox, message.conversation, message.webhook_data.merge(event: __method__.to_s))
   end

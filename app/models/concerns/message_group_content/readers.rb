@@ -21,6 +21,18 @@ module MessageGroupContent::Readers
     shared_text? && !attribute_changed?('processed_message_content') ? group_message_content.processed_message_content : super
   end
 
+  # A text written to the row is compared with the group's current text, not with what the row's own
+  # column kept from an earlier edit: X taking back "green" after Y wrote "purple" is a change.
+  def content=(value)
+    align_with_group_text('content')
+    super
+  end
+
+  def processed_message_content=(value)
+    align_with_group_text('processed_message_content')
+    super
+  end
+
   # The file is the record's: the row named by `attachments_message_id` holds it.
   def attachments
     holder = group_attachments_holder
@@ -52,6 +64,16 @@ module MessageGroupContent::Readers
 
   def shared_text?
     group_shared? && group_message_content.present?
+  end
+
+  def align_with_group_text(column)
+    return if !shared_text? || attribute_changed?(column)
+
+    shared = group_message_content.reload.public_send(column)
+    return if self[column] == shared
+
+    self[column] = shared
+    clear_attribute_changes([column])
   end
 
   def group_attachments_holder

@@ -122,7 +122,9 @@ describe Whatsapp::Groups::Replicas do
       reaction = { reactionMessage: { key: { id: 'M4OFF', remoteJid: group_jid, fromMe: false }, text: '👍' } }
       deliver(inbox_x, group_message('M4REACT', message: reaction))
 
-      expect(Message.find_by(source_id: 'M4REACT')&.conversation).to eq(Message.find_by(source_id: 'M4OFF').conversation)
+      reaction = Message.find_by(source_id: 'M4REACT')
+      target = Message.find_by(source_id: 'M4OFF')
+      expect([reaction&.inbox_id, reaction&.conversation_id]).to eq([target.inbox_id, target.conversation_id])
     end
 
     it 'files a delivery twice in the same replica only once' do
