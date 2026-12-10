@@ -188,15 +188,29 @@ describe('Whatsapp.vue (convert mode)', () => {
       ]);
     });
 
-    it.each(['whatsapp', 'baileys', 'zapi', 'native', 'uazapi'])(
-      'is linked from the %s form',
-      async provider => {
-        setRouteProvider(provider);
-        const wrapper = mountWhatsapp();
-        await nextTick();
-        expect(guidePaths(wrapper)).toEqual(['/docs/chatwoot/guides/whatsapp']);
-      }
-    );
+    it.each([
+      ['whatsapp', '.WhatsappEmbeddedSignup-stub'],
+      ['baileys', '.BaileysWhatsapp-stub'],
+      ['zapi', '.ZapiWhatsapp-stub'],
+      ['native', '.SessionWhatsapp-stub'],
+      ['uazapi', '.SessionWhatsapp-stub'],
+    ])('is linked from the %s form', async (provider, form) => {
+      // Every session provider creatable, so the form opens instead of the picker.
+      WhatsappChannel.getSessionProviders.mockResolvedValue({
+        data: {
+          payload: ['uazapi', 'baileys', 'zapi', 'native'].map(key => ({
+            key,
+            creatable: true,
+            fields: [],
+          })),
+        },
+      });
+      setRouteProvider(provider);
+      const wrapper = mountWhatsapp({ mode: 'create', inbox: null });
+      await flushPromises();
+      expect(wrapper.find(form).exists()).toBe(true);
+      expect(guidePaths(wrapper)).toEqual(['/docs/chatwoot/guides/whatsapp']);
+    });
 
     it('is not linked from the forms the guide does not cover', async () => {
       setRouteProvider('twilio');
