@@ -45,6 +45,12 @@ const preserveConversationMessageState = (
   allMessagesLoaded: existingConversation.allMessagesLoaded,
   messages: existingConversation.messages,
   dataFetched: existingConversation.dataFetched,
+  // A group's consolidated timeline keeps the scope its rows were loaded for, so a later check of
+  // the visible replicas can tell when they changed (fetchGroupReplicas).
+  consolidatedReplicas: existingConversation.consolidatedReplicas,
+  consolidatedReplicaIds: existingConversation.consolidatedReplicaIds,
+  messagesConsolidated: existingConversation.messagesConsolidated,
+  groupTimelineStale: existingConversation.groupTimelineStale,
 });
 
 // Delayed list responses and websocket events can arrive after a newer reply.

@@ -308,7 +308,12 @@ export default {
       // until the server refused the message.
       if (!this.hasInboxCapability(CAPABILITIES.GROUPS)) return null;
 
-      return `${this.groupContactId}:${this.inboxId}`;
+      return `${this.groupContactId}:${this.membersInboxId}`;
+    },
+    // The inbox whose number the group's member list answers for: the replica picked under "Send
+    // as" in a consolidated group, whose `is_inbox_admin` the server resolves by phone and LID.
+    membersInboxId() {
+      return this.sendingReplica?.inbox_id || this.inboxId;
     },
     groupContactId() {
       return this.currentChat?.meta?.sender?.id || null;
@@ -329,20 +334,14 @@ export default {
       return (
         this.$store.getters['groupMembers/getGroupMembersMeta'](
           this.groupContactId,
-          this.inboxId
+          this.membersInboxId
         ) || {}
       );
     },
     isInboxAdminInCurrentGroup() {
       const meta = this.groupMembersMeta;
-      // The metadata answers for the opened replica's number: a consolidated reply sent through
-      // another replica is checked against that replica's number.
-      if (meta.is_inbox_admin != null && !this.sendingReplica) {
-        return meta.is_inbox_admin;
-      }
-      const inboxPhone = this.sendingReplica
-        ? this.inboxPhoneNumber
-        : meta.inbox_phone_number || this.inboxPhoneNumber;
+      if (meta.is_inbox_admin != null) return meta.is_inbox_admin;
+      const inboxPhone = meta.inbox_phone_number || this.inboxPhoneNumber;
       return isInboxAdminInGroup(inboxPhone, this.groupMembers);
     },
     isGroupMembersLoaded() {
@@ -885,10 +884,14 @@ export default {
     groupMembersFetchTarget: {
       immediate: true,
       handler(target) {
-        if (target && !this.isGroupMembersLoaded) {
+        // The member list is the group's, but whether the number is an admin is answered per
+        // inbox: a replica picked under "Send as" needs its own answer.
+        const needsAdminAnswer =
+          this.sendingReplica && this.groupMembersMeta.is_inbox_admin == null;
+        if (target && (!this.isGroupMembersLoaded || needsAdminAnswer)) {
           this.$store.dispatch('groupMembers/fetch', {
             contactId: this.groupContactId,
-            inboxId: this.inboxId,
+            inboxId: this.membersInboxId,
           });
         }
       },
@@ -1177,11 +1180,15 @@ export default {
     toggleMacrosMenu(value) {
       this.showMacrosMenu = value;
     },
-    onExecuteMacro(macro) {
-      const pending = this.macroExecution.execute(
-        macro,
-        this.sendingConversationId
-      );
+    async onExecuteMacro(macro) {
+      const target = this.sendingConversationId;
+      // A sibling replica picked under "Send as" may not be in the list (the list holds the group's
+      // representative): it is loaded first, so the required-attributes check reads and merges its
+      // own saved attributes.
+      if (!this.$store.getters.getConversationById(target)) {
+        await this.$store.dispatch('getConversation', target);
+      }
+      const pending = this.macroExecution.execute(macro, target);
       if (pending) {
         this.$refs.resolveAttributesModal?.open(
           pending.missing,

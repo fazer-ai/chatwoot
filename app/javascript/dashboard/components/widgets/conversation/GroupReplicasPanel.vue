@@ -1,5 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { emitter } from 'shared/helpers/mitt';
+import { BUS_EVENTS } from 'shared/constants/busEvents';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import { useStore } from 'vuex';
@@ -44,6 +46,16 @@ const load = async () => {
   return ask === latestAsk;
 };
 
+// A reconnect may follow a change in which inboxes this person sees: the replicas are read again,
+// and fetchGroupReplicas reloads the timeline when they changed.
+const onReconnect = () => load();
+onMounted(() =>
+  emitter.on(BUS_EVENTS.WEBSOCKET_RECONNECT_COMPLETED, onReconnect)
+);
+onUnmounted(() =>
+  emitter.off(BUS_EVENTS.WEBSOCKET_RECONNECT_COMPLETED, onReconnect)
+);
+
 watch(
   () => props.chat.id,
   () => {
@@ -62,9 +74,11 @@ watch(
     props.chat.dataFetched,
     props.chat.messagesConsolidated,
     replicas.value.length,
+    props.chat.groupTimelineStale,
   ],
-  ([id, fetched, consolidated, count]) => {
+  ([id, fetched, consolidated, count, stale]) => {
     if (seenFor.value === id || !fetched || !consolidated || count < 2) return;
+    if (stale) return;
     seenFor.value = id;
     store
       .dispatch('markGroupReplicasSeen', {

@@ -70,6 +70,19 @@ export const routeGroupMessage = (state, message) => {
     }
   });
 
+  // A consolidated timeline held for a chat not on screen misses this row: it is loaded again when
+  // the chat is opened (setActiveChat), before its replicas are marked seen.
+  state.allConversations.forEach(chat => {
+    if (
+      chat.id !== state.selectedChatId &&
+      chat.id !== conversationId &&
+      chat.messagesConsolidated &&
+      chat.consolidatedReplicaIds?.includes(conversationId)
+    ) {
+      chat.groupTimelineStale = true;
+    }
+  });
+
   const open = state.allConversations.find(
     chat => chat.id === state.selectedChatId
   );
@@ -111,6 +124,7 @@ export const groupMutations = {
     chat.messages = [];
     chat.dataFetched = undefined;
     chat.allMessagesLoaded = false;
+    chat.groupTimelineStale = false;
   },
   SET_GROUP_TIMELINE_LOADED(state, { id, consolidated }) {
     const chat = state.allConversations.find(c => c.id === id);

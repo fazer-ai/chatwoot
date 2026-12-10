@@ -724,11 +724,14 @@ const selectedChat = useMapGetter('getSelectedChat');
 function handleReplyTo() {
   const replyStorageKey = LOCAL_STORAGE_KEYS.MESSAGE_REPLY_TO;
   const { id: replyTo } = props;
-  // In a group's consolidated view the row may belong to another replica: the composer reads the
-  // reply under the conversation open on screen, which is what keeps a reply to a note in note mode.
+  // A row shown in a WhatsApp group's replica may belong to another replica (the consolidated
+  // view): the composer reads the reply under the conversation open on screen, which is what keeps a
+  // reply to a note in note mode. Decided by the row and the open chat, not by whether the replicas
+  // panel loaded.
+  const open = selectedChat.value;
   const conversationId =
-    props.consolidatedGroup && selectedChat.value?.id
-      ? selectedChat.value.id
+    open?.group_replica && open.id !== props.conversationId
+      ? open.id
       : props.conversationId;
 
   LocalStorage.updateJsonStore(replyStorageKey, conversationId, replyTo);

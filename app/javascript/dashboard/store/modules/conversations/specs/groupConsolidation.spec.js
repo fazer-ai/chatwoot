@@ -152,3 +152,20 @@ describe('routeGroupMessage paging boundary', () => {
     expect(open.messages).toHaveLength(20);
   });
 });
+
+describe('routeGroupMessage on a consolidated chat not on screen', () => {
+  it('marks its timeline stale so opening it loads again', () => {
+    const cached = chat(10, {
+      consolidatedReplicaIds: [10, 11],
+      messagesConsolidated: true,
+      dataFetched: true,
+    });
+    const state = { allConversations: [cached], selectedChatId: 99 };
+
+    routeGroupMessage(state, { id: 7, conversation_id: 11, private: true });
+
+    expect(cached.groupTimelineStale).toBe(true);
+    groupMutations.RESET_GROUP_TIMELINE(state, 10);
+    expect(cached.groupTimelineStale).toBe(false);
+  });
+});

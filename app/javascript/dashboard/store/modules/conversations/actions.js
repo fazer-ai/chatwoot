@@ -449,7 +449,8 @@ const actions = {
     if (
       data.dataFetched !== undefined &&
       data.group_replica === true &&
-      Boolean(data.messagesConsolidated) !== isConsolidatedChat(state, data)
+      (Boolean(data.messagesConsolidated) !== isConsolidatedChat(state, data) ||
+        (data.groupTimelineStale && isConsolidatedChat(state, data)))
     ) {
       commit('RESET_GROUP_TIMELINE', data.id);
     }
