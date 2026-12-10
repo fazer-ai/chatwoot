@@ -29,16 +29,21 @@ Rails.application.configure do
   smtp_settings[:open_timeout] = ENV['SMTP_OPEN_TIMEOUT'].to_i if ENV['SMTP_OPEN_TIMEOUT'].present?
   smtp_settings[:read_timeout] = ENV['SMTP_READ_TIMEOUT'].to_i if ENV['SMTP_READ_TIMEOUT'].present?
 
-  config.action_mailer.delivery_method = :smtp unless Rails.env.test?
   config.action_mailer.smtp_settings = smtp_settings
 
-  # Use sendmail if using postfix for email
-  config.action_mailer.delivery_method = :sendmail if ENV['SMTP_ADDRESS'].blank?
+  # The test environment keeps the :test delivery set in config/environments/test.rb, whatever
+  # SMTP_ADDRESS or RESEND_API_KEY say: this initializer runs after it.
+  unless Rails.env.test?
+    config.action_mailer.delivery_method = :smtp
 
-  # You can use letter opener for your local development by setting the environment variable
-  config.action_mailer.delivery_method = :letter_opener if Rails.env.development? && ENV['LETTER_OPENER']
+    # Use sendmail if using postfix for email
+    config.action_mailer.delivery_method = :sendmail if ENV['SMTP_ADDRESS'].blank?
 
-  config.action_mailer.delivery_method = :resend if ENV['RESEND_API_KEY'].present?
+    # You can use letter opener for your local development by setting the environment variable
+    config.action_mailer.delivery_method = :letter_opener if Rails.env.development? && ENV['LETTER_OPENER']
+
+    config.action_mailer.delivery_method = :resend if ENV['RESEND_API_KEY'].present?
+  end
   ActionMailer::Base.add_delivery_method :resend, Mail::ResendProvider
 
   #########################################
