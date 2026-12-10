@@ -25,6 +25,18 @@ describe Messages::Instagram::MessageBuilder do
     let(:conversation) { create(:conversation, account: account, inbox: instagram_inbox) }
     let(:other_connection) { Conversation.connection_pool.checkout }
 
+    # Building the media URL saves INSTAGRAM_API_VERSION (GlobalConfigService.load), and without a
+    # transaction that row outlives the example: a later spec that counts installation configs
+    # (spec/lib/config_loader_spec.rb) then fails depending on the order the shard runs in. An `around`,
+    # because the row can be saved by the outer `let!` blocks, which run before any `before` here.
+    around do |example|
+      installation_config_ids = InstallationConfig.ids
+      example.run
+    ensure
+      InstallationConfig.where.not(id: installation_config_ids).delete_all
+      GlobalConfig.clear_cache
+    end
+
     after do
       Conversation.connection_pool.checkin(other_connection)
       perform_enqueued_jobs(only: [ActiveRecord::DestroyAssociationAsyncJob, ActiveStorage::PurgeJob]) do
