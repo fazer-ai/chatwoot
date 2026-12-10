@@ -1,31 +1,28 @@
 import { reactive } from 'vue';
 import ConversationApi from 'dashboard/api/inbox/conversation';
 
-// The group's own conversation to open from a WhatsApp group contact's conversation
-// left in a real inbox (Whatsapp::Groups::ReplyNotice on the server). The reason
-// travels in the conversation payload; the link depends on who asks, so it is asked
-// for the conversation that is open, keyed by its id and the reason it was asked for,
-// and asked again when the reason changes (the group turned on or off here).
-const threads = reactive({});
-
-const keyFor = (conversationId, reason) => `${conversationId}:${reason}`;
+// Why a WhatsApp group contact's conversation left in a real inbox is closed, and
+// the group's own conversation to open from it (Whatsapp::Groups::ReplyNotice on the
+// server). The reason travels in the conversation payload, but the link depends on
+// who asks, so both are asked for the conversation that is open, and asked again on
+// each update of it: a switch in another inbox changes who may open the group's
+// conversation without changing this conversation's reason.
+const notices = reactive({});
 
 export function useGroupReplyNotice() {
-  const threadIdFor = (conversationId, reason) =>
-    threads[keyFor(conversationId, reason)] || null;
+  const noticeFor = conversationId => notices[conversationId] || null;
 
-  const load = async (conversationId, reason) => {
-    if (!conversationId || !reason) return null;
-    const key = keyFor(conversationId, reason);
+  const load = async conversationId => {
+    if (!conversationId) return null;
     try {
       const { data } =
         await ConversationApi.getGroupReplyNotice(conversationId);
-      threads[key] = data?.thread_id || null;
+      notices[conversationId] = data || null;
     } catch {
-      threads[key] = null;
+      notices[conversationId] = null;
     }
-    return threads[key];
+    return notices[conversationId];
   };
 
-  return { threadIdFor, load };
+  return { noticeFor, load };
 }

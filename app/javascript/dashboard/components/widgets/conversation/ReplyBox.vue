@@ -465,6 +465,12 @@ export default {
       return this.$store.getters['inboxes/getInbox'](sendingInboxId);
     },
     messagePlaceHolder() {
+      // A group contact's conversation left in a real inbox is never answered from
+      // here, whatever else is true of the group: no 24-hour window applies, and the
+      // notice above says why (Whatsapp::Groups::ReplyNotice on the server).
+      if (this.currentChat?.group_reply_reason && !this.isOnPrivateNote) {
+        return this.$t('CONVERSATION.FOOTER.GROUP_REPLY_RESTRICTED');
+      }
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.GROUPS_DISABLED_RESTRICTED');
       }
@@ -476,15 +482,6 @@ export default {
       }
       if (this.isAnnouncementModeRestricted && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.ANNOUNCEMENT_MODE_RESTRICTED');
-      }
-      // A group contact's conversation left in a real inbox: no 24-hour window applies,
-      // the notice above says why (Whatsapp::Groups::ReplyNotice on the server).
-      if (
-        this.isEditorDisabled &&
-        this.currentChat?.group_reply_reason &&
-        !this.isOnPrivateNote
-      ) {
-        return this.$t('CONVERSATION.FOOTER.GROUP_REPLY_RESTRICTED');
       }
       if (this.isEditorDisabled) {
         if (this.isAWhatsAppChannel) {

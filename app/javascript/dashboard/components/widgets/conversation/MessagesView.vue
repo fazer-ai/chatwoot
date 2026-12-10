@@ -361,17 +361,24 @@ export default {
     // Why a WhatsApp group's conversation left in a real inbox is closed there
     // (Whatsapp::Groups::ReplyNotice on the server). A phone-paired inbox has no
     // 24-hour window, so it takes the place of the reply window's notice.
-    groupReplyReason() {
-      return this.currentChat?.group_reply_reason || null;
+    // The answer asked for this conversation wins over the payload's, which a
+    // cached row may still hold from before a switch.
+    // The open conversation while it carries a reason, a new object on each of its
+    // updates, which is when the notice is asked again.
+    groupReplyChat() {
+      return this.currentChat?.group_reply_reason ? this.currentChat : null;
     },
-    groupReplyKey() {
-      return `${this.currentChat?.id}:${this.groupReplyReason}`;
+    groupReplyAnswer() {
+      return this.groupReplyNotice.noticeFor(this.currentChat?.id);
+    },
+    groupReplyReason() {
+      if (!this.currentChat?.group_reply_reason) return null;
+      return (
+        this.groupReplyAnswer?.reason || this.currentChat.group_reply_reason
+      );
     },
     groupReplyThreadId() {
-      return this.groupReplyNotice.threadIdFor(
-        this.currentChat?.id,
-        this.groupReplyReason
-      );
+      return this.groupReplyAnswer?.thread_id || null;
     },
     replyWindowBannerMessage() {
       if (this.groupReplyReason) {
@@ -632,11 +639,12 @@ export default {
   },
 
   watch: {
-    groupReplyKey: {
+    // Every update of the open conversation, not only a change of its reason: a
+    // switch in another inbox changes who may open the group's conversation.
+    groupReplyChat: {
       immediate: true,
-      handler() {
-        if (!this.groupReplyReason) return;
-        this.groupReplyNotice.load(this.currentChat.id, this.groupReplyReason);
+      handler(chat) {
+        if (chat) this.groupReplyNotice.load(chat.id);
       },
     },
     isCampaignHistoryReady(ready) {

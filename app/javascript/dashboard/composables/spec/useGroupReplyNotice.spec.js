@@ -8,27 +8,30 @@ vi.mock('dashboard/api/inbox/conversation', () => ({
 describe('useGroupReplyNotice', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('keeps the link asked for the open conversation and reason', async () => {
-    ConversationApi.getGroupReplyNotice.mockResolvedValue({
-      data: { reason: 'elsewhere', thread_id: 42 },
+  it('keeps the notice asked for the open conversation, replaced on each ask', async () => {
+    const { load, noticeFor } = useGroupReplyNotice();
+    ConversationApi.getGroupReplyNotice.mockResolvedValueOnce({
+      data: { reason: 'group_off', thread_id: 42 },
     });
-    const { load, threadIdFor } = useGroupReplyNotice();
-
-    await load(7, 'elsewhere');
-
+    await load(7);
     expect(ConversationApi.getGroupReplyNotice).toHaveBeenCalledWith(7);
-    expect(threadIdFor(7, 'elsewhere')).toBe(42);
-    expect(threadIdFor(7, 'group_off')).toBeNull();
+    expect(noticeFor(7)).toEqual({ reason: 'group_off', thread_id: 42 });
+
+    ConversationApi.getGroupReplyNotice.mockResolvedValueOnce({
+      data: { reason: 'group_off', thread_id: null },
+    });
+    await load(7);
+    expect(noticeFor(7)).toEqual({ reason: 'group_off', thread_id: null });
   });
 
-  it('asks nothing without a reason, and keeps no link when the request fails', async () => {
-    const { load, threadIdFor } = useGroupReplyNotice();
+  it('asks nothing without a conversation, and keeps nothing when the request fails', async () => {
+    const { load, noticeFor } = useGroupReplyNotice();
 
-    await load(8, null);
+    await load(null);
     expect(ConversationApi.getGroupReplyNotice).not.toHaveBeenCalled();
 
-    ConversationApi.getGroupReplyNotice.mockRejectedValue(new Error('403'));
-    await load(8, 'elsewhere');
-    expect(threadIdFor(8, 'elsewhere')).toBeNull();
+    ConversationApi.getGroupReplyNotice.mockRejectedValueOnce(new Error('401'));
+    await load(8);
+    expect(noticeFor(8)).toBeNull();
   });
 });

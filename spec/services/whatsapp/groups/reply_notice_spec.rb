@@ -91,6 +91,24 @@ RSpec.describe Whatsapp::Groups::ReplyNotice do
     with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') { expect(notice(old_thread)).to be_nil }
   end
 
+  it 'is pushed again to the conversation left in a real inbox when the group is switched' do
+    old_thread = thread_in(first_row)
+    allow(ActionCableBroadcastJob).to receive(:perform_later)
+
+    enable(first_row)
+
+    expect(ActionCableBroadcastJob).to have_received(:perform_later)
+      .with(anything, 'conversation.updated', hash_including(id: old_thread.display_id, group_reply_reason: 'elsewhere'))
+  end
+
+  it 'carries the field with no reason while groups are off, so a merged update clears it' do
+    old_thread = thread_in(first_row)
+
+    with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
+      expect(old_thread.push_event_data).to include(group_reply_reason: nil)
+    end
+  end
+
   it 'travels in the cable update, without the viewer-dependent link' do
     old_thread = thread_in(first_row)
     enable(first_row)

@@ -19,6 +19,14 @@ class Whatsapp::Groups::ReplyNotice
     new(conversation).reason
   end
 
+  # Whether the conversation carries the field at all: a group contact's conversation in a real
+  # WhatsApp inbox, with the reason or nil, so an update that clears it reaches a dashboard that
+  # merges updates into what it has.
+  def self.carried_by?(conversation)
+    conversation.contact&.group_type_group? && conversation.inbox&.channel.is_a?(Channel::Whatsapp) &&
+      !Whatsapp::Groups::SystemInbox.system?(conversation.inbox)
+  end
+
   def initialize(conversation)
     @conversation = conversation
   end
@@ -47,8 +55,7 @@ class Whatsapp::Groups::ReplyNotice
 
   # The same conversations SendAs.reply_open closes in a real WhatsApp inbox.
   def applies?
-    conversation.contact&.group_type_group? && GroupAudience.groups_enabled? &&
-      conversation.inbox.channel.is_a?(Channel::Whatsapp) && !Whatsapp::Groups::SystemInbox.system?(conversation.inbox)
+    GroupAudience.groups_enabled? && self.class.carried_by?(conversation)
   end
 
   def thread_id(user_context)
