@@ -25,9 +25,10 @@ module AutomationRules::InboxCondition
       (INCLUDES + EXCLUDES + PRESENCE).include?(condition['filter_operator'])
   end
 
-  # Whether the conversation meets the condition.
-  def matches?(conversation, condition)
-    ids = inbox_ids(conversation)
+  # Whether the conversation meets the condition. memo keeps the inboxes read for the clauses of
+  # one evaluation; the next event reads them afresh.
+  def matches?(conversation, condition, memo = {})
+    ids = (memo[:inbox_ids] ||= inbox_ids(conversation))
     return ids.any? if condition['filter_operator'] == 'is_present'
     return ids.empty? if condition['filter_operator'] == 'is_not_present'
 

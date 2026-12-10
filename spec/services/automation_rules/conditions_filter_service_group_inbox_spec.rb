@@ -80,6 +80,31 @@ describe AutomationRules::ConditionsFilterService do
       expect(matches?(bad)).to be(false)
     end
 
+    it 'reads the group membership once for every inbox clause of one evaluation' do
+      both = rule('equal_to', [inbox_x])
+      both.conditions = [
+        { 'attribute_key' => 'inbox_id', 'filter_operator' => 'equal_to', 'values' => [inbox_z.id], 'query_operator' => 'OR' },
+        { 'attribute_key' => 'inbox_id', 'filter_operator' => 'not_equal_to', 'values' => [inbox_z.id], 'query_operator' => nil }
+      ]
+      allow(GroupAudience).to receive(:visible_rows).and_call_original
+
+      expect(matches?(both)).to be(true)
+      expect(GroupAudience).to have_received(:visible_rows).once
+    end
+
+    it 'keeps the armed waits of a rule whose stored alias is only rewritten on save' do
+      legacy = rule('equal_to', [inbox_x], event: 'conversation_updated').tap(&:save!)
+      legacy.update_column(:conditions, [legacy.conditions.first.merge('filter_operator' => 'contains')]) # rubocop:disable Rails/SkipsModelValidations
+      legacy.reload.update!(execution_delay: 30)
+      create(:automation_rule_pending_execution, account: account, automation_rule: legacy, conversation: group_conversation)
+      legacy.update_column(:conditions, [legacy.conditions.first.merge('filter_operator' => 'contains')]) # rubocop:disable Rails/SkipsModelValidations
+
+      legacy.reload.update!(name: 'renomeada')
+
+      expect(legacy.reload.conditions.first['filter_operator']).to eq('equal_to')
+      expect(legacy.pending_executions.armed.count).to eq(1)
+    end
+
     it 'never counts the system inbox, with groups switched off too' do
       conversation = group_conversation
       with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do

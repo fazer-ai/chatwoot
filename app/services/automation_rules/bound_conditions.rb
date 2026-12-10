@@ -10,9 +10,10 @@ module AutomationRules::BoundConditions
     AutomationRules::GroupTypeCondition.off?(condition['attribute_key']) || AutomationRules::InboxCondition.handles?(condition)
   end
 
-  def answer(conversation, condition)
+  # memo is shared by the clauses of one evaluation (AutomationRules::InboxCondition.matches?).
+  def answer(conversation, condition, memo = {})
     return AutomationRules::GroupTypeCondition.individual_matches?(condition) if AutomationRules::GroupTypeCondition.off?(condition['attribute_key'])
 
-    AutomationRules::InboxCondition.matches?(conversation, condition)
+    AutomationRules::InboxCondition.matches?(conversation, condition, memo)
   end
 end

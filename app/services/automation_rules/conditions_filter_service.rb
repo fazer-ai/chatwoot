@@ -210,8 +210,9 @@ class AutomationRules::ConditionsFilterService < FilterService
   private
 
   # Answered in Ruby and bound as a boolean, like Captain's answer (AutomationRules::BoundConditions).
+  # The memo lives as long as this evaluation: every clause and Captain pass reads one membership.
   def bound_query_string(query_hash, current_index)
-    @filter_values["value_#{current_index}"] = AutomationRules::BoundConditions.answer(@conversation, query_hash)
+    @filter_values["value_#{current_index}"] = AutomationRules::BoundConditions.answer(@conversation, query_hash, (@bound_memo ||= {}))
     " :value_#{current_index} #{query_hash['query_operator']} "
   end
 
