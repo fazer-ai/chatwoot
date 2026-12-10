@@ -83,3 +83,24 @@ describe('ConversationCard', () => {
     );
   });
 });
+
+describe('ConversationCard for a consolidated WhatsApp group', () => {
+  it('states the status of the entry, the most active replica', () => {
+    const wrapper = mountComponent({
+      status: 'open',
+      group_consolidated_ids: [1, 2],
+    });
+
+    expect(wrapper.find('[data-test-id="group-entry-status"]').exists()).toBe(
+      true
+    );
+  });
+
+  it('says nothing for a single conversation', () => {
+    const wrapper = mountComponent({ status: 'open' });
+
+    expect(wrapper.find('[data-test-id="group-entry-status"]').exists()).toBe(
+      false
+    );
+  });
+});
