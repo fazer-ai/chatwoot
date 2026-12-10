@@ -186,6 +186,14 @@ describe Whatsapp::Groups::Replicas do
       expect(conversation.reload.can_reply?).to be(true)
     end
 
+    it 'reads the switch again for a group it already answered about' do
+      contact = group_contact
+      expect(described_class.group?(contact)).to be(true)
+
+      contact.account.update!(settings: { 'whatsapp_group_replicas' => false })
+      expect(described_class.group?(contact)).to be(false)
+    end
+
     it 'keeps groups already filed in the system inbox there' do
       switch(false)
       other_jid = %w[120363000000000002 g.us].join('@')
