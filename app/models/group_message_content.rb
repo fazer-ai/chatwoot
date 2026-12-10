@@ -31,14 +31,9 @@ class GroupMessageContent < ApplicationRecord
   belongs_to :account
   belongs_to :group_contact, class_name: 'Contact'
   has_many :messages, dependent: :nullify, inverse_of: :group_message_content
-
-  # The row whose attachments are the file of every row that points here.
-  def attachments_message
-    return if attachments_message_id.nil?
-
-    @attachments_message = nil if @attachments_message&.id != attachments_message_id
-    @attachments_message ||= Message.find_by(id: attachments_message_id)
-  end
+  # The row whose attachments are the file of every row that points here. An association, so a
+  # thread's page preloads it (MessageFinder).
+  belongs_to :attachments_message, class_name: 'Message', optional: true
 
   # The record for this group message, created by the first replica to store it. Concurrent
   # deliveries of the same message through two inboxes race on the unique index, and the loser reads

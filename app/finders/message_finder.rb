@@ -20,7 +20,8 @@ class MessageFinder
   private
 
   def conversation_messages
-    @conversation.messages.includes(:attachments, :sent_via_inbox, :sender, sender: { avatar_attachment: [:blob] })
+    @conversation.messages.includes(:attachments, :sent_via_inbox, :sender, sender: { avatar_attachment: [:blob] },
+                                                                            group_message_content: { attachments_message: :attachments })
   end
 
   def messages
