@@ -31,6 +31,43 @@ RSpec.describe MessageTemplates::HookExecutionService do
         )
       end
 
+      it 'reopens a locked handoff conversation without scheduling Captain' do
+        allow(Captain::Conversation::ResponseBuilderJob).to receive(:perform_later)
+        Captain::Conversation::HumanHandoffLock.lock!(conversation, reason: 'prior handoff', category: 'customer_request')
+
+        create(:message, conversation: conversation, message_type: :incoming, account: account)
+
+        expect(Captain::Conversation::ResponseBuilderJob).not_to have_received(:perform_later)
+        expect(conversation.reload.status).to eq('open')
+      end
+
+      it 'does not reclaim an open locked handoff via prepare_captain_conversation' do
+        allow(Captain::Conversation::ResponseBuilderJob).to receive(:perform_later)
+        conversation.update!(status: :open, ai_assignee: nil, assignee_id: nil)
+        Captain::Conversation::HumanHandoffLock.lock!(conversation, reason: 'prior handoff', category: 'customer_request')
+
+        create(:message, conversation: conversation, message_type: :incoming, account: account)
+
+        conversation.reload
+        expect(Captain::Conversation::ResponseBuilderJob).not_to have_received(:perform_later)
+        expect(conversation.status).to eq('open')
+        expect(conversation.assignee_agent_bot_id).to be_nil
+        expect(conversation.ai_assignee).to be_nil
+        expect(Captain::Conversation::HumanHandoffLock.locked?(conversation)).to be(true)
+      end
+
+      it 'promotes an open unassigned conversation to Captain when unlocked' do
+        allow(Captain::Conversation::ResponseBuilderJob).to receive(:perform_later)
+        conversation.update!(status: :open, ai_assignee: nil, assignee_id: nil)
+
+        message = create(:message, conversation: conversation, message_type: :incoming, account: account)
+
+        conversation.reload
+        expect(conversation.status).to eq('pending')
+        expect(conversation.ai_assignee).to eq(assistant)
+        expect(Captain::Conversation::ResponseBuilderJob).to have_received(:perform_later).with(conversation, assistant, message.id)
+      end
+
       it 'passes the responding message id for Captain V2' do
         account.enable_features!(:captain_integration)
         allow(Captain::Conversation::ResponseBuilderJob).to receive(:perform_later)
@@ -103,10 +140,15 @@ RSpec.describe MessageTemplates::HookExecutionService do
           limits: { 'captain_responses' => 100 },
           custom_attributes: account.custom_attributes.merge('captain_responses_usage' => 100)
         )
+        conversation.update!(ai_assignee: assistant)
 
         create(:message, conversation: conversation, message_type: :incoming, account: account)
 
-        expect(conversation.reload.status).to eq('open')
+        conversation.reload
+        expect(conversation.status).to eq('open')
+        expect(conversation.assignee_agent_bot_id).to be_nil
+        expect(conversation.ai_assignee).to be_nil
+        expect(Captain::Conversation::HumanHandoffLock.locked?(conversation)).to be(true)
       end
 
       it 'does not send out of office message when Captain is handling' do
