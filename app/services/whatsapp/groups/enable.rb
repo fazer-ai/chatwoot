@@ -30,7 +30,7 @@ class Whatsapp::Groups::Enable
     # reply there: refused like a non-member.
     raise NotAMember, "inbox ##{inbox.id} does not handle groups" unless Whatsapp::Groups::Admission.handles_groups?(inbox)
 
-    Whatsapp::Groups::SystemInbox.row_for!(group_contact)
+    Whatsapp::Groups::SystemInbox.row_for!(group_contact) unless replica?
     changed = Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) { enable }
     return false unless changed
 
@@ -53,6 +53,8 @@ class Whatsapp::Groups::Enable
 
       if contact_inbox.group_enabled? || (@contact_id && contact_inbox.contact_id != @contact_id)
         false
+      elsif replica?
+        enable_replica
       else
         Whatsapp::Groups::SystemInbox.resume_filing!(group_contact, since: since) do
           contact_inbox.update!(group_enabled: true)
@@ -62,13 +64,30 @@ class Whatsapp::Groups::Enable
     end
   end
 
+  # A group filed in replicas (Whatsapp::Groups::Replicas) keeps its boundary on this inbox's own row:
+  # this replica files what the group sends from now on, never what it sent while it was off here.
+  def enable_replica
+    contact_inbox.update!(group_enabled: true)
+    Whatsapp::Groups::SystemInbox.move_boundary!(contact_inbox, since)
+    true
+  end
+
+  def replica?
+    return @replica if defined?(@replica)
+
+    @replica = Whatsapp::Groups::Replicas.group?(group_contact)
+  end
+
   # Never before the last time an administrator turned the group off by hand in any inbox
   # (Whatsapp::Groups::Disable stamps `group_hidden_at`): a boundary from before it, a gap the inbox
   # is importing or a live message replayed late, is from now, so what the group sent while it was
   # off is not kept. Read under the group's lock, after any disable that held it.
   def since
     since = @filed_since || Time.current
-    turned_off = ContactInbox.where(contact_id: group_contact.id).maximum(:group_hidden_at)
+    # A replica answers only for its own inbox: another inbox turning the group off says nothing
+    # about what this one files.
+    rows = replica? ? ContactInbox.where(id: contact_inbox.id) : ContactInbox.where(contact_id: group_contact.id)
+    turned_off = rows.maximum(:group_hidden_at)
     turned_off && since < turned_off ? Time.current : since
   end
 

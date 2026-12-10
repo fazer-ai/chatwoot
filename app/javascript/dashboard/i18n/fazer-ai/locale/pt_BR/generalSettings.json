@@ -33,6 +33,14 @@
           "LOGO_REMOVED": "Logo removida",
           "LOGO_ERROR": "Não foi possível atualizar a logo"
         }
+      },
+      "WHATSAPP_GROUP_REPLICAS": {
+        "TITLE": "Grupos do WhatsApp por caixa",
+        "NOTE": "Cada caixa com o grupo ligado ganha a própria conversa do grupo, com a atribuição, o bot, as automações e os relatórios dela. Vale para os grupos ligados depois de ativar.",
+        "API": {
+          "SUCCESS": "Configuração atualizada",
+          "ERROR": "Não foi possível atualizar a configuração"
+        }
       }
     },
     "UPDATE": {

@@ -152,7 +152,10 @@
       "ELSEWHERE": "Este grupo se responde en su propia conversación, no en esta.",
       "OPEN_GROUP": "Abrir la conversación del grupo"
     },
-    "SHOWN_INBOXES": "{count} bandejas de entrada"
+    "SHOWN_INBOXES": "{count} bandejas de entrada",
+    "GROUP_REPLICAS": {
+      "ALSO_IN": "También en"
+    }
   },
   "CONVERSATION_SIDEBAR": {
     "ACCORDION": {

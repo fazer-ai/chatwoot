@@ -38,6 +38,8 @@ class Whatsapp::Groups::ReplyNotice
     return 'number_left' if row.nil? || row.group_left?
     return 'unsupported' unless Whatsapp::Groups::Admission.handles_groups?(conversation.inbox)
     return 'group_off' unless row.group_enabled?
+    # A replica is answered where it is (Whatsapp::Groups::Replicas).
+    return if Whatsapp::Groups::Replicas.conversation?(conversation)
 
     'elsewhere'
   end

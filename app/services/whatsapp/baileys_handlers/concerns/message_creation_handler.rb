@@ -4,18 +4,22 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   private
 
   # The inbox a message is filed in: the account's system inbox while GroupRelayHandler files a
-  # group message, this one otherwise.
+  # group message, this one otherwise, a group's replica included.
   def filing_inbox
-    @filing_admission&.system_inbox || inbox
+    @filing_admission&.filing_inbox || inbox
   end
 
+  # Filing into the system inbox, for another inbox than the one delivering.
   def relaying?
-    @filing_admission.present?
+    @filing_admission.present? && !@filing_admission.replica?
   end
 
-  # A group message names the inbox that delivered it, which is where its file is fetched.
+  # A group message names the inbox that delivered it, which is where its file is fetched. In a
+  # replica, a message another of the account's numbers wrote names that number's inbox instead.
   def relay_content_attributes
-    relaying? ? { Whatsapp::Groups::Admission::DELIVERED_BY => inbox.id } : {}
+    return @replica_stamp || {} unless relaying?
+
+    { Whatsapp::Groups::Admission::DELIVERED_BY => inbox.id }
   end
 
   def build_and_save_message(conversation:, sender:, attach_media: false)
@@ -39,7 +43,9 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   def webhook_message_attributes(sender)
     {
       account_id: filing_inbox.account_id,
-      inbox_id: filing_inbox.id,
+      # A reaction to a message a replica filed before the account turned replicas off goes in that
+      # replica, with its conversation (GroupRelayHandler#relayed_reaction_conversation).
+      inbox_id: @filing_admission && @conversation ? @conversation.inbox_id : filing_inbox.id,
       source_id: raw_message_id,
       sender: incoming? ? sender : nil,
       message_type: incoming? ? :incoming : :outgoing,
@@ -228,6 +234,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   end
 
   def attach_media_to_message
+    # A group replica whose file another replica already holds reads it from there
+    # (MessageGroupContent): nothing to fetch, and nothing missing.
+    return if @filing_admission&.replica? && @filing_admission.shared_file?(raw_message_id)
+
     attachment_file = @group_media ? prefetched_group_media : download_attachment_file
     msg = unwrap_message_content(@raw_message[:message])
 

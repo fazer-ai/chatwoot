@@ -127,10 +127,18 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   def check_group_address!
     return if message.source_id.blank?
     return unless Whatsapp::Groups::SendAs.group_thread?(@conversation) || @conversation.inbox.channel.is_a?(Channel::Whatsapp)
+    return render json: { error: I18n.t('errors.whatsapp.group_replica_read_only') }, status: :unprocessable_entity if replica_read_only?
 
     Whatsapp::Groups::SendAs.ensure_group_address!(@conversation)
   rescue Whatsapp::Groups::SendAs::UnknownGroup => e
     render json: { error: e.message }, status: :unprocessable_entity
+  end
+
+  # A WhatsApp group replica (Whatsapp::Groups::Replicas) whose inbox no longer answers there changes
+  # nothing on WhatsApp either: no edit, no revoke.
+  def replica_read_only?
+    Whatsapp::Groups::Replicas.conversation?(@conversation) &&
+      (@conversation.contact.blocked? || !Whatsapp::Groups::Replicas.reply_open?(@conversation))
   end
 
   def send_as_route_without_pick?

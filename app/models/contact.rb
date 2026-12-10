@@ -144,6 +144,12 @@ class Contact < ApplicationRecord # rubocop:disable Metrics/ClassLength
       .where.missing(:conversations)
   }
 
+  # Forgets what Whatsapp::Groups::Replicas memoized about the group, like every other attribute.
+  def reload(*)
+    Whatsapp::Groups::Replicas.forget(self)
+    super
+  end
+
   def get_source_id(inbox_id)
     contact_inboxes.find_by!(inbox_id: inbox_id).source_id
   end
@@ -230,6 +236,9 @@ class Contact < ApplicationRecord # rubocop:disable Metrics/ClassLength
   # row in the system inbox carries the boundary, created here when the group was never on anywhere,
   # so a gap that shows it later starts no earlier (Whatsapp::Groups::SystemInbox.resume_filing!).
   def restart_group_filing
+    # A group filed in replicas keeps the boundary on each inbox's own row (Whatsapp::Groups::Replicas).
+    return contact_inboxes.each { |row| Whatsapp::Groups::SystemInbox.move_boundary!(row, Time.current) } if Whatsapp::Groups::Replicas.group?(self)
+
     Whatsapp::Groups::SystemInbox.move_boundary!(Whatsapp::Groups::SystemInbox.row_for!(self), Time.current)
   end
 

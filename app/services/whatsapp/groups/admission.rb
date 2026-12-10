@@ -10,7 +10,14 @@
 # system inbox (Whatsapp::Groups::SystemInbox), whichever member number delivered it, the ones the
 # group is off in included. A WhatsApp message id is the same for every participant, so the first
 # delivery writes and the others find it already stored.
+#
+# A group that files in replicas (Whatsapp::Groups::Replicas, #1128) is decided per inbox instead:
+# what this inbox's number delivers is filed in this inbox's replica, a normal conversation of the
+# inbox, while the group is on here. Each inbox files its own copy under its own chat lock, and the
+# copies share their content through GroupMessageContent.
 class Whatsapp::Groups::Admission
+  include Whatsapp::Groups::ReplicaFiling
+
   LOCK_WAIT = 5.seconds
   # Stamped on a filed message with the inbox that delivered it, which is where its file is fetched.
   DELIVERED_BY = 'group_delivered_by_inbox_id'.freeze
@@ -23,6 +30,16 @@ class Whatsapp::Groups::Admission
   end
 
   def group_contact = group_contact_inbox.contact
+
+  # Whether this group files in replicas rather than in the system inbox.
+  def replica?
+    return @replica if defined?(@replica)
+
+    @replica = Whatsapp::Groups::Replicas.group?(group_contact)
+  end
+
+  # The inbox a filed message goes into: this one for a replica, the system inbox otherwise.
+  def filing_inbox = replica? ? inbox : system_inbox
 
   # Throttled to a minute: a busy group would otherwise write the row on every message, and
   # the tab only shows how recent the activity is.
@@ -70,6 +87,8 @@ class Whatsapp::Groups::Admission
   # Whether what this inbox delivered is filed: the group is kept, and this inbox takes part in
   # groups at all (a session inbox converted to Cloud keeps its rows and delivers nothing).
   def filed?
+    return own_row_filed? if replica?
+
     self.class.kept?(group_contact) && self.class.handles_groups?(inbox)
   end
 
@@ -77,6 +96,7 @@ class Whatsapp::Groups::Admission
   # whose provider handles groups, and not blocked.
   def self.kept?(group_contact)
     return false if group_contact.blocked?
+    return active_rows(group_contact).any?(&:group_enabled?) if Whatsapp::Groups::Replicas.group?(group_contact)
     return false if Whatsapp::Groups::SystemInbox.row_for(group_contact).nil?
 
     active_rows(group_contact).any?(&:group_enabled?)
@@ -119,7 +139,7 @@ class Whatsapp::Groups::Admission
   # nothing kept it, whether a history import brings it or a live delivery that was queued or
   # replayed. Kept on the row rather than on the contact, whose attributes any agent can edit.
   def admits_history_at?(time)
-    since = system_row&.group_filed_since
+    since = replica? ? group_contact_inbox.group_filed_since : system_row&.group_filed_since
     # By the second, which is all a WhatsApp timestamp carries.
     since.nil? || time.nil? || time.to_i >= since.to_i
   end
@@ -129,8 +149,9 @@ class Whatsapp::Groups::Admission
   # too: the decision is read again once it is held, so a delivery that waited on the group going
   # off everywhere files nothing. Yields nothing, and returns nil, when the group stopped being
   # kept, or when what is being filed was sent (`sent_at`) before it was kept again.
-  def with_lock(sent_at: nil, ttl: Whatsapp::Session::Inbound::Locks::CHAT_LOCK_TTL)
+  def with_lock(sent_at: nil, ttl: Whatsapp::Session::Inbound::Locks::CHAT_LOCK_TTL, &)
     return unless filed? && admits_history_at?(sent_at)
+    return with_replica_lock(sent_at: sent_at, ttl: ttl, &) if replica?
 
     Whatsapp::Groups::SystemInbox.under_group_lock(group_contact, ttl: ttl) do
       refresh!
@@ -158,9 +179,13 @@ class Whatsapp::Groups::Admission
   # member got there first.
   def stored_message(*ids)
     ids = ids.flatten.compact_blank
-    return if ids.empty? || system_row.nil?
+    return if ids.empty?
+    return replica_messages.where(source_id: ids).order(:id).first if replica?
+    return if system_row.nil?
 
-    group_messages.where(source_id: ids).order(:id).first
+    # After the account turned replicas off, a message filed before that is still in this inbox's
+    # replica: it is what an edit or a revoke of it reaches, and what a late delivery of it repeats.
+    group_messages.where(source_id: ids).order(:id).first || replica_messages.where(source_id: ids).order(:id).first
   end
 
   # A send the group's conversation reserved the id for and has not confirmed yet: the echo of an
@@ -170,7 +195,9 @@ class Whatsapp::Groups::Admission
   # the group's history, and an old row a retry reserved a fresh id on is still found.
   def reserved_message(*ids)
     ids = ids.flatten.compact_blank
-    return if ids.empty? || system_row.nil?
+    return if ids.empty?
+    return replica_reserved(ids) if replica?
+    return if system_row.nil?
 
     group_messages.where(message_type: :outgoing).where.not(sent_via_inbox_id: nil)
                   .where("(content_attributes#>>'{}')::jsonb->>'pending_source_id' IN (?)", ids).order(:id).first
@@ -184,6 +211,8 @@ class Whatsapp::Groups::Admission
   # Looked up and created under the group row's database lock, held to the end of the transaction,
   # which every path that opens it takes (ConversationBuilder too), so two of them never open two.
   def group_conversation(archived: false, occurred_at: nil)
+    return replica_conversation(archived: archived, occurred_at: occurred_at) if replica?
+
     ContactInbox.transaction do
       system_row.lock!
       Whatsapp::Session::Inbound::ConversationFinder.new(
@@ -239,6 +268,8 @@ class Whatsapp::Groups::Admission
   # the group on, the departure stops the group being kept: the first member to hear it writes the
   # line, and the ones after it find the group no longer kept.
   def reports_events?(departing: [])
+    return true if replica?
+
     staying = self.class.active_rows(group_contact).reject { |row| departing.include?(row) }
     return true if departing.any? && staying.none?(&:group_enabled?)
 

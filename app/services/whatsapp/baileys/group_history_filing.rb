@@ -27,7 +27,7 @@ module Whatsapp::Baileys::GroupHistoryFiling
     # Nothing when the group is not kept (Admission#with_lock).
     admission.with_lock(ttl: inbound::Locks::IMPORT_CHAT_LOCK_TTL) { file_group_run(admission, admitted(admission, run), archived) } || []
   ensure
-    @filing_admission = @relayed_incoming = @sent_via_number = nil
+    @filing_admission = @relayed_incoming = @sent_via_number = @replica_stamp = nil
   end
 
   def file_group_run(admission, run, archived)
@@ -42,7 +42,7 @@ module Whatsapp::Baileys::GroupHistoryFiling
       @raw_message = raw
       sender = group_history_author(admission)
       add_group_member(@group_contact, sender) if sender
-      write(reaction_thread(raw, admission.system_inbox) || conversation, sender, raw)
+      write(reaction_thread(raw, admission.filing_inbox) || conversation, sender, raw)
     end
   end
 
@@ -52,15 +52,28 @@ module Whatsapp::Baileys::GroupHistoryFiling
     from_me = @raw_message.dig(:key, :fromMe) == true
     resolve_group_sender_contact unless from_me
     @sent_via_number = admission.account_author(from_me ? nil : @sender_contact, from_me: from_me)
+    return replica_history_author(admission, from_me) if admission.replica?
+
     @relayed_incoming = @sent_via_number.nil?
     @sender_contact if @relayed_incoming
+  end
+
+  # In a replica, as this phone saw it (GroupRelayHandler#replica_participant).
+  def replica_history_author(admission, from_me)
+    @replica_stamp = admission.replica_author_stamp(@sent_via_number)
+    @sent_via_number = nil
+    @relayed_incoming = !from_me
+    @sender_contact unless from_me
   end
 
   # What the group sent before its boundary is not kept, whenever an import brings it, and what
   # another member already filed is not filed twice.
   def admitted(admission, run)
     run = run.select { |raw| admission.admits_history_at?(sent_at_of(raw)) }
-    stored = admission.group_messages.where(source_id: run.filter_map { |raw| raw.dig(:key, :id) }).pluck(:source_id).to_set
+    ids = run.filter_map { |raw| raw.dig(:key, :id) }
+    stored = admission.replica_messages.where(source_id: ids).pluck(:source_id).to_set
+    # With the replicas off, what this inbox's replica filed before stays there and is not filed again.
+    stored.merge(admission.group_messages.where(source_id: ids).pluck(:source_id)) unless admission.replica? || admission.system_row.nil?
     run.reject { |raw| stored.include?(raw.dig(:key, :id)) }
   end
 end

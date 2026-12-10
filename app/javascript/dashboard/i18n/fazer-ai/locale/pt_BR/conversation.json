@@ -152,7 +152,10 @@
       "ELSEWHERE": "Este grupo é respondido na conversa dele, não nesta.",
       "OPEN_GROUP": "Abrir a conversa do grupo"
     },
-    "SHOWN_INBOXES": "{count} caixas de entrada"
+    "SHOWN_INBOXES": "{count} caixas de entrada",
+    "GROUP_REPLICAS": {
+      "ALSO_IN": "Também em"
+    }
   },
   "CONVERSATION_SIDEBAR": {
     "ACCORDION": {

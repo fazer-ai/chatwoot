@@ -92,6 +92,8 @@ json.group_disabled conversation.group_disabled? if conversation.group_type_grou
 json.group_reply_reason Whatsapp::Groups::ReplyNotice.reason_for(conversation) if Whatsapp::Groups::ReplyNotice.carried_by?(conversation)
 # The inboxes the group's conversation is seen through (GroupAudience), for the list filtered by inbox,
 # among those the requester sees (Conversations::AudienceNarrowing).
+# A group's replica (Whatsapp::Groups::Replicas) is answered through its own inbox, with no "Send as".
+json.group_replica true if Whatsapp::Groups::Replicas.conversation?(conversation)
 if conversation.group_type_group?
   json.audience_inbox_ids Conversations::ShownInbox.audience_ids(conversation, Conversations::AudienceNarrowing.ids_for(conversation, Current.user))
 end

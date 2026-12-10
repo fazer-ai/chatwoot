@@ -19,6 +19,9 @@ class AutomationRuleListener < BaseListener
   end
 
   def conversation_created(event)
+    # Opened by another of the account's numbers in a WhatsApp group replica: nobody to greet (#1128).
+    return if event.data[:conversation]&.opened_by_account_echo?
+
     process_conversation_event(event, 'conversation_created')
   end
 
@@ -359,7 +362,9 @@ class AutomationRuleListener < BaseListener
   # that already ran is terminal, so no sweep will read it. The arm is the only thing left that can.
   def arm_inactivity(event)
     message = event.data[:message]
-    return if message && (message.activity? || message.auto_reply_email?)
+    # Another of the account's numbers in a WhatsApp group replica is not the conversation coming
+    # alive: two inboxes' automated replies would otherwise keep re-arming each other (#1128).
+    return if message && (message.activity? || message.auto_reply_email? || message.account_echo?)
 
     conversation = message&.conversation || event.data[:conversation]
     ::AutomationRules::InactivityArmingService.new(
@@ -378,6 +383,6 @@ class AutomationRuleListener < BaseListener
 
   def ignore_message_created_event?(event)
     message = event.data[:message]
-    performed_by_automation?(event) || message.activity? || message.auto_reply_email?
+    performed_by_automation?(event) || message.activity? || message.auto_reply_email? || message.account_echo?
   end
 end

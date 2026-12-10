@@ -210,6 +210,12 @@ class ConversationApi extends ApiClient {
     return axios.get(`${this.url}/${conversationId}/group_reply_notice`);
   }
 
+  // The same WhatsApp group's conversations in the other inboxes this user may open
+  // (Whatsapp::Groups::Replicas).
+  getGroupReplicas(conversationId) {
+    return axios.get(`${this.url}/${conversationId}/group_replicas`);
+  }
+
   requestContactInfo(conversationId) {
     return axios.post(`${this.url}/${conversationId}/contact_info_request`);
   }

@@ -152,7 +152,10 @@
       "ELSEWHERE": "This group is answered in its own conversation, not in this one.",
       "OPEN_GROUP": "Open the group conversation"
     },
-    "SHOWN_INBOXES": "{count} inboxes"
+    "SHOWN_INBOXES": "{count} inboxes",
+    "GROUP_REPLICAS": {
+      "ALSO_IN": "Also in"
+    }
   },
   "CONVERSATION_SIDEBAR": {
     "ACCORDION": {

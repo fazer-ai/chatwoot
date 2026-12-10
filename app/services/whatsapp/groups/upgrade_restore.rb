@@ -55,12 +55,20 @@ class Whatsapp::Groups::UpgradeRestore
   end
 
   def group_ids
-    with_threads = Conversation.group_type_group.where(inbox_id: real_inbox_ids).select(:contact_id)
-    kept_by_migration = ContactInbox.group_enabled.where(inbox_id: real_inbox_ids)
-                                    .where.not(contact_id: ContactInbox.where(inbox_id: system_inbox_ids).select(:contact_id))
-                                    .select(:contact_id)
+    with_threads = Conversation.group_type_group.where(inbox_id: real_inbox_ids).where.not(contact_id: replica_groups).select(:contact_id)
     groups = Contact.group_type_group
     groups.where(id: with_threads).or(groups.where(id: kept_by_migration)).or(groups.where(id: split_in_system)).order(:id).pluck(:id)
+  end
+
+  # A group filed in replicas (Whatsapp::Groups::Replicas) has threads in real inboxes and rows on
+  # there with no system-inbox row by design: nothing of it is a thread to restore.
+  def replica_groups = Conversation.group_replicas.select(:contact_id)
+
+  def kept_by_migration
+    ContactInbox.group_enabled.where(inbox_id: real_inbox_ids)
+                .where.not(contact_id: ContactInbox.where(inbox_id: system_inbox_ids).select(:contact_id))
+                .where.not(contact_id: replica_groups)
+                .select(:contact_id)
   end
 
   # A group with more than one conversation in the system inbox, which .177.1 can leave (#1097), one

@@ -18,6 +18,7 @@
 #  updated_at                :datetime         not null
 #  account_id                :integer          not null
 #  conversation_id           :integer          not null
+#  group_message_content_id  :bigint
 #  inbox_id                  :integer          not null
 #  sender_id                 :bigint
 #  sent_via_inbox_id         :bigint
@@ -34,6 +35,7 @@
 #  index_messages_on_conversation_account_type_created  (conversation_id,account_id,message_type,created_at)
 #  index_messages_on_conversation_id                    (conversation_id)
 #  index_messages_on_created_at                         (created_at)
+#  index_messages_on_group_message_content_id           (group_message_content_id) WHERE (group_message_content_id IS NOT NULL)
 #  index_messages_on_inbox_id                           (inbox_id)
 #  index_messages_on_sender_and_created                 (sender_type,sender_id,created_at)
 #  index_messages_on_sender_type_and_sender_id          (sender_type,sender_id)
@@ -46,6 +48,7 @@ class Message < ApplicationRecord
   include MessageFilterHelpers
   include Liquidable
   include ScheduledMessageHandler
+  include MessageGroupContent
   NUMBER_OF_PERMITTED_ATTACHMENTS = 15
   BOT_SENDER_TYPES = %w[AgentBot Captain::Assistant].freeze
 

@@ -272,6 +272,8 @@ class ContactInbox < ApplicationRecord
         next if group_left_at.nil?
 
         marked = true
+        next rejoin_replica! if Whatsapp::Groups::Replicas.group?(contact)
+
         Whatsapp::Groups::SystemInbox.resume_filing!(contact) { update!(group_left_at: nil) }
       end
     end
@@ -279,6 +281,13 @@ class ContactInbox < ApplicationRecord
   end
 
   private
+
+  # A number back in a group filed in replicas files again in its own replica, from now on
+  # (Whatsapp::Groups::Replicas).
+  def rejoin_replica!
+    update!(group_left_at: nil)
+    Whatsapp::Groups::SystemInbox.move_boundary!(self, Time.current)
+  end
 
   # The migration that introduced the column deleted `group_left` from every contact, so
   # a truthy one can only have been written by a worker from the release before it: the

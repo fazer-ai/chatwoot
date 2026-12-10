@@ -19,6 +19,13 @@ class Whatsapp::Session::Inbound::ReactionStore
     @sent_via = sent_via
   end
 
+  # Content attributes the new row carries besides its own, as another of the account's numbers'
+  # reaction in a WhatsApp group replica does (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR).
+  def stamped(stamp)
+    @stamp = stamp
+    self
+  end
+
   # True when *this sender* still has a reaction on this target. Asked before the sender
   # is resolved, which is what keeps a removal aimed at nothing from creating a contact
   # on its way to doing nothing: scoped to the target alone, somebody else's reaction
@@ -76,7 +83,7 @@ class Whatsapp::Session::Inbound::ReactionStore
       in_reply_to_external_id: reaction.target_id,
       external_created_at: created_at,
       external_sender_name: ('WhatsApp' if reaction.from_me)
-    }.merge(Whatsapp::Groups::Admission::DELIVERED_BY => delivered_by&.id).compact
+    }.merge(Whatsapp::Groups::Admission::DELIVERED_BY => delivered_by&.id).merge(@stamp.to_h).compact
   end
 
   # WhatsApp delivers a removal as a reaction with an empty emoji. The stored row is

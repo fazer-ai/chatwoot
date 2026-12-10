@@ -24,6 +24,7 @@
 class Attachment < ApplicationRecord # rubocop:disable Metrics/ClassLength
   include Rails.application.routes.url_helpers
   include ComposedAttachmentChecks
+  include AttachmentGroupContent
 
   ACCEPTABLE_FILE_TYPES = %w[
     text/csv text/plain text/rtf text/xml

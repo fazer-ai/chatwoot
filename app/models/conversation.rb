@@ -65,6 +65,7 @@
 
 class Conversation < ApplicationRecord
   include JsonColumnMerge
+  include ConversationGroupReplica
   include Labelable
   include LlmFormattable
   include ReopenTeamAssigneeHandler

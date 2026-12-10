@@ -72,6 +72,8 @@ class Whatsapp::Session::Inbound::MessageAttributes
   def content_type = content&.wire_type
 
   def delivery
+    return @relay.replica_stamp if @relay&.replica?
+
     { Whatsapp::Groups::Admission::DELIVERED_BY => @relay&.delivered_by&.id }
   end
 

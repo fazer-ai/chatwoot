@@ -277,6 +277,11 @@ export default {
     isGroupConversation() {
       return this.currentChat?.group_type === 'group';
     },
+    // A group's conversation in the hidden system inbox, which names the number each reply leaves
+    // through ("Send as"). A group's replica is answered through its own inbox, like any other.
+    isGroupSendAsThread() {
+      return this.isGroupConversation && !this.currentChat?.group_replica;
+    },
     // The inbox is part of the target, not only the contact. A group contact is
     // account-scoped, so the same group can be open in two inboxes of one account, and
     // what the panel may do there is answered per inbox. Keyed on the contact alone,
@@ -338,7 +343,7 @@ export default {
     // is on in with its number still in it. Known once the picker has read the numbers.
     isGroupWithoutNumber() {
       return (
-        this.isGroupConversation &&
+        this.isGroupSendAsThread &&
         this.sendAsResolved &&
         !this.sendAsInboxId &&
         !this.isGroupDisabled
@@ -459,7 +464,7 @@ export default {
     // The inbox the reply leaves through decides how it is composed: in a WhatsApp group, the
     // number picked, which may be the only one the agent has.
     inbox() {
-      const sendingInboxId = this.isGroupConversation
+      const sendingInboxId = this.isGroupSendAsThread
         ? this.sendAsInboxId
         : this.inboxId;
       return this.$store.getters['inboxes/getInbox'](sendingInboxId);
@@ -1542,7 +1547,7 @@ export default {
     // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
     // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
     setSendAsInPayload(payload) {
-      if (!this.sendAsInboxId || !this.isGroupConversation || payload.private) {
+      if (!this.sendAsInboxId || !this.isGroupSendAsThread || payload.private) {
         return payload;
       }
       return { ...payload, sendAsInboxId: this.sendAsInboxId };
@@ -1820,7 +1825,7 @@ export default {
       @execute-copilot-action="executeCopilotAction"
     />
     <GroupSendAsPicker
-      v-if="isGroupConversation && groupContactId"
+      v-if="isGroupSendAsThread && groupContactId"
       v-show="!isOnPrivateNote"
       :key="currentChat.id"
       v-model="sendAsInboxId"
@@ -2006,7 +2011,7 @@ export default {
         :portal-slug="connectedPortalSlug"
         :new-conversation-modal-active="newConversationModalActive"
         :show-schedule-options="
-          !isPrivate && (!isGroupConversation || !!sendAsInboxId)
+          !isPrivate && (!isGroupSendAsThread || !!sendAsInboxId)
         "
         @select-whatsapp-template="openWhatsappTemplateModal"
         @select-content-template="openContentTemplateModal"
@@ -2040,7 +2045,7 @@ export default {
       :inbox-id="inbox.id"
       :initial-content="message"
       :initial-attachment="attachedFiles[0] || null"
-      :send-as-inbox-id="isGroupConversation ? sendAsInboxId : null"
+      :send-as-inbox-id="isGroupSendAsThread ? sendAsInboxId : null"
       @scheduled-message-created="onScheduledMessageCreated"
     />
     <ConversationResolveAttributesModal

@@ -21,6 +21,17 @@ describe('chatInboxId', () => {
     expect(groupPerspective(2)).toBe(7);
     expect(chatInboxId(chat)).toBe(7);
   });
+
+  it("reads a group's replica from its own inbox, whatever number was picked elsewhere", () => {
+    const replica = {
+      id: 3,
+      inbox_id: 12,
+      group_type: 'group',
+      group_replica: true,
+    };
+    setGroupPerspective(3, 7);
+    expect(chatInboxId(replica)).toBe(12);
+  });
 });
 
 describe('panelInboxId', () => {
