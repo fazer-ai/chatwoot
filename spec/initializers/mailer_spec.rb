@@ -9,11 +9,14 @@ require 'rails_helper'
 RSpec.describe 'config/initializers/mailer.rb' do
   let(:initializer) { Rails.root.join('config/initializers/mailer.rb') }
 
+  # Loading the initializer again rewrites the mailer configuration, so every key it sets is put
+  # back afterwards for the specs that run next.
   def delivery_method_with(env)
+    saved = Rails.application.config.action_mailer.to_h.slice(:delivery_method, :smtp_settings, :default_url_options)
     with_modified_env(env) { load initializer }
     Rails.application.config.action_mailer.delivery_method
   ensure
-    Rails.application.config.action_mailer.delivery_method = :test
+    saved.each { |key, value| Rails.application.config.action_mailer[key] = value }
   end
 
   it 'boots the test environment delivering with :test' do
