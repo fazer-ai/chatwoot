@@ -3,11 +3,13 @@ import { useI18n } from 'vue-i18n';
 import { useMapGetter } from 'dashboard/composables/store';
 import { SHORTCUT_KEYS } from 'dashboard/components/widgets/modal/constants';
 import { shortcutKeys } from 'dashboard/modules/command-bar/commands';
-
-const DOCS_URL = 'https://www.chatwoot.com/hc/user-guide/en';
+import {
+  FAZER_AI_DOCS_PATHS,
+  fazerAiDocsUrl,
+} from 'shared/helpers/fazerAiDocs';
 
 export function useHelpCommands() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const isCustomBranded = useMapGetter('globalConfig/isACustomBrandedInstance');
 
   const helpCommands = computed(() => {
@@ -21,7 +23,13 @@ export function useHelpCommands() {
               title: t('SIDEBAR_ITEMS.DOCS'),
               section,
               icon: 'i-lucide-book',
-              run: () => window.open(DOCS_URL, '_blank', 'noopener'),
+              // The same destination as the profile menu's Docs item.
+              run: () =>
+                window.open(
+                  fazerAiDocsUrl(FAZER_AI_DOCS_PATHS.CHATWOOT, locale.value),
+                  '_blank',
+                  'noopener'
+                ),
             },
           ]),
       {
