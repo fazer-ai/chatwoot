@@ -78,8 +78,16 @@ class Conversations::EventDataPresenter < SimpleDelegator
       **push_timestamps,
       **group_audience_data,
       **whatsapp_missing_data,
+      **group_reply_data,
       **redirect_origin_data
     }
+  end
+
+  # Same field, on the same terms, as the conversation partial (Whatsapp::Groups::ReplyNotice).
+  def group_reply_data
+    return {} unless Whatsapp::Groups::ReplyNotice.carried_by?(self)
+
+    { group_reply_reason: Whatsapp::Groups::ReplyNotice.reason_for(self) }
   end
 
   # Whether no number keeps the WhatsApp group any more, and the inboxes it is seen through

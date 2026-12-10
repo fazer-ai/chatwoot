@@ -40,6 +40,8 @@ import { mapGetters } from 'vuex';
 
 // mixins
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
+import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
+import { useGroupReplyNotice } from 'dashboard/composables/useGroupReplyNotice';
 import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
 import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
 
@@ -197,8 +199,11 @@ export default {
       if (e.clipboardData?.files.length) revealReplyBox();
     });
 
+    const groupReplyNotice = useGroupReplyNotice();
+
     return {
       ...useCampaignHistory(),
+      groupReplyNotice,
       olderConversation,
       newerConversation,
       openConversation,
@@ -353,7 +358,40 @@ export default {
     instagramRestrictionStatusUrl() {
       return META_RESTRICTION_STATUS_URL;
     },
+    // Why a WhatsApp group's conversation left in a real inbox is closed there
+    // (Whatsapp::Groups::ReplyNotice on the server). A phone-paired inbox has no
+    // 24-hour window, so it takes the place of the reply window's notice.
+    // The answer asked for this conversation wins over the payload's, which a
+    // cached row may still hold from before a switch.
+    // The open conversation while it carries a reason, a new object on each of its
+    // updates, which is when the notice is asked again.
+    groupReplyChat() {
+      return this.currentChat?.group_reply_reason ? this.currentChat : null;
+    },
+    groupReplyAnswer() {
+      return this.groupReplyNotice.noticeFor(this.currentChat?.id);
+    },
+    groupReplyReason() {
+      if (!this.currentChat?.group_reply_reason) return null;
+      return (
+        this.groupReplyAnswer?.reason || this.currentChat.group_reply_reason
+      );
+    },
+    groupReplyThreadId() {
+      return this.groupReplyAnswer?.thread_id || null;
+    },
     replyWindowBannerMessage() {
+      if (this.groupReplyReason) {
+        const messages = {
+          number_left: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.NUMBER_LEFT'),
+          unsupported: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.UNSUPPORTED'),
+          group_off: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.GROUP_OFF'),
+        };
+        return (
+          messages[this.groupReplyReason] ||
+          this.$t('CONVERSATION.GROUP_REPLY_NOTICE.ELSEWHERE')
+        );
+      }
       if (this.isAWhatsAppChannel) {
         return this.$t('CONVERSATION.TWILIO_WHATSAPP_CAN_REPLY');
       }
@@ -376,6 +414,7 @@ export default {
       return this.$t('CONVERSATION.CANNOT_REPLY');
     },
     replyWindowLink() {
+      if (this.groupReplyReason) return '';
       if (this.isAFacebookInbox || this.isAnInstagramChannel) {
         return REPLY_POLICY.FACEBOOK;
       }
@@ -391,6 +430,7 @@ export default {
       return '';
     },
     replyWindowLinkText() {
+      if (this.groupReplyReason) return '';
       if (
         this.isAWhatsAppChannel ||
         this.isAFacebookInbox ||
@@ -599,6 +639,14 @@ export default {
   },
 
   watch: {
+    // Every update of the open conversation, not only a change of its reason: a
+    // switch in another inbox changes who may open the group's conversation.
+    groupReplyChat: {
+      immediate: true,
+      handler(chat) {
+        if (chat) this.groupReplyNotice.load(chat.id);
+      },
+    },
     isCampaignHistoryReady(ready) {
       if (!ready) return;
       this.onScrollToMessage({ messageId: this.$route.query.messageId });
@@ -972,6 +1020,16 @@ export default {
         return false;
       });
     },
+    onOpenGroupThread() {
+      this.$router.push(
+        frontendURL(
+          conversationUrl({
+            accountId: this.currentChat.account_id,
+            id: this.groupReplyThreadId,
+          })
+        )
+      );
+    },
     onOpenGroupsEnabledLink() {
       window.open(wootConstants.FAZER_AI_GUIDES_URL, '_blank');
     },
@@ -1064,6 +1122,10 @@ export default {
         :banner-message="replyWindowBannerMessage"
         :href-link="replyWindowLink"
         :href-link-text="replyWindowLinkText"
+        :has-action-button="!!groupReplyThreadId"
+        :action-button-label="$t('CONVERSATION.GROUP_REPLY_NOTICE.OPEN_GROUP')"
+        data-testid="reply-window-banner"
+        @primary-action="onOpenGroupThread"
       />
       <Banner
         v-if="hasDuplicateInstagramInbox"

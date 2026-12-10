@@ -46,8 +46,12 @@ class Whatsapp::Groups::AudienceChange
   # The conversation itself was not saved, and an open dashboard would keep the group's previous
   # state (the notice in place of the composer, the numbers to send as) until a reload. Pushed to
   # the dashboards only: no automation or webhook takes it for a change of the conversation.
+  # The group's conversations, and those of the group contact left in a real WhatsApp inbox, whose
+  # notice of why they are closed there (Whatsapp::Groups::ReplyNotice) changes with the switches.
   def refresh_dashboards
-    conversations.each do |conversation|
+    left_in_real_inboxes = @group_contact.conversations.where.not(group_type: :group)
+                                         .where(inbox_id: Inbox.where(channel_type: 'Channel::Whatsapp').select(:id))
+    (conversations + left_in_real_inboxes.to_a).each do |conversation|
       ActionCableListener.instance.conversation_updated(Events::Base.new(CONVERSATION_UPDATED, Time.zone.now, conversation: conversation.reload))
     end
   end

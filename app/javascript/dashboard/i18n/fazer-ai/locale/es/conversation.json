@@ -13,7 +13,8 @@
       "ANNOUNCEMENT_MODE_RESTRICTED": "Solo los administradores pueden enviar mensajes en este grupo",
       "GROUP_NO_NUMBER_RESTRICTED": "Ninguna de sus bandejas puede enviar en este grupo.",
       "GROUPS_DISABLED_RESTRICTED": "Los mensajes de grupo están desactivados: actívelos gratis",
-      "GROUP_DISABLED_RESTRICTED": "Grupo desactivado. Actívalo en una bandeja para responder."
+      "GROUP_DISABLED_RESTRICTED": "Grupo desactivado. Actívalo en una bandeja para responder.",
+      "GROUP_REPLY_RESTRICTED": "Las respuestas a este grupo no salen por esta conversación. Mira el aviso de arriba."
     },
     "REPLYBOX": {
       "SCHEDULE_SEND": "Programar envío",
@@ -144,6 +145,13 @@
       "SENT_VIA": "Enviado por {inboxName}"
     },
     "GROUP_DISABLED_BANNER": "Grupo desactivado en todas las bandejas. Sus mensajes nuevos no se guardan.",
+    "GROUP_REPLY_NOTICE": {
+      "NUMBER_LEFT": "El número de esta bandeja salió del grupo, así que esta conversación ya no se puede responder aquí.",
+      "UNSUPPORTED": "Esta bandeja no participa en grupos de WhatsApp, así que esta conversación de grupo no se puede responder aquí.",
+      "GROUP_OFF": "Este grupo está desactivado en esta bandeja, así que no se puede responder por ella. Un administrador puede activarlo en la configuración de la bandeja, pestaña Grupos.",
+      "ELSEWHERE": "Este grupo se responde en su propia conversación, no en esta.",
+      "OPEN_GROUP": "Abrir la conversación del grupo"
+    },
     "SHOWN_INBOXES": "{count} bandejas de entrada"
   },
   "CONVERSATION_SIDEBAR": {

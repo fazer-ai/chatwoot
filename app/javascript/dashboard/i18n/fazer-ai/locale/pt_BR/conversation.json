@@ -13,7 +13,8 @@
       "ANNOUNCEMENT_MODE_RESTRICTED": "Apenas administradores têm permissão para enviar mensagens neste grupo",
       "GROUP_NO_NUMBER_RESTRICTED": "Nenhuma das suas caixas pode enviar neste grupo.",
       "GROUPS_DISABLED_RESTRICTED": "As mensagens de grupo estão desativadas — ative gratuitamente",
-      "GROUP_DISABLED_RESTRICTED": "Grupo desabilitado. Ligue o grupo numa caixa para responder."
+      "GROUP_DISABLED_RESTRICTED": "Grupo desabilitado. Ligue o grupo numa caixa para responder.",
+      "GROUP_REPLY_RESTRICTED": "Respostas a este grupo não saem por esta conversa. Veja o aviso acima."
     },
     "REPLYBOX": {
       "SCHEDULE_SEND": "Agendar envio",
@@ -144,6 +145,13 @@
       "SENT_VIA": "Enviada por {inboxName}"
     },
     "GROUP_DISABLED_BANNER": "Grupo desabilitado em todas as caixas. Mensagens novas dele não são guardadas.",
+    "GROUP_REPLY_NOTICE": {
+      "NUMBER_LEFT": "O número desta caixa saiu do grupo, então esta conversa não pode mais ser respondida aqui.",
+      "UNSUPPORTED": "Esta caixa não participa de grupos do WhatsApp, então esta conversa de grupo não pode ser respondida aqui.",
+      "GROUP_OFF": "Este grupo está desligado nesta caixa, então não dá para responder por ela. Um administrador pode ligar o grupo nas configurações da caixa, aba Grupos.",
+      "ELSEWHERE": "Este grupo é respondido na conversa dele, não nesta.",
+      "OPEN_GROUP": "Abrir a conversa do grupo"
+    },
     "SHOWN_INBOXES": "{count} caixas de entrada"
   },
   "CONVERSATION_SIDEBAR": {
