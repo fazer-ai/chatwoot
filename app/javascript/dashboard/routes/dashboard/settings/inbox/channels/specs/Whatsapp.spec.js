@@ -212,6 +212,22 @@ describe('Whatsapp.vue (convert mode)', () => {
       expect(guidePaths(wrapper)).toEqual(['/docs/chatwoot/guides/whatsapp']);
     });
 
+    // Without embedded signup configured, the official API opens the manual setup: the fork's
+    // form when converting, upstream's guided setup when creating.
+    it.each([
+      ['convert', {}, '.CloudWhatsapp-stub'],
+      ['create', { mode: 'create', inbox: null }, '.WhatsappManualSetup-stub'],
+    ])(
+      'is linked from the manual Cloud API setup in %s mode',
+      async (_mode, overrides, form) => {
+        setRouteProvider('whatsapp');
+        const wrapper = mountWhatsapp(overrides, {});
+        await flushPromises();
+        expect(wrapper.find(form).exists()).toBe(true);
+        expect(guidePaths(wrapper)).toEqual(['/docs/chatwoot/guides/whatsapp']);
+      }
+    );
+
     it('is not linked from the forms the guide does not cover', async () => {
       setRouteProvider('twilio');
       const wrapper = mountWhatsapp({ mode: 'create', inbox: null });

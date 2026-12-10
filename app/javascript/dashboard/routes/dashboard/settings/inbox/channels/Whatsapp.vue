@@ -352,6 +352,9 @@ const handleManualLinkClick = () => {
           </span>
         </div>
       </Banner>
+      <FazerAiDocsLink :path="FAZER_AI_DOCS_PATHS.WHATSAPP" class="mb-4">
+        {{ $t('FAZER_AI_DOCS.WHATSAPP') }}
+      </FazerAiDocsLink>
       <!-- The guided setup creates an inbox. Converting keeps the fork's form, which knows the inbox it is converting. -->
       <CloudWhatsapp v-if="isConvertMode" :mode="mode" :inbox="inbox" />
       <WhatsappManualSetup v-else />
