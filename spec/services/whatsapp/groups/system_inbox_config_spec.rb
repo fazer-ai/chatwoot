@@ -124,7 +124,8 @@ describe 'WhatsApp groups system inbox configuration and visibility' do # ruboco
       expect(a_request(:post, /send-message/)).not_to have_been_made
     end
 
-    it '[B13] a rule on X does not match the group, a rule on the system inbox does' do
+    # #1087 turned this around: the condition asks about the inboxes the group is on in.
+    it '[B13] a rule on X matches the group on in X, a rule on the system inbox does not' do
       group_on_in(inbox_x)
       rule_for = lambda do |inbox|
         create(:automation_rule, account: account, event_name: 'conversation_updated',
@@ -133,8 +134,8 @@ describe 'WhatsApp groups system inbox configuration and visibility' do # ruboco
       end
       matches = ->(rule) { AutomationRules::ConditionsFilterService.new(rule, group_conversation, { changed_attributes: {} }).perform }
 
-      expect(matches.call(rule_for.call(inbox_x))).to be_falsey
-      expect(matches.call(rule_for.call(system_inbox))).to be_truthy
+      expect(matches.call(rule_for.call(inbox_x))).to be_truthy
+      expect(matches.call(rule_for.call(system_inbox))).to be_falsey
     end
 
     it '[A14] a scheduled message stores its number when scheduled, goes out through it, and fails with the reason once it cannot' do

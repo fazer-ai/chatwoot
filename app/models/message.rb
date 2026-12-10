@@ -294,7 +294,12 @@ class Message < ApplicationRecord
       status: status
     }
     data[:attachments] = attachments.map(&:push_event_data) if attachments.present?
-    data
+    data.merge(group_webhook_data)
+  end
+
+  # A WhatsApp group's outgoing message names the account's number it went through (#1087).
+  def group_webhook_data
+    sent_via_inbox_id.present? ? { sent_via_inbox_id: sent_via_inbox_id } : {}
   end
 
   # Method to get content with survey URL for outgoing channel delivery
