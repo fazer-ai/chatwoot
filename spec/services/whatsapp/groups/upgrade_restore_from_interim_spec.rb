@@ -266,15 +266,18 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
         AutomationRules::ConditionsFilterService.new(rule.reload, conversation, { changed_attributes: changed }).perform
       end
 
+      # The other inbox is one the group is not in: a group answers the Inbox condition by the real
+      # inboxes it is on (#1087), so only the archive branch could have matched it.
       it 'keeps running for the other inbox, and no longer for the group' do
-        either = rule_with(condition('inbox_id', [archive.id], 'OR'), condition('inbox_id', [first_inbox.id]))
+        other_inbox = create(:inbox, account: account)
+        either = rule_with(condition('inbox_id', [archive.id], 'OR'), condition('inbox_id', [other_inbox.id]))
         group_thread
 
         restore
 
         expect(either.reload).to be_active
         expect(either).to be_valid
-        expect(matches?(either, sales_thread)).to be(true)
+        expect(matches?(either, create(:conversation, account: account, inbox: other_inbox))).to be(true)
         expect(matches?(either, group_thread)).to be(false)
       end
 
