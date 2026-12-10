@@ -7,6 +7,11 @@ module AccountWhatsappGroupReplicas
     after_update_commit :return_groups_to_system_inbox, if: :whatsapp_group_replicas_turned_off?
   end
 
+  # Cast, so the Super Admin form's "true"/"false" and the settings API's booleans store the same.
+  def whatsapp_group_replicas=(value)
+    super(ActiveModel::Type::Boolean.new.cast(value))
+  end
+
   private
 
   def whatsapp_group_replicas_turned_off?
