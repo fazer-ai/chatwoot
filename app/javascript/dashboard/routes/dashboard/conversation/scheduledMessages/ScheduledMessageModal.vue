@@ -21,6 +21,8 @@ import Switch from 'dashboard/components-next/switch/Switch.vue';
 import ScheduleDateShortcuts from './ScheduleDateShortcuts.vue';
 import RecurrenceDropdown from './RecurrenceDropdown.vue';
 import RecurrenceCustomModal from './RecurrenceCustomModal.vue';
+import FazerAiDocsLink from 'dashboard/components-next/fazer-ai-docs/FazerAiDocsLink.vue';
+import { FAZER_AI_DOCS_PATHS } from 'shared/helpers/fazerAiDocs';
 
 const props = defineProps({
   show: {
@@ -581,6 +583,13 @@ watch(
           t('SCHEDULED_MESSAGES.MODAL.SEND_AS', { inboxName: sendAsInboxName })
         }}
       </p>
+
+      <FazerAiDocsLink
+        :path="FAZER_AI_DOCS_PATHS.SCHEDULED_MESSAGES"
+        class="-mt-4 self-start"
+      >
+        {{ t('FAZER_AI_DOCS.SCHEDULED_MESSAGES') }}
+      </FazerAiDocsLink>
 
       <div class="flex flex-col gap-2">
         <span class="text-sm font-medium text-n-slate-12">

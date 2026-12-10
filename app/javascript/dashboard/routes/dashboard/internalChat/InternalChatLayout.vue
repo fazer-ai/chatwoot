@@ -8,6 +8,8 @@ import Icon from 'dashboard/components-next/icon/Icon.vue';
 import ChannelSidebar from './ChannelSidebar.vue';
 import ChannelView from './ChannelView.vue';
 import { useInternalChatSidebar } from 'dashboard/composables/useInternalChatSidebar';
+import FazerAiDocsLink from 'dashboard/components-next/fazer-ai-docs/FazerAiDocsLink.vue';
+import { FAZER_AI_DOCS_PATHS } from 'shared/helpers/fazerAiDocs';
 
 const store = useStore();
 const route = useRoute();
@@ -100,6 +102,9 @@ onMounted(async () => {
         <p class="text-xs text-n-slate-10">
           {{ t('INTERNAL_CHAT.EMPTY_STATE.SUBTITLE') }}
         </p>
+        <FazerAiDocsLink :path="FAZER_AI_DOCS_PATHS.INTERNAL_CHAT" class="mt-2">
+          {{ t('FAZER_AI_DOCS.INTERNAL_CHAT') }}
+        </FazerAiDocsLink>
       </div>
     </div>
   </div>
