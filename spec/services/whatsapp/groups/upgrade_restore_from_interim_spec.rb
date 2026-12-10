@@ -246,34 +246,61 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     end
 
     # Bug: a rule that named it in one OR branch was turned off whole, and its other branches (another
-    # inbox, a label) stopped running too. Decided by Gabriel on 10/12/2026: only the branch goes.
-    it 'keeps the other OR branches of a rule that named it' do
-      condition = lambda do |key, values, operator = nil, **extra|
+    # inbox, a label) stopped running too. Decided by Gabriel on 10/12/2026: only that part stops.
+    context 'with a rule that named it in one branch' do
+      let(:archive) { system_inbox }
+      let(:sales_thread) { create(:conversation, account: account, inbox: first_inbox) }
+      let(:group_thread) { system_thread }
+
+      def condition(key, values, operator = nil, **extra)
         { 'attribute_key' => key, 'filter_operator' => 'equal_to', 'values' => values, 'query_operator' => operator }
           .merge(extra.transform_keys(&:to_s))
       end
-      rule_with = lambda do |*conditions|
-        create(:automation_rule, account: account, event_name: 'message_created', conditions: conditions,
+
+      def rule_with(*conditions)
+        create(:automation_rule, account: account, event_name: 'conversation_updated', conditions: conditions,
                                  actions: [{ 'action_name' => 'send_webhook_event', 'action_params' => ['https://example.com/rule'] }])
       end
-      either = rule_with.call(condition.call('inbox_id', [system_inbox.id], 'or'), condition.call('inbox_id', [first_inbox.id]))
-      branches = rule_with.call(condition.call('inbox_id', [system_inbox.id], 'and'), condition.call('status', ['open'], 'or'),
-                                condition.call('inbox_id', [second_inbox.id], 'and'), condition.call('status', ['pending']))
-      attribute = rule_with.call(condition.call('inbox_id', [system_inbox.id], nil, custom_attribute_type: 'contact_attribute'))
-      changed = rule_with.call(condition.call('inbox_id', [first_inbox.id], 'and'),
-                               condition.call('status', ['open'], 'or').merge('filter_operator' => 'attribute_changed'),
-                               condition.call('inbox_id', [system_inbox.id]))
-      attribute_before = attribute.attributes
 
-      restore
+      def matches?(rule, conversation, changed = {})
+        AutomationRules::ConditionsFilterService.new(rule.reload, conversation, { changed_attributes: changed }).perform
+      end
 
-      expect(either.reload).to be_active
-      expect(either.conditions).to eq([condition.call('inbox_id', [first_inbox.id])])
-      expect(branches.reload).to be_active
-      expect(branches.conditions).to eq([condition.call('inbox_id', [second_inbox.id], 'and'), condition.call('status', ['pending'])])
-      expect(attribute.reload.attributes).to eq(attribute_before)
-      # The last condition the query is built from ends it: a condition on a change is read apart.
-      expect(changed.reload.conditions.first['query_operator']).to be_nil
+      it 'keeps running for the other inbox, and no longer for the group' do
+        either = rule_with(condition('inbox_id', [archive.id], 'OR'), condition('inbox_id', [first_inbox.id]))
+        group_thread
+
+        restore
+
+        expect(either.reload).to be_active
+        expect(either).to be_valid
+        expect(matches?(either, sales_thread)).to be(true)
+        expect(matches?(either, group_thread)).to be(false)
+      end
+
+      it 'keeps the order and the operators, a condition on a change included' do
+        resolved = { 'status' => %w[open resolved] }
+        changed = rule_with(condition('status', { 'from' => ['open'], 'to' => ['resolved'] }, 'AND').merge('filter_operator' => 'attribute_changed'),
+                            condition('inbox_id', [archive.id, first_inbox.id]))
+        before = changed.conditions
+        third_thread = create(:conversation, account: account, inbox: second_inbox)
+
+        restore
+
+        expect(changed.reload.conditions).to eq([before.first, before.last.merge('values' => [first_inbox.id])])
+        expect(changed).to be_valid
+        expect(matches?(changed, sales_thread, resolved)).to be(true)
+        expect(matches?(changed, third_thread, resolved)).to be(false)
+      end
+
+      it 'leaves alone a contact attribute called inbox_id' do
+        attribute = rule_with(condition('inbox_id', [archive.id], nil, custom_attribute_type: 'contact_attribute'))
+        before = attribute.attributes
+
+        restore
+
+        expect(attribute.reload.attributes).to eq(before)
+      end
     end
 
     # Bug: on Enterprise its Captain assistant went on being sent resolved group transcripts.
