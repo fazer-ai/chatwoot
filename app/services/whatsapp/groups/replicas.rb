@@ -79,7 +79,7 @@ module Whatsapp::Groups::Replicas
   def siblings(conversation, user_context)
     return [] unless conversation?(conversation)
 
-    ids = Conversation.where(account_id: conversation.account_id, contact_id: conversation.contact_id)
+    ids = Conversation.group_replicas.where(account_id: conversation.account_id, contact_id: conversation.contact_id)
                       .where.not(inbox_id: conversation.inbox_id).group(:inbox_id).maximum(:id).values
     Conversation.where(id: ids).includes(:inbox).order(:inbox_id).select do |sibling|
       Whatsapp::Groups::SystemInbox.system?(sibling.inbox) ? false : ConversationPolicy.new(user_context, sibling).show?

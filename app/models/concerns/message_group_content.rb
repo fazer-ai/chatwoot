@@ -18,11 +18,22 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   SHARED_COLUMNS = %w[content processed_message_content].freeze
 
   class_methods do
-    # A search predicate on the message's text that also finds a group replica's row by the text its
-    # GroupMessageContent holds. `operator` is what follows the column (`ILIKE :search`).
-    def content_search_sql(operator)
-      shared = "SELECT group_message_contents.id FROM group_message_contents WHERE group_message_contents.content #{operator}"
-      "(messages.content #{operator} OR messages.group_message_content_id IN (#{shared}))"
+    # A search predicate on the message's text that finds a group replica's row by the text its
+    # GroupMessageContent holds, which is the row's text while it points there. `operator` is what
+    # follows the column (`ILIKE :search`), the shared side limited to the account.
+    def content_search_sql(operator, account_id:)
+      shared = 'SELECT group_message_contents.id FROM group_message_contents ' \
+               "WHERE group_message_contents.account_id = #{Integer(account_id)} AND group_message_contents.content #{operator}"
+      "((messages.group_message_content_id IS NULL AND messages.content #{operator}) OR messages.group_message_content_id IN (#{shared}))"
+    end
+
+    # A message column in SQL as the readers see it: a shared text is the record's while the row points
+    # at one (a WhatsApp group replica's), any other column the row's.
+    def column_text_sql(column)
+      return "messages.#{column}" unless SHARED_COLUMNS.include?(column.to_s)
+
+      "COALESCE((SELECT group_message_contents.#{column} FROM group_message_contents " \
+        "WHERE group_message_contents.id = messages.group_message_content_id), messages.#{column})"
     end
   end
 
@@ -124,13 +135,29 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     Current.user.present? && content_attributes.to_h['deleted'].present?
   end
 
-  # The message's new text: the record takes it, and the other rows announce it.
+  # The message's new text: the record takes it, and the other rows announce it. An edit is ordered
+  # against the record's, which any replica may have taken first: an older one changes nothing, and
+  # the text before the first edit is the record's, not what this row read after another one's.
   def write_group_content_change
     record = group_message_content
-    record.update!(SHARED_COLUMNS.index_with do |column|
-      will_save_change_to_attribute?(column) ? self[column] : record.public_send(column)
-    end)
+    record.with_lock do
+      next restore_attributes(%w[content processed_message_content content_attributes]) if stale_group_edit?(record)
+
+      record.update!(SHARED_COLUMNS.index_with { |column| will_save_change_to_attribute?(column) ? self[column] : record.public_send(column) }
+                                   .merge(group_edit_watermark(record)))
+      self.previous_content = record.previous_content if is_edited && record.previous_content
+    end
     @group_content_changed = record.saved_changes?
+  end
+
+  def stale_group_edit?(record)
+    edited_at.present? && record.edited_at.present? && edited_at.to_i < record.edited_at
+  end
+
+  def group_edit_watermark(record)
+    return {} unless is_edited
+
+    { edited_at: edited_at.presence&.to_i || record.edited_at, previous_content: record.previous_content || previous_content }
   end
 
   # This replica's row keeps its own text and stops reading the group's record. A deleted row has no
@@ -178,7 +205,9 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
 
   def announce_group_content_change
     @group_content_changed = false
-    changes = previous_changes
+    # Only what the record changed: the rest of this row's changes (its attributes, its replies) is
+    # about this replica, and the other rows' agents may not see this inbox.
+    changes = previous_changes.slice(*SHARED_COLUMNS)
     group_message_content.messages.where.not(id: id).find_each do |sibling|
       Rails.configuration.dispatcher.dispatch(Events::Types::MESSAGE_UPDATED, Time.zone.now, message: sibling, previous_changes: changes)
     end

@@ -183,7 +183,9 @@ class Whatsapp::Groups::Admission
     return replica_messages.where(source_id: ids).order(:id).first if replica?
     return if system_row.nil?
 
-    group_messages.where(source_id: ids).order(:id).first
+    # After the account turned replicas off, a message filed before that is still in this inbox's
+    # replica: it is what an edit or a revoke of it reaches, and what a late delivery of it repeats.
+    group_messages.where(source_id: ids).order(:id).first || replica_messages.where(source_id: ids).order(:id).first
   end
 
   # A send the group's conversation reserved the id for and has not confirmed yet: the echo of an

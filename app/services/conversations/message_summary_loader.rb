@@ -37,7 +37,10 @@ class Conversations::MessageSummaryLoader
 
   # What Message#push_event_data reads from each message
   def message_preloads
-    [:inbox, { attachments: { file_attachment: :blob }, sender: [:account, :account_users, { avatar_attachment: :blob }] }]
+    files = { attachments: { file_attachment: :blob } }
+    # A WhatsApp group replica's row reads its text and file from the group's record (MessageGroupContent).
+    [:inbox, files.merge(group_message_content: { attachments_message: files },
+                         sender: [:account, :account_users, { avatar_attachment: :blob }])]
   end
 end
 Conversations::MessageSummaryLoader.prepend_mod_with('Conversations::MessageSummaryLoader')

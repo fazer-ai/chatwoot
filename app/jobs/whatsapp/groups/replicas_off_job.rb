@@ -18,9 +18,13 @@ class Whatsapp::Groups::ReplicasOffJob < ApplicationJob
            .where(id: ContactInbox.where(group_enabled: true).select(:contact_id))
   end
 
+  # From the replicas' own boundary, not from now: a message sent while they filed whose delivery
+  # runs after this is the group's too. What a replica already holds is not filed again
+  # (Whatsapp::Groups::Admission#stored_message reads the inbox's replica).
   def return_to_system_inbox(group_contact)
     return if Whatsapp::Groups::SystemInbox.row_for(group_contact)
 
-    Whatsapp::Groups::SystemInbox.move_boundary!(Whatsapp::Groups::SystemInbox.row_for!(group_contact), Time.current)
+    since = ContactInbox.where(contact_id: group_contact.id, group_enabled: true).minimum(:group_filed_since) || Time.current
+    Whatsapp::Groups::SystemInbox.move_boundary!(Whatsapp::Groups::SystemInbox.row_for!(group_contact), since)
   end
 end

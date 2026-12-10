@@ -177,7 +177,10 @@ const copyConversationId = async () => {
             :inbox="headerInbox"
             class="!mx-0"
           />
-          <GroupReplicaLinks v-if="isGroup" :conversation-id="chat.id" />
+          <GroupReplicaLinks
+            v-if="isGroup && chat.group_replica"
+            :conversation-id="chat.id"
+          />
           <span v-if="mailSubject">•</span>
           <span
             v-if="mailSubject"

@@ -36,11 +36,12 @@ class GroupMessageContent < ApplicationRecord
 
   # The record for this group message, created by the first replica to store it. Concurrent
   # deliveries of the same message through two inboxes race on the unique index, and the loser reads
-  # the winner's record.
+  # the winner's record. The insert runs in a savepoint: it runs inside the message's save, and a
+  # failed statement would otherwise abort that whole transaction.
   def self.for!(group_contact:, source_id:, attributes:)
-    find_by(group_contact_id: group_contact.id, source_id: source_id) ||
-      create!(account_id: group_contact.account_id, group_contact_id: group_contact.id, source_id: source_id, **attributes)
+    key = { group_contact_id: group_contact.id, source_id: source_id }
+    find_by(key) || transaction(requires_new: true) { create!(account_id: group_contact.account_id, **key, **attributes) }
   rescue ActiveRecord::RecordNotUnique
-    find_by!(group_contact_id: group_contact.id, source_id: source_id)
+    find_by!(key)
   end
 end

@@ -145,4 +145,103 @@ RSpec.describe Whatsapp::Groups::Replicas do
     expect(Message.find_by(source_id: '3EB0B2').inbox).to eq(system_inbox)
     expect(Message.find_by(source_id: '3EB0B1').inbox).to eq(inbox_x)
   end
+
+  it 'keeps the newest edit when an older one reaches another inbox later, and the text before the first edit' do
+    deliver_message(channel_x, inbound('3EB0ORD', text: 'um'))
+    deliver_message(channel_y, inbound('3EB0ORD', text: 'um'))
+
+    deliver(channel_x, model::Events::MessageEdited.new(chat: group, message_id: '3EB0ORD', content: model::Content::Text.new(body: 'novo'),
+                                                        timestamp: 2_000_000))
+    deliver(channel_y, model::Events::MessageEdited.new(chat: group, message_id: '3EB0ORD', content: model::Content::Text.new(body: 'velho'),
+                                                        timestamp: 1_000_000))
+
+    x_row, y_row = rows('3EB0ORD').map(&:reload)
+    expect([x_row.content, y_row.content]).to eq(%w[novo novo])
+    expect(GroupMessageContent.find(x_row.group_message_content_id).previous_content).to eq('um')
+  end
+
+  it "sends the other replicas only the shared text's changes" do
+    deliver_message(channel_x, inbound('3EB0ANN', text: 'oi'))
+    deliver_message(channel_y, inbound('3EB0ANN', text: 'oi'))
+    x_row, y_row = rows('3EB0ANN')
+    sent = {}
+    allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
+    allow(Rails.configuration.dispatcher).to receive(:dispatch).with(Events::Types::MESSAGE_UPDATED, anything,
+                                                                     hash_including(:message)) do |*_, payload|
+      sent[payload[:message].id] = payload[:previous_changes]
+    end
+
+    deliver(channel_x, model::Events::MessageEdited.new(chat: group, message_id: '3EB0ANN', content: model::Content::Text.new(body: 'oi!')))
+
+    expect(sent[y_row.id].keys).to all(be_in(MessageGroupContent::SHARED_COLUMNS))
+    expect(sent[x_row.id].keys).to include('content_attributes')
+  end
+
+  it "matches a content automation against a replica row's shared text" do
+    deliver_message(channel_y, inbound('3EB0AUT', text: 'Preciso de ajuda URGENTE'))
+    row = rows('3EB0AUT').first
+    rule = create(:automation_rule, account: account, conditions: [
+                    { 'values' => ['urgente'], 'attribute_key' => 'content', 'query_operator' => nil, 'filter_operator' => 'contains' }
+                  ])
+
+    expect(row[:processed_message_content]).to be_nil
+    expect(AutomationRules::ConditionsFilterService.new(rule, row.conversation, { message: row, changed_attributes: {} }).perform).to be(true)
+  end
+
+  it "does not send a replica's queued reply once the group is blocked" do
+    deliver_message(channel_y, inbound('3EB0BLK'))
+    conversation = rows('3EB0BLK').first.conversation
+    reply = create(:message, account: account, inbox: inbox_y, conversation: conversation, message_type: :outgoing, content: 'ok')
+    conversation.contact.update!(blocked: true)
+
+    expect(Whatsapp::SendOnWhatsappService.new(message: reply).send(:send_as_allowed_now?)).to be(false)
+  end
+
+  it 'leaves the replicas out of the legacy group restore' do
+    deliver_message(channel_y, inbound('3EB0RST'))
+    conversation = rows('3EB0RST').first.conversation
+
+    expect(conversation.additional_attributes[ConversationGroupReplica::MARKER]).to be(true)
+    expect(Whatsapp::Groups::UpgradeRestore.new.send(:group_ids)).not_to include(conversation.contact_id)
+  end
+
+  it "takes every member's replica lock to change the group's membership" do
+    locked = []
+    allow(Whatsapp::Session::Inbound::Locks).to receive(:with_chat_lock).and_wrap_original do |original, inbox, key, **options, &block|
+      locked << [inbox.id, key]
+      original.call(inbox, key, **options, &block)
+    end
+
+    Whatsapp::Groups::Disable.everywhere(inbox_x.contact_inboxes.find_by!(source_id: group.id).contact)
+
+    expect(locked).to include([inbox_x.id, "replica:#{group.id}"], [inbox_y.id, "replica:#{group.id}"])
+  end
+
+  context 'when the switch goes off' do
+    def switch_off
+      account.update!(settings: account.settings.merge('whatsapp_group_replicas' => false))
+      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
+    end
+
+    it 'still edits a message filed in the replica before' do
+      deliver_message(channel_x, inbound('3EB0OFE', text: 'antes'))
+      switch_off
+
+      deliver(channel_x, model::Events::MessageEdited.new(chat: group, message_id: '3EB0OFE', content: model::Content::Text.new(body: 'depois')))
+
+      expect(rows('3EB0OFE').map { |row| [row.inbox_id, row.reload.content] }).to eq([[inbox_x.id, 'depois']])
+    end
+
+    it 'files a message sent while the replicas filed, delivered after the switch' do
+      sent_at = Time.current
+      travel 10.minutes
+      switch_off
+
+      late = model::InboundMessage.new(id: '3EB0LATE', chat: group, sender: author, from_me: false,
+                                       timestamp: (sent_at.to_f * 1000).to_i, content: model::Content::Text.new(body: 'atrasada'))
+      deliver_message(channel_x, late)
+
+      expect(rows('3EB0LATE').map(&:inbox)).to eq([Whatsapp::Groups::SystemInbox.find(account)])
+    end
+  end
 end

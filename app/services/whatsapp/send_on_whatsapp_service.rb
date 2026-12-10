@@ -74,9 +74,18 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   # Uncached: the same queries ran before the job waited (in the queue, or on the channel lock), and
   # a change another worker committed meanwhile does not clear this job's query cache.
   def send_as_allowed_now?
-    return true unless Whatsapp::Groups::SendAs.group_thread?(message.conversation)
+    conversation = message.conversation
+    return ActiveRecord::Base.uncached { replica_open_now?(conversation) } if Whatsapp::Groups::Replicas.conversation?(conversation)
+    return true unless Whatsapp::Groups::SendAs.group_thread?(conversation)
 
     ActiveRecord::Base.uncached { Whatsapp::Groups::SendAs.still_allowed?(message) }
+  end
+
+  # A group replica's reply, read again right before it goes: the group may have been blocked, turned
+  # off here or left by this number while the reply waited.
+  def replica_open_now?(conversation)
+    conversation.contact_inbox&.reload
+    !Contact.exists?(id: conversation.contact_id, blocked: true) && Whatsapp::Groups::Replicas.reply_open?(conversation)
   end
 
   def send_template_reply

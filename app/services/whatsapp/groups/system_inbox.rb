@@ -71,6 +71,7 @@ module Whatsapp::Groups::SystemInbox
   # since a change of membership can run inside a delivery that already holds it.
   def under_group_lock(group_contact, ttl: Whatsapp::Session::Inbound::Locks::CHAT_LOCK_TTL, &)
     row = row_for(group_contact)
+    return under_replica_locks(group_contact, ttl: ttl, &) if row.nil? && Whatsapp::Groups::Replicas.group?(group_contact)
     return yield if row.nil?
 
     key = [row.inbox_id, row.source_id]
@@ -101,6 +102,29 @@ module Whatsapp::Groups::SystemInbox
       result = yield
       move_boundary!(row_for!(group_contact), since) if !was_filed && Whatsapp::Groups::Admission.kept?(group_contact)
       result
+    end
+  end
+
+  # A group filed in replicas has no group lock: a change to its membership takes every member's
+  # replica lock (Whatsapp::Groups::ReplicaFiling#with_replica_lock), in inbox order, so no inbox files
+  # in the middle of it.
+  def under_replica_locks(group_contact, ttl:, &block)
+    rows = ContactInbox.where(contact_id: group_contact.id).where.not(source_id: [nil, '']).includes(:inbox).order(:inbox_id).to_a
+    rows.reverse.reduce(block) { |inner, row| -> { with_replica_lock(row.inbox, row.source_id, ttl: ttl, &inner) } }.call
+  end
+
+  # One inbox's lock on its replica of the group, which a thread already holding it does not wait on.
+  def with_replica_lock(inbox, source_id, ttl:)
+    name = "replica:#{source_id}"
+    key = [inbox.id, name]
+    held = (Thread.current[:whatsapp_group_locks] ||= Set.new)
+    return yield if held.include?(key)
+
+    Whatsapp::Session::Inbound::Locks.with_chat_lock(inbox, name, wait: Whatsapp::Groups::Admission::LOCK_WAIT, ttl: ttl) do
+      held << key
+      yield
+    ensure
+      held.delete(key)
     end
   end
 

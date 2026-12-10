@@ -1449,6 +1449,8 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_10_150000) do
     t.text "content"
     t.text "processed_message_content"
     t.bigint "attachments_message_id"
+    t.bigint "edited_at"
+    t.text "previous_content"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_group_message_contents_on_account_id"

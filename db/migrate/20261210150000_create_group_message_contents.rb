@@ -12,6 +12,10 @@ class CreateGroupMessageContents < ActiveRecord::Migration[7.2]
       t.text :processed_message_content
       # The replica row whose attachments are the file of every row that points here.
       t.bigint :attachments_message_id
+      # The provider's timestamp of the edit the text holds and the text before the first edit, which
+      # each replica's row would otherwise keep for itself, out of order with the others.
+      t.bigint :edited_at
+      t.text :previous_content
       t.timestamps
     end
     add_index :group_message_contents, [:group_contact_id, :source_id], unique: true, if_not_exists: true
@@ -24,7 +28,15 @@ class CreateGroupMessageContents < ActiveRecord::Migration[7.2]
                                                     if_not_exists: true
   end
 
+  # A replica's row may have no text but the record's, and its file may sit on another replica's row:
+  # dropping the table with records in it would empty those messages.
   def down
+    if table_exists?(:group_message_contents) && select_value('SELECT 1 FROM group_message_contents LIMIT 1')
+      raise ActiveRecord::IrreversibleMigration,
+            'group_message_contents holds the text of WhatsApp group replica messages; turn the replicas off and migrate their ' \
+            'messages before rolling this back'
+    end
+
     remove_index :messages, :group_message_content_id, if_exists: true
     remove_column :messages, :group_message_content_id, if_exists: true
     drop_table :group_message_contents, if_exists: true

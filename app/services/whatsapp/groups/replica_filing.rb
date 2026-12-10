@@ -8,11 +8,11 @@ module Whatsapp::Groups::ReplicaFiling
   end
 
   # A replica is serialized per inbox: every path that files into it (live deliveries, history
-  # imports, roster events) takes the inbox's own lock on the replica. Its own key, apart from the chat
+  # imports, roster events) takes the inbox's own lock on the replica, and a change to the group's
+  # membership takes them all (Whatsapp::Groups::SystemInbox.under_replica_locks). Its own key, apart from the chat
   # lock the session layer already holds around a live delivery of the same chat.
   def with_replica_lock(sent_at:, ttl:)
-    Whatsapp::Session::Inbound::Locks.with_chat_lock(inbox, "replica:#{group_contact_inbox.source_id}", wait: Whatsapp::Groups::Admission::LOCK_WAIT,
-                                                                                                        ttl: ttl) do
+    Whatsapp::Groups::SystemInbox.with_replica_lock(inbox, group_contact_inbox.source_id, ttl: ttl) do
       refresh!
       next unless filed? && admits_history_at?(sent_at)
 

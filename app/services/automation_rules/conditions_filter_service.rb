@@ -153,7 +153,7 @@ class AutomationRules::ConditionsFilterService < FilterService
     case current_filter['attribute_type']
     when 'standard'
       if current_filter['data_type'] == 'text'
-        " LOWER(messages.#{attribute_key}) #{filter_operator_value} #{query_operator} "
+        " LOWER(#{Message.column_text_sql(attribute_key)}) #{filter_operator_value} #{query_operator} "
       else
         " messages.#{attribute_key} #{filter_operator_value} #{query_operator} "
       end

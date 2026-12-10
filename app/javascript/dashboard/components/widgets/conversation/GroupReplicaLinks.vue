@@ -20,6 +20,8 @@ let latestAsk = 0;
 const load = async id => {
   latestAsk += 1;
   const ask = latestAsk;
+  // The previous conversation's links never show under this one's name.
+  replicas.value = [];
   let found = [];
   try {
     const { data } = await ConversationApi.getGroupReplicas(id);
@@ -30,7 +32,11 @@ const load = async id => {
   if (ask === latestAsk) replicas.value = found;
 };
 
-watch(() => props.conversationId, load, { immediate: true });
+watch(
+  () => [route.params.accountId, props.conversationId],
+  ([, id]) => load(id),
+  { immediate: true }
+);
 
 const linkTo = replica =>
   frontendURL(

@@ -70,8 +70,10 @@ module Whatsapp::Baileys::GroupHistoryFiling
   # another member already filed is not filed twice.
   def admitted(admission, run)
     run = run.select { |raw| admission.admits_history_at?(sent_at_of(raw)) }
-    filed = admission.replica? ? admission.replica_messages : admission.group_messages
-    stored = filed.where(source_id: run.filter_map { |raw| raw.dig(:key, :id) }).pluck(:source_id).to_set
+    ids = run.filter_map { |raw| raw.dig(:key, :id) }
+    stored = admission.replica_messages.where(source_id: ids).pluck(:source_id).to_set
+    # With the replicas off, what this inbox's replica filed before stays there and is not filed again.
+    stored.merge(admission.group_messages.where(source_id: ids).pluck(:source_id)) unless admission.replica? || admission.system_row.nil?
     run.reject { |raw| stored.include?(raw.dig(:key, :id)) }
   end
 end
