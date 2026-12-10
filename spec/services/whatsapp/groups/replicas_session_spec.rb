@@ -119,6 +119,7 @@ RSpec.describe Whatsapp::Groups::Replicas do
     deliver(channel_y, model::Events::MessageEdited.new(chat: group, message_id: '3EB0ED2', content: model::Content::Text.new(body: 'três')))
 
     expect(rows('3EB0ED2').map { |row| row.reload.content }).to all(eq('três'))
+    expect(rows('3EB0ED2').map(&:previous_content)).to all(eq('um'))
   end
 
   it 'files a reaction in the replica of the inbox that heard it' do
@@ -158,6 +159,18 @@ RSpec.describe Whatsapp::Groups::Replicas do
     x_row, y_row = rows('3EB0ORD').map(&:reload)
     expect([x_row.content, y_row.content]).to eq(%w[novo novo])
     expect(GroupMessageContent.find(x_row.group_message_content_id).previous_content).to eq('um')
+    expect([x_row.previous_content, y_row.previous_content]).to eq(%w[um um])
+  end
+
+  it "finds a replica row by the group's current text only, not by an edit it took earlier" do
+    deliver_message(channel_x, inbound('3EB0SRC', text: 'azul'))
+    deliver_message(channel_y, inbound('3EB0SRC', text: 'azul'))
+    deliver(channel_x, model::Events::MessageEdited.new(chat: group, message_id: '3EB0SRC', content: model::Content::Text.new(body: 'verde')))
+    deliver(channel_y, model::Events::MessageEdited.new(chat: group, message_id: '3EB0SRC', content: model::Content::Text.new(body: 'roxo')))
+    search = ->(term) { Message.where(Message.content_search_sql('ILIKE :search', account_id: account.id), search: "%#{term}%").pluck(:source_id) }
+
+    expect(search.call('verde')).to be_empty
+    expect(search.call('roxo')).to eq(%w[3EB0SRC 3EB0SRC])
   end
 
   it "sends the other replicas only the shared text's changes" do

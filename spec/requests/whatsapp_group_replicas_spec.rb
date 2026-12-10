@@ -58,6 +58,16 @@ RSpec.describe 'WhatsApp group replicas', type: :request do
                                                         'inbox_name' => inboxes[1].name }])
     end
 
+    it "leaves out the group contact's conversations that are not replicas" do
+      api_inbox = create(:inbox, account: account)
+      create(:conversation, account: account, inbox: api_inbox, contact: group)
+
+      get "/api/v1/accounts/#{account.id}/conversations/#{replicas[0].display_id}/group_replicas",
+          headers: admin.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['replicas'].pluck('inbox_id')).to eq(inboxes[1..].map(&:id))
+    end
+
     it 'marks the replica as answered through its own inbox, with no Send as' do
       get "/api/v1/accounts/#{account.id}/conversations/#{replicas[0].display_id}", headers: agent.create_new_auth_token, as: :json
 

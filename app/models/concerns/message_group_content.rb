@@ -141,13 +141,20 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   def write_group_content_change
     record = group_message_content
     record.with_lock do
-      next restore_attributes(%w[content processed_message_content content_attributes]) if stale_group_edit?(record)
+      next keep_newer_group_edit(record) if stale_group_edit?(record)
 
       record.update!(SHARED_COLUMNS.index_with { |column| will_save_change_to_attribute?(column) ? self[column] : record.public_send(column) }
                                    .merge(group_edit_watermark(record)))
       self.previous_content = record.previous_content if is_edited && record.previous_content
     end
     @group_content_changed = record.saved_changes?
+  end
+
+  # The record already holds a newer edit: this row shows that one, as edited.
+  def keep_newer_group_edit(record)
+    restore_attributes(%w[content processed_message_content])
+    self.edited_at = record.edited_at
+    self.previous_content = record.previous_content
   end
 
   def stale_group_edit?(record)

@@ -93,6 +93,38 @@ describe Whatsapp::Groups::Replicas do
       expect(Whatsapp::Groups::SystemInbox.find(account)).to be_nil
     end
 
+    it 'does not file again in the system inbox what a replica filed before the switch went off' do
+      deliver(inbox_x, group_message('M2OFF'))
+      switch(false)
+      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
+
+      deliver(inbox_x, group_message('M2OFF'))
+
+      expect(Message.where(source_id: 'M2OFF').map(&:inbox)).to eq([inbox_x])
+    end
+
+    it 'applies an edit of a message a replica filed before the switch went off' do
+      deliver(inbox_x, group_message('M3OFF', text: 'antes'))
+      switch(false)
+      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
+
+      key = { id: 'M3OFF', remoteJid: group_jid, fromMe: false, participant: "#{author_lid}@lid", participantAlt: "#{author_phone}@s.whatsapp.net" }
+      deliver(inbox_x, { key: key, update: { message: { editedMessage: { message: { conversation: 'depois' } } } } }, event: 'messages.update')
+
+      expect(Message.where(source_id: 'M3OFF').map { |row| [row.inbox_id, row.content] }).to eq([[inbox_x.id, 'depois']])
+    end
+
+    it 'files a reaction to a message a replica filed before the switch went off in that replica' do
+      deliver(inbox_x, group_message('M4OFF'))
+      switch(false)
+      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
+
+      reaction = { reactionMessage: { key: { id: 'M4OFF', remoteJid: group_jid, fromMe: false }, text: '👍' } }
+      deliver(inbox_x, group_message('M4REACT', message: reaction))
+
+      expect(Message.find_by(source_id: 'M4REACT')&.conversation).to eq(Message.find_by(source_id: 'M4OFF').conversation)
+    end
+
     it 'files a delivery twice in the same replica only once' do
       deliver(inbox_x, group_message('M2'))
       deliver(inbox_x, group_message('M2'))
