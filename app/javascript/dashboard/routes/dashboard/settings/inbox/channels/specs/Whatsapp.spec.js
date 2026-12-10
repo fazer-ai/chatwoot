@@ -92,6 +92,15 @@ const WhatsappEmbeddedSignupStub = defineComponent({
   template: '<div class="WhatsappEmbeddedSignup-stub" />',
 });
 
+// The docs.fazer.ai link reads the branding from the Vuex store; its own spec covers that, here
+// only where it shows and which guide it names matter.
+const FazerAiDocsLinkStub = defineComponent({
+  name: 'FazerAiDocsLink',
+  // eslint-disable-next-line vue/no-unused-properties
+  props: { path: { type: String, required: true } },
+  template: '<a class="FazerAiDocsLink-stub" />',
+});
+
 const EMBEDDED_SIGNUP_CONFIG = {
   whatsappAppId: 'appid',
   whatsappConfigurationId: 'configid',
@@ -128,6 +137,7 @@ const mountWhatsapp = (
         BaileysWhatsapp: stubComponent('BaileysWhatsapp'),
         ZapiWhatsapp: stubComponent('ZapiWhatsapp'),
         SessionWhatsapp: stubComponent('SessionWhatsapp'),
+        FazerAiDocsLink: FazerAiDocsLinkStub,
       },
     },
   });
@@ -164,6 +174,66 @@ describe('Whatsapp.vue (convert mode)', () => {
     const wrapper = mountWhatsapp();
     expect(wrapper.find('.ChannelSelector-stub').exists()).toBe(true);
     expect(wrapper.find('.WhatsappEmbeddedSignup-stub').exists()).toBe(false);
+  });
+
+  describe('the docs.fazer.ai WhatsApp guide', () => {
+    const guidePaths = wrapper =>
+      wrapper
+        .findAllComponents(FazerAiDocsLinkStub)
+        .map(link => link.props('path'));
+
+    it('is linked from the provider picker', () => {
+      expect(guidePaths(mountWhatsapp())).toEqual([
+        '/docs/chatwoot/guides/whatsapp',
+      ]);
+    });
+
+    it.each([
+      ['whatsapp', '.WhatsappEmbeddedSignup-stub'],
+      ['baileys', '.BaileysWhatsapp-stub'],
+      ['zapi', '.ZapiWhatsapp-stub'],
+      ['native', '.SessionWhatsapp-stub'],
+      ['uazapi', '.SessionWhatsapp-stub'],
+    ])('is linked from the %s form', async (provider, form) => {
+      // Every session provider creatable, so the form opens instead of the picker.
+      WhatsappChannel.getSessionProviders.mockResolvedValue({
+        data: {
+          payload: ['uazapi', 'baileys', 'zapi', 'native'].map(key => ({
+            key,
+            creatable: true,
+            fields: [],
+          })),
+        },
+      });
+      setRouteProvider(provider);
+      const wrapper = mountWhatsapp({ mode: 'create', inbox: null });
+      await flushPromises();
+      expect(wrapper.find(form).exists()).toBe(true);
+      expect(guidePaths(wrapper)).toEqual(['/docs/chatwoot/guides/whatsapp']);
+    });
+
+    // Without embedded signup configured, the official API opens the manual setup: the fork's
+    // form when converting, upstream's guided setup when creating.
+    it.each([
+      ['convert', {}, '.CloudWhatsapp-stub'],
+      ['create', { mode: 'create', inbox: null }, '.WhatsappManualSetup-stub'],
+    ])(
+      'is linked from the manual Cloud API setup in %s mode',
+      async (_mode, overrides, form) => {
+        setRouteProvider('whatsapp');
+        const wrapper = mountWhatsapp(overrides, {});
+        await flushPromises();
+        expect(wrapper.find(form).exists()).toBe(true);
+        expect(guidePaths(wrapper)).toEqual(['/docs/chatwoot/guides/whatsapp']);
+      }
+    );
+
+    it('is not linked from the forms the guide does not cover', async () => {
+      setRouteProvider('twilio');
+      const wrapper = mountWhatsapp({ mode: 'create', inbox: null });
+      await nextTick();
+      expect(guidePaths(wrapper)).toEqual([]);
+    });
   });
 
   it('shows the embedded signup configuration when ?provider=whatsapp', async () => {

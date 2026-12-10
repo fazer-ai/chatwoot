@@ -8,10 +8,12 @@ vi.mock('dashboard/composables/store');
 
 describe('useHelpCommands', () => {
   let customBranded;
+  let locale;
 
   beforeEach(() => {
     customBranded = false;
-    useI18n.mockReturnValue({ t: key => key });
+    locale = { value: 'en' };
+    useI18n.mockImplementation(() => ({ t: key => key, locale }));
     useMapGetter.mockImplementation(() => ({
       get value() {
         return customBranded;
@@ -25,6 +27,18 @@ describe('useHelpCommands', () => {
     expect(useHelpCommands().helpCommands.value[0].id).toBe(
       'keyboard_shortcuts'
     );
+  });
+
+  it.each([
+    ['pt_BR', 'https://docs.fazer.ai/docs/chatwoot'],
+    ['en', 'https://docs.fazer.ai/en/docs/chatwoot'],
+    ['es', 'https://docs.fazer.ai/en/docs/chatwoot'],
+  ])('opens the same docs as the profile menu, in %s', (language, expected) => {
+    locale.value = language;
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    useHelpCommands().helpCommands.value[0].run();
+    expect(open).toHaveBeenCalledWith(expected, '_blank', 'noopener');
+    open.mockRestore();
   });
 
   it('lists every keyboard shortcut under a help page with the ? prefix', () => {

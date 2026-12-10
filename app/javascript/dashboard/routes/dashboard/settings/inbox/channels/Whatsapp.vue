@@ -18,6 +18,8 @@ import { useAccount } from 'dashboard/composables/useAccount';
 import { useWhatsappSessionProviders } from 'dashboard/composables/useWhatsappSessionProviders';
 import { FEATURE_FLAGS } from 'dashboard/featureFlags';
 import { META_RESTRICTION_STATUS_URL } from 'dashboard/constants/globals';
+import FazerAiDocsLink from 'dashboard/components-next/fazer-ai-docs/FazerAiDocsLink.vue';
+import { FAZER_AI_DOCS_PATHS } from 'shared/helpers/fazerAiDocs';
 
 const props = defineProps({
   mode: {
@@ -77,6 +79,17 @@ const hasEmbeddedSignupConfig = computed(() => {
 });
 
 const selectedProvider = computed(() => route.query.provider);
+
+// The providers the docs.fazer.ai WhatsApp guide walks through: the official API and the QR code
+// providers the fork adds.
+const FAZER_AI_GUIDE_PROVIDERS = [
+  PROVIDER_TYPES.WHATSAPP,
+  PROVIDER_TYPES.BAILEYS,
+  PROVIDER_TYPES.ZAPI,
+  PROVIDER_TYPES.NATIVE,
+  PROVIDER_TYPES.UAZAPI,
+];
+const hasFazerAiGuide = provider => FAZER_AI_GUIDE_PROVIDERS.includes(provider);
 
 const INBOX_PROVIDER_TO_KEY = {
   whatsapp_cloud: PROVIDER_TYPES.WHATSAPP,
@@ -339,6 +352,9 @@ const handleManualLinkClick = () => {
           </span>
         </div>
       </Banner>
+      <FazerAiDocsLink :path="FAZER_AI_DOCS_PATHS.WHATSAPP" class="mb-4">
+        {{ $t('FAZER_AI_DOCS.WHATSAPP') }}
+      </FazerAiDocsLink>
       <!-- The guided setup creates an inbox. Converting keeps the fork's form, which knows the inbox it is converting. -->
       <CloudWhatsapp v-if="isConvertMode" :mode="mode" :inbox="inbox" />
       <WhatsappManualSetup v-else />
@@ -363,6 +379,9 @@ const handleManualLinkClick = () => {
               : providerSelectionDescription
           }}
         </p>
+        <FazerAiDocsLink :path="FAZER_AI_DOCS_PATHS.WHATSAPP" class="mt-2">
+          {{ $t('FAZER_AI_DOCS.WHATSAPP') }}
+        </FazerAiDocsLink>
       </div>
 
       <div
@@ -393,6 +412,13 @@ const handleManualLinkClick = () => {
         class="mb-4"
         @use-native="selectProvider(PROVIDER_TYPES.NATIVE)"
       />
+      <FazerAiDocsLink
+        v-if="hasFazerAiGuide(selectedProvider)"
+        :path="FAZER_AI_DOCS_PATHS.WHATSAPP"
+        class="mb-4"
+      >
+        {{ $t('FAZER_AI_DOCS.WHATSAPP') }}
+      </FazerAiDocsLink>
       <div class="px-6 py-5 rounded-2xl border border-n-weak">
         <!-- Show embedded signup if app ID is configured -->
         <div v-if="shouldShowWhatsappEmbeddedSignup">

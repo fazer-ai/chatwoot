@@ -16,6 +16,10 @@ import {
 } from 'next/dropdown-menu/base';
 import CustomBrandPolicyWrapper from '../../components/CustomBrandPolicyWrapper.vue';
 import { openCommandBar } from 'dashboard/modules/command-bar/openCommandBar';
+import {
+  FAZER_AI_DOCS_PATHS,
+  fazerAiDocsUrl,
+} from 'shared/helpers/fazerAiDocs';
 
 defineProps({
   isCollapsed: { type: Boolean, default: false },
@@ -27,7 +31,7 @@ defineOptions({
   inheritAttrs: false,
 });
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const currentUser = useMapGetter('getCurrentUser');
 const currentUserAvailability = useMapGetter('getCurrentUserAvailability');
@@ -92,7 +96,7 @@ const menuItems = computed(() => {
       showOnCustomBrandedInstance: false,
       label: t('SIDEBAR_ITEMS.DOCS'),
       icon: 'i-lucide-book',
-      link: 'https://www.chatwoot.com/hc/user-guide/en',
+      link: fazerAiDocsUrl(FAZER_AI_DOCS_PATHS.CHATWOOT, locale.value),
       nativeLink: true,
       target: '_blank',
     },
