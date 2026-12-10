@@ -93,8 +93,10 @@ module Whatsapp::Groups::Consolidation
   end
 
   # The replicas the person may open in the consolidated view of `conversation`: itself and its
-  # siblings (Whatsapp::Groups::Replicas.siblings), the oldest inbox first.
+  # siblings (Whatsapp::Groups::Replicas.siblings), the oldest inbox first. None while the account
+  # switch is off: a replica still awaiting ReplicasOffJob is shown plain, like the list shows it.
   def visible_replicas(conversation, user_context)
+    return [] unless Whatsapp::Groups::Replicas.enabled?(conversation.account)
     return [] unless Whatsapp::Groups::Replicas.conversation?(conversation)
 
     ([conversation] + Whatsapp::Groups::Replicas.siblings(conversation, user_context)).sort_by(&:inbox_id)

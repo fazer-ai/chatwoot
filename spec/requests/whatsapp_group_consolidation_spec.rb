@@ -108,6 +108,34 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
       expect(data['meta']['all_count']).to eq(3)
       expect(data['payload'].none? { |row| row.key?('group_entry') }).to be(true)
     end
+
+    def filter(payload)
+      post "#{base}/filter", params: { payload: payload }, headers: headers, as: :json
+      response.parsed_body
+    end
+
+    def status_condition(values)
+      { attribute_key: 'status', filter_operator: 'equal_to', values: values, query_operator: nil }
+    end
+
+    it 'shows a group once in a filter that does not select an inbox, counted once' do
+      replicas[0].update!(status: :pending)
+
+      body = filter([status_condition(%w[open pending])])
+
+      ids = body['payload'].pluck('id')
+      expect(ids).to contain_exactly(replicas[1].display_id, direct.display_id)
+      entry = body['payload'].find { |row| row['id'] == replicas[1].display_id }
+      expect(entry['group_entry'].pluck('id')).to contain_exactly(replicas[0].display_id, replicas[1].display_id)
+      expect(body['meta']['all_count']).to eq(2)
+    end
+
+    it 'keeps each replica in a filter that selects an inbox' do
+      body = filter([{ attribute_key: 'inbox_id', filter_operator: 'equal_to', values: [inboxes[0].id], query_operator: nil }])
+
+      expect(body['payload'].pluck('id')).to contain_exactly(replicas[0].display_id, direct.display_id)
+      expect(body['payload'].none? { |row| row.key?('group_entry') }).to be(true)
+    end
   end
 
   describe 'the consolidated timeline' do
@@ -190,6 +218,14 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
       expect(rows.pluck('id')).to eq([replicas[0].display_id, replicas[1].display_id])
       expect(rows.last).to include('status' => 'pending', 'inbox_name' => inboxes[1].name, 'reply_open' => true)
       expect(rows.last['assignee']).to include('id' => other_agent.id)
+    end
+
+    it 'lists no replica with the switch off, so the conversation opens plain' do
+      account.update!(settings: { 'whatsapp_group_replicas' => false })
+
+      get "#{base}/#{replicas[0].display_id}/group_replicas", params: { consolidated: true }, headers: headers, as: :json
+
+      expect(response.parsed_body['replicas']).to eq([])
     end
 
     it 'marks every visible replica seen, and leaves the others alone' do

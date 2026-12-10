@@ -184,6 +184,14 @@ const activeFolder = computed(() => {
 const getContact = useMapGetter('contacts/getContact');
 const folderContactId = useMapGetter('customViews/getActiveFolderContactId');
 
+const filtersSelectInbox = computed(() => {
+  const conditions = [
+    ...(appliedFilters.value || []),
+    ...(activeFolder.value?.query?.payload || []),
+  ];
+  return conditions.some(condition => condition?.attribute_key === 'inbox_id');
+});
+
 const activeFolderName = computed(() => {
   return activeFolder.value?.name;
 });
@@ -393,8 +401,9 @@ const conversationList = computed(() => {
   }
 
   // A WhatsApp group whose replicas this person sees in several inboxes is one entry here, as the
-  // server's list is (#1131). Filtered by inbox, each replica is that inbox's conversation.
-  if (!activeInbox.value && !hasAppliedFiltersOrActiveFolders.value) {
+  // server's list is (#1131), folders and filters included. Filtered by inbox, each replica is that
+  // inbox's conversation.
+  if (!activeInbox.value && !filtersSelectInbox.value) {
     localConversationList = consolidateGroupReplicas(
       localConversationList,
       new Set(store.state.conversations.allConversations.map(c => c.id))
