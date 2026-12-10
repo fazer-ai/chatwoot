@@ -1,7 +1,7 @@
 require 'rails_helper'
 
-# A WhatsApp group's conversation left in a real inbox is never answered there, and a phone-paired
-# inbox has no 24-hour window: the conversation says why it is closed instead (#1119).
+# A WhatsApp group contact's conversation left in a real inbox is never answered there, and a
+# phone-paired inbox has no 24-hour window: the conversation says why it is closed instead (#1119).
 RSpec.describe Whatsapp::Groups::ReplyNotice do
   include_context 'with a group in two inboxes'
 
@@ -12,7 +12,7 @@ RSpec.describe Whatsapp::Groups::ReplyNotice do
 
   def enable(row) = Whatsapp::Groups::Enable.new(contact_inbox: row).perform
   def context_for(user) = { user: user, account: account, account_user: AccountUser.find_by(account: account, user: user) }
-  def notice(conversation, user = agent) = described_class.for(conversation, context_for(user))
+  def notice(conversation, user = agent) = described_class.new(conversation).to_h(context_for(user))
 
   describe 'a group conversation left in a real inbox' do
     let!(:old_thread) { thread_in(first_row) }
@@ -38,11 +38,12 @@ RSpec.describe Whatsapp::Groups::ReplyNotice do
       expect(notice(old_thread.reload, outsider)).to eq(reason: 'elsewhere', thread_id: nil)
     end
 
-    it 'says the group is off here when it is' do
+    it 'says the group is off here when it is, still linking to the group conversation' do
       enable(second_row)
-      system_thread
+      group_thread = system_thread
+      create(:inbox_member, user: agent, inbox: second_inbox)
 
-      expect(notice(old_thread.reload)).to include(reason: 'group_off')
+      expect(notice(old_thread.reload)).to eq(reason: 'group_off', thread_id: group_thread.display_id)
     end
 
     it "says the inbox's number left the group" do
@@ -57,6 +58,17 @@ RSpec.describe Whatsapp::Groups::ReplyNotice do
 
       expect(notice(old_thread.reload)).to include(reason: 'unsupported')
     end
+  end
+
+  # SendAs.reply_open closes it by the contact, whatever the conversation's own type.
+  it 'covers a conversation opened for the group contact while groups were off' do
+    conversation = with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
+      ConversationBuilder.new(contact_inbox: first_row, params: ActionController::Parameters.new({})).perform
+    end
+    enable(first_row)
+
+    expect(conversation.reload).to have_attributes(group_type: 'individual', can_reply?: false)
+    expect(described_class.reason_for(conversation)).to eq('elsewhere')
   end
 
   it 'is nil for the group conversation in the system inbox' do
@@ -79,18 +91,47 @@ RSpec.describe Whatsapp::Groups::ReplyNotice do
     with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') { expect(notice(old_thread)).to be_nil }
   end
 
-  describe 'the conversation payload', type: :request do
+  it 'travels in the cable update, without the viewer-dependent link' do
+    old_thread = thread_in(first_row)
+    enable(first_row)
+
+    data = old_thread.reload.push_event_data
+
+    expect(data).to include(group_reply_reason: 'elsewhere')
+    expect(data).not_to have_key(:thread_id)
+  end
+
+  describe 'the API', type: :request do
     let(:old_thread) { thread_in(first_row) }
 
-    it 'carries the notice for the group conversation left in a real inbox' do
-      enable(first_row)
+    before { enable(first_row) }
+
+    it 'gives the reason in the conversation payload, and nothing on other conversations' do
+      other = create(:conversation, account: account, inbox: first_inbox)
+      create(:inbox_member, user: agent, inbox: other.inbox) unless other.inbox == first_inbox
+
+      get "/api/v1/accounts/#{account.id}/conversations/#{old_thread.display_id}", headers: agent.create_new_auth_token, as: :json
+      expect(response.parsed_body['group_reply_reason']).to eq('elsewhere')
+
+      get "/api/v1/accounts/#{account.id}/conversations/#{other.display_id}", headers: agent.create_new_auth_token, as: :json
+      expect(response.parsed_body).not_to have_key('group_reply_reason')
+    end
+
+    it 'resolves the link for the conversation that is open' do
       group_thread = system_thread
 
-      get "/api/v1/accounts/#{account.id}/conversations/#{old_thread.display_id}",
+      get "/api/v1/accounts/#{account.id}/conversations/#{old_thread.display_id}/group_reply_notice",
           headers: agent.create_new_auth_token, as: :json
 
       expect(response).to have_http_status(:success)
-      expect(response.parsed_body['group_reply_notice']).to eq('reason' => 'elsewhere', 'thread_id' => group_thread.display_id)
+      expect(response.parsed_body).to eq('reason' => 'elsewhere', 'thread_id' => group_thread.display_id)
+    end
+
+    it 'refuses someone who cannot open the conversation' do
+      get "/api/v1/accounts/#{account.id}/conversations/#{old_thread.display_id}/group_reply_notice",
+          headers: outsider.create_new_auth_token, as: :json
+
+      expect(response).to have_http_status(:unauthorized)
     end
   end
 end

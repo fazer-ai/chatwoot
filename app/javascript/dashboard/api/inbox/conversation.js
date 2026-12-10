@@ -204,6 +204,12 @@ class ConversationApi extends ApiClient {
     });
   }
 
+  // Why a WhatsApp group contact's conversation in a real inbox is closed, and the
+  // group's own conversation when this user may open it (Whatsapp::Groups::ReplyNotice).
+  getGroupReplyNotice(conversationId) {
+    return axios.get(`${this.url}/${conversationId}/group_reply_notice`);
+  }
+
   requestContactInfo(conversationId) {
     return axios.post(`${this.url}/${conversationId}/contact_info_request`);
   }

@@ -86,13 +86,11 @@ json.group_type conversation.group_type
 # Whether the group is off in every inbox (GroupAudience#group_disabled?): the composer gives way
 # to a notice.
 json.group_disabled conversation.group_disabled? if conversation.group_type_group?
-# Why a group's conversation left in a real inbox cannot be answered there (Whatsapp::Groups::ReplyNotice),
-# shown in place of the reply window's notice, which a phone-paired inbox does not have.
-if conversation.group_type_group?
-  json.group_reply_notice Whatsapp::Groups::ReplyNotice.for(conversation,
-                                                            { user: Current.user, account: Current.account,
-                                                              account_user: Current.account_user })
-end
+# Why a group contact's conversation in a real inbox cannot be answered there (Whatsapp::Groups::ReplyNotice),
+# shown in place of the reply window's notice, which a phone-paired inbox does not have. Absent on
+# everything else, as in the cable updates (Conversations::EventDataPresenter).
+group_reply_reason = Whatsapp::Groups::ReplyNotice.reason_for(conversation)
+json.group_reply_reason group_reply_reason if group_reply_reason
 # The inboxes the group's conversation is seen through (GroupAudience), for the list filtered by inbox,
 # among those the requester sees (Conversations::AudienceNarrowing).
 if conversation.group_type_group?

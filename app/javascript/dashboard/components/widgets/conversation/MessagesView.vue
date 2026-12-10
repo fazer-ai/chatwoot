@@ -41,6 +41,7 @@ import { mapGetters } from 'vuex';
 // mixins
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
+import { useGroupReplyNotice } from 'dashboard/composables/useGroupReplyNotice';
 import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
 import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
 
@@ -198,8 +199,11 @@ export default {
       if (e.clipboardData?.files.length) revealReplyBox();
     });
 
+    const groupReplyNotice = useGroupReplyNotice();
+
     return {
       ...useCampaignHistory(),
+      groupReplyNotice,
       olderConversation,
       newerConversation,
       openConversation,
@@ -357,24 +361,27 @@ export default {
     // Why a WhatsApp group's conversation left in a real inbox is closed there
     // (Whatsapp::Groups::ReplyNotice on the server). A phone-paired inbox has no
     // 24-hour window, so it takes the place of the reply window's notice.
-    groupReplyNotice() {
-      return (
-        (this.isGroupConversation && this.currentChat?.group_reply_notice) ||
-        null
-      );
+    groupReplyReason() {
+      return this.currentChat?.group_reply_reason || null;
+    },
+    groupReplyKey() {
+      return `${this.currentChat?.id}:${this.groupReplyReason}`;
     },
     groupReplyThreadId() {
-      return this.groupReplyNotice?.thread_id || null;
+      return this.groupReplyNotice.threadIdFor(
+        this.currentChat?.id,
+        this.groupReplyReason
+      );
     },
     replyWindowBannerMessage() {
-      if (this.groupReplyNotice) {
+      if (this.groupReplyReason) {
         const messages = {
           number_left: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.NUMBER_LEFT'),
           unsupported: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.UNSUPPORTED'),
           group_off: this.$t('CONVERSATION.GROUP_REPLY_NOTICE.GROUP_OFF'),
         };
         return (
-          messages[this.groupReplyNotice.reason] ||
+          messages[this.groupReplyReason] ||
           this.$t('CONVERSATION.GROUP_REPLY_NOTICE.ELSEWHERE')
         );
       }
@@ -400,7 +407,7 @@ export default {
       return this.$t('CONVERSATION.CANNOT_REPLY');
     },
     replyWindowLink() {
-      if (this.groupReplyNotice) return '';
+      if (this.groupReplyReason) return '';
       if (this.isAFacebookInbox || this.isAnInstagramChannel) {
         return REPLY_POLICY.FACEBOOK;
       }
@@ -416,7 +423,7 @@ export default {
       return '';
     },
     replyWindowLinkText() {
-      if (this.groupReplyNotice) return '';
+      if (this.groupReplyReason) return '';
       if (
         this.isAWhatsAppChannel ||
         this.isAFacebookInbox ||
@@ -625,6 +632,13 @@ export default {
   },
 
   watch: {
+    groupReplyKey: {
+      immediate: true,
+      handler() {
+        if (!this.groupReplyReason) return;
+        this.groupReplyNotice.load(this.currentChat.id, this.groupReplyReason);
+      },
+    },
     isCampaignHistoryReady(ready) {
       if (!ready) return;
       this.onScrollToMessage({ messageId: this.$route.query.messageId });

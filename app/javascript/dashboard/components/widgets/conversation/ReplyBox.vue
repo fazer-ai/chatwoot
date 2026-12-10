@@ -477,6 +477,15 @@ export default {
       if (this.isAnnouncementModeRestricted && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.ANNOUNCEMENT_MODE_RESTRICTED');
       }
+      // A group contact's conversation left in a real inbox: no 24-hour window applies,
+      // the notice above says why (Whatsapp::Groups::ReplyNotice on the server).
+      if (
+        this.isEditorDisabled &&
+        this.currentChat?.group_reply_reason &&
+        !this.isOnPrivateNote
+      ) {
+        return this.$t('CONVERSATION.FOOTER.GROUP_REPLY_RESTRICTED');
+      }
       if (this.isEditorDisabled) {
         if (this.isAWhatsAppChannel) {
           return this.$t('CONVERSATION.FOOTER.MESSAGING_RESTRICTED_WHATSAPP');
