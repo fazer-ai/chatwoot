@@ -195,7 +195,7 @@ class AutomationRules::ConditionsFilterService < FilterService
 
     return " #{tag_filter_query(query_hash, current_index)} " if attribute_key == 'labels'
 
-    return group_type_off_query_string(query_hash, current_index) if AutomationRules::GroupTypeCondition.off?(attribute_key)
+    return bound_query_string(query_hash, current_index) if AutomationRules::BoundConditions.applies?(query_hash)
 
     filter_operator_value = filter_operation(query_hash, current_index)
 
@@ -209,9 +209,10 @@ class AutomationRules::ConditionsFilterService < FilterService
 
   private
 
-  # Groups turned off (#1049): bound as a boolean, like Captain's answer (AutomationRules::GroupTypeCondition).
-  def group_type_off_query_string(query_hash, current_index)
-    @filter_values["value_#{current_index}"] = AutomationRules::GroupTypeCondition.individual_matches?(query_hash)
+  # Answered in Ruby and bound as a boolean, like Captain's answer (AutomationRules::BoundConditions).
+  # The memo lives as long as this evaluation: every clause and Captain pass reads one membership.
+  def bound_query_string(query_hash, current_index)
+    @filter_values["value_#{current_index}"] = AutomationRules::BoundConditions.answer(@conversation, query_hash, (@bound_memo ||= {}))
     " :value_#{current_index} #{query_hash['query_operator']} "
   end
 
