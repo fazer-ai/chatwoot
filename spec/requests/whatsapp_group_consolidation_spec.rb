@@ -155,6 +155,21 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
       expect((first_page + second_page).pluck('content').uniq.size).to eq(25)
     end
 
+    it 'pages backwards from a cursor in another replica, by time even when ids are not in time order' do
+      # Imported history: the first row written is the newest.
+      25.times do |index|
+        create(:message, account: account, inbox: inboxes[1], conversation: replicas[1], message_type: :outgoing, private: true,
+                         content: "antiga #{index}", created_at: (index + 1).hours.ago)
+      end
+
+      get "#{base}/#{replicas[0].display_id}/messages", params: { consolidated: true }, headers: headers, as: :json
+      first_page = response.parsed_body['payload']
+      get "#{base}/#{replicas[0].display_id}/messages", params: { consolidated: true, before: first_page.first['id'] }, headers: headers, as: :json
+      second_page = response.parsed_body['payload']
+
+      expect((first_page + second_page).pluck('content').uniq.size).to eq(25)
+    end
+
     it 'is the plain timeline without the flag' do
       group_message('M1', at: 1.minute.ago)
 
