@@ -507,7 +507,7 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
 
       merge
 
-      expect(merge).to eq([])
+      expect(merge).to be_nil
       expect(group_thread.id).to eq(first_thread.id)
       expect(note.reload.conversation_id).to eq(second_thread.id)
       expect(Message.find_by(source_id: 'PUBLIC').conversation_id).to eq(group_thread.id)

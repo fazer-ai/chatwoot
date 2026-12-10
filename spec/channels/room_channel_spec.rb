@@ -23,6 +23,17 @@ RSpec.describe RoomChannel do
     expect(subscription).to have_stream_for(described_class.account_user_stream(account.id, user.id))
   end
 
+  # Bug: a Client API session .177.1 opened in the WhatsApp groups system inbox, shown there as an
+  # ordinary API inbox, could go on listening after the upgrade (#1097).
+  it 'refuses a contact session of the WhatsApp groups system inbox' do
+    system_inbox = Whatsapp::Groups::SystemInbox.for!(account)
+    session = create(:contact_inbox, inbox: system_inbox, contact: create(:contact, account: account))
+
+    subscribe(pubsub_token: session.pubsub_token)
+
+    expect(subscription).to be_rejected
+  end
+
   # A dashboard from before `GET /inboxes/provider_connections` only learns a connection change
   # through the inbox cache key, which a connection change no longer moves.
   describe 'inbox refresh for a dashboard that does not read provider connections' do

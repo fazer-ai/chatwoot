@@ -11,12 +11,22 @@
 # history of a group the number left included. A run that leaves any group unrestored raises at the
 # end (Incomplete), after trying every other group, so the migration fails where it is seen.
 #
-# With WhatsApp groups off nothing is moved: only an administrator sees a group's conversation then,
+# An installation that went back to .177.1 after .178 (#1097) also has the system inbox as that
+# release left it, shown there as an ordinary inbox: it is put back first
+# (Whatsapp::Groups::UpgradeRestore::SystemInboxReset), and a group it holds two conversations of
+# is merged too. Once every group is restored, an assignee who no longer sees a group's
+# conversation (a member of the system inbox, which no longer has any) is released, as turning a
+# group off does (Whatsapp::Groups::Disable).
+#
+# With WhatsApp groups off no history is moved: only an administrator sees a group's conversation then,
 # and the agents who read the history in their inbox before the upgrade would lose it. The run is
 # recorded as deferred instead, and Internal::TriggerHourlyScheduledItemsJob runs it again once
 # groups are on.
 class Whatsapp::Groups::UpgradeRestore
   DEFERRED = 'WHATSAPP_GROUPS_UPGRADE_RESTORE_DEFERRED'.freeze
+  # Recorded by RecordWhatsappGroupsV3BeforeUpgrade on an installation that ran WhatsApp groups v3
+  # (.178, .157) before this upgrade: an administrator there already chose where each group is on (#1097).
+  V3_BEFORE_UPGRADE = 'WHATSAPP_GROUPS_V3_BEFORE_UPGRADE'.freeze
 
   def self.deferred? = InstallationConfig.exists?(name: DEFERRED)
 
@@ -25,12 +35,14 @@ class Whatsapp::Groups::UpgradeRestore
   class Incomplete < StandardError; end
 
   def perform
+    Inbox.where(whatsapp_groups_system: true).order(:id).find_each { |inbox| Whatsapp::Groups::UpgradeRestore::SystemInboxReset.new(inbox).perform }
     return defer unless GroupAudience.groups_enabled?
 
     failed = []
     group_ids.each_slice(100) do |ids|
       Contact.where(id: ids).order(:id).each { |group_contact| failed << group_contact.id unless restore_safely(group_contact) }
     end
+    release_unseen_assignees(failed)
     raise Incomplete, "WhatsApp groups not restored, contact ids: #{failed.join(', ')}. Run Whatsapp::Groups::UpgradeRestoreJob again." if failed.any?
 
     InstallationConfig.where(name: DEFERRED).delete_all
@@ -47,7 +59,38 @@ class Whatsapp::Groups::UpgradeRestore
     kept_by_migration = ContactInbox.group_enabled.where(inbox_id: real_inbox_ids)
                                     .where.not(contact_id: ContactInbox.where(inbox_id: system_inbox_ids).select(:contact_id))
                                     .select(:contact_id)
-    Contact.group_type_group.where(id: with_threads).or(Contact.group_type_group.where(id: kept_by_migration)).order(:id).pluck(:id)
+    groups = Contact.group_type_group
+    groups.where(id: with_threads).or(groups.where(id: kept_by_migration)).or(groups.where(id: split_in_system)).order(:id).pluck(:id)
+  end
+
+  # A group with more than one conversation in the system inbox, which .177.1 can leave (#1097), one
+  # opened there by hand not typed as a group's included, or whose only one there was opened by hand:
+  # untyped, or filed under a row of the system inbox that names no group (a generated source id),
+  # which a delivery that retyped it before this run leaves as it was.
+  def split_in_system
+    Conversation.where(inbox_id: system_inbox_ids, contact_id: Contact.group_type_group.select(:id))
+                .left_joins(:contact_inbox)
+                .group(:contact_id)
+                .having('COUNT(*) > 1 OR BOOL_OR(conversations.group_type <> ?) OR BOOL_OR(COALESCE(contact_inboxes.source_id, \'\') !~ ?)',
+                        Conversation.group_types[:group], GROUP_ROW)
+                .select(:contact_id)
+  end
+
+  # The source id of a group's row in the system inbox (Whatsapp::Groups::SendAs::GROUP_ID, then any domain).
+  GROUP_ROW = '^([0-9]{16,}|[0-9]+-[0-9]+)(@.*)?$'.freeze
+
+  # Asked of the conversation policy, as Whatsapp::Groups::Disable asks it. Runs with groups on only,
+  # since #perform defers the whole restore while they are off: then nobody but an administrator sees
+  # a group's conversation, and turning them back on must find the assignees where they were.
+  # A group that could not be restored is left out: its audience is not complete yet, and the retry
+  # must find its assignee where it was.
+  def release_unseen_assignees(failed)
+    conversations = Conversation.group_type_group.where(inbox_id: system_inbox_ids).where.not(assignee_id: nil)
+    conversations.where.not(contact_id: failed).includes(:assignee).find_each do |conversation|
+      next if Whatsapp::Groups::Disable.sees?(conversation.assignee, conversation)
+
+      Whatsapp::Groups::Disable.quietly(announce: true) { conversation.update!(assignee_id: nil) }
+    end
   end
 
   # One group that cannot be restored does not hold the others back, and a rerun tries it again.
@@ -81,13 +124,18 @@ class Whatsapp::Groups::UpgradeRestore
     end
 
     merged_from = Whatsapp::Groups::HistoryMerge.new(group_contact).perform
-    Whatsapp::Groups::AudienceChange.new(group_contact: group_contact, turned_off: merged_from).perform if merged_from.any?
+    Whatsapp::Groups::AudienceChange.new(group_contact: group_contact, turned_off: merged_from).perform unless merged_from.nil?
   end
 
   def rows_to_turn_on(group_contact, upgraded_at)
     real_rows = ContactInbox.where(contact_id: group_contact.id, inbox_id: real_inbox_ids).order(:id)
     kept_by_migration = Whatsapp::Groups::SystemInbox.row_for(group_contact).nil? ? real_rows.group_enabled.to_a : []
-    in_use = real_rows.where(inbox_id: group_contact.conversations.group_type_group.select(:inbox_id)).to_a
+    in_use = real_rows.where(inbox_id: group_contact.conversations.group_type_group.select(:inbox_id))
+    # On an installation that ran v3 (.178, .157, then maybe back to .177.1 or .156.1), each group is
+    # on where the administrator turned it on: an inbox left off there keeps an old conversation of the
+    # group from before, which is no sign it is in use, and turning it on would show the group to that
+    # inbox's agents (#1097, decided by Gabriel on 10/12/2026).
+    in_use = (chosen_in_v3? ? in_use.group_enabled : in_use).to_a
     # What the migration kept on is turned on again through Enable, which does what the flag alone did
     # not: the system inbox, the filing boundary, who sees it. Nothing kept it meanwhile: with no row in
     # the system inbox nothing of the group is filed nor seen.
@@ -129,6 +177,8 @@ class Whatsapp::Groups::UpgradeRestore
 
     @upgraded_at[account.id] = Whatsapp::Groups::SystemInbox.find(account)&.created_at
   end
+
+  def chosen_in_v3? = @chosen_in_v3.nil? ? (@chosen_in_v3 = InstallationConfig.exists?(name: V3_BEFORE_UPGRADE)) : @chosen_in_v3
 
   def real_inbox_ids = Inbox.where(channel_type: 'Channel::Whatsapp', whatsapp_groups_system: false).select(:id)
   def system_inbox_ids = Inbox.where(whatsapp_groups_system: true).select(:id)

@@ -27,7 +27,11 @@
 # something to, and a pending file of its history is drained with that inbox's
 # (Message.history_media_of).
 #
-# Returns the inboxes whose conversations were moved.
+# A group can also hold more than one conversation in the system inbox, on an installation that went
+# back to .177.1 after .178 (#1097), which shows the system inbox as an ordinary one. Those are merged
+# too, as they are: they already are the group's, and what they hold already names its inboxes.
+#
+# Returns the real inboxes whose conversations were moved, nil when there was nothing to merge.
 class Whatsapp::Groups::HistoryMerge
   attr_reader :group_contact
 
@@ -36,7 +40,7 @@ class Whatsapp::Groups::HistoryMerge
   end
 
   def perform
-    return [] if sources.none?
+    return retype_lone_system_thread if sources.none?
 
     system_row = Whatsapp::Groups::SystemInbox.row_for!(group_contact)
     # Under the group's lock, which every live delivery takes too, leased for as long as a history
@@ -56,15 +60,30 @@ class Whatsapp::Groups::HistoryMerge
   private
 
   # The group's conversations in real inboxes, but for one that only holds the notes of an inbox
-  # the group is off in, which a run before this one left there.
+  # the group is off in, which a run before this one left there. And every conversation of it in the
+  # system inbox but the one its messages are filed in.
   def sources
+    @sources ||= (real_threads + extra_system_threads).sort_by { |thread| [thread.last_activity_at ? 0 : 1, thread.last_activity_at.to_f, thread.id] }
+  end
+
+  def real_threads
     threads = group_contact.conversations.group_type_group
                            .where(inbox_id: Inbox.where(channel_type: 'Channel::Whatsapp', whatsapp_groups_system: false).select(:id))
-                           .includes(:inbox).order(:last_activity_at, :id).to_a
+                           .includes(:inbox).to_a
     only_notes = Message.where(conversation_id: threads.map(&:id)).reorder(nil).group(:conversation_id).having('BOOL_AND(private)')
                         .pluck(:conversation_id)
     threads.reject { |thread| only_notes.include?(thread.id) && !on?(thread.inbox_id) }
   end
+
+  def extra_system_threads
+    system_inbox = Whatsapp::Groups::SystemInbox.find(group_contact.account)
+    return [] if system_inbox.nil?
+
+    threads = group_contact.conversations.where(inbox_id: system_inbox.id).includes(:inbox).order(:id).to_a
+    threads[0...-1] || []
+  end
+
+  def system?(inbox) = Whatsapp::Groups::SystemInbox.system?(inbox)
 
   # On as GroupAudience counts it: turned on, the number still in the group, and a provider that takes
   # part in groups.
@@ -82,10 +101,16 @@ class Whatsapp::Groups::HistoryMerge
     sources.each { |source| move(source, target, origins.fetch(source.id), keep_notes: notes_stay?(source, target, origins)) }
     kept_with_notes = (sources - [target]).select { |source| Message.exists?(conversation_id: source.id) }
     consolidate(target, sources - [target] - kept_with_notes, origins.except(*kept_with_notes.map(&:id)))
-    origins.values.map(&:id).uniq
+    real_inbox_ids(origins)
   end
 
-  def notes_stay?(source, target, origins) = source != target && !on?(origins.fetch(source.id).id)
+  def real_inbox_ids(origins) = origins.values.reject { |inbox| system?(inbox) }.map(&:id).uniq
+
+  # A note of the system inbox was written for whoever sees the group: it goes wherever the group is.
+  def notes_stay?(source, target, origins)
+    origin = origins.fetch(source.id)
+    source != target && !system?(origin) && !on?(origin.id)
+  end
 
   # The one ConversationFinder files the group's next message in, else the newest thread of an inbox
   # the group is on in, promoted. With none, a new one is opened, so the notes of an inbox the group
@@ -96,7 +121,7 @@ class Whatsapp::Groups::HistoryMerge
   end
 
   def pick_target(sources, system_row)
-    current = group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last
+    current = as_group(group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last, system_row)
     return current if current
 
     promoted = sources.reverse.find { |source| on?(source.inbox_id) }
@@ -112,6 +137,34 @@ class Whatsapp::Groups::HistoryMerge
                                 status: Conversation.statuses[:open], created_at: now, updated_at: now, last_activity_at: now },
                               returning: :id).rows.first.first
     Conversation.find(id)
+  end
+
+  # Nothing to merge, but the group's one conversation in the system inbox may have been opened there
+  # by hand on .177.1 (#1097), typed as an individual one, which no agent of a real inbox can open.
+  # Retyped, it is seen through other inboxes than before: [] has the audience refreshed, nil is a no-op.
+  def retype_lone_system_thread
+    return unless Whatsapp::Groups::SystemInbox.find(group_contact.account)
+
+    system_row = Whatsapp::Groups::SystemInbox.row_for!(group_contact)
+    thread = group_contact.conversations.where(inbox_id: system_row.inbox_id).order(:id).last
+    return if thread.nil? || (thread.group_type_group? && thread.contact_inbox_id == system_row.id)
+
+    as_group(thread, system_row)
+    []
+  end
+
+  # Typed as the group's, as ConversationFinder repairs it when it files the next message, and filed
+  # under the group's own row of the system inbox: one opened by hand there while .177.1 showed it as
+  # an ordinary inbox is neither, and may hang off a second row with a generated source id, which no
+  # reply can be sent to and no delivery looks under (#1097).
+  def as_group(conversation, system_row)
+    return conversation if conversation.nil?
+
+    changes = {}
+    changes[:group_type] = Conversation.group_types[:group] unless conversation.group_type_group?
+    changes[:contact_inbox_id] = system_row.id unless conversation.contact_inbox_id == system_row.id
+    conversation.update_columns(changes) if changes.any? # rubocop:disable Rails/SkipsModelValidations
+    conversation
   end
 
   # Copies first, so the handling reads the history as kept. Emptied, the old conversations go.
@@ -137,10 +190,12 @@ class Whatsapp::Groups::HistoryMerge
   def move(source, target, origin, keep_notes:)
     messages = Message.where(conversation_id: source.id)
     messages = messages.where(private: false) if keep_notes
-    # Before an echo of another number of the account becomes outgoing: its file was delivered here too.
-    name_delivering_inbox(messages, origin)
-    mark_account_authors(messages, origin)
-    messages.where(message_type: %i[outgoing template], private: false, sent_via_inbox_id: nil).update_all(sent_via_inbox_id: origin.id)
+    unless system?(origin)
+      # Before an echo of another number of the account becomes outgoing: its file was delivered here too.
+      name_delivering_inbox(messages, origin)
+      mark_account_authors(messages, origin)
+      messages.where(message_type: %i[outgoing template], private: false, sent_via_inbox_id: nil).update_all(sent_via_inbox_id: origin.id)
+    end
     messages.update_all(conversation_id: target.id, inbox_id: target.inbox_id)
   end
 

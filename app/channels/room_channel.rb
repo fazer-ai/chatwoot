@@ -4,6 +4,8 @@ class RoomChannel < ApplicationCable::Channel
   end
 
   def subscribed
+    return reject if groups_system_session?
+
     # TODO: should we only do ensure stream  if current account is present?
     # for now going ahead with guard clauses in update_subscription and broadcast_presence
     current_user
@@ -62,6 +64,12 @@ class RoomChannel < ApplicationCable::Channel
 
   def pubsub_token
     @pubsub_token ||= params[:pubsub_token]
+  end
+
+  # A contact session of the WhatsApp groups system inbox, which .177.1 could open as an ordinary API
+  # inbox (#1097): the inbox holds every group of the account, and none of it is a contact's to hear.
+  def groups_system_session?
+    params[:user_id].blank? && ContactInbox.joins(:inbox).exists?(pubsub_token: pubsub_token, inboxes: { whatsapp_groups_system: true })
   end
 
   def current_user

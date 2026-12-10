@@ -196,6 +196,20 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     expect(Whatsapp::Groups::Admission.kept?(group_contact)).to be(true)
   end
 
+  # Bug: the assignee sweep ran over a group whose restore had just failed, against an audience still
+  # missing the inbox the retry turns on, and released an assignee the retry would have kept.
+  it 'keeps the assignee of a group that could not be restored' do
+    stranger = create(:user, account: account, role: :agent)
+    thread = Conversation.create!(account: account, inbox: Whatsapp::Groups::SystemInbox.for!(account), contact: group_contact,
+                                  contact_inbox: Whatsapp::Groups::SystemInbox.row_for!(group_contact), group_type: :group)
+    thread.update_columns(assignee_id: stranger.id) # rubocop:disable Rails/SkipsModelValidations
+    thread_in(first_row, last_activity_at: 1.hour.ago)
+    allow(Whatsapp::Groups::SystemInbox).to receive(:under_group_lock).and_raise(Whatsapp::Session::Inbound::Locks::Busy)
+
+    expect { restore }.to raise_error(described_class::Incomplete)
+    expect(thread.reload.assignee).to eq(stranger)
+  end
+
   it 'stores what another number of the account wrote, received as a participant by this one, as sent through that number' do
     second_inbox.channel.update_columns(phone_number: '+5511977776666') # rubocop:disable Rails/SkipsModelValidations
     second_number = create(:contact, account: account, phone_number: '+5511977776666')

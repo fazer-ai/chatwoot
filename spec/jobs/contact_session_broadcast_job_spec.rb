@@ -32,4 +32,15 @@ RSpec.describe ContactSessionBroadcastJob do
 
     expect(payloads.sole[:data]).not_to have_key(:assignment)
   end
+
+  # Bug: a job queued while the conversation was an ordinary one refreshed it after it became a
+  # WhatsApp group's, and sent that session the group's latest message (#1097).
+  it 'sends nothing once the conversation is in the WhatsApp groups system inbox' do
+    allow(ActionCable.server).to receive(:broadcast)
+    conversation.update_columns(inbox_id: Whatsapp::Groups::SystemInbox.for!(account).id) # rubocop:disable Rails/SkipsModelValidations
+
+    described_class.new.perform(members, 'conversation.updated', data)
+
+    expect(ActionCable.server).not_to have_received(:broadcast)
+  end
 end
