@@ -24,6 +24,28 @@ describe('useGroupReplyNotice', () => {
     expect(noticeFor(7)).toEqual({ reason: 'group_off', thread_id: null });
   });
 
+  it('keeps the newest ask when an older answer arrives last', async () => {
+    const { load, noticeFor } = useGroupReplyNotice();
+    let answerOlder;
+    ConversationApi.getGroupReplyNotice
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            answerOlder = resolve;
+          })
+      )
+      .mockResolvedValueOnce({
+        data: { reason: 'elsewhere', thread_id: null },
+      });
+
+    const older = load(9);
+    await load(9);
+    answerOlder({ data: { reason: 'elsewhere', thread_id: 5 } });
+    await older;
+
+    expect(noticeFor(9)).toEqual({ reason: 'elsewhere', thread_id: null });
+  });
+
   it('asks nothing without a conversation, and keeps nothing when the request fails', async () => {
     const { load, noticeFor } = useGroupReplyNotice();
 

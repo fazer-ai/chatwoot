@@ -19,12 +19,12 @@ class Whatsapp::Groups::ReplyNotice
     new(conversation).reason
   end
 
-  # Whether the conversation carries the field at all: a group contact's conversation in a real
-  # WhatsApp inbox, with the reason or nil, so an update that clears it reaches a dashboard that
-  # merges updates into what it has.
+  # Whether the conversation carries the field at all: any conversation of a group contact, with
+  # the reason or nil, so an update that clears it (the group switched, or the conversation moved
+  # into the system inbox by Whatsapp::Groups::HistoryMerge) reaches a dashboard that merges
+  # updates into what it has.
   def self.carried_by?(conversation)
-    conversation.contact&.group_type_group? && conversation.inbox&.channel.is_a?(Channel::Whatsapp) &&
-      !Whatsapp::Groups::SystemInbox.system?(conversation.inbox)
+    conversation.contact&.group_type_group? || false
   end
 
   def initialize(conversation)
@@ -34,7 +34,7 @@ class Whatsapp::Groups::ReplyNotice
   def reason
     return unless applies?
 
-    row = conversation.contact_inbox
+    row = membership
     return 'number_left' if row.nil? || row.group_left?
     return 'unsupported' unless Whatsapp::Groups::Admission.handles_groups?(conversation.inbox)
     return 'group_off' unless row.group_enabled?
@@ -55,7 +55,16 @@ class Whatsapp::Groups::ReplyNotice
 
   # The same conversations SendAs.reply_open closes in a real WhatsApp inbox.
   def applies?
-    GroupAudience.groups_enabled? && self.class.carried_by?(conversation)
+    GroupAudience.groups_enabled? && self.class.carried_by?(conversation) &&
+      conversation.inbox&.channel.is_a?(Channel::Whatsapp) && !Whatsapp::Groups::SystemInbox.system?(conversation.inbox)
+  end
+
+  # The legacy left flag (ContactInbox#group_left?) reads the row's contact, which a list preloads
+  # on the conversation only.
+  def membership
+    row = conversation.contact_inbox
+    row.association(:contact).target ||= conversation.contact if row && row.contact_id == conversation.contact_id
+    row
   end
 
   def thread_id(user_context)

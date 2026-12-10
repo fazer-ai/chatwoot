@@ -109,6 +109,24 @@ RSpec.describe Whatsapp::Groups::ReplyNotice do
     end
   end
 
+  it 'clears the reason in the update of a conversation that moved into the system inbox' do
+    enable(first_row)
+
+    expect(system_thread.push_event_data).to include(group_reply_reason: nil)
+  end
+
+  it 'does not push the group contact conversations outside WhatsApp inboxes on a switch' do
+    api_inbox = create(:inbox, account: account)
+    api_row = create(:contact_inbox, contact: group_contact, inbox: api_inbox)
+    api_thread = create(:conversation, account: account, inbox: api_inbox, contact: group_contact, contact_inbox: api_row)
+    allow(ActionCableBroadcastJob).to receive(:perform_later)
+
+    enable(first_row)
+
+    expect(ActionCableBroadcastJob).not_to have_received(:perform_later)
+      .with(anything, 'conversation.updated', hash_including(id: api_thread.display_id))
+  end
+
   it 'travels in the cable update, without the viewer-dependent link' do
     old_thread = thread_in(first_row)
     enable(first_row)
