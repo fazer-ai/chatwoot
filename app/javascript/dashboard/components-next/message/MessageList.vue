@@ -176,6 +176,12 @@ const currentChat = useMapGetter('getSelectedChat');
 const isGroupConversation = computed(
   () => currentChat.value?.group_type === 'group'
 );
+// A WhatsApp group's consolidated timeline (#1131), with rows of several replicas.
+const isConsolidatedGroup = computed(
+  () =>
+    (currentChat.value?.consolidatedReplicaIds?.length || 0) > 1 &&
+    currentChat.value?.messagesConsolidated === true
+);
 
 // The account's numbers a WhatsApp group thread names, in the order their colors follow, kept per
 // conversation so loading older pages only appends (helpers/groupNumberOrder).
@@ -355,6 +361,7 @@ const getInReplyToMessage = parentMessage => {
         "
         :is-group-conversation="isGroupConversation"
         :group-number-ids="groupNumberIds"
+        :consolidated-group="isConsolidatedGroup"
         :inbox-supports-reply-to="inboxSupportsReplyTo"
         :inbox-supports-edit="inboxSupportsEdit"
         :inbox-supports-reactions="inboxSupportsReactions"

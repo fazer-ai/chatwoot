@@ -148,8 +148,10 @@ class MessageApi extends ApiClient {
     );
   }
 
-  getPreviousMessages({ conversationId, after, before }) {
+  getPreviousMessages({ conversationId, after, before, consolidated }) {
     const params = { before };
+    // A WhatsApp group's consolidated timeline (#1131).
+    if (consolidated) params.consolidated = true;
     if (after && Number(after) !== Number(before)) {
       params.after = after;
     }

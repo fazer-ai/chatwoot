@@ -157,6 +157,8 @@ const props = defineProps({
   isGroupConversation: { type: Boolean, default: false },
   // The account's numbers the group thread names, in the order their colors follow (MessageList).
   groupNumberIds: { type: Array, default: () => [] },
+  // A WhatsApp group's consolidated timeline (#1131): rows of several replicas, each in its inbox.
+  consolidatedGroup: { type: Boolean, default: false },
   // The number picked in "Send as" for a reply still on its way (the optimistic message the
   // composer adds before the server answers with sentViaInboxId).
   sendAsInboxId: { type: Number, default: null },
@@ -245,11 +247,21 @@ const GROUP_NUMBER_CLASSES = [
 // "Send as" points at, and its bubble names the number it went out through (and the agent, when
 // an agent sent it). Each number keeps one color in the group, in the order of the inboxes the
 // group is seen through, so two numbers read apart at a glance. Null for any other message.
+// A private note in a WhatsApp group's consolidated timeline names the inbox whose conversation it
+// was written in (#1131).
+const consolidatedNoteInbox = computed(() => {
+  if (!props.consolidatedGroup || !props.private) return null;
+  return inboxGetter.value(props.inboxId)?.name || null;
+});
+
 const groupOrigin = computed(() => {
   if (!props.isGroupConversation || props.private) return null;
   const sentByAccount = [MESSAGE_TYPES.OUTGOING, MESSAGE_TYPES.TEMPLATE];
   if (!sentByAccount.includes(props.messageType)) return null;
-  const inboxId = props.sentViaInboxId ?? props.sendAsInboxId;
+  const inboxId =
+    props.sentViaInboxId ??
+    props.sendAsInboxId ??
+    (props.consolidatedGroup ? props.inboxId : null);
   if (!inboxId) return null;
 
   // A number deleted since keeps its id on the message but no name: the header still shows the
@@ -903,6 +915,17 @@ provideMessageContext({
         <Avatar v-bind="avatarInfo" :size="24" />
       </div>
       <div class="[grid-area:bubble]" @contextmenu="openContextMenu($event)">
+        <span
+          v-if="consolidatedNoteInbox"
+          class="text-xs text-n-slate-11 mb-0.5 block ltr:ml-8 rtl:mr-8 ltr:text-right rtl:text-left"
+          data-test-id="consolidated-note-inbox"
+        >
+          {{
+            $t('CONVERSATION.GROUP_REPLICAS.NOTE_IN', {
+              inboxName: consolidatedNoteInbox,
+            })
+          }}
+        </span>
         <span
           v-if="showGroupSenderName"
           class="text-xs font-medium mb-0.5 inline-block ltr:mr-8 rtl:ml-8 cursor-pointer hover:underline dark:!text-[var(--dark-sender-color)]"

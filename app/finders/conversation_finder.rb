@@ -225,4 +225,5 @@ class ConversationFinder
     end
   end
 end
+ConversationFinder.prepend(ConversationFinder::GroupConsolidation)
 ConversationFinder.prepend_mod_with('ConversationFinder')

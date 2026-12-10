@@ -151,4 +151,5 @@ class MessageFinder
   end
 end
 
+MessageFinder.prepend(MessageFinder::GroupConsolidation)
 MessageFinder.prepend_mod_with('MessageFinder')

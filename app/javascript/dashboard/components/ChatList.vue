@@ -12,6 +12,7 @@ import {
   defineEmits,
 } from 'vue';
 import { useStore } from 'vuex';
+import { consolidateGroupReplicas } from 'dashboard/helper/groupConsolidation';
 import { useRouter, useRoute } from 'vue-router';
 import {
   useMapGetter,
@@ -388,6 +389,15 @@ const conversationList = computed(() => {
     const { payload } = activeFolder.value.query;
     localConversationList = localConversationList.filter(
       createFiltersMatcher(payload)
+    );
+  }
+
+  // A WhatsApp group whose replicas this person sees in several inboxes is one entry here, as the
+  // server's list is (#1131). Filtered by inbox, each replica is that inbox's conversation.
+  if (!activeInbox.value && !hasAppliedFiltersOrActiveFolders.value) {
+    localConversationList = consolidateGroupReplicas(
+      localConversationList,
+      new Set(store.state.conversations.allConversations.map(c => c.id))
     );
   }
 

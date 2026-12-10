@@ -12,6 +12,8 @@ import ReplyToMessage from './ReplyToMessage.vue';
 import AttachmentPreview from 'dashboard/components/widgets/AttachmentsPreview.vue';
 import ReplyTopPanel from 'dashboard/components/widgets/WootWriter/ReplyTopPanel.vue';
 import GroupSendAsPicker from './GroupSendAsPicker.vue';
+import GroupReplicaSendAs from './GroupReplicaSendAs.vue';
+import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import ReplyEmailHead from './ReplyEmailHead.vue';
 import ReplyBottomPanel from 'dashboard/components/widgets/WootWriter/ReplyBottomPanel.vue';
@@ -98,6 +100,7 @@ export default {
     ReplyToMessage,
     ReplyTopPanel,
     GroupSendAsPicker,
+    GroupReplicaSendAs,
     ContentTemplates,
     WhatsappTemplates,
     WootMessageEditor,
@@ -204,6 +207,8 @@ export default {
       // The member inbox a group reply goes out through, or null for the conversation's own number.
       // Picked per conversation: GroupSendAsPicker is keyed on it and resets on mount.
       sendAsInboxId: null,
+      // The replica a reply is written in, in a WhatsApp group's consolidated view (#1131).
+      replicaTargetId: null,
       // Whether GroupSendAsPicker has read the agent's numbers in the group.
       sendAsResolved: false,
       isFocused: false,
@@ -281,6 +286,14 @@ export default {
     // through ("Send as"). A group's replica is answered through its own inbox, like any other.
     isGroupSendAsThread() {
       return this.isGroupConversation && !this.currentChat?.group_replica;
+    },
+    // The replicas of a WhatsApp group's consolidated view (#1131), the reply written in the one picked.
+    consolidatedReplicas() {
+      if (
+        !isConsolidatedChat(this.$store.state.conversations, this.currentChat)
+      )
+        return [];
+      return this.currentChat.consolidatedReplicas || [];
     },
     // The inbox is part of the target, not only the contact. A group contact is
     // account-scoped, so the same group can be open in two inboxes of one account, and
@@ -1546,7 +1559,11 @@ export default {
     },
     // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
     // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
-    setSendAsInPayload(payload) {
+    setSendAsInPayload(original) {
+      const payload =
+        this.consolidatedReplicas.length > 1 && this.replicaTargetId
+          ? { ...original, conversationId: this.replicaTargetId }
+          : original;
       if (!this.sendAsInboxId || !this.isGroupSendAsThread || payload.private) {
         return payload;
       }
@@ -1823,6 +1840,13 @@ export default {
       @toggle-editor-size="toggleEditorSize"
       @toggle-copilot="copilot.toggleEditor"
       @execute-copilot-action="executeCopilotAction"
+    />
+    <GroupReplicaSendAs
+      v-if="consolidatedReplicas.length > 1"
+      :key="`replica-send-as-${currentChat.id}`"
+      v-model="replicaTargetId"
+      :chat-id="currentChat.id"
+      :replicas="consolidatedReplicas"
     />
     <GroupSendAsPicker
       v-if="isGroupSendAsThread && groupContactId"

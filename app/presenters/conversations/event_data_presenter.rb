@@ -98,7 +98,11 @@ class Conversations::EventDataPresenter < SimpleDelegator
 
     data = { group_disabled: group_disabled?, audience_inbox_ids: Conversations::ShownInbox.audience_ids(self, audience_inbox_ids) }
     # Same as the conversation partial: a replica is answered through its own inbox.
-    Whatsapp::Groups::Replicas.conversation?(self) ? data.merge(group_replica: true) : data
+    return data unless Whatsapp::Groups::Replicas.conversation?(self)
+
+    # Its unread rows, which the dashboard merges into the group's consolidated entry
+    # (Whatsapp::Groups::Consolidation).
+    data.merge(group_replica: true, group_unread_keys: Whatsapp::Groups::Consolidation.unread_keys(__getobj__))
   end
 
   # Same field, on the same terms, as the conversation partial: see the comment there.

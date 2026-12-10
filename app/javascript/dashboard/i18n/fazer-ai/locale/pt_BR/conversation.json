@@ -154,7 +154,17 @@
     },
     "SHOWN_INBOXES": "{count} caixas de entrada",
     "GROUP_REPLICAS": {
-      "ALSO_IN": "Também em"
+      "ALSO_IN": "Também em",
+      "PANEL_TOGGLE": "{count} caixas",
+      "PANEL_TITLE": "Este grupo nas suas caixas",
+      "UNASSIGNED": "Sem responsável",
+      "ASSIGNEE": "Responsável",
+      "RESOLVE": "Resolver",
+      "REOPEN": "Reabrir",
+      "OPEN_IN_INBOX": "Abrir nesta caixa",
+      "NUMBER_LEFT": "número saiu do grupo",
+      "NOTE_IN": "Nota em {inboxName}",
+      "ACTION_ERROR": "Não foi possível atualizar a conversa em {inboxName}"
     }
   },
   "CONVERSATION_SIDEBAR": {

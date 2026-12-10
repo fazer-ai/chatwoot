@@ -7,6 +7,7 @@ import wootConstants from 'dashboard/constants/globals';
 import { BUS_EVENTS } from '../../../../shared/constants/busEvents';
 import { emitter } from 'shared/helpers/mitt';
 import { CONTENT_TYPES } from 'dashboard/components-next/message/constants.js';
+import { groupMutations, routeGroupMessage } from './groupConsolidation';
 
 const state = {
   allConversations: [],
@@ -83,6 +84,7 @@ const insertImported = (chat, message) => {
 };
 
 export const mutations = {
+  ...groupMutations,
   [types.SET_ALL_CONVERSATION](_state, conversationList) {
     const newAllConversations = [..._state.allConversations];
     conversationList.forEach(conversation => {
@@ -301,7 +303,10 @@ export const mutations = {
     });
   },
 
-  [types.ADD_MESSAGE]({ allConversations, selectedChatId }, message) {
+  [types.ADD_MESSAGE](_state, message) {
+    const { allConversations } = _state;
+    // A WhatsApp group's consolidated view (#1131) takes its share first.
+    if (routeGroupMessage(_state, message)) return;
     const { conversation_id: conversationId } = message;
     const [chat] = getSelectedChatConversation({
       allConversations,
@@ -343,7 +348,11 @@ export const mutations = {
       // rows, so jumping the viewport to the bottom on every toggle would
       // yank the user away from whatever older message they reacted to.
       const isReaction = message.content_attributes?.is_reaction === true;
-      if (selectedChatId === conversationId && !isReaction && !isImported) {
+      if (
+        _state.selectedChatId === conversationId &&
+        !isReaction &&
+        !isImported
+      ) {
         emitter.emit(BUS_EVENTS.SCROLL_TO_MESSAGE);
       }
     }

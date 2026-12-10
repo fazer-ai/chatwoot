@@ -1,0 +1,137 @@
+// The store's side of a WhatsApp group's consolidated view (dashboard/helper/groupConsolidation and
+// Whatsapp::Groups::Consolidation on the server, #1131).
+import ConversationApi from 'dashboard/api/inbox/conversation';
+import { findPendingMessageIndex } from './helpers';
+import {
+  betterGroupRow,
+  dedupeGroupMessages,
+} from 'dashboard/helper/groupConsolidation';
+
+// A group replica opened outside an inbox's own list is shown consolidated. The server answers with
+// the replica's plain timeline when the person sees no other replica of the group.
+export const isConsolidatedChat = (state, chat) =>
+  chat?.group_replica === true && !state.currentInbox;
+
+const placeByTime = (chat, message) => {
+  const index = chat.messages.findIndex(
+    existing => existing.created_at > message.created_at
+  );
+  if (index === -1) chat.messages.push(message);
+  else chat.messages.splice(index, 0, message);
+};
+
+// A row of another replica, for the consolidated timeline open on `chat`.
+const mergeSiblingRow = (chat, message) => {
+  const pendingIndex = findPendingMessageIndex(chat, message);
+  if (pendingIndex !== -1) {
+    chat.messages[pendingIndex] = message;
+    return;
+  }
+  const key = message.group_content_key;
+  const sameIndex = key
+    ? chat.messages.findIndex(existing => existing.group_content_key === key)
+    : -1;
+  if (sameIndex === -1) {
+    placeByTime(chat, message);
+  } else if (betterGroupRow(message, chat.messages[sameIndex], chat.id)) {
+    chat.messages[sameIndex] = message;
+  }
+};
+
+// Whether the open chat's own row for a group message is to be dropped because the timeline already
+// shows a better row of it, from another replica. A worse one it replaces.
+const ownRowSuperseded = (chat, message) => {
+  const key = message.group_content_key;
+  if (!key) return false;
+  const otherIndex = chat.messages.findIndex(
+    existing => existing.group_content_key === key && existing.id !== message.id
+  );
+  if (otherIndex === -1) return false;
+  if (betterGroupRow(chat.messages[otherIndex], message, chat.id)) return true;
+  chat.messages.splice(otherIndex, 1);
+  return false;
+};
+
+// Runs before ADD_MESSAGE's own work. Keeps the unread rows of the replica and of the consolidated
+// entries that carry it up to date, and puts a sibling replica's row in the consolidated timeline
+// that is open. True when ADD_MESSAGE has nothing left to do.
+export const routeGroupMessage = (state, message) => {
+  const { conversation_id: conversationId, conversation } = message;
+  const keys = conversation?.group_unread_keys;
+  state.allConversations.forEach(chat => {
+    if (chat.id === conversationId) {
+      if (keys) chat.group_unread_keys = keys;
+      return;
+    }
+    const replica = chat.group_entry?.find(
+      entry => entry.id === conversationId
+    );
+    if (!replica) return;
+    if (keys) replica.unread_keys = keys;
+    if (conversation?.last_activity_at) {
+      replica.last_activity_at = conversation.last_activity_at;
+    }
+  });
+
+  const open = state.allConversations.find(
+    chat => chat.id === state.selectedChatId
+  );
+  if (!open?.consolidatedReplicaIds?.includes(conversationId)) return false;
+  if (conversationId === open.id) return ownRowSuperseded(open, message);
+
+  mergeSiblingRow(open, message);
+  return false;
+};
+
+export const groupMutations = {
+  // The replicas of the consolidated view open on `id`, each with its state.
+  SET_GROUP_CONSOLIDATION(state, { id, replicas }) {
+    const chat = state.allConversations.find(c => c.id === id);
+    if (!chat) return;
+    chat.consolidatedReplicas = replicas;
+    chat.consolidatedReplicaIds = replicas.map(replica => replica.id);
+  },
+  // Opening the consolidated view marks every visible replica as seen.
+  SET_GROUP_REPLICAS_SEEN(state, { ids }) {
+    state.allConversations.forEach(chat => {
+      if (ids.includes(chat.id)) {
+        chat.unread_count = 0;
+        chat.group_unread_keys = [];
+      }
+      (chat.group_entry || []).forEach(replica => {
+        if (ids.includes(replica.id)) replica.unread_keys = [];
+      });
+    });
+  },
+  // The messages a chat holds were loaded for the other view (plain or consolidated): they go, and
+  // the chat loads again for the one asked.
+  RESET_GROUP_TIMELINE(state, id) {
+    const chat = state.allConversations.find(c => c.id === id);
+    if (!chat) return;
+    chat.messages = [];
+    chat.dataFetched = undefined;
+    chat.allMessagesLoaded = false;
+  },
+  SET_GROUP_TIMELINE_LOADED(state, { id, consolidated }) {
+    const chat = state.allConversations.find(c => c.id === id);
+    if (!chat) return;
+    chat.messagesConsolidated = consolidated;
+    // The page the server answered shows each group message once, but the row the list carried as the
+    // chat's last message may be another row of one of them.
+    if (consolidated)
+      chat.messages = dedupeGroupMessages(chat.messages, chat.id);
+  },
+};
+
+export const groupActions = {
+  async fetchGroupReplicas({ commit }, id) {
+    const { data } = await ConversationApi.getConsolidatedGroupReplicas(id);
+    const replicas = data?.replicas || [];
+    commit('SET_GROUP_CONSOLIDATION', { id, replicas });
+    return replicas;
+  },
+  async markGroupReplicasSeen({ commit }, { id, replicaIds }) {
+    await ConversationApi.markGroupReplicasSeen(id);
+    commit('SET_GROUP_REPLICAS_SEEN', { ids: replicaIds });
+  },
+};

@@ -237,7 +237,9 @@ Rails.application.routes.draw do
               resources :recurring_scheduled_messages, only: [:index, :create, :update, :destroy]
               resource :contact_info_request, only: [:show, :create]
               resource :group_reply_notice, only: [:show]
-              resource :group_replicas, only: [:show]
+              resource :group_replicas, only: [:show] do
+                post :seen
+              end
               resources :assignments, only: [:create]
               resources :labels, only: [:create, :index]
               resource :participants, only: [:show, :create, :update, :destroy]

@@ -6,6 +6,8 @@ import { useElementSize } from '@vueuse/core';
 import BackButton from '../BackButton.vue';
 import InboxName from '../InboxName.vue';
 import GroupReplicaLinks from './GroupReplicaLinks.vue';
+import GroupReplicasPanel from './GroupReplicasPanel.vue';
+import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import MoreActions from './MoreActions.vue';
 import Avatar from 'next/avatar/Avatar.vue';
 import SLACardLabel from './components/SLACardLabel.vue';
@@ -100,6 +102,11 @@ const inbox = computed(() => {
 // header names the real inboxes the reader sees the group through, the numbers it can reply on, also
 // for a reader with a single inbox.
 const isGroup = computed(() => props.chat?.group_type === 'group');
+// Opened outside an inbox's own list, a WhatsApp group's replica is the group's consolidated view
+// (#1131), whose panel takes the place of the "Also in" links.
+const isConsolidatedGroup = computed(() =>
+  isConsolidatedChat(store.state.conversations, props.chat)
+);
 const headerInbox = computed(() =>
   shownInbox(props.chat, store.getters['inboxes/getInbox'], count =>
     t('CONVERSATION.SHOWN_INBOXES', { count })
@@ -177,8 +184,12 @@ const copyConversationId = async () => {
             :inbox="headerInbox"
             class="!mx-0"
           />
+          <GroupReplicasPanel
+            v-if="isGroup && isConsolidatedGroup"
+            :chat="chat"
+          />
           <GroupReplicaLinks
-            v-if="isGroup && chat.group_replica"
+            v-else-if="isGroup && chat.group_replica"
             :conversation-id="chat.id"
           />
           <span v-if="mailSubject">•</span>

@@ -159,7 +159,7 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   end
 
   def message_finder
-    @message_finder ||= MessageFinder.new(@conversation, params)
+    @message_finder ||= MessageFinder.new(@conversation, params, user_context: pundit_user)
   end
 
   # A retry clears the failure, not what the message is. A pending contact-info request keeps the marker

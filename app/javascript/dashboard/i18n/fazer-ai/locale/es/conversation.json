@@ -154,7 +154,17 @@
     },
     "SHOWN_INBOXES": "{count} bandejas de entrada",
     "GROUP_REPLICAS": {
-      "ALSO_IN": "También en"
+      "ALSO_IN": "También en",
+      "PANEL_TOGGLE": "{count} bandejas",
+      "PANEL_TITLE": "Este grupo en tus bandejas",
+      "UNASSIGNED": "Sin asignar",
+      "ASSIGNEE": "Asignado",
+      "RESOLVE": "Resolver",
+      "REOPEN": "Reabrir",
+      "OPEN_IN_INBOX": "Abrir en esta bandeja",
+      "NUMBER_LEFT": "el número salió del grupo",
+      "NOTE_IN": "Nota en {inboxName}",
+      "ACTION_ERROR": "No se pudo actualizar la conversación en {inboxName}"
     }
   },
   "CONVERSATION_SIDEBAR": {

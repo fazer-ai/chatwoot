@@ -154,7 +154,17 @@
     },
     "SHOWN_INBOXES": "{count} inboxes",
     "GROUP_REPLICAS": {
-      "ALSO_IN": "Also in"
+      "ALSO_IN": "Also in",
+      "PANEL_TOGGLE": "{count} inboxes",
+      "PANEL_TITLE": "This group in your inboxes",
+      "UNASSIGNED": "Unassigned",
+      "ASSIGNEE": "Assignee",
+      "RESOLVE": "Resolve",
+      "REOPEN": "Reopen",
+      "OPEN_IN_INBOX": "Open in this inbox",
+      "NUMBER_LEFT": "number left the group",
+      "NOTE_IN": "Note in {inboxName}",
+      "ACTION_ERROR": "Could not update the conversation in {inboxName}"
     }
   },
   "CONVERSATION_SIDEBAR": {

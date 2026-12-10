@@ -216,6 +216,18 @@ class ConversationApi extends ApiClient {
     return axios.get(`${this.url}/${conversationId}/group_replicas`);
   }
 
+  // Every replica of the group this user may open, the conversation itself included, with each
+  // one's state, for the group's consolidated view (Whatsapp::Groups::Consolidation, #1131).
+  getConsolidatedGroupReplicas(conversationId) {
+    return axios.get(`${this.url}/${conversationId}/group_replicas`, {
+      params: { consolidated: true },
+    });
+  }
+
+  markGroupReplicasSeen(conversationId) {
+    return axios.post(`${this.url}/${conversationId}/group_replicas/seen`);
+  }
+
   requestContactInfo(conversationId) {
     return axios.post(`${this.url}/${conversationId}/contact_info_request`);
   }

@@ -11,6 +11,10 @@ module ConversationGroupReplica
   ECHO_OPENED = 'whatsapp_group_echo_opened'.freeze
 
   included do
+    # The state of the group's other replicas in a consolidated conversation list
+    # (Whatsapp::Groups::Consolidation), set by the list on the entry it keeps.
+    attr_accessor :group_entry
+
     before_create :mark_group_replica
     after_create :clear_echo_wait, if: :opened_by_account_echo?
     scope :group_replicas, -> { where("conversations.additional_attributes ->> '#{MARKER}' = 'true'") }
