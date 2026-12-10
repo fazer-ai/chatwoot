@@ -83,6 +83,9 @@ export const routeGroupMessage = (state, message) => {
   return false;
 };
 
+const sameIds = (a, b) =>
+  a.length === b.length && a.every(id => b.includes(id));
+
 export const groupMutations = {
   // The replicas of the consolidated view open on `id`, each with its state.
   SET_GROUP_CONSOLIDATION(state, { id, replicas }) {
@@ -124,10 +127,25 @@ export const groupMutations = {
 };
 
 export const groupActions = {
-  async fetchGroupReplicas({ commit }, id) {
+  async fetchGroupReplicas({ commit, dispatch, state }, id) {
     const { data } = await ConversationApi.getConsolidatedGroupReplicas(id);
     const replicas = data?.replicas || [];
+    const chat = state.allConversations.find(c => c.id === id);
+    const before = chat?.consolidatedReplicaIds;
     commit('SET_GROUP_CONSOLIDATION', { id, replicas });
+    // The replicas this person sees changed since the timeline was loaded (an inbox's access taken
+    // away or granted): what is held may show another inbox's notes, or miss a replica's rows. It is
+    // thrown away and loaded again for the replicas seen now.
+    if (
+      before &&
+      chat.dataFetched !== undefined &&
+      chat.messagesConsolidated &&
+      !sameIds(before, chat.consolidatedReplicaIds)
+    ) {
+      commit('RESET_GROUP_TIMELINE', id);
+      await dispatch('fetchPreviousMessages', { conversationId: id });
+      commit('SET_CHAT_DATA_FETCHED', id);
+    }
     return replicas;
   },
   async markGroupReplicasSeen({ commit }, { id, replicaIds }) {

@@ -1,4 +1,13 @@
-import { groupMutations, routeGroupMessage } from '../groupConsolidation';
+import ConversationApi from 'dashboard/api/inbox/conversation';
+import {
+  groupActions,
+  groupMutations,
+  routeGroupMessage,
+} from '../groupConsolidation';
+
+vi.mock('dashboard/api/inbox/conversation', () => ({
+  default: { getConsolidatedGroupReplicas: vi.fn() },
+}));
 
 const chat = (id, extra = {}) => ({ id, messages: [], ...extra });
 
@@ -82,5 +91,43 @@ describe('groupMutations', () => {
     expect(lead.unread_count).toBe(0);
     expect(lead.group_unread_keys).toEqual([]);
     expect(lead.group_entry[0].unread_keys).toEqual([]);
+  });
+});
+
+describe('fetchGroupReplicas', () => {
+  const run = async (held, answered) => {
+    const open = chat(10, {
+      consolidatedReplicaIds: held,
+      dataFetched: true,
+      messagesConsolidated: true,
+      messages: [{ id: 1, conversation_id: 11, private: true }],
+    });
+    const state = { allConversations: [open] };
+    const commit = vi.fn((type, payload) => {
+      if (type === 'SET_GROUP_CONSOLIDATION')
+        groupMutations.SET_GROUP_CONSOLIDATION(state, payload);
+      if (type === 'RESET_GROUP_TIMELINE')
+        groupMutations.RESET_GROUP_TIMELINE(state, payload);
+    });
+    const dispatch = vi.fn();
+    ConversationApi.getConsolidatedGroupReplicas.mockResolvedValue({
+      data: { replicas: answered.map(id => ({ id })) },
+    });
+    await groupActions.fetchGroupReplicas({ commit, dispatch, state }, 10);
+    return { open, dispatch };
+  };
+
+  it("drops a replica's rows and reloads when the person no longer sees it", async () => {
+    const { open, dispatch } = await run([10, 11], [10, 12]);
+    expect(open.messages).toEqual([]);
+    expect(dispatch).toHaveBeenCalledWith('fetchPreviousMessages', {
+      conversationId: 10,
+    });
+  });
+
+  it('keeps the timeline when the replicas seen are the same', async () => {
+    const { open, dispatch } = await run([10, 11], [11, 10]);
+    expect(open.messages).toHaveLength(1);
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });

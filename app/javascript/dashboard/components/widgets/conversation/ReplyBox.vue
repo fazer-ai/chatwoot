@@ -667,6 +667,23 @@ export default {
     conversationId() {
       return this.currentChat.id;
     },
+    // The replica "Send as" picked in a consolidated group: every composer path that talks to
+    // the server (send, schedule, typing) goes through it, not through the opened replica.
+    sendingReplica() {
+      if (this.consolidatedReplicas.length < 2 || !this.replicaTargetId) {
+        return null;
+      }
+      return (
+        this.consolidatedReplicas.find(r => r.id === this.replicaTargetId) ||
+        null
+      );
+    },
+    sendingConversationId() {
+      return this.sendingReplica?.id || this.conversationId;
+    },
+    sendingInboxId() {
+      return this.sendingReplica?.inbox_id || this.inbox.id;
+    },
     conversationIdByRoute() {
       return this.conversationId;
     },
@@ -1425,7 +1442,7 @@ export default {
       useAlert(this.$t('CONVERSATION.REPLYBOX.AUDIO_CONVERSION_FAILED'));
     },
     toggleTyping(status) {
-      const conversationId = this.currentChat.id;
+      const conversationId = this.sendingConversationId;
       const isPrivate = this.isPrivate;
 
       if (!conversationId) {
@@ -1560,10 +1577,9 @@ export default {
     // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
     // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
     setSendAsInPayload(original) {
-      const payload =
-        this.consolidatedReplicas.length > 1 && this.replicaTargetId
-          ? { ...original, conversationId: this.replicaTargetId }
-          : original;
+      const payload = this.sendingReplica
+        ? { ...original, conversationId: this.sendingReplica.id }
+        : original;
       if (!this.sendAsInboxId || !this.isGroupSendAsThread || payload.private) {
         return payload;
       }
@@ -2065,8 +2081,8 @@ export default {
 
     <ScheduledMessageModal
       v-model:show="showScheduledMessageModal"
-      :conversation-id="conversationId"
-      :inbox-id="inbox.id"
+      :conversation-id="sendingConversationId"
+      :inbox-id="sendingInboxId"
       :initial-content="message"
       :initial-attachment="attachedFiles[0] || null"
       :send-as-inbox-id="isGroupSendAsThread ? sendAsInboxId : null"
