@@ -99,9 +99,44 @@ RSpec.describe Whatsapp::Groups::Replicas do
     expect(y_row.reload.content).to eq('segredo')
   end
 
-  it 'sends groups back to the system inbox when the switch goes off' do
+  it "keeps a replica's text when a person only adds to its attributes" do
+    deliver_message(channel_x, inbound('3EB0TR', text: 'bom dia'))
+    x_row = rows('3EB0TR').first
+
+    Current.user = create(:user, account: account, role: :administrator)
+    x_row.update!(translations: { 'en' => 'good morning' })
+    Current.reset
+
+    expect(x_row.reload.content).to eq('bom dia')
+    expect(x_row.group_message_content_id).to be_present
+  end
+
+  it 'keeps the text of the newest edit, whichever inbox delivered it' do
+    deliver_message(channel_x, inbound('3EB0ED2', text: 'um'))
+    deliver_message(channel_y, inbound('3EB0ED2', text: 'um'))
+
+    deliver(channel_x, model::Events::MessageEdited.new(chat: group, message_id: '3EB0ED2', content: model::Content::Text.new(body: 'dois')))
+    deliver(channel_y, model::Events::MessageEdited.new(chat: group, message_id: '3EB0ED2', content: model::Content::Text.new(body: 'três')))
+
+    expect(rows('3EB0ED2').map { |row| row.reload.content }).to all(eq('três'))
+  end
+
+  it 'files a reaction in the replica of the inbox that heard it' do
+    deliver_message(channel_y, inbound('3EB0RT'))
+
+    deliver(channel_y, model::Events::MessageReaction.new(id: '3EB0RR', chat: group, sender: author, from_me: false,
+                                                          target_id: '3EB0RT', emoji: '👍', timestamp: (2.minutes.from_now.to_f * 1000).to_i))
+
+    reaction = Message.find_by(source_id: '3EB0RR')
+    expect(reaction.inbox).to eq(inbox_y)
+    expect(reaction.conversation).to eq(rows('3EB0RT').first.conversation)
+  end
+
+  it 'sends groups back to the system inbox when the switch goes off, filing in the replicas until then' do
     deliver_message(channel_x, inbound('3EB0B1'))
     account.update!(settings: account.settings.merge('whatsapp_group_replicas' => false))
+    deliver_message(channel_x, inbound('3EB0B1W'))
+    expect(Message.find_by(source_id: '3EB0B1W').inbox).to eq(inbox_x)
     perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
 
     deliver_message(channel_x, inbound('3EB0B2'))

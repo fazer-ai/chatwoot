@@ -1,23 +1,20 @@
-# A WhatsApp group replica's row reads its content from the group's one GroupMessageContent (#1128).
+# A WhatsApp group replica's row reads its text and file from the group's one GroupMessageContent
+# (#1128).
 #
 # The writers of a group message do not know about it: a row created in a replica conversation with
-# a WhatsApp id (`share_group_content!`, a before_create callback) moves its content,
-# `processed_message_content`, content attributes and file into the group's record, or points at
-# the record another replica already created, and keeps only what belongs to the row itself
-# (ROW_ATTRIBUTES). Every read goes through the record while the row's own column is empty.
+# a WhatsApp id (`share_group_content!`, a before_create callback) moves its content and
+# `processed_message_content` into the group's record, or points at the record another replica
+# already created, and the first row with a file holds it for every row. The attributes stay on each
+# row: they carry what each replica knows about its own delivery (import, relay, failures, replies),
+# and every query that reads them looks at the row.
 #
-# Changes follow who makes them. An edit or a deletion that arrives from WhatsApp (no person acting,
-# `Current.user` empty) is the group's: it is written in the record, and every other row pointing at
-# it announces the update. The row that received it keeps the new body in its own column too, so
-# its own update and edit events go out unchanged. A person deleting the message in one replica
-# changes only that row, which stops pointing at the record and keeps the deletion as its own.
+# Changes follow what they are. A new body (an edit, a revoke, a recovered placeholder) is the
+# message's: it is written in the record, and every other row pointing at it announces the update. A
+# person deleting the message in one replica changes only that row, which keeps its text and stops
+# pointing at the record.
 module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   extend ActiveSupport::Concern
 
-  # Attributes about this row rather than about the message: the replica's own ids, the account
-  # author stamp, send bookkeeping and failures.
-  ROW_ATTRIBUTES = %w[in_reply_to account_author_inbox_id pending_source_id external_error deleted
-                      group_delivered_by_inbox_id history_media pending_media_inbox].freeze
   SHARED_COLUMNS = %w[content processed_message_content].freeze
 
   class_methods do
@@ -50,28 +47,31 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   private
 
   # A group message arriving in a replica, with the WhatsApp id it is shared by. Never a reaction,
-  # which stays a row of its own, nor an activity line or a private note.
-  def group_content_shareable?
-    return false if group_shared? || source_id.blank? || private? || activity? || reaction_row?
+  # which stays a row of its own, nor an activity line or a private note. Nor a placeholder for a
+  # message the phone could not read, whose text is not the message's, nor a contact card: a share of
+  # several contacts is one row per card under the same WhatsApp id.
+  def group_content_shareable? # rubocop:disable Metrics/CyclomaticComplexity
+    return false if group_shared? || source_id.blank? || private? || activity?
+    return false if own_attribute?('is_reaction') || own_attribute?('is_unsupported') || contact_card?
 
     Whatsapp::Groups::Replicas.conversation?(conversation)
   end
 
-  def reaction_row?
-    self[:content_attributes].to_h['is_reaction'].present?
+  def own_attribute?(key)
+    self[:content_attributes].to_h[key].present?
+  end
+
+  def contact_card?
+    association(:attachments).target.any? { |file| file.file_type.to_s == 'contact' }
   end
 
   def share_group_content!
-    own = self[:content_attributes].to_h
     record = GroupMessageContent.for!(
       group_contact: conversation.contact, source_id: source_id,
-      attributes: { content: self[:content], processed_message_content: self[:processed_message_content],
-                    content_attributes: own.except(*ROW_ATTRIBUTES) }
+      attributes: { content: self[:content], processed_message_content: self[:processed_message_content] }
     )
     self.group_message_content = record
-    @group_attributes_merged = false
     SHARED_COLUMNS.each { |column| self[column] = nil }
-    self[:content_attributes] = own.slice(*ROW_ATTRIBUTES)
     adopt_group_file(record)
   end
 
@@ -113,35 +113,33 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   private
 
   def route_group_content_change
-    return unless group_content_changing?
+    return unless will_save_change_to_content? || will_save_change_to_processed_message_content?
 
-    Current.user.nil? ? write_group_content_change : leave_group_content
+    deleted_here? ? leave_group_content : write_group_content_change
   end
 
-  # The body, or what the attributes say about the message (an edit, a revoke by its author), as
-  # opposed to the row's own bookkeeping.
-  def group_content_changing?
-    return true if will_save_change_to_content? || will_save_change_to_processed_message_content?
-
-    record = group_message_content
-    record.present? && content_attributes.to_h.except(*ROW_ATTRIBUTES) != record.content_attributes.to_h
+  # A person deleting the message in this replica. A deletion that arrives from WhatsApp (no person
+  # acting) is the message's, like an edit.
+  def deleted_here?
+    Current.user.present? && content_attributes.to_h['deleted'].present?
   end
 
-  # From WhatsApp: the group's record takes the change, and the other rows announce it.
+  # The message's new text: the record takes it, and the other rows announce it.
   def write_group_content_change
     record = group_message_content
-    record.update!(content: content, processed_message_content: processed_message_content,
-                   content_attributes: record.content_attributes.to_h.merge(content_attributes.to_h.except(*ROW_ATTRIBUTES)))
-    @group_content_changed = true
+    record.update!(SHARED_COLUMNS.index_with do |column|
+      will_save_change_to_attribute?(column) ? self[column] : record.public_send(column)
+    end)
+    @group_content_changed = record.saved_changes?
   end
 
-  # A person changing this replica's row: the row keeps its own content and file and stops reading
-  # the group's record.
+  # This replica's row keeps its own text and stops reading the group's record. A deleted row has no
+  # file: whatever it held goes to another row first.
   def leave_group_content
-    attrs = content_attributes.to_h
+    record = group_message_content
+    SHARED_COLUMNS.each { |column| self[column] = record.public_send(column) unless will_save_change_to_attribute?(column) }
     hand_off_group_content
     @left_group_content_id = group_message_content_id
-    self[:content_attributes] = attrs
     self.group_message_content_id = nil
   end
 

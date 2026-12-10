@@ -232,6 +232,10 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   end
 
   def attach_media_to_message
+    # A group replica whose file another replica already holds reads it from there
+    # (MessageGroupContent): nothing to fetch, and nothing missing.
+    return if @filing_admission&.replica? && @filing_admission.shared_file?(raw_message_id)
+
     attachment_file = @group_media ? prefetched_group_media : download_attachment_file
     msg = unwrap_message_content(@raw_message[:message])
 

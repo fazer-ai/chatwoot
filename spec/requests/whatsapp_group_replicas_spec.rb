@@ -65,8 +65,9 @@ RSpec.describe 'WhatsApp group replicas', type: :request do
       expect(Conversations::EventDataPresenter.new(replicas[0]).push_data[:group_replica]).to be(true)
     end
 
-    it 'lists nothing while the switch is off' do
+    it 'lists nothing once the switch is off and the groups went back to the system inbox' do
       account.update!(settings: { 'whatsapp_group_replicas' => false })
+      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
 
       get "/api/v1/accounts/#{account.id}/conversations/#{replicas[0].display_id}/group_replicas",
           headers: admin.create_new_auth_token, as: :json

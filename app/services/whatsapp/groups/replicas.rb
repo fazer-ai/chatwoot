@@ -11,7 +11,8 @@
 # The switch is read per group: a group already kept in the account's system inbox
 # (Whatsapp::Groups::SystemInbox) stays there whatever the switch says, until the migration of a
 # later checkpoint moves it. Turning the switch off sends the groups filed in replicas back to the
-# system inbox for what arrives from then on (Whatsapp::Groups::ReplicasOffJob).
+# system inbox for what arrives from then on (Whatsapp::Groups::ReplicasOffJob), and they keep
+# filing in their replicas until it has.
 module Whatsapp::Groups::Replicas
   SETTING = 'whatsapp_group_replicas'.freeze
   # Stamped on a replica's row for a message another of the account's numbers wrote into the group:
@@ -28,12 +29,22 @@ module Whatsapp::Groups::Replicas
 
   MEMO = :@whatsapp_replica_group
 
-  # Whether this group files in replicas: the switch is on and the group is not kept in the system
-  # inbox. The switch is read every time. Whether the group has a system-inbox row is memoized on the
-  # contact, since a list asks it per row, and forgotten when the row is created
-  # (Whatsapp::Groups::SystemInbox.row_for!) or the contact reloaded.
+  # Whether this group files in replicas: it is not kept in the system inbox, and either the switch
+  # is on or the group already files in replicas here. The second half is the switch going off:
+  # the group keeps filing in its replicas until Whatsapp::Groups::ReplicasOffJob gives it its
+  # system-inbox row, so nothing that arrives in between is dropped.
+  #
+  # Whether the group has a system-inbox row is memoized on the contact, since a list asks it per
+  # row, and forgotten when the row is created (Whatsapp::Groups::SystemInbox.row_for!) or the
+  # contact reloaded. The switch is read every time.
   def group?(group_contact)
-    return false unless group_contact&.group_type_group? && enabled?(group_contact.account)
+    return false unless group_contact&.group_type_group? && Whatsapp::Session::Registry.groups_enabled?
+    return false unless without_system_row?(group_contact)
+
+    enabled?(group_contact.account) || ContactInbox.exists?(contact_id: group_contact.id, group_enabled: true)
+  end
+
+  def without_system_row?(group_contact)
     return group_contact.instance_variable_get(MEMO) if group_contact.instance_variable_defined?(MEMO)
 
     group_contact.instance_variable_set(MEMO, Whatsapp::Groups::SystemInbox.row_for(group_contact).nil?)

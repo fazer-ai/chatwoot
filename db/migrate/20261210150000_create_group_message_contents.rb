@@ -1,5 +1,5 @@
 # WhatsApp group replicas (#1128): a group message delivered to several of the account's inboxes is
-# one thin row per replica conversation, and its content, attributes and file live once here.
+# one thin row per replica conversation, and its text and file live once here.
 class CreateGroupMessageContents < ActiveRecord::Migration[7.2]
   disable_ddl_transaction!
 
@@ -10,7 +10,6 @@ class CreateGroupMessageContents < ActiveRecord::Migration[7.2]
       t.string :source_id, null: false
       t.text :content
       t.text :processed_message_content
-      t.json :content_attributes, default: {}
       # The replica row whose attachments are the file of every row that points here.
       t.bigint :attachments_message_id
       t.timestamps

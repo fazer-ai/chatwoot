@@ -89,9 +89,7 @@ describe Whatsapp::Groups::Replicas do
       expect(rows.map { |row| row.read_attribute(:content) }).to all(be_nil)
       expect(rows.map(&:content)).to all(eq('Bom dia'))
       expect(GroupMessageContent.where(source_id: 'M1').count).to eq(1)
-      expect(Message.where(source_id: 'M1').pluck(Arel.sql('content_attributes::text'))).to all(be_blank)
-      expect(GroupMessageContent.find_by(source_id: 'M1').content_attributes).to include('external_created_at')
-      expect(rows.map { |row| row.content_attributes['external_created_at'] }).to all(be_present)
+      expect(rows.map { |row| row.read_attribute(:content_attributes)['external_created_at'] }).to all(be_present)
       expect(Whatsapp::Groups::SystemInbox.find(account)).to be_nil
     end
 
@@ -115,6 +113,7 @@ describe Whatsapp::Groups::Replicas do
       x_row, y_row = Message.where(source_id: 'PIC1').order(:id).to_a
       expect(Attachment.count).to eq(1)
       expect(y_row.attachments.map(&:id)).to eq(x_row.attachments.map(&:id))
+      expect(y_row.content_attributes['is_unsupported']).to be_nil
 
       x_row.destroy!
       expect(y_row.reload.attachments.count).to eq(1)
@@ -123,6 +122,20 @@ describe Whatsapp::Groups::Replicas do
       y_row.destroy!
       expect(Attachment.count).to eq(0)
       expect(GroupMessageContent.where(source_id: 'PIC1')).to be_empty
+    end
+
+    it 'keeps every card of a shared list of contacts' do
+      card = ->(name, phone) { "BEGIN:VCARD\nVERSION:3.0\nFN:#{name}\nTEL;type=Mobile;waid=#{phone}:+#{phone}\nEND:VCARD" }
+      cards = { contactsArrayMessage: { displayName: '2 contatos', contacts: [
+        { displayName: 'Ana', vcard: card.call('Ana', '5511911110000') }, { displayName: 'Bia', vcard: card.call('Bia', '5511922220000') }
+      ] } }
+
+      deliver(inbox_x, group_message('CARDS1', message: cards))
+
+      rows = Message.where(source_id: 'CARDS1').order(:id)
+      expect(rows.size).to eq(2)
+      expect(rows.map(&:content).uniq.size).to eq(2)
+      expect(rows.map { |row| row.attachments.size }).to eq([1, 1])
     end
 
     it "files another number's message as an incoming row stamped with that number's inbox" do
@@ -187,7 +200,7 @@ describe Whatsapp::Groups::Replicas do
     end
 
     it 'reads the switch again for a group it already answered about' do
-      contact = group_contact
+      contact = create(:contact, account: account, identifier: %w[120363000000000003 g.us].join('@'), group_type: :group, name: 'Nova')
       expect(described_class.group?(contact)).to be(true)
 
       contact.account.update!(settings: { 'whatsapp_group_replicas' => false })

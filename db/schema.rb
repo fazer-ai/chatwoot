@@ -1448,7 +1448,6 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_10_150000) do
     t.string "source_id", null: false
     t.text "content"
     t.text "processed_message_content"
-    t.json "content_attributes", default: {}
     t.bigint "attachments_message_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false

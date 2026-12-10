@@ -101,7 +101,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   def relay(admission)
     outcome = admission.with_lock(sent_at: reacted_at) do
       sender = group_result&.sender_contact unless payload.from_me
-      author = admission.account_author(sender, from_me: payload.from_me)
+      author = reaction_author(admission, sender)
       reactor = sender if author.nil?
       store = group_reaction_store(admission, reactor, author)
       payload.removal? ? relay_removal(group_reaction_scope(admission, reactor, author), store) : relay_addition(admission, store, author.present?)
@@ -109,12 +109,21 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
     outcome || :ignored
   end
 
+  # In a replica (Whatsapp::Groups::Replicas) only this inbox's own number reacts as the account:
+  # another of the account's numbers is one more member of the group there, filed as its contact.
+  def reaction_author(admission, sender)
+    author = admission.account_author(sender, from_me: payload.from_me)
+    return author unless admission.replica? && author && author.id != inbox.id
+
+    nil
+  end
+
   def group_reaction_scope(admission, reactor, author)
-    { inbox: admission.system_inbox, target_id: payload.target_id, sender: reactor, from_me: author.present?, sent_via: author }
+    { inbox: admission.filing_inbox, target_id: payload.target_id, sender: reactor, from_me: author.present?, sent_via: author }
   end
 
   def group_reaction_store(admission, reactor, author)
-    inbound::ReactionStore.new(inbox: admission.system_inbox, reaction: payload.with(from_me: author.present?), sender: reactor,
+    inbound::ReactionStore.new(inbox: admission.filing_inbox, reaction: payload.with(from_me: author.present?), sender: reactor,
                                delivered_by: inbox, sent_via: author)
   end
 

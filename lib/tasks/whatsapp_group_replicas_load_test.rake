@@ -208,16 +208,16 @@ class WhatsappGroupReplicaLoadTest
     @history.times.each_slice(BATCH) do |slice|
       now = Time.current
       shared = GroupMessageContent.insert_all!(slice.map do |n|
-        at = (@history - n).minutes.ago
         { account_id: account.id, group_contact_id: group[:contact].id, source_id: "#{group[:jid_id]}-H#{n}", content: synthetic_text,
-          processed_message_content: nil, content_attributes: { 'external_created_at' => at.to_i }, created_at: now, updated_at: now }
+          processed_message_content: nil, created_at: now, updated_at: now }
       end, returning: %i[id source_id]).rows.to_h { |id, source_id| [source_id, id] }
       holders = {}
       conversations.each do |conversation|
         rows = Message.insert_all!(slice.map do |n|
           source_id = "#{group[:jid_id]}-H#{n}"
-          message_row(account.id, conversation.id, conversation.inbox_id, 0, senders[n % senders.size].id, 'Contact', (@history - n).minutes.ago,
-                      content: nil, source_id: source_id, attributes: {}, shared: shared[source_id])
+          at = (@history - n).minutes.ago
+          message_row(account.id, conversation.id, conversation.inbox_id, 0, senders[n % senders.size].id, 'Contact', at,
+                      content: nil, source_id: source_id, attributes: { 'external_created_at' => at.to_i }, shared: shared[source_id])
         end, returning: %i[id source_id]).rows
         rows.each { |id, source_id| holders[source_id] ||= id }
       end
@@ -259,7 +259,8 @@ class WhatsappGroupReplicaLoadTest
   # The reference: the same number of one-to-one messages, one delivery each.
   def ingest_individual(account, inbox)
     durations = Array.new(@live) do |n|
-      raw = { key: { id: "I#{account.id}LIVE#{n}", remoteJid: [format('5531%09d', n), 's.whatsapp.net'].join('@'), fromMe: false }, pushName: 'Customer',
+      chat = [format('5531%09d', n), 's.whatsapp.net'].join('@')
+      raw = { key: { id: "I#{account.id}LIVE#{n}", remoteJid: chat, fromMe: false }, pushName: 'Customer',
               messageTimestamp: Time.current.to_i, message: { conversation: synthetic_text } }
       started = clock
       Whatsapp::IncomingMessageBaileysService.new(inbox: inbox, params: { webhookVerifyToken: TOKEN, event: 'messages.upsert',

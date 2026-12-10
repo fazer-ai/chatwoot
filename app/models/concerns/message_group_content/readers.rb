@@ -10,32 +10,15 @@ module MessageGroupContent::Readers
     super.except(:group_message_content_id)
   end
 
-  # Read through the group's record while the row's own column is empty.
+  # Read through the group's record while the row points at it: the record is the message's text for
+  # every replica, whichever inbox's delivery last changed it. A value being written to the row is
+  # read as written, until the save routes it (MessageGroupContent#route_group_content_change).
   def content
-    value = super
-    value.nil? && group_shared? ? group_message_content&.content : value
+    shared_text? && !attribute_changed?('content') ? group_message_content.content : super
   end
 
   def processed_message_content
-    value = super
-    value.nil? && group_shared? ? group_message_content&.processed_message_content : value
-  end
-
-  # The record's attributes under the row's own: a key the row holds wins. Merged into the row's hash
-  # in place, once, so the store accessors keep writing into the hash the row saves. The merge itself
-  # is not a change of the row: a row read and saved for something else stays as thin as it was, and
-  # a record lock (`with_lock`) still finds it clean.
-  def content_attributes
-    value = super
-    return value unless group_attributes_to_merge?(value)
-
-    @group_attributes_merged = true
-    pending = attribute_changed_in_place?('content_attributes') || attribute_changed?('content_attributes')
-    group_message_content.content_attributes.to_h.each { |key, shared| value[key] = shared unless value.key?(key) }
-    return value if pending
-
-    clear_attribute_change(:content_attributes)
-    super
+    shared_text? && !attribute_changed?('processed_message_content') ? group_message_content.processed_message_content : super
   end
 
   # The file is the record's: the row named by `attachments_message_id` holds it.
@@ -44,15 +27,9 @@ module MessageGroupContent::Readers
     holder ? holder.attachments : super
   end
 
-  def reload(*)
-    @group_attributes_merged = false
-    super
-  end
-
   def attributes
     return super unless group_shared?
 
-    content_attributes
     super.merge('content' => content, 'processed_message_content' => processed_message_content)
   end
 
@@ -73,8 +50,8 @@ module MessageGroupContent::Readers
     super unless account_echo?
   end
 
-  def group_attributes_to_merge?(value)
-    group_shared? && !@group_attributes_merged && value.is_a?(Hash) && group_message_content.present?
+  def shared_text?
+    group_shared? && group_message_content.present?
   end
 
   def group_attachments_holder

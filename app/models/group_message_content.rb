@@ -4,25 +4,24 @@
 #
 #  id                        :bigint           not null, primary key
 #  content                   :text
-#  content_attributes        :json
 #  processed_message_content :text
-#  source_id                 :string           not null
 #  created_at                :datetime         not null
 #  updated_at                :datetime         not null
 #  account_id                :bigint           not null
 #  attachments_message_id    :bigint
 #  group_contact_id          :bigint           not null
+#  source_id                 :string           not null
 #
 # Indexes
 #
-#  index_group_message_contents_on_account_id                    (account_id)
-#  index_group_message_contents_on_content                       (content) USING gin
+#  index_group_message_contents_on_account_id                      (account_id)
+#  index_group_message_contents_on_content                         (content) USING gin
 #  index_group_message_contents_on_group_contact_id_and_source_id  (group_contact_id,source_id) UNIQUE
 #
 
-# What a WhatsApp group message is, stored once for every replica that received it (#1128): its
-# text, the attributes that describe it and, through the replica row named by
-# `attachments_message_id`, its file. Every replica's row points here
+# What a WhatsApp group message says, stored once for every replica that received it (#1128): its
+# text and, through the replica row named by `attachments_message_id`, its file. The attributes stay
+# on each row, where every query that reads them looks. Every replica's row points here
 # (`messages.group_message_content_id`) and reads it through MessageGroupContent.
 #
 # It goes with its last row: deleting a replica's row hands the file to another row that still
