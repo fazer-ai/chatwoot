@@ -32,8 +32,9 @@ class Whatsapp::Groups::UpgradeRestore::SystemInboxReset
   # What says which inbox it is, rather than how it is set up.
   IDENTITY = %w[id account_id channel_id channel_type whatsapp_groups_system created_at updated_at].freeze
   REASON = 'errors.whatsapp.written_in_groups_archive'.freeze
-  # An inbox id no inbox has.
-  NO_INBOX = 0
+  # An inbox id no inbox has. Not 0: the dashboard's rule editor reads a 0 as no id and would save the
+  # condition as an object the query cannot bind, failing the whole rule (filterQueryGenerator).
+  NO_INBOX = -1
 
   def initialize(inbox)
     @inbox = inbox

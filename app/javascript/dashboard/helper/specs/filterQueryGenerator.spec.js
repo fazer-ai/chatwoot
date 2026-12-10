@@ -154,4 +154,20 @@ describe('#filterQueryGenerator', () => {
       ],
     });
   });
+
+  // The restore from .177.1 points an automation condition that named only the WhatsApp groups
+  // archive at inbox -1, which no inbox has (#1097). Saved again from the editor, where it shows as
+  // an inbox no longer available, it must stay an id the query can bind.
+  it('keeps an inbox id that is no longer available as an id', () => {
+    const result = filterQueryGenerator([
+      {
+        attribute_key: 'inbox_id',
+        filter_operator: 'equal_to',
+        values: [{ id: -1, unavailable: true }],
+        query_operator: 'and',
+      },
+    ]);
+
+    expect(result.payload[0].values).toEqual([-1]);
+  });
 });
