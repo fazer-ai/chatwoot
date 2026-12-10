@@ -5,7 +5,7 @@
 # inbox's own phone included, is stored as sent, recording the number in `sent_via_inbox_id`
 # (Admission#account_author). Media is fetched through this inbox, which delivered it and is
 # connected.
-module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
+module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler # rubocop:disable Metrics/ModuleLength
   extend ActiveSupport::Concern
 
   private
@@ -29,7 +29,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     admission.with_lock(sent_at: group_message_sent_at) { file_relayed_message(admission) }
   ensure
     @filing_admission = nil
-    @relayed_incoming = @sent_via_number = nil
+    @relayed_incoming = @sent_via_number = @replica_stamp = nil
   end
 
   # A group's file is fetched first, through the inbox that delivered it, and outside every
@@ -58,7 +58,7 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     return group_auto_shown_by_this_message?(admission) unless admission&.filed?
     return false unless admission.admits_history_at?(group_message_sent_at)
 
-    admission.stored_message(raw_message_id).nil?
+    admission.stored_message(raw_message_id).nil? && !admission.shared_file?(raw_message_id)
   end
 
   # A group the account has never seen has no contact yet, so nothing can show it or have
@@ -77,7 +77,8 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
     return if relayed_echo?(admission)
     return remove_group_reaction(sender) if reaction_removal?
 
-    @conversation = relayed_reaction_conversation(admission) || admission.group_conversation
+    @conversation = relayed_reaction_conversation(admission) ||
+                    (@replica_stamp.present? ? admission.echo_conversation(occurred_at: group_message_sent_at) : admission.group_conversation)
     track_group_member(@group_contact, sender) if sender
     build_and_save_message(conversation: @conversation, sender: sender, attach_media: should_attach_media?)
   end
@@ -86,15 +87,29 @@ module Whatsapp::BaileysHandlers::Concerns::GroupRelayHandler
   def relayed_participant(admission)
     sender = relayed_sender
     author = admission.account_author(sender, from_me: raw_from_me?)
+    return replica_participant(admission, sender, author) if admission.replica?
+
     @relayed_incoming = author.nil?
     @sent_via_number = author
     sender if @relayed_incoming
+  end
+
+  # In a replica (Whatsapp::Groups::Replicas) the message keeps the direction this inbox's phone saw:
+  # what another of the account's numbers wrote is incoming from its participant contact, stamped
+  # with that number's inbox.
+  def replica_participant(admission, sender, author)
+    @relayed_incoming = !raw_from_me?
+    @sent_via_number = nil
+    @replica_stamp = admission.replica_author_stamp(author)
+    sender
   end
 
   # Under an id the group's conversation reserved for an agent's send: the echo of a reply already
   # stored, whichever member's number it went out through and whichever member delivers the echo.
   # The id the send may not have stored yet is filled in.
   def relayed_echo?(admission)
+    return false if admission.replica? && !raw_from_me?
+
     reserved = admission.reserved_message(raw_message_id)
     return false if reserved.nil?
 

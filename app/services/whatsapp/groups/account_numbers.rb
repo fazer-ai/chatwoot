@@ -38,8 +38,12 @@ module Whatsapp::Groups::AccountNumbers
     parties.map { |phone, lid| [phone.presence || known[lid_from(lid)], lid] }
   end
 
-  # A departure is taken on any member's word.
-  def mark_left(rows)
+  # A departure is taken on any member's word. In a group filed in replicas
+  # (Whatsapp::Groups::Replicas) each inbox tracks only its own number, from what its own connector
+  # hears, so only the hearing inbox's row is marked.
+  def mark_left(rows, hearing_inbox: nil)
+    own_only = hearing_inbox && rows.first && Whatsapp::Groups::Replicas.group?(rows.first.contact)
+    rows = rows.select { |row| row.inbox_id == hearing_inbox.id } if own_only
     rows.each(&:mark_group_left!)
   end
 

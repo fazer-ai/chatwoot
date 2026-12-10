@@ -212,9 +212,19 @@ class Whatsapp::Session::Inbound::HistoryImporter
     group = resolver.perform
     sender = group.sender_contact if message.incoming?
     author = admission.account_author(sender, from_me: !message.incoming?)
+    return import_replica_message(admission, message, sender, author, archived) if admission.replica?
+
     relay = Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: author.nil?, sent_via: author)
     conversation = track(admission.group_conversation(archived: archived, occurred_at: message.sent_at))
     write(conversation, (sender if author.nil?), message, relay: relay)
+  end
+
+  # In this inbox's replica, as this phone saw it, like the live path (MessageReceived#file_replica).
+  def import_replica_message(admission, message, sender, author, archived)
+    stamp = admission.replica_author_stamp(author)
+    relay = Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: message.incoming?, replica_stamp: stamp || {})
+    conversation = track(admission.group_conversation(archived: archived, occurred_at: message.sent_at))
+    write(conversation, sender, message, relay: relay)
   end
 
   # The gap is what the inbox missed while offline, so it can show a new group as a live

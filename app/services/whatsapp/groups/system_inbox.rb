@@ -35,6 +35,7 @@ module Whatsapp::Groups::SystemInbox
   # A row holding an id that addresses no group (taken before a member row had the group's id) is
   # given the group's id the next time the group is turned on.
   def row_for!(group_contact)
+    Whatsapp::Groups::Replicas.forget(group_contact)
     inbox = for!(group_contact.account)
     row = begin
       ContactInbox.find_or_create_by!(contact_id: group_contact.id, inbox_id: inbox.id) do |created|

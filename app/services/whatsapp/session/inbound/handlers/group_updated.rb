@@ -85,7 +85,7 @@ class Whatsapp::Session::Inbound::Handlers::GroupUpdated < Whatsapp::Session::In
   # (ContactInbox#mark_group_left!): the group's conversation, kept in the system inbox, is left as
   # it is, since another number may still answer it.
   def track_account_numbers_left
-    Whatsapp::Groups::AccountNumbers.mark_left(account_rows_named('leave'))
+    Whatsapp::Groups::AccountNumbers.mark_left(account_rows_named('leave'), hearing_inbox: inbox)
   end
 
   def account_rows_named(action)

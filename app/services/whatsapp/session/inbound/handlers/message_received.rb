@@ -239,7 +239,9 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     admission = resolver.admission
     return :ignored unless group_admits?(admission)
 
-    outcome = admission.with_lock(sent_at: message.sent_at) { file_group(resolver, admission) }
+    outcome = admission.with_lock(sent_at: message.sent_at) do
+      admission.replica? ? file_replica(resolver, admission) : file_group(resolver, admission)
+    end
     outcome || :ignored
   end
 
@@ -270,6 +272,28 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     relay = Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: incoming, sent_via: author)
     inbound::MessageWriter.new(conversation: admission.group_conversation, inbound: message, sender: (sender if incoming), relay: relay).perform
     :handled
+  end
+
+  # Filed in this inbox's replica (Whatsapp::Groups::Replicas), like any chat of the inbox: what this
+  # phone sent is outgoing, and the echo of a reply sent from the replica is already stored. What
+  # another of the account's numbers wrote is incoming from that number's participant contact,
+  # stamped with its inbox, and lands in the replica as it is (Admission#echo_conversation).
+  def file_replica(resolver, admission)
+    stored = admission.stored_message(message.id)
+    return duplicate_of(stored) if stored
+    return :handled if !message.incoming? && reserved_group_echo?(admission)
+
+    write_replica(resolver.perform, resolver, admission)
+    :handled
+  end
+
+  def write_replica(group, resolver, admission)
+    sender = group.sender_contact if message.incoming?
+    stamp = admission.replica_author_stamp(admission.account_author(sender, from_me: !message.incoming?))
+    resolver.track_member(admission.group_contact, sender) if sender
+    relay = Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: message.incoming?, replica_stamp: stamp || {})
+    conversation = stamp ? admission.echo_conversation(occurred_at: message.sent_at) : admission.group_conversation
+    inbound::MessageWriter.new(conversation: conversation, inbound: message, sender: sender, relay: relay).perform
   end
 
   # The echo of a reply sent from the group's conversation under a reserved id, through any member

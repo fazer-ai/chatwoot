@@ -18,10 +18,13 @@ export const groupPerspective = conversationId =>
 // The inbox a conversation's channel features are read from. A WhatsApp group's conversation is
 // kept in a hidden inbox with no number, so it is the number the agent sends and reads it through
 // (the perspective above), and null while the agent has none in the group. Any other
-// conversation is its own inbox's.
+// conversation is its own inbox's, and so is a group's replica (`group_replica`), which is a
+// conversation of a real inbox answered through that inbox's number.
 export const chatInboxId = chat => {
   if (!chat) return null;
-  if (chat.group_type !== 'group') return chat.inbox_id ?? null;
+  if (chat.group_type !== 'group' || chat.group_replica) {
+    return chat.inbox_id ?? null;
+  }
   return groupPerspective(chat.id) ?? null;
 };
 

@@ -110,7 +110,7 @@ class SearchService # rubocop:disable Metrics/ClassLength
       tsquery = search_query.split.join(' <-> ')
 
       # Apply the text search using the GIN index
-      base_query.where('content @@ to_tsquery(?)', tsquery)
+      base_query.where(Message.content_search_sql('@@ to_tsquery(:tsquery)'), tsquery: tsquery)
                 .reorder('messages.created_at DESC, messages.id DESC')
                 .page(params[:page])
                 .per(15)
@@ -124,7 +124,7 @@ class SearchService # rubocop:disable Metrics/ClassLength
   def filter_messages_with_like
     base_query = message_base_query
     base_query = apply_message_filters(base_query)
-    base_query.where('messages.content ILIKE :search', search: "%#{search_query}%")
+    base_query.where(Message.content_search_sql('ILIKE :search'), search: "%#{search_query}%")
               .reorder('messages.created_at DESC, messages.id DESC')
               .page(params[:page])
               .per(15)

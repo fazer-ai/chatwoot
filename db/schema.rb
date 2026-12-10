@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_09_003416) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_10_150000) do
   create_schema "whatsapp_connector"
 
   # These extensions should be enabled to support this database
@@ -1442,6 +1442,21 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_003416) do
     t.index ["group_contact_id"], name: "index_group_members_on_group_contact_id"
   end
 
+  create_table "group_message_contents", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "group_contact_id", null: false
+    t.string "source_id", null: false
+    t.text "content"
+    t.text "processed_message_content"
+    t.json "content_attributes", default: {}
+    t.bigint "attachments_message_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_group_message_contents_on_account_id"
+    t.index ["content"], name: "index_group_message_contents_on_content", opclass: :gin_trgm_ops, using: :gin
+    t.index ["group_contact_id", "source_id"], name: "index_group_message_contents_on_group_contact_id_and_source_id", unique: true
+  end
+
   create_table "inbox_assignment_policies", force: :cascade do |t|
     t.bigint "inbox_id", null: false
     t.bigint "assignment_policy_id", null: false
@@ -1769,6 +1784,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_003416) do
     t.text "processed_message_content"
     t.jsonb "sentiment", default: {}
     t.bigint "sent_via_inbox_id"
+    t.bigint "group_message_content_id"
     t.index "((additional_attributes -> 'campaign_id'::text))", name: "index_messages_on_additional_attributes_campaign_id", using: :gin
     t.index "((((content_attributes #>> '{}'::text[]))::jsonb ->> 'pending_source_id'::text))", name: "index_messages_on_sent_via_pending_source_id", where: "(sent_via_inbox_id IS NOT NULL)"
     t.index ["account_id", "content_type", "created_at"], name: "idx_messages_account_content_created"
@@ -1781,6 +1797,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_09_003416) do
     t.index ["conversation_id", "account_id", "message_type", "created_at"], name: "index_messages_on_conversation_account_type_created"
     t.index ["conversation_id"], name: "index_messages_on_conversation_id"
     t.index ["created_at"], name: "index_messages_on_created_at"
+    t.index ["group_message_content_id"], name: "index_messages_on_group_message_content_id", where: "(group_message_content_id IS NOT NULL)"
     t.index ["inbox_id"], name: "index_messages_on_inbox_id"
     t.index ["sender_type", "sender_id", "created_at"], name: "index_messages_on_sender_and_created"
     t.index ["sender_type", "sender_id"], name: "index_messages_on_sender_type_and_sender_id"

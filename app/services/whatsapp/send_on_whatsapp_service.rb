@@ -66,7 +66,9 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   # part in groups) would go out to whatever its contact inbox holds, which is never the group. A
   # group is only ever answered from its conversation in the system inbox.
   def group_outside_system_inbox?
-    message.conversation.contact&.group_type_group? && !Whatsapp::Groups::SendAs.group_thread?(message.conversation)
+    conversation = message.conversation
+    conversation.contact&.group_type_group? && !Whatsapp::Groups::SendAs.group_thread?(conversation) &&
+      !(Whatsapp::Groups::Replicas.conversation?(conversation) && Whatsapp::Groups::Replicas.reply_open?(conversation))
   end
 
   # Uncached: the same queries ran before the job waited (in the queue, or on the channel lock), and

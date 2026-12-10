@@ -45,7 +45,7 @@ module Whatsapp::BaileysHandlers::GroupParticipantsUpdate
   def track_account_numbers_left(action, participants, group_contact_inbox)
     return unless action == 'remove'
 
-    Whatsapp::Groups::AccountNumbers.mark_left(account_number_rows(participants, group_contact_inbox))
+    Whatsapp::Groups::AccountNumbers.mark_left(account_number_rows(participants, group_contact_inbox), hearing_inbox: inbox)
   end
 
   # The rows of the account's numbers a removal takes out, which do not elect who writes its line

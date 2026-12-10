@@ -17,6 +17,7 @@ import BuildInfo from './components/BuildInfo.vue';
 import AccountDelete from './components/AccountDelete.vue';
 import AudioTranscription from './components/AudioTranscription.vue';
 import EmailBranding from './components/EmailBranding.vue';
+import WhatsappGroupReplicas from './components/WhatsappGroupReplicas.vue';
 import SectionLayout from './components/SectionLayout.vue';
 
 export default {
@@ -28,6 +29,7 @@ export default {
     AccountDelete,
     AudioTranscription,
     EmailBranding,
+    WhatsappGroupReplicas,
     SectionLayout,
     WithLabel,
     NextInput,
@@ -258,6 +260,7 @@ export default {
     </div>
     <AudioTranscription v-if="showAudioTranscriptionConfig" />
     <EmailBranding v-if="showEmailBranding" />
+    <WhatsappGroupReplicas />
     <AccountId />
     <div v-if="!uiFlags.isFetchingItem && isOnChatwootCloud">
       <AccountDelete />

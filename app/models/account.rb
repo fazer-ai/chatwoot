@@ -70,10 +70,13 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
   store_accessor :settings, :reporting_timezone
   store_accessor :settings, :keep_pending_on_bot_failure, :copilot_classic_layout
   store_accessor :settings, :enforce_mfa
+  # WhatsApp groups filed in one replica per inbox (Whatsapp::Groups::Replicas, #1128).
+  store_accessor :settings, :whatsapp_group_replicas
   # Email only. The dashboard, favicon and PWA stay on the installation's brand; see Brand.
   store_accessor :settings, :brand_name, :brand_url, :brand_color
   include AccountAgentRestrictions
   include AccountWhatsappProviders
+  include AccountWhatsappGroupReplicas
   include AccountCaptainAutoResolve
   # After CacheKeys: it overrides `cache_keys` to say what the payload was built from.
   include AccountInboxPayloadFingerprint

@@ -30,7 +30,7 @@ class Whatsapp::Groups::Enable
     # reply there: refused like a non-member.
     raise NotAMember, "inbox ##{inbox.id} does not handle groups" unless Whatsapp::Groups::Admission.handles_groups?(inbox)
 
-    Whatsapp::Groups::SystemInbox.row_for!(group_contact)
+    Whatsapp::Groups::SystemInbox.row_for!(group_contact) unless replica?
     changed = Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) { enable }
     return false unless changed
 
@@ -53,6 +53,8 @@ class Whatsapp::Groups::Enable
 
       if contact_inbox.group_enabled? || (@contact_id && contact_inbox.contact_id != @contact_id)
         false
+      elsif replica?
+        enable_replica
       else
         Whatsapp::Groups::SystemInbox.resume_filing!(group_contact, since: since) do
           contact_inbox.update!(group_enabled: true)
@@ -60,6 +62,20 @@ class Whatsapp::Groups::Enable
         true
       end
     end
+  end
+
+  # A group filed in replicas (Whatsapp::Groups::Replicas) keeps its boundary on this inbox's own row:
+  # this replica files what the group sends from now on, never what it sent while it was off here.
+  def enable_replica
+    contact_inbox.update!(group_enabled: true)
+    Whatsapp::Groups::SystemInbox.move_boundary!(contact_inbox, since)
+    true
+  end
+
+  def replica?
+    return @replica if defined?(@replica)
+
+    @replica = Whatsapp::Groups::Replicas.group?(group_contact)
   end
 
   # Never before the last time an administrator turned the group off by hand in any inbox

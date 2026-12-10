@@ -5,6 +5,7 @@ import { useStore } from 'vuex';
 import { useElementSize } from '@vueuse/core';
 import BackButton from '../BackButton.vue';
 import InboxName from '../InboxName.vue';
+import GroupReplicaLinks from './GroupReplicaLinks.vue';
 import MoreActions from './MoreActions.vue';
 import Avatar from 'next/avatar/Avatar.vue';
 import SLACardLabel from './components/SLACardLabel.vue';
@@ -176,6 +177,7 @@ const copyConversationId = async () => {
             :inbox="headerInbox"
             class="!mx-0"
           />
+          <GroupReplicaLinks v-if="isGroup" :conversation-id="chat.id" />
           <span v-if="mailSubject">•</span>
           <span
             v-if="mailSubject"

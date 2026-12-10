@@ -32,7 +32,8 @@ class ConversationBuilder
   def group_conversation
     raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless group_open_here?
 
-    row = Whatsapp::Groups::SystemInbox.row_for!(@contact_inbox.contact)
+    # A group filed in replicas starts in this inbox's own replica (Whatsapp::Groups::Replicas).
+    row = Whatsapp::Groups::Replicas.group?(@contact_inbox.contact) ? @contact_inbox : Whatsapp::Groups::SystemInbox.row_for!(@contact_inbox.contact)
     # Looked up and created under the group row's lock, held to the end of the transaction, as a
     # delivery does (Whatsapp::Groups::Admission#group_conversation): neither can open a second one.
     ContactInbox.transaction do

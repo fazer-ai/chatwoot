@@ -4,18 +4,22 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
   private
 
   # The inbox a message is filed in: the account's system inbox while GroupRelayHandler files a
-  # group message, this one otherwise.
+  # group message, this one otherwise, a group's replica included.
   def filing_inbox
-    @filing_admission&.system_inbox || inbox
+    @filing_admission&.filing_inbox || inbox
   end
 
+  # Filing into the system inbox, for another inbox than the one delivering.
   def relaying?
-    @filing_admission.present?
+    @filing_admission.present? && !@filing_admission.replica?
   end
 
-  # A group message names the inbox that delivered it, which is where its file is fetched.
+  # A group message names the inbox that delivered it, which is where its file is fetched. In a
+  # replica, a message another of the account's numbers wrote names that number's inbox instead.
   def relay_content_attributes
-    relaying? ? { Whatsapp::Groups::Admission::DELIVERED_BY => inbox.id } : {}
+    return @replica_stamp || {} unless relaying?
+
+    { Whatsapp::Groups::Admission::DELIVERED_BY => inbox.id }
   end
 
   def build_and_save_message(conversation:, sender:, attach_media: false)

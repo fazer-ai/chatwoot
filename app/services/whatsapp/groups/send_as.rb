@@ -30,12 +30,15 @@ class Whatsapp::Groups::SendAs
   # (Whatsapp::Groups::Admission.kept?), and with no 24-hour window: a group has none. A group
   # contact's conversation in a real WhatsApp inbox is never answered, since it would go out to
   # whatever its contact inbox holds rather than to the group.
-  def self.reply_open(conversation)
+  def self.reply_open(conversation) # rubocop:disable Metrics/CyclomaticComplexity
     contact = conversation.contact
     return unless contact&.group_type_group? && Whatsapp::Session::Registry.groups_enabled?
 
     inbox = conversation.inbox
     return group_thread?(conversation) && Whatsapp::Groups::Admission.kept?(contact) if Whatsapp::Groups::SystemInbox.system?(inbox)
+    # A replica (Whatsapp::Groups::Replicas) is answered like any conversation of its inbox, while
+    # the inbox's number is in the group and the group is on there.
+    return Whatsapp::Groups::Replicas.reply_open?(conversation) if Whatsapp::Groups::Replicas.conversation?(conversation)
 
     inbox.channel.is_a?(Channel::Whatsapp) ? false : nil
   end
