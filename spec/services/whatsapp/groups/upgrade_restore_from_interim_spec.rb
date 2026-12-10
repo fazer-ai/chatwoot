@@ -254,18 +254,18 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(CaptainInbox.where(inbox: system_inbox)).to be_empty
     end
 
-    # Bug: a Client API session opened there on .177.1 kept its token and its verification, so it
-    # could reconnect and be broadcast to.
-    it 'revokes its contact sessions' do
+    # Bug: a Client API session opened there on .177.1 kept its verification. Its token stays, as the
+    # socket refuses it (RoomChannel), so running the restore again changes nothing.
+    it 'revokes its contact sessions once' do
       row = system_row
       row.update_columns(hmac_verified: true) # rubocop:disable Rails/SkipsModelValidations
-      old_token = row.pubsub_token
 
+      restore
+      after_first = row.reload.attributes
       restore
 
       expect(row.reload.hmac_verified).to be(false)
-      expect(row.pubsub_token).to be_present
-      expect(row.pubsub_token).not_to eq(old_token)
+      expect(row.attributes).to eq(after_first)
     end
 
     # Bug: its webhook went on receiving every group message of the account, and its assignment

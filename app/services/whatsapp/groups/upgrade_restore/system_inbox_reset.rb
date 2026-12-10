@@ -16,8 +16,10 @@
 # - an automation rule saved for it on .177.1 would run on every group, a webhook action sending each
 #   group's messages: the inbox condition stops naming it, and a rule it named alone is turned off,
 #   kept as it was for an administrator to read. Rules on other inboxes are left as they are.
-# - no Client API session survives: its contact sessions lose their verification and their tokens,
-#   so an integration .177.1 let open one there can neither reconnect nor be broadcast to.
+# - no Client API session survives: its contact sessions lose their verification. The Client API
+#   does not serve the system inbox, no event is broadcast to its contact sessions and RoomChannel
+#   refuses their tokens, so an integration .177.1 let open one there can neither reconnect nor
+#   listen. The tokens themselves stay, so a second run changes nothing.
 # - a message an agent, an automation or a satisfaction survey sent in it names no number to leave
 #   through, and none of them left: each is marked failed, with the reason, as a send this version
 #   refuses is.
@@ -101,9 +103,7 @@ class Whatsapp::Groups::UpgradeRestore::SystemInboxReset
   end
 
   def revoke_client_sessions
-    ContactInbox.where(inbox_id: @inbox.id).find_each do |row|
-      row.update_columns(hmac_verified: false, pubsub_token: ContactInbox.generate_unique_secure_token)
-    end
+    ContactInbox.where(inbox_id: @inbox.id, hmac_verified: true).update_all(hmac_verified: false)
   end
 
   # A message with a WhatsApp id reached WhatsApp, however it got there: only the others.
