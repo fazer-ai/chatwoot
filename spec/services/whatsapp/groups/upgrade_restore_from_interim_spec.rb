@@ -245,6 +245,37 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(elsewhere).to be_active
     end
 
+    # Bug: a rule that named it in one OR branch was turned off whole, and its other branches (another
+    # inbox, a label) stopped running too. Decided by Gabriel on 10/12/2026: only the branch goes.
+    it 'keeps the other OR branches of a rule that named it' do
+      condition = lambda do |key, values, operator = nil, **extra|
+        { 'attribute_key' => key, 'filter_operator' => 'equal_to', 'values' => values, 'query_operator' => operator }
+          .merge(extra.transform_keys(&:to_s))
+      end
+      rule_with = lambda do |*conditions|
+        create(:automation_rule, account: account, event_name: 'message_created', conditions: conditions,
+                                 actions: [{ 'action_name' => 'send_webhook_event', 'action_params' => ['https://example.com/rule'] }])
+      end
+      either = rule_with.call(condition.call('inbox_id', [system_inbox.id], 'or'), condition.call('inbox_id', [first_inbox.id]))
+      branches = rule_with.call(condition.call('inbox_id', [system_inbox.id], 'and'), condition.call('status', ['open'], 'or'),
+                                condition.call('inbox_id', [second_inbox.id], 'and'), condition.call('status', ['pending']))
+      attribute = rule_with.call(condition.call('inbox_id', [system_inbox.id], nil, custom_attribute_type: 'contact_attribute'))
+      changed = rule_with.call(condition.call('inbox_id', [first_inbox.id], 'and'),
+                               condition.call('status', ['open'], 'or').merge('filter_operator' => 'attribute_changed'),
+                               condition.call('inbox_id', [system_inbox.id]))
+      attribute_before = attribute.attributes
+
+      restore
+
+      expect(either.reload).to be_active
+      expect(either.conditions).to eq([condition.call('inbox_id', [first_inbox.id])])
+      expect(branches.reload).to be_active
+      expect(branches.conditions).to eq([condition.call('inbox_id', [second_inbox.id], 'and'), condition.call('status', ['pending'])])
+      expect(attribute.reload.attributes).to eq(attribute_before)
+      # The last condition the query is built from ends it: a condition on a change is read apart.
+      expect(changed.reload.conditions.first['query_operator']).to be_nil
+    end
+
     # Bug: on Enterprise its Captain assistant went on being sent resolved group transcripts.
     it 'drops its Captain assistant', if: defined?(CaptainInbox) do
       build(:captain_inbox, inbox: system_inbox, captain_assistant: create(:captain_assistant, account: account)).save!(validate: false)
@@ -318,6 +349,32 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
       expect(thread.reload.assignee_agent_bot_id).to be_nil
       expect(thread).to be_open
+    end
+  end
+
+  # Bug: an inbox that kept an old conversation of the group from before .178, where .178 left the
+  # group off, was turned on by the restore, and its agents saw the group (#1097).
+  # Decided by Gabriel on 10/12/2026.
+  context 'when the installation ran v3 before the upgrade' do
+    before { InstallationConfig.create!(name: described_class::V3_BEFORE_UPGRADE, value: true) }
+
+    it 'leaves off an inbox that .178 left off, even with an old conversation of the group' do
+      Whatsapp::Groups::Enable.new(contact_inbox: first_row.reload).perform
+      thread_in(second_row, last_activity_at: 1.week.ago)
+
+      restore
+
+      expect(first_row.reload).to be_group_enabled
+      expect(second_row.reload).not_to be_group_enabled
+    end
+
+    # .178 turned every group off, and no group turned on there leaves no system inbox to go by.
+    it 'turns nothing on for a group no inbox turned on in .178' do
+      thread_in(first_row, last_activity_at: 1.week.ago)
+
+      restore
+
+      expect([first_row.reload, second_row.reload]).to all(satisfy { |row| !row.group_enabled? })
     end
   end
 

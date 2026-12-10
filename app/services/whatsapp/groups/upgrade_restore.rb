@@ -24,6 +24,9 @@
 # groups are on.
 class Whatsapp::Groups::UpgradeRestore
   DEFERRED = 'WHATSAPP_GROUPS_UPGRADE_RESTORE_DEFERRED'.freeze
+  # Recorded by RecordWhatsappGroupsV3BeforeUpgrade on an installation that ran WhatsApp groups v3
+  # (.178, .157) before this upgrade: an administrator there already chose where each group is on (#1097).
+  V3_BEFORE_UPGRADE = 'WHATSAPP_GROUPS_V3_BEFORE_UPGRADE'.freeze
 
   def self.deferred? = InstallationConfig.exists?(name: DEFERRED)
 
@@ -127,7 +130,12 @@ class Whatsapp::Groups::UpgradeRestore
   def rows_to_turn_on(group_contact, upgraded_at)
     real_rows = ContactInbox.where(contact_id: group_contact.id, inbox_id: real_inbox_ids).order(:id)
     kept_by_migration = Whatsapp::Groups::SystemInbox.row_for(group_contact).nil? ? real_rows.group_enabled.to_a : []
-    in_use = real_rows.where(inbox_id: group_contact.conversations.group_type_group.select(:inbox_id)).to_a
+    in_use = real_rows.where(inbox_id: group_contact.conversations.group_type_group.select(:inbox_id))
+    # On an installation that ran v3 (.178, .157, then maybe back to .177.1 or .156.1), each group is
+    # on where the administrator turned it on: an inbox left off there keeps an old conversation of the
+    # group from before, which is no sign it is in use, and turning it on would show the group to that
+    # inbox's agents (#1097, decided by Gabriel on 10/12/2026).
+    in_use = (chosen_in_v3? ? in_use.group_enabled : in_use).to_a
     # What the migration kept on is turned on again through Enable, which does what the flag alone did
     # not: the system inbox, the filing boundary, who sees it. Nothing kept it meanwhile: with no row in
     # the system inbox nothing of the group is filed nor seen.
@@ -169,6 +177,8 @@ class Whatsapp::Groups::UpgradeRestore
 
     @upgraded_at[account.id] = Whatsapp::Groups::SystemInbox.find(account)&.created_at
   end
+
+  def chosen_in_v3? = @chosen_in_v3.nil? ? (@chosen_in_v3 = InstallationConfig.exists?(name: V3_BEFORE_UPGRADE)) : @chosen_in_v3
 
   def real_inbox_ids = Inbox.where(channel_type: 'Channel::Whatsapp', whatsapp_groups_system: false).select(:id)
   def system_inbox_ids = Inbox.where(whatsapp_groups_system: true).select(:id)
