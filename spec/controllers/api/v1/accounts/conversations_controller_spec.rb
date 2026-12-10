@@ -1179,6 +1179,50 @@ RSpec.describe 'Conversations API', type: :request do
     end
   end
 
+
+  describe 'POST /api/v1/accounts/{account.id}/conversations/:id/update_viewer_presence' do
+    let(:conversation) { create(:conversation, account: account) }
+
+    context 'when it is an unauthenticated user' do
+      it 'returns unauthorized' do
+        post "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}/update_viewer_presence"
+
+        expect(response).to have_http_status(:unauthorized)
+      end
+    end
+
+    context 'when it is an authenticated user' do
+      let(:agent) { create(:user, account: account, role: :agent) }
+
+      before do
+        create(:inbox_member, user: agent, inbox: conversation.inbox)
+      end
+
+      it 'opens viewer presence and returns the viewer list' do
+        allow(Rails.configuration.dispatcher).to receive(:dispatch)
+
+        post "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}/update_viewer_presence",
+             headers: agent.create_new_auth_token,
+             params: { status: 'open' },
+             as: :json
+
+        expect(response).to have_http_status(:success)
+        expect(response.parsed_body['users'].map { |u| u['id'] }).to include(agent.id)
+        expect(Rails.configuration.dispatcher).to have_received(:dispatch)
+          .with(Events::Types::CONVERSATION_VIEWERS_CHANGED, kind_of(Time), hash_including(conversation: conversation))
+      end
+
+      it 'rejects an invalid status with 422' do
+        post "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}/update_viewer_presence",
+             headers: agent.create_new_auth_token,
+             params: { status: 'watching' },
+             as: :json
+
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+    end
+  end
+
   describe 'POST /api/v1/accounts/{account.id}/conversations/:id/toggle_typing_status' do
     let(:conversation) { create(:conversation, account: account) }
 

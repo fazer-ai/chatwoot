@@ -118,6 +118,12 @@ class ConversationApi extends ApiClient {
     });
   }
 
+  updateViewerPresence({ conversationId, status }) {
+    return axios.post(`${this.url}/${conversationId}/update_viewer_presence`, {
+      status,
+    });
+  }
+
   presenceSubscribe(conversationId) {
     return axios.post(`${this.url}/${conversationId}/presence_subscribe`);
   }

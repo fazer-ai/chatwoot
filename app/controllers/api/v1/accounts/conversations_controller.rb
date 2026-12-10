@@ -221,6 +221,27 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
     head :ok
   end
 
+  def update_viewer_presence
+    return head :forbidden unless Current.user.is_a?(User)
+
+    status = params[:status].to_s
+    unless %w[open heartbeat close].include?(status)
+      return render json: { error: 'status must be open, heartbeat, or close' }, status: :unprocessable_entity
+    end
+
+    service = ::Conversations::ViewerPresenceService.new(@conversation, Current.user)
+    case status
+    when 'open'
+      service.open!
+    when 'heartbeat'
+      service.heartbeat!
+    when 'close'
+      service.close!
+    end
+
+    render json: { users: service.viewers }
+  end
+
   def presence_subscribe
     Conversations::PresenceSubscribeService.new(Current.account, [@conversation.display_id]).perform
     head :ok
