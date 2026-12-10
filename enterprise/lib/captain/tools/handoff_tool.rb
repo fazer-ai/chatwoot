@@ -57,6 +57,7 @@ class Captain::Tools::HandoffTool < Captain::Tools::BasePublicTool
     record_handoff_note(tool_context, note) if reason.present?
 
     tool_context.state[:captain_v2_handoff_tool_completed] = true
+    lock_human_handoff!(conversation, reason: reason, reason_category: reason_category)
     # Queue the event after the state change commits so notification jobs always see the open conversation.
     conversation.dispatch_bot_handoff_event
     emit_tool_handoff_event(conversation, reason_category)
@@ -64,6 +65,14 @@ class Captain::Tools::HandoffTool < Captain::Tools::BasePublicTool
     # Send out of office message if applicable (since template messages were suppressed while Captain was handling)
     send_out_of_office_message_if_applicable(conversation)
     :completed
+  end
+
+  def lock_human_handoff!(conversation, reason:, reason_category:)
+    Captain::Conversation::HumanHandoffLock.lock!(
+      conversation,
+      reason: reason,
+      category: normalize_reason_category(reason_category)
+    )
   end
 
   def emit_tool_handoff_event(conversation, reason_category)

@@ -9,7 +9,11 @@ module Enterprise::MessageTemplates::HookExecutionService
     # otherwise the coverage denominator only ever contains conversations
     # Captain was already about to answer.
     track_captain_eligibility
-    return unless conversation.pending?
+    if Captain::Conversation::HumanHandoffLock.locked?(conversation)
+      keep_locked_handoff_in_human_queue
+      return
+    end
+    return unless prepare_captain_conversation
     return perform_handoff unless inbox.captain_active?
 
     Captain::Conversation::ResponseSchedulerService.new(message: message).perform
@@ -55,6 +59,11 @@ module Enterprise::MessageTemplates::HookExecutionService
       content: 'Transferring to another agent for further assistance.'
     )
     conversation.bot_handoff!
+    Captain::Conversation::HumanHandoffLock.lock!(
+      conversation,
+      reason: 'Captain usage limit exceeded',
+      category: 'usage_limit'
+    )
     Captain::ConversationEvents.handed_off(
       conversation: conversation,
       assistant: inbox.captain_assistant,
@@ -77,7 +86,44 @@ module Enterprise::MessageTemplates::HookExecutionService
     conversation.pending? && captain_assistant_configured?
   end
 
+  # A conversation can be created as open when Captain is bound after the
+  # conversation lifecycle callback runs. Promote only unassigned conversations
+  # that the assistant is allowed to handle; never steal a human-owned thread,
+  # never reclaim after a human handoff lock, and never bypass business hours.
+  def prepare_captain_conversation
+    # Incoming messages can race with auto-resolution and arrive while the
+    # conversation is still awaiting_resolution. Treat that state like open
+    # here: only unassigned conversations are eligible, and the lock below
+    # makes the promotion idempotent without stealing human-owned threads.
+    return true if conversation.pending?
+    return false unless (conversation.open? || conversation.awaiting_resolution?) &&
+                        conversation.assignee_id.blank? && conversation.ai_assignee.blank?
+
+    assistant = inbox.captain_assistant
+    return false unless assistant&.engages?(contact, conversation)
+
+    conversation.with_lock do
+      conversation.reload
+      next false if Captain::Conversation::HumanHandoffLock.locked?(conversation)
+      next false unless (conversation.open? || conversation.awaiting_resolution?) &&
+                          conversation.assignee_id.blank? && conversation.ai_assignee.blank?
+
+      conversation.ai_assignee = assistant
+      conversation.status = :pending
+      conversation.save!
+      true
+    end
+  end
+
   def captain_assistant_configured?
     inbox.captain_assistant.present?
+  end
+
+  # After Captain handed off, the thread can drift back to pending (especially
+  # without a human assignee). Keep it open for humans and do not schedule Leo.
+  def keep_locked_handoff_in_human_queue
+    return unless conversation.pending?
+
+    conversation.open!
   end
 end

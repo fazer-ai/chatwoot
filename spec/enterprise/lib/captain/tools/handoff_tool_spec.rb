@@ -162,6 +162,20 @@ RSpec.describe Captain::Tools::HandoffTool, type: :model do
           tool.perform(tool_context, reason: 'Test reason')
         end
 
+        it 'clears the AI assignee and locks human handoff so Assignment V2 can see Unassigned' do
+          conversation.update!(ai_assignee: assistant)
+
+          tool.perform(tool_context, reason: 'Customer asked for a human', reason_category: 'customer_request')
+
+          conversation.reload
+          expect(conversation.status).to eq('open')
+          expect(conversation.assignee_agent_bot_id).to be_nil
+          expect(conversation.ai_assignee).to be_nil
+          expect(Captain::Conversation::HumanHandoffLock.locked?(conversation)).to be(true)
+          expect(conversation.additional_attributes[Captain::Conversation::HumanHandoffLock::REASON_KEY])
+            .to eq('Customer asked for a human')
+        end
+
         it 'emits a captain handoff event with the tool source and reason category' do
           expect(Captain::ConversationEvents).to receive(:handed_off)
             .with(conversation: conversation, assistant: assistant, source: 'tool', reason_category: 'unsupported_request', at: kind_of(Time))
