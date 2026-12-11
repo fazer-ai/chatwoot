@@ -1,5 +1,5 @@
 require 'rails_helper'
-require Rails.root.join('db/migrate/20261211120000_retire_whatsapp_groups_system_inbox.rb')
+require Rails.root.join('db/migrate/20261211120347_retire_whatsapp_groups_system_inbox.rb')
 
 # Checkpoint 4 (#1138): the inbox condition aliases go with the system inbox, written as the
 # operators the release before already read them as, and the unread counts cached while groups were
