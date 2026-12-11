@@ -82,8 +82,33 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
 
   def connection = ActiveRecord::Base.connection
 
-  # Message#content_attributes is stored as a JSON document inside a JSON string, as the model writes it.
-  def encoded(jsonb_sql) = "to_json((#{jsonb_sql})::text)"
+  # Message#content_attributes is stored as a JSON document inside a JSON string, in the compact form the
+  # model writes (ActiveRecord::Coders::JSON). It is written here in that same form, built on the system
+  # row's own text rather than through jsonb, whose text adds spaces and unescapes: a row whose stored text
+  # differs from what the model would write loads as changed, and `lock!` then refuses it.
+  def encoded(text_sql) = "to_json(#{text_sql})"
+
+  # The JSON text of a row's content attributes, nil when it holds none.
+  def attributes_text(column)
+    "(CASE json_typeof(#{column}) WHEN 'string' THEN #{column} #>> '{}' WHEN 'object' THEN #{column}::text END)"
+  end
+
+  # The system row's attributes with the move's origin first, and the author of an account echo.
+  def copied_attributes(echo)
+    inner = attributes_text('m.content_attributes')
+    head = "'{\"#{MIGRATED_FROM}\":' || m.id || " \
+           "CASE WHEN #{echo} THEN ',\"#{Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR}\":' || m.sent_via_inbox_id ELSE '' END"
+    encoded("#{head} || CASE WHEN #{inner} LIKE '{_%}' THEN ',' || substr(#{inner}, 2) ELSE '}' END")
+  end
+
+  # The same text with `in_reply_to` pointing at `target_sql`, or without it when `target_sql` is nil. A
+  # copied row's origin key comes first, so `in_reply_to` follows a comma; an unescaped quote is never
+  # inside a JSON string.
+  def replied_attributes(target_sql)
+    replacement = target_sql ? "',\"in_reply_to\":' || #{target_sql}" : "''"
+    encoded("regexp_replace(#{attributes_text('r.content_attributes')}, ',\"in_reply_to\":(\"[0-9]+\"|[0-9]+)', #{replacement})")
+  end
+
   def quote(value) = connection.quote(value)
   def thread_ids_sql = @threads.map { |thread| Integer(thread.id) }.join(', ')
 
@@ -150,9 +175,7 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
       'm.account_id', inbox_id, Integer(replica.id),
       "CASE WHEN #{echo} THEN #{INCOMING} ELSE m.message_type END",
       'm.created_at', 'm.updated_at', 'm.private', 'm.status', 'm.source_id', 'm.content_type',
-      encoded("COALESCE((m.content_attributes #>> '{}')::jsonb, '{}'::jsonb) || jsonb_build_object('#{MIGRATED_FROM}', m.id) || " \
-              "CASE WHEN #{echo} THEN jsonb_build_object('#{Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR}', m.sent_via_inbox_id) " \
-              "ELSE '{}'::jsonb END"),
+      copied_attributes(echo),
       "CASE WHEN #{echo} THEN (CASE WHEN authors.contact_id IS NULL THEN NULL ELSE 'Contact' END) ELSE m.sender_type END",
       "CASE WHEN #{echo} THEN authors.contact_id ELSE m.sender_id END",
       'm.external_source_ids', 'm.additional_attributes',
@@ -169,7 +192,7 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
     reply_to = "(r.content_attributes #>> '{}')::jsonb ->> 'in_reply_to'"
     copied = "r.conversation_id = #{Integer(replica.id)} AND r.id > #{Integer(first_new)} AND #{reply_to} ~ '^[0-9]+$'"
     connection.execute(<<~SQL.squish)
-      UPDATE messages r SET content_attributes = #{encoded("jsonb_set((r.content_attributes #>> '{}')::jsonb, '{in_reply_to}', to_jsonb(t.id))")}
+      UPDATE messages r SET content_attributes = #{replied_attributes('t.id')}
       FROM messages s
       JOIN LATERAL (SELECT x.id FROM messages x WHERE x.conversation_id = #{Integer(replica.id)} AND x.source_id = s.source_id
                     ORDER BY x.id LIMIT 1) t ON TRUE
@@ -177,7 +200,7 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
         AND s.source_id IS NOT NULL AND s.source_id <> ''
     SQL
     connection.execute(<<~SQL.squish)
-      UPDATE messages r SET content_attributes = #{encoded("(r.content_attributes #>> '{}')::jsonb - 'in_reply_to'")}
+      UPDATE messages r SET content_attributes = #{replied_attributes(nil)}
       FROM messages s
       WHERE #{copied} AND s.id = (#{reply_to})::bigint AND s.conversation_id IN (#{thread_ids_sql})
     SQL
@@ -185,7 +208,8 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
 
   # The participant contact of each of the account's numbers that wrote in the group, as a derived table.
   def authors_sql
-    pairs = author_contacts.map { |inbox_id, contact_id| "(#{Integer(inbox_id)}, #{contact_id ? Integer(contact_id) : 'NULL'})" }
+    # Typed: a number whose inbox was deleted has no contact, and a list of only NULLs reads as text.
+    pairs = author_contacts.map { |inbox_id, contact_id| "(#{Integer(inbox_id)}::bigint, #{contact_id ? Integer(contact_id) : 'NULL'}::bigint)" }
     return 'SELECT NULL::bigint AS inbox_id, NULL::bigint AS contact_id WHERE FALSE' if pairs.empty?
 
     "SELECT * FROM (VALUES #{pairs.join(', ')}) AS v(inbox_id, contact_id)"
@@ -239,7 +263,22 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
     id = Conversation.insert!(replica_attributes(thread, row).merge(created_at: thread.created_at, updated_at: now), # rubocop:disable Rails/SkipsModelValidations
                               returning: :id).rows.first.first
     copy_labels(thread, id)
+    copy_participants(thread, id, row.inbox_id)
     Conversation.find(id)
+  end
+
+  # The agents participating in the system conversation who can see the replica's inbox: a member of it
+  # or an administrator (ConversationParticipant#ensure_inbox_access).
+  def copy_participants(thread, replica_id, inbox_id)
+    connection.execute(<<~SQL.squish)
+      INSERT INTO conversation_participants (account_id, user_id, conversation_id, created_at, updated_at)
+      SELECT p.account_id, p.user_id, #{Integer(replica_id)}, p.created_at, NOW() FROM conversation_participants p
+      WHERE p.conversation_id = #{Integer(thread.id)}
+        AND (EXISTS (SELECT 1 FROM inbox_members im WHERE im.user_id = p.user_id AND im.inbox_id = #{Integer(inbox_id)})
+             OR EXISTS (SELECT 1 FROM account_users au WHERE au.user_id = p.user_id AND au.account_id = p.account_id
+                        AND au.role = #{AccountUser.roles[:administrator]}))
+      ON CONFLICT DO NOTHING
+    SQL
   end
 
   def replica_attributes(thread, row) # rubocop:disable Metrics/AbcSize

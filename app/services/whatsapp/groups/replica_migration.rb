@@ -27,12 +27,31 @@ class Whatsapp::Groups::ReplicaMigration
 
   LOCK_ATTEMPTS = 3
 
-  def initialize(group_ids: nil)
+  # `again`: the groups named move even when already recorded (a group that moved with no conversation
+  # and got one since, Whatsapp::Groups::ReplicaCatchUpJob); the old record goes in the same transaction.
+  def initialize(group_ids: nil, again: false)
     @group_ids = group_ids
+    @again = again
   end
 
-  # The groups moved by this run.
+  # Whether some group is still filed in a system inbox and has not moved: one a worker of the previous
+  # release turned on during the deploy, or the whole installation's while groups were off.
+  def self.pending?
+    new.send(:pending_groups).exists?
+  end
+
+  # Automation runs still waiting on a system conversation, which nothing acts on any more: dropped, as
+  # Whatsapp::Groups::HistoryMerge::Dependents does for a conversation it retires.
+  def self.disarm(thread_ids)
+    AutomationRulePendingExecution.where(conversation_id: thread_ids).delete_all
+  end
+
+  # The groups moved by this run. None while groups are off in the installation: what an inbox's agents
+  # could see then is not the group's, so nothing moves and nothing is recorded until they are back on
+  # (Internal::TriggerHourlyScheduledItemsJob runs it again then).
   def perform
+    return [] unless GroupAudience.groups_enabled?
+
     moved = []
     failed = []
     pending_groups.find_each do |group_contact|
@@ -49,7 +68,7 @@ class Whatsapp::Groups::ReplicaMigration
   def pending_groups
     scope = Contact.group_type_group
                    .where(id: ContactInbox.where(inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id)).select(:contact_id))
-                   .where.not(id: WhatsappGroupReplicaMigration.select(:group_contact_id))
+    scope = scope.where.not(id: WhatsappGroupReplicaMigration.select(:group_contact_id)) unless @again
     @group_ids ? scope.where(id: @group_ids) : scope
   end
 
@@ -77,13 +96,19 @@ class Whatsapp::Groups::ReplicaMigration
     Conversation.transaction do
       copier = Whatsapp::Groups::ReplicaMigration::Copier.new(group_contact, threads, rows)
       copier.copy_history
-      Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) do
-        copier.catch_up
-        Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, Conversation.where(id: copier.replica_ids).to_a)
-        record!(group_contact, threads, copier)
-      end
+      Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) { cut_over(group_contact, threads, rows[:rows], copier) }
     end
     Whatsapp::Groups::Replicas.forget(group_contact)
+  end
+
+  # Under the group's lock: what the system inbox received meanwhile, the scheduled replies, the
+  # automation runs left waiting, the filing boundary, and the record that switches the group over.
+  def cut_over(group_contact, threads, rows, copier)
+    copier.catch_up
+    Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, Conversation.where(id: copier.replica_ids).to_a)
+    self.class.disarm(threads.map(&:id))
+    carry_boundary(group_contact, rows)
+    record!(group_contact, threads, copier)
   end
 
   # The rows of the inboxes that get a replica, and whether the group is off in all of them.
@@ -97,7 +122,18 @@ class Whatsapp::Groups::ReplicaMigration
     { rows: Array(oldest), off: true }
   end
 
+  # Since when the group is kept (`group_filed_since`) moves from its system row to the rows of the inboxes
+  # it now files through, never back: a history import or a queued delivery from before stays out.
+  def carry_boundary(group_contact, rows)
+    since = ContactInbox.where(inbox_id: GroupAudience.system_inbox_ids, contact_id: group_contact.id).maximum(:group_filed_since)
+    return if since.nil? || rows.empty?
+
+    ContactInbox.where(id: rows.map(&:id)).where('group_filed_since IS NULL OR group_filed_since < ?', since)
+                .update_all(group_filed_since: since) # rubocop:disable Rails/SkipsModelValidations
+  end
+
   def record!(group_contact, threads, copier)
+    WhatsappGroupReplicaMigration.where(group_contact_id: group_contact.id).delete_all if @again
     WhatsappGroupReplicaMigration.create!(
       account_id: group_contact.account_id, group_contact_id: group_contact.id, system_conversation_ids: threads.map(&:id),
       replica_conversation_ids: copier.replica_ids, copied_through_message_id: copier.copied_through, migrated_at: Time.current

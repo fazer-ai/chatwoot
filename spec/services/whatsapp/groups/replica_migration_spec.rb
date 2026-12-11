@@ -188,23 +188,61 @@ describe Whatsapp::Groups::ReplicaMigration do
       inbox_c
       system_id = Whatsapp::Groups::SystemInbox.find(account).id
       priority = { 'attribute_key' => 'priority', 'filter_operator' => 'equal_to', 'values' => ['high'], 'query_operator' => nil }
-      named = create(:automation_rule, account: account, conditions: [
+      named = create(:automation_rule, account: account, event_name: 'conversation_created', conditions: [
                        { 'attribute_key' => 'inbox_id', 'filter_operator' => 'equal_to', 'values' => [system_id], 'query_operator' => 'and' },
                        priority
                      ])
       other_account = create(:account)
       other_system = Whatsapp::Groups::SystemInbox.for!(other_account)
-      lonely = create(:automation_rule, account: other_account, conditions: [
+      lonely = create(:automation_rule, account: other_account, event_name: 'conversation_created', conditions: [
                         { 'attribute_key' => 'inbox_id', 'filter_operator' => 'equal_to', 'values' => [other_system.id], 'query_operator' => 'and' },
                         priority
                       ])
 
       described_class.new.perform
 
-      expect(named.reload.conditions.first['values']).to eq([inbox_x.id, inbox_y.id])
+      expect(named.reload.conditions.first).to include('attribute_key' => 'inbox_id', 'values' => [inbox_x.id, inbox_y.id], 'query_operator' => 'and')
+      expect(named.conditions.second).to eq({ 'attribute_key' => 'group_type', 'filter_operator' => 'equal_to', 'values' => ['group'],
+                                              'query_operator' => 'and' })
       expect(named.conditions.last).to eq(priority)
-      expect(lonely.reload.conditions).to eq([priority])
+      expect(lonely.reload.conditions).to eq([
+                                               { 'attribute_key' => 'group_type', 'filter_operator' => 'equal_to', 'values' => ['group'],
+                                                 'query_operator' => 'and' }, priority
+                                             ])
       expect(lonely).to be_active
+    end
+
+    it 'switches off a rule it cannot rewrite exactly, without the system inbox' do
+      member(inbox_x)
+      system_thread
+      system_id = Whatsapp::Groups::SystemInbox.find(account).id
+      both = { 'attribute_key' => 'inbox_id', 'filter_operator' => 'equal_to', 'values' => [system_id, inbox_d.id], 'query_operator' => nil }
+      mixed = create(:automation_rule, account: account, event_name: 'conversation_created', conditions: [both])
+
+      described_class.new.perform
+
+      expect(mixed.reload.conditions.first['values']).to eq([inbox_d.id])
+      expect(mixed).not_to be_active
+    end
+
+    it 'gives back on rollback only what an administrator did not change since' do
+      member(inbox_x)
+      system_thread
+      system_id = Whatsapp::Groups::SystemInbox.find(account).id
+      condition = { 'attribute_key' => 'inbox_id', 'filter_operator' => 'equal_to', 'values' => [system_id], 'query_operator' => nil }
+      untouched = create(:automation_rule, account: account, event_name: 'conversation_created', conditions: [condition])
+      switched_off = create(:automation_rule, account: account, event_name: 'conversation_created', conditions: [condition])
+      edited = create(:automation_rule, account: account, event_name: 'conversation_created', conditions: [condition])
+      described_class.new.perform
+      switched_off.update_columns(active: false) # rubocop:disable Rails/SkipsModelValidations
+      narrowed = [{ 'attribute_key' => 'priority', 'filter_operator' => 'equal_to', 'values' => ['high'], 'query_operator' => nil }]
+      edited.update_columns(conditions: narrowed) # rubocop:disable Rails/SkipsModelValidations
+
+      Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+
+      expect(untouched.reload.attributes.values_at('conditions', 'active')).to eq([[condition], true])
+      expect(switched_off.reload.attributes.values_at('conditions', 'active')).to eq([[condition], false])
+      expect(edited.reload.conditions).to eq(narrowed)
     end
   end
 
@@ -413,6 +451,113 @@ describe Whatsapp::Groups::ReplicaMigration do
     end
   end
 
+  describe 'at the cutover' do
+    it 'writes content attributes as the model does, so no copied row loads as changed' do
+      member(inbox_x)
+      member(inbox_y)
+      thread = system_thread
+      quoted = system_message(thread, at: 2.hours.ago, source_id: 'Q1', sender: author, content: 'citada <b>&</b>')
+      system_message(thread, at: 1.hour.ago, source_id: 'R1', sender: author, content_attributes: { in_reply_to: quoted.id, x: 'a, b: c' })
+      system_message(thread, at: 1.hour.ago, source_id: 'E1', message_type: :outgoing, sender: author_user, sent_via_inbox_id: inbox_x.id)
+      system_message(thread, at: 1.hour.ago, private: true, message_type: :outgoing, sender: author_user, content: 'nota')
+
+      described_class.new.perform
+
+      rows = Message.where(conversation_id: replicas.select(:id)).to_a
+      expect(rows.size).to eq(7)
+      expect(rows.reject { |row| row.content_attributes && !row.changed? }).to be_empty
+      reply = replica_in(inbox_y).messages.find_by!(source_id: 'R1')
+      expect(reply.content_attributes['in_reply_to']).to eq(replica_in(inbox_y).messages.find_by!(source_id: 'Q1').id)
+      expect(reply.content_attributes['x']).to eq('a, b: c')
+    end
+
+    it 'moves a group whose sends came only through a deleted inbox' do
+      member(inbox_x)
+      thread = system_thread
+      sent = system_message(thread, at: 1.hour.ago, source_id: 'GONE1', message_type: :outgoing, sender: author_user)
+      sent.update_columns(sent_via_inbox_id: Inbox.maximum(:id) + 1000) # rubocop:disable Rails/SkipsModelValidations
+
+      expect { described_class.new.perform }.not_to raise_error
+      expect(replica_in(inbox_x).messages.where(source_id: 'GONE1')).to exist
+    end
+
+    it 'carries the participants who can see the replica, the filing boundary, and drops automation runs left waiting' do
+      member(inbox_x)
+      thread = system_thread
+      system_row = Whatsapp::Groups::SystemInbox.row_for!(group)
+      system_row.update!(group_filed_since: 1.hour.ago)
+      seeing = create(:user, account: account, role: :agent)
+      create(:inbox_member, user: seeing, inbox: inbox_x)
+      blind = create(:user, account: account, role: :agent)
+      [seeing, blind].each { |user| ConversationParticipant.new(account: account, user: user, conversation: thread).save!(validate: false) }
+      waiting = create(:automation_rule_pending_execution, account: account, conversation: thread)
+
+      described_class.new.perform
+
+      expect(replica_in(inbox_x).conversation_participants.pluck(:user_id)).to eq([seeing.id])
+      expect(ContactInbox.find_by(inbox: inbox_x, contact: group).group_filed_since.to_i).to eq(system_row.group_filed_since.to_i)
+      expect(AutomationRulePendingExecution.exists?(waiting.id)).to be(false)
+    end
+
+    it 'moves nothing while groups are off in the installation, and the hourly job moves them once back on' do
+      member(inbox_x)
+      system_thread
+      allow(GroupAudience).to receive(:groups_enabled?).and_return(false)
+
+      expect(described_class.new.perform).to eq([])
+      expect(WhatsappGroupReplicaMigration.where(group_contact_id: group.id)).to be_empty
+
+      allow(GroupAudience).to receive(:groups_enabled?).and_call_original
+      expect { Internal::TriggerHourlyScheduledItemsJob.perform_now }.to have_enqueued_job(Whatsapp::Groups::UpgradeRestoreJob)
+    end
+
+    it 'closes the moved system conversation to everyone, administrators included' do
+      member(inbox_x)
+      thread = system_thread
+      described_class.new.perform
+      context = { user: author_user, account: account, account_user: author_user.account_users.find_by(account: account) }
+
+      expect(ConversationPolicy.new(context, thread.reload).show?).to be(false)
+    end
+  end
+
+  describe 'a message deleted in the dashboard after the move', type: :request do
+    it 'keeps its move origin for the rollback' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, private: true, message_type: :outgoing, sender: author_user, content: 'nota')
+      described_class.new.perform
+      note = replica_in(inbox_x).messages.find_by!(private: true)
+      create(:inbox_member, user: author_user, inbox: inbox_x)
+
+      delete "/api/v1/accounts/#{account.id}/conversations/#{note.conversation.display_id}/messages/#{note.id}",
+             headers: author_user.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:ok)
+      Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+
+      expect(thread.messages.reload.where(private: true).pluck(:content)).to eq([I18n.t('conversations.messages.deleted')])
+    end
+  end
+
+  describe 'rolling back a group with a replica from before the move' do
+    it 'keeps that replica and what it holds' do
+      row = member(inbox_x)
+      thread = system_thread
+      older = Conversation.create!(account: account, inbox: inbox_x, contact: group, contact_inbox: row, group_type: :group,
+                                   created_at: 2.days.ago, additional_attributes: { ConversationGroupReplica::MARKER => true })
+      note = build(:message, account: account, inbox: inbox_x, conversation: older, private: true, message_type: :outgoing,
+                             sender: author_user, content: 'nota antiga', created_at: 2.days.ago)
+      note.save!(validate: false)
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+
+      Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+
+      expect(Message.exists?(note.id)).to be(true)
+      expect(Conversation.exists?(older.id)).to be(true)
+    end
+  end
+
   describe 'a group that moved with no conversation' do
     it 'moves again once an older worker opens one in the system inbox' do
       member(inbox_x)
@@ -426,6 +571,34 @@ describe Whatsapp::Groups::ReplicaMigration do
 
       expect(replica_in(inbox_x).messages.pluck(:source_id)).to eq(['FIRST1'])
       expect(WhatsappGroupReplicaMigration.find_by!(group_contact_id: group.id).system_conversation_ids).to eq([late.id])
+    end
+
+    it 'keeps the group recorded when the second move fails, for the next run' do
+      member(inbox_x)
+      Whatsapp::Groups::SystemInbox.row_for!(group)
+      described_class.new.perform
+      late = system_thread
+      system_message(late, at: Time.current, source_id: 'FIRST1', sender: author)
+      allow_any_instance_of(Whatsapp::Groups::ReplicaMigration::Copier).to receive(:catch_up).and_raise(ActiveRecord::StatementInvalid, 'injected') # rubocop:disable RSpec/AnyInstance
+
+      expect { Whatsapp::Groups::ReplicaCatchUpJob.perform_now }.to raise_error(described_class::Incomplete)
+      expect(WhatsappGroupReplicaMigration.where(group_contact_id: group.id)).to exist
+    end
+  end
+
+  describe 'a reply an older worker schedules after the move' do
+    it 'follows the group to its replica without a new message' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      late = build(:scheduled_message, account: account, inbox: thread.inbox, conversation: thread, author: author_user,
+                                       sent_via_inbox_id: inbox_x.id, created_at: 1.minute.from_now)
+      late.save!(validate: false)
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(late.reload.conversation_id).to eq(replica_in(inbox_x).id)
     end
   end
 end

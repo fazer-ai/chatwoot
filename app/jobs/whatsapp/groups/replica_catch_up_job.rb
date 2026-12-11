@@ -35,17 +35,21 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
                 .order(:id).to_a
   end
 
-  # Something an older worker filed in the system inbox after the last copy, or a conversation it opened.
+  # Something an older worker filed in the system inbox after the last copy, a conversation it opened, or
+  # a reply it scheduled there (which writes no message).
   def behind?(record, threads)
-    (threads.map(&:id) - record.system_conversation_ids).any? ||
-      Message.where(conversation_id: threads.map(&:id)).exists?(['id > ?', record.copied_through_message_id.to_i])
+    ids = threads.map(&:id)
+    (ids - record.system_conversation_ids).any? ||
+      Message.where(conversation_id: ids).exists?(['id > ?', record.copied_through_message_id.to_i]) ||
+      Whatsapp::Groups::ReplicaMigration::Schedules::OPEN.any? do |model, statuses|
+        model.where(conversation_id: ids, status: statuses).exists?(['created_at > ?', record.migrated_at])
+      end
   end
 
   # A group that moved with no conversation, so with no replica, and got one since: it moves again, whole.
-  def move_again(record, group_contact)
-    record.destroy!
-    Whatsapp::Groups::Replicas.forget(group_contact)
-    Whatsapp::Groups::ReplicaMigration.new(group_ids: [group_contact.id]).perform
+  # Its record is replaced in the move's own transaction, so a move that fails leaves it to the next run.
+  def move_again(_record, group_contact)
+    Whatsapp::Groups::ReplicaMigration.new(group_ids: [group_contact.id], again: true).perform
   end
 
   def copy_late(record, threads, replicas)
@@ -55,6 +59,7 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
         copier.adopt(replicas)
         copier.catch_up(after: record.copied_through_message_id)
         Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, replicas)
+        Whatsapp::Groups::ReplicaMigration.disarm(threads.map(&:id))
         record.update!(system_conversation_ids: threads.map(&:id),
                        copied_through_message_id: copier.copied_through || record.copied_through_message_id)
       end

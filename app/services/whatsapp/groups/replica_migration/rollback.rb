@@ -33,7 +33,7 @@ class Whatsapp::Groups::ReplicaMigration::Rollback
   private
 
   def roll_back(record, group_contact) # rubocop:disable Metrics/AbcSize
-    replicas = @replicas = Conversation.group_replicas.where(contact_id: group_contact.id).pluck(:id)
+    replicas = @replicas = moved_replicas(record, group_contact)
     threads = Conversation.where(id: record.system_conversation_ids).order(:id).to_a
     @thread = nil
     @copied = {}
@@ -47,6 +47,15 @@ class Whatsapp::Groups::ReplicaMigration::Rollback
     GroupMessageContent.where(group_contact_id: group_contact.id)
                        .where.not(id: Message.where.not(group_message_content_id: nil).select(:group_message_content_id)).delete_all
     record.destroy!
+  end
+
+  # The replicas the move opened, and any opened since. A replica from before the move (an account that
+  # had turned replicas on and off again, Whatsapp::Groups::ReplicasOffJob) stays as it was.
+  def moved_replicas(record, group_contact)
+    Conversation.group_replicas.where(contact_id: group_contact.id)
+                .where('conversations.id IN (?) OR conversations.created_at > ?', record.replica_conversation_ids.presence || [0],
+                       record.migrated_at)
+                .pluck(:id)
   end
 
   def copy_back(record, threads, replicas)
