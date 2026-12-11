@@ -44,8 +44,10 @@ class Whatsapp::Groups::ReplicaMigration::Rollback
            .update_all(group_message_content_id: nil) # rubocop:disable Rails/SkipsModelValidations
     move_schedules(replicas)
     remove_replicas(replicas)
+    # Correlated, by the partial index on messages.group_message_content_id: per group, not a scan of
+    # every shared message in the installation.
     GroupMessageContent.where(group_contact_id: group_contact.id)
-                       .where.not(id: Message.where.not(group_message_content_id: nil).select(:group_message_content_id)).delete_all
+                       .where.not(Message.where('messages.group_message_content_id = group_message_contents.id').arel.exists).delete_all
     record.destroy!
   end
 

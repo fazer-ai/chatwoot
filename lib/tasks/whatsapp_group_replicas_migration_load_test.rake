@@ -33,7 +33,17 @@ class WhatsappGroupReplicaMigrationLoadTest < WhatsappGroupReplicaLoadTest
     report(shape: shape.merge(own_rate: own_rate, system_messages: Message.where(inbox_id: system_inbox(account)).count),
            migration: result, growth: diff(sizes, before), database_growth_bytes: database_size - database_before,
            replicas: Conversation.group_replicas.where(account_id: account.id).count,
-           replica_rows: Message.where(conversation_id: Conversation.group_replicas.where(account_id: account.id).select(:id)).count)
+           replica_rows: Message.where(conversation_id: Conversation.group_replicas.where(account_id: account.id).select(:id)).count,
+           rollback: roll_back)
+  end
+
+  # The rollback (MigrateWhatsappGroupsToReplicas#down) over the same groups, with the connection's own
+  # statement timeout, as a deploy runs it.
+  def roll_back
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+    { seconds: (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(2),
+      statement_timeout: ActiveRecord::Base.connection.select_value('SHOW statement_timeout') }
   end
 
   private
