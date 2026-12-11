@@ -91,7 +91,8 @@ describe Whatsapp::Groups::ReplicaMigration do
       [inbox_x, inbox_y].each do |inbox|
         rows = replica_in(inbox).messages.order(:id)
         expect(rows.map(&:source_id)).to eq(%w[S1 S2])
-        expect(rows.map(&:created_at)).to eq([first.created_at, photo.created_at])
+        # Postgres keeps microseconds; the in-memory value may carry nanoseconds (Linux)
+        expect(rows.map(&:created_at)).to eq([first, photo].map { |message| message.reload.created_at })
         expect(rows.map { |row| row.read_attribute(:content) }).to all(be_nil)
         expect(rows.map(&:content)).to eq(%w[primeira foto])
         expect(rows.last.attachments.map(&:id)).to eq(photo.attachments.map(&:id))
