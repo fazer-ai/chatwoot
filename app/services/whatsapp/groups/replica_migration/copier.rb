@@ -21,6 +21,10 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
                        content_attributes sender_type sender_id external_source_ids additional_attributes content
                        processed_message_content sentiment group_message_content_id].freeze
 
+  # The system row a copied row came from, kept in its content attributes: a rollback writes back on
+  # that row what changed through the replica (ReplicaMigration::Rollback).
+  MIGRATED_FROM = 'group_migrated_from'.freeze
+
   attr_reader :copied_through
 
   # `targets` is ReplicaMigration#target_rows: the inbox rows that get a replica and whether the group is
@@ -146,9 +150,9 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
       'm.account_id', inbox_id, Integer(replica.id),
       "CASE WHEN #{echo} THEN #{INCOMING} ELSE m.message_type END",
       'm.created_at', 'm.updated_at', 'm.private', 'm.status', 'm.source_id', 'm.content_type',
-      "CASE WHEN #{echo} THEN #{encoded("COALESCE((m.content_attributes #>> '{}')::jsonb, '{}'::jsonb) || " \
-                                        "jsonb_build_object('#{Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR}', m.sent_via_inbox_id)")} " \
-      'ELSE m.content_attributes END',
+      encoded("COALESCE((m.content_attributes #>> '{}')::jsonb, '{}'::jsonb) || jsonb_build_object('#{MIGRATED_FROM}', m.id) || " \
+              "CASE WHEN #{echo} THEN jsonb_build_object('#{Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR}', m.sent_via_inbox_id) " \
+              "ELSE '{}'::jsonb END"),
       "CASE WHEN #{echo} THEN (CASE WHEN authors.contact_id IS NULL THEN NULL ELSE 'Contact' END) ELSE m.sender_type END",
       "CASE WHEN #{echo} THEN authors.contact_id ELSE m.sender_id END",
       'm.external_source_ids', 'm.additional_attributes',

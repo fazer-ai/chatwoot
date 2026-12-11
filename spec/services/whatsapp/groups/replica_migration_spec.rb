@@ -351,6 +351,48 @@ describe Whatsapp::Groups::ReplicaMigration do
     end
   end
 
+  describe 'rolling back what changed on migrated rows' do
+    let!(:thread) do
+      member(inbox_x)
+      member(inbox_y)
+      thread = system_thread
+      system_message(thread, at: 2.hours.ago, private: true, message_type: :outgoing, sender: author_user, content: 'nota antiga')
+      %w[um dois].each do |name|
+        card = build(:message, account: account, inbox: thread.inbox, conversation: thread, message_type: :incoming, sender: author,
+                               source_id: 'CARDS', content: "cartão #{name}", created_at: 1.hour.ago)
+        card.attachments.new(account_id: account.id, file_type: :contact, fallback_title: name)
+        card.save!(validate: false)
+      end
+      thread
+    end
+
+    before { described_class.new.perform }
+
+    it 'keeps an edit of a migrated private note and a deletion of one card, on their own rows' do
+      replica_in(inbox_x).messages.find_by!(private: true).update!(content: 'nota nova')
+      replica_in(inbox_y).messages.where(source_id: 'CARDS').order(:id).last.update!(deleted_by_contact: true)
+
+      Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+
+      expect(thread.messages.reload.where(private: true).pluck(:content)).to eq(['nota nova'])
+      cards = thread.messages.where(source_id: 'CARDS').order(:id)
+      expect(cards.map { |card| card.content_attributes['deleted_by_contact'] }).to eq([nil, true])
+    end
+
+    it 'points a reply sent from a replica schedule at the system row of the same message' do
+      sent = build(:message, account: account, inbox: inbox_x, conversation: replica_in(inbox_x), message_type: :outgoing,
+                             sender: author_user, source_id: 'SCHED1', content: 'agendada')
+      sent.save!(validate: false)
+      schedule = build(:scheduled_message, account: account, inbox: inbox_x, conversation: replica_in(inbox_x), author: author_user,
+                                           status: :sent, message: sent)
+      schedule.save!(validate: false)
+
+      Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+
+      expect(schedule.reload.message_id).to eq(thread.messages.find_by!(source_id: 'SCHED1').id)
+    end
+  end
+
   describe 'scheduled replies' do
     it 'go with the group to the replica of the number they send through' do
       member(inbox_x)

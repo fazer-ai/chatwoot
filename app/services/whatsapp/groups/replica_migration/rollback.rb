@@ -16,6 +16,7 @@
 #
 # Then the automation rules the move rewrote get their conditions back.
 class Whatsapp::Groups::ReplicaMigration::Rollback
+  MIGRATED_FROM = Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM
   def perform
     WhatsappGroupReplicaMigration.includes(:group_contact).find_each do |record|
       group_contact = record.group_contact
@@ -35,6 +36,7 @@ class Whatsapp::Groups::ReplicaMigration::Rollback
     replicas = @replicas = Conversation.group_replicas.where(contact_id: group_contact.id).pluck(:id)
     threads = Conversation.where(id: record.system_conversation_ids).order(:id).to_a
     @thread = nil
+    @copied = {}
     @target = -> { @thread ||= threads.last || open_thread(group_contact) }
     sync_kept(record, threads, replicas)
     copy_back(record, threads, replicas)
@@ -52,15 +54,16 @@ class Whatsapp::Groups::ReplicaMigration::Rollback
     return if rows.empty?
 
     thread = @target.call
-    copied = {}
-    rows.each { |row| copied[row.id] = copy_row(row, thread) }
-    point_replies(copied, thread)
+    rows.each { |row| @copied[row.id] = copy_row(row, thread) }
+    point_replies(@copied, thread)
   end
 
   # What the replicas hold that the system conversation does not: each WhatsApp message once (its
   # own inbox's row over an echo), and the notes and other rows with no WhatsApp id written after the move.
   def rows_to_copy(record, threads, replicas)
-    candidates = Message.where(conversation_id: replicas).where.not(message_type: :activity).includes(:group_message_content).order(:created_at, :id)
+    candidates = Message.where(conversation_id: replicas).where.not(message_type: :activity)
+                        .where.not("COALESCE((messages.content_attributes #>> '{}')::jsonb ? :key, false)", key: MIGRATED_FROM)
+                        .includes(:group_message_content).order(:created_at, :id)
     with_id, without_id = candidates.partition { |row| row.source_id.present? }
     (fresh(with_id, known_source_ids(threads)) + without_id.select { |row| row.created_at > record.migrated_at })
       .sort_by { |row| [row.created_at, row.id] }
@@ -83,34 +86,25 @@ class Whatsapp::Groups::ReplicaMigration::Rollback
   end
 
   # What changed after the move on a message the system conversation already holds (an edit, which the
-  # shared record took, a deletion, a delivery status) is written back on its system row, card by card,
-  # from the replica that changed it last: its text is the shared record's, which holds every edit.
+  # shared record took, a deletion, a delivery status) is written back on the system row each copy came
+  # from (Copier::MIGRATED_FROM), from the replica that changed it last: its text is the shared record's,
+  # which holds every edit. A private note or a card is matched to its own row, not by WhatsApp id.
   def sync_kept(record, threads, replicas)
-    changed = changed_since(record, replicas)
-    return if changed.empty?
-
-    kept = Message.where(conversation_id: threads.map(&:id), source_id: changed.map(&:source_id).uniq).order(:id).group_by(&:source_id)
-    changed.group_by(&:source_id).each do |source_id, copies|
-      write_pairs(Array(kept[source_id]), last_changed(copies))
+    kept = Message.where(conversation_id: threads.map(&:id)).index_by(&:id)
+    changed_since(record, replicas).group_by { |copy| copy.content_attributes.to_h[MIGRATED_FROM].to_i }.each do |origin, copies|
+      row = kept[origin]
+      write_state(row, copies.max_by { |copy| [copy.updated_at, copy.id] }) if row
     end
   end
 
-  def write_pairs(rows, copies)
-    rows.zip(copies).each { |row, copy| write_state(row, copy) if copy }
-  end
-
   def changed_since(record, replicas)
-    Message.where(conversation_id: replicas).where.not(source_id: [nil, '']).where('messages.updated_at > ?', record.migrated_at)
-           .includes(:group_message_content).order(:id).to_a
-  end
-
-  # The copies of one replica, every card of it: the replica that changed the message last.
-  def last_changed(copies)
-    copies.group_by(&:conversation_id).values.max_by { |delivery| delivery.map(&:updated_at).max }
+    Message.where(conversation_id: replicas).where('messages.updated_at > ?', record.migrated_at)
+           .where("(messages.content_attributes #>> '{}')::jsonb ? :key", key: MIGRATED_FROM)
+           .includes(:group_message_content).to_a
   end
 
   def write_state(row, copy)
-    attributes = copy.content_attributes.to_h.except(Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR, 'in_reply_to')
+    attributes = copy.content_attributes.to_h.except(Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR, MIGRATED_FROM, 'in_reply_to')
     attributes['in_reply_to'] = row.content_attributes['in_reply_to'] if row.content_attributes.to_h.key?('in_reply_to')
     row.update_columns(content: copy.content, processed_message_content: copy.processed_message_content, # rubocop:disable Rails/SkipsModelValidations
                        content_attributes: attributes, status: copy.status_before_type_cast)
@@ -120,6 +114,23 @@ class Whatsapp::Groups::ReplicaMigration::Rollback
     return unless [ScheduledMessage, RecurringScheduledMessage].any? { |model| model.exists?(conversation_id: replicas) }
 
     Whatsapp::Groups::ReplicaMigration::Schedules.new.back(replicas, @target.call)
+    point_sent_schedules(replicas)
+  end
+
+  # A reply scheduled in a replica and already sent names the replica's row it produced: it names the
+  # system row of the same message instead, before the replicas' rows go.
+  def point_sent_schedules(replicas)
+    ScheduledMessage.where(message_id: Message.where(conversation_id: replicas).select(:id)).includes(:message).find_each do |schedule|
+      schedule.update_columns(message_id: system_row_for(schedule.message)) # rubocop:disable Rails/SkipsModelValidations
+    end
+  end
+
+  def system_row_for(message)
+    origin = message.content_attributes.to_h[MIGRATED_FROM]
+    return origin.to_i if origin
+    return @copied[message.id] if @copied.key?(message.id)
+
+    Message.where(conversation_id: @target.call.id, source_id: message.source_id).order(:id).pick(:id) if message.source_id.present?
   end
 
   def copy_row(row, thread) # rubocop:disable Metrics/AbcSize
