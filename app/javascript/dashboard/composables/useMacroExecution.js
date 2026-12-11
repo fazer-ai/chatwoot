@@ -4,6 +4,7 @@ import { useAlert, useTrack } from 'dashboard/composables';
 import { useStore, useMapGetter } from 'dashboard/composables/store';
 import { useConversationRequiredAttributes } from 'dashboard/composables/useConversationRequiredAttributes';
 import { CONVERSATION_EVENTS } from 'dashboard/helper/AnalyticsHelper/events';
+import { actionConversationId } from 'dashboard/store/modules/conversations/groupConsolidation';
 
 // change_status is not offered by the macro builder, but the API accepts it and
 // it resolves the conversation just like resolve_conversation does. Its param is
@@ -108,9 +109,32 @@ export function useMacroExecution() {
     pendingExecution.value = null;
   };
 
+  // Runs `macro` on `conversationId`, loading it first when it is not in the list, which happens to
+  // a sibling replica picked under "Send as" (the list holds the group's representative). Without it
+  // its saved attributes are unknown, and the required-attributes prompt would start empty and
+  // replace them all on save, so the macro does not run and the agent is told.
+  const executeOn = async (macro, conversationId) => {
+    if (!conversationById.value(conversationId)) {
+      await store.dispatch('getConversation', conversationId);
+    }
+    if (!conversationById.value(conversationId)) {
+      useAlert(t('CONVERSATION.GROUP_REPLICAS.MACRO_TARGET_UNAVAILABLE'));
+      return null;
+    }
+    return execute(macro, conversationId);
+  };
+
+  // Runs `macro` from the conversation open as `chat`: on the replica picked under "Send as" when
+  // it is a WhatsApp group's consolidated view, so every entry point acts on the same conversation
+  // the composer sends to.
+  const executeOnChat = (macro, chat) =>
+    executeOn(macro, actionConversationId(store.state.conversations, chat));
+
   return {
     executingMacroId,
     execute,
+    executeOn,
+    executeOnChat,
     submitPendingAttributes,
     dismissPendingAttributes,
   };

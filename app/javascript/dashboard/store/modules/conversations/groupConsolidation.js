@@ -5,12 +5,21 @@ import { findPendingMessageIndex, insertImported } from './helpers';
 import {
   betterGroupRow,
   dedupeGroupMessages,
+  sendAsReplicaId,
 } from 'dashboard/helper/groupConsolidation';
 
 // A group replica opened outside an inbox's own list is shown consolidated. The server answers with
 // the replica's plain timeline when the person sees no other replica of the group.
 export const isConsolidatedChat = (state, chat) =>
   chat?.group_replica === true && !state.currentInbox;
+
+// The conversation an action on `chat` runs on: in a consolidated view, the replica picked under
+// "Send as" (sendAsReplicaId), elsewhere `chat` itself.
+export const actionConversationId = (state, chat) => {
+  if (!chat) return null;
+  if (!isConsolidatedChat(state, chat)) return chat.id;
+  return sendAsReplicaId(chat, chat.consolidatedReplicas || []);
+};
 
 // A sibling's row goes in by time, the way ADD_MESSAGE files imported history: one older than the
 // first loaded message waits for the paging back unless the thread is loaded to its start, because

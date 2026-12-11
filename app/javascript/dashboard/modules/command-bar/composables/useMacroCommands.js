@@ -20,7 +20,7 @@ export function useMacroCommands() {
   const route = useRoute();
 
   const { orderedMacros } = useOrderedMacros();
-  const { execute, submitPendingAttributes, dismissPendingAttributes } =
+  const { executeOnChat, submitPendingAttributes, dismissPendingAttributes } =
     useMacroExecution();
   const { isFeatureFlagEnabled } = usePolicy();
 
@@ -60,8 +60,11 @@ export function useMacroCommands() {
         section: t('COMMAND_BAR.SECTIONS.EXECUTE_MACRO'),
         icon: ICON,
         scopes: SCOPES,
-        run: () => {
-          pendingAttributes.value = execute(macro, currentChat.value.id);
+        run: async () => {
+          pendingAttributes.value = await executeOnChat(
+            macro,
+            currentChat.value
+          );
         },
       })),
     ];

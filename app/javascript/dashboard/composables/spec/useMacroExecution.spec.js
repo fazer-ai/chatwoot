@@ -3,6 +3,7 @@ import { useAlert, useTrack } from 'dashboard/composables';
 import { useMapGetter, useStore } from 'dashboard/composables/store';
 import { useConversationRequiredAttributes } from 'dashboard/composables/useConversationRequiredAttributes';
 import { useMacroExecution } from '../useMacroExecution';
+import { setGroupReplicaTarget } from 'dashboard/helper/groupConsolidation';
 
 vi.mock('dashboard/composables/store');
 vi.mock('dashboard/composables');
@@ -206,5 +207,90 @@ describe('useMacroExecution', () => {
 
     expect(useAlert).toHaveBeenCalledWith('MACROS.ERROR');
     expect(executingMacroId.value).toBeNull();
+  });
+
+  describe('in a WhatsApp group consolidated view', () => {
+    const conversations = { currentInbox: null };
+    const chat = {
+      id: 10,
+      group_replica: true,
+      consolidatedReplicas: [{ id: 10 }, { id: 20 }],
+    };
+    const replicaLoaded = loaded =>
+      useMapGetter.mockImplementation(getter =>
+        getter === 'getConversationById'
+          ? {
+              value: id =>
+                id === 20 && !loaded() ? undefined : { custom_attributes: {} },
+            }
+          : { value: null }
+      );
+
+    beforeEach(() => {
+      useStore.mockReturnValue({ dispatch, state: { conversations } });
+      setGroupReplicaTarget(10, 20);
+    });
+    afterEach(() => setGroupReplicaTarget(10, null));
+
+    it('runs on the replica picked under Send as, loading it first', async () => {
+      let loaded = false;
+      replicaLoaded(() => loaded);
+      dispatch.mockImplementation(action => {
+        if (action === 'getConversation') loaded = true;
+        return Promise.resolve();
+      });
+      const { executeOnChat } = useMacroExecution();
+
+      await executeOnChat(macroWith([addLabel]), chat);
+      await flushPromises();
+
+      expect(dispatch).toHaveBeenCalledWith('getConversation', 20);
+      expect(dispatch).toHaveBeenCalledWith('macros/execute', {
+        macroId: 7,
+        conversationIds: [20],
+      });
+    });
+
+    it('does not run, and says so, when the replica fails to load', async () => {
+      replicaLoaded(() => false);
+      const { executeOnChat } = useMacroExecution();
+
+      const pending = await executeOnChat(
+        macroWith([addLabel, resolveConversation]),
+        chat
+      );
+      await flushPromises();
+
+      expect(pending).toBeNull();
+      expect(checkMissingAttributes).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalledWith(
+        'macros/execute',
+        expect.anything()
+      );
+      expect(dispatch).not.toHaveBeenCalledWith(
+        'updateCustomAttributes',
+        expect.anything()
+      );
+      expect(useAlert).toHaveBeenCalledWith(
+        'CONVERSATION.GROUP_REPLICAS.MACRO_TARGET_UNAVAILABLE'
+      );
+    });
+
+    it('runs on the open conversation outside the consolidated view', async () => {
+      replicaLoaded(() => true);
+      useStore.mockReturnValue({
+        dispatch,
+        state: { conversations: { currentInbox: 3 } },
+      });
+      const { executeOnChat } = useMacroExecution();
+
+      await executeOnChat(macroWith([addLabel]), chat);
+      await flushPromises();
+
+      expect(dispatch).toHaveBeenCalledWith('macros/execute', {
+        macroId: 7,
+        conversationIds: [10],
+      });
+    });
   });
 });

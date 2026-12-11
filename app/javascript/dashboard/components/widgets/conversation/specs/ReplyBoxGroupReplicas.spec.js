@@ -108,48 +108,24 @@ describe('ReplyBox in a consolidated WhatsApp group', () => {
   });
 
   describe('a macro run through Send as', () => {
-    const contextWith = ({ loaded }) => {
-      const store = {
-        getters: {
-          getConversationById: vi.fn(() => (loaded ? { id: 20 } : undefined)),
-        },
-        dispatch: vi.fn(() => Promise.resolve()),
-      };
-      return {
+    it('runs on the Send as replica and opens the prompt it returns', async () => {
+      const pending = { missing: ['cpf'], customAttributes: { cpf: '' } };
+      const context = {
         sendingConversationId: 20,
-        $store: store,
-        $t: key => key,
-        macroExecution: { execute: vi.fn(() => null) },
+        macroExecution: { executeOn: vi.fn(() => Promise.resolve(pending)) },
         $refs: { resolveAttributesModal: { open: vi.fn() } },
       };
-    };
-
-    it('does not run, and says so, when the replica fails to load', async () => {
-      const context = contextWith({ loaded: false });
 
       await ReplyBox.methods.onExecuteMacro.call(context, { id: 3 });
 
-      expect(context.$store.dispatch).toHaveBeenCalledWith(
-        'getConversation',
-        20
-      );
-      expect(context.macroExecution.execute).not.toHaveBeenCalled();
-      expect(context.$refs.resolveAttributesModal.open).not.toHaveBeenCalled();
-      expect(mockAlert).toHaveBeenCalledWith(
-        'CONVERSATION.GROUP_REPLICAS.MACRO_TARGET_UNAVAILABLE'
-      );
-    });
-
-    it('runs on the loaded replica', async () => {
-      const context = contextWith({ loaded: true });
-
-      await ReplyBox.methods.onExecuteMacro.call(context, { id: 3 });
-
-      expect(context.macroExecution.execute).toHaveBeenCalledWith(
+      expect(context.macroExecution.executeOn).toHaveBeenCalledWith(
         { id: 3 },
         20
       );
-      expect(mockAlert).not.toHaveBeenCalled();
+      expect(context.$refs.resolveAttributesModal.open).toHaveBeenCalledWith(
+        ['cpf'],
+        { cpf: '' }
+      );
     });
   });
 });

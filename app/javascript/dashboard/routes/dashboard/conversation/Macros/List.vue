@@ -23,7 +23,7 @@ const { accountScopedUrl } = useAccount();
 const { orderedMacros } = useOrderedMacros();
 const {
   executingMacroId,
-  execute,
+  executeOnChat,
   submitPendingAttributes,
   dismissPendingAttributes,
 } = useMacroExecution();
@@ -38,8 +38,14 @@ const onDragEnd = () => {
   dragging.value = false;
 };
 
-const onExecuteMacro = macro => {
-  const pending = execute(macro, props.conversationId);
+const conversationById = useMapGetter('getConversationById');
+
+// In a WhatsApp group's consolidated view the macro runs on the replica picked under "Send as".
+const onExecuteMacro = async macro => {
+  const chat = conversationById.value(props.conversationId) || {
+    id: props.conversationId,
+  };
+  const pending = await executeOnChat(macro, chat);
   if (pending) {
     resolveAttributesModalRef.value?.open(
       pending.missing,

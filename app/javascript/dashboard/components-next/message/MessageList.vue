@@ -6,7 +6,7 @@ import CampaignMessage from './CampaignMessage.vue';
 import { MESSAGE_TYPES } from './constants.js';
 import { useCamelCase } from 'dashboard/composables/useTransformKeys';
 import { useMapGetter, useStore } from 'dashboard/composables/store.js';
-import { reactionReplicaId } from 'dashboard/helper/groupConsolidation';
+import { sendAsReplicaId } from 'dashboard/helper/groupConsolidation';
 import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import MessageApi from 'dashboard/api/inbox/message.js';
 
@@ -73,12 +73,12 @@ const currentChat = useMapGetter('getSelectedChat');
 
 // In a WhatsApp group's consolidated view every replica's number reacts as itself: the agent's own
 // reaction, the one a click toggles, is the one of the replica reactions go through
-// (reactionReplicaId). Null outside such a view.
+// (sendAsReplicaId). Null outside such a view.
 const reactingReplicaId = computed(() => {
   const chat = currentChat.value;
   if (!isConsolidatedChat(store.state.conversations, chat)) return null;
   const replicas = chat.consolidatedReplicas || [];
-  return replicas.length > 1 ? reactionReplicaId(chat, replicas) : null;
+  return replicas.length > 1 ? sendAsReplicaId(chat, replicas) : null;
 });
 
 const reactionsByMessageId = computed(() => {

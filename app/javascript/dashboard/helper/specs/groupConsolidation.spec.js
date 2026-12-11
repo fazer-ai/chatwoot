@@ -4,7 +4,7 @@ import {
   dedupeGroupMessages,
   groupReplicaTarget,
   reactionConversationId,
-  reactionReplicaId,
+  sendAsReplicaId,
   setGroupReplicaTarget,
 } from '../groupConsolidation';
 
@@ -146,7 +146,7 @@ describe('reactionConversationId', () => {
   it('ignores a pick that is not one of the view replicas', () => {
     setGroupReplicaTarget(10, 99);
 
-    expect(reactionReplicaId(chat, replicas)).toBe(10);
+    expect(sendAsReplicaId(chat, replicas)).toBe(10);
   });
 
   it("keeps a private note's reaction on the note's own replica", () => {

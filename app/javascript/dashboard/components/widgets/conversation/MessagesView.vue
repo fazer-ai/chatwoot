@@ -42,7 +42,7 @@ import { mapGetters } from 'vuex';
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import {
   reactionConversationId,
-  reactionReplicaId,
+  sendAsReplicaId,
 } from 'dashboard/helper/groupConsolidation';
 import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
@@ -956,7 +956,7 @@ export default {
       const replicas = this.viewReplicas();
       const reactingReplica =
         replicas.length > 1
-          ? reactionReplicaId(this.currentChat, replicas)
+          ? sendAsReplicaId(this.currentChat, replicas)
           : null;
       const matches = messages.filter(m => {
         if (!m.content_attributes?.is_reaction) return false;

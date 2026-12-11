@@ -1207,22 +1207,10 @@ export default {
       this.showMacrosMenu = value;
     },
     async onExecuteMacro(macro) {
-      const target = this.sendingConversationId;
-      // A sibling replica picked under "Send as" may not be in the list (the list holds the group's
-      // representative): it is loaded first, so the required-attributes check reads and merges its
-      // own saved attributes.
-      if (!this.$store.getters.getConversationById(target)) {
-        await this.$store.dispatch('getConversation', target);
-      }
-      // Without the replica its saved attributes are unknown, and the required-attributes prompt
-      // would start empty and replace them all on save: the macro does not run.
-      if (!this.$store.getters.getConversationById(target)) {
-        useAlert(
-          this.$t('CONVERSATION.GROUP_REPLICAS.MACRO_TARGET_UNAVAILABLE')
-        );
-        return;
-      }
-      const pending = this.macroExecution.execute(macro, target);
+      const pending = await this.macroExecution.executeOn(
+        macro,
+        this.sendingConversationId
+      );
       if (pending) {
         this.$refs.resolveAttributesModal?.open(
           pending.missing,
