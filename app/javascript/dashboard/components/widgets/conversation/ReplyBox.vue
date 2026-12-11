@@ -11,7 +11,6 @@ import { useKeyboardEvents } from 'dashboard/composables/useKeyboardEvents';
 import ReplyToMessage from './ReplyToMessage.vue';
 import AttachmentPreview from 'dashboard/components/widgets/AttachmentsPreview.vue';
 import ReplyTopPanel from 'dashboard/components/widgets/WootWriter/ReplyTopPanel.vue';
-import GroupSendAsPicker from './GroupSendAsPicker.vue';
 import GroupReplicaSendAs from './GroupReplicaSendAs.vue';
 import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import { setGroupReplicaTarget } from 'dashboard/helper/groupConsolidation';
@@ -100,7 +99,6 @@ export default {
     ReplyEmailHead,
     ReplyToMessage,
     ReplyTopPanel,
-    GroupSendAsPicker,
     GroupReplicaSendAs,
     ContentTemplates,
     WhatsappTemplates,
@@ -205,13 +203,8 @@ export default {
     return {
       message: '',
       inReplyTo: {},
-      // The member inbox a group reply goes out through, or null for the conversation's own number.
-      // Picked per conversation: GroupSendAsPicker is keyed on it and resets on mount.
-      sendAsInboxId: null,
       // The replica a reply is written in, in a WhatsApp group's consolidated view (#1131).
       replicaTargetId: null,
-      // Whether GroupSendAsPicker has read the agent's numbers in the group.
-      sendAsResolved: false,
       isFocused: false,
       showEmojiPicker: false,
       attachedFiles: [],
@@ -283,11 +276,6 @@ export default {
     isGroupConversation() {
       return this.currentChat?.group_type === 'group';
     },
-    // A group's conversation in the hidden system inbox, which names the number each reply leaves
-    // through ("Send as"). A group's replica is answered through its own inbox, like any other.
-    isGroupSendAsThread() {
-      return this.isGroupConversation && !this.currentChat?.group_replica;
-    },
     // The replicas of a WhatsApp group's consolidated view (#1131), the reply written in the one picked.
     consolidatedReplicas() {
       if (
@@ -356,23 +344,6 @@ export default {
         this.currentContact?.additional_attributes?.announce === true &&
         this.isGroupMembersLoaded &&
         !this.isInboxAdminInCurrentGroup
-      );
-    },
-    // None of the agent's inboxes can send in the group: none it has access to is one the group
-    // is on in with its number still in it. Known once the picker has read the numbers.
-    isGroupWithoutNumber() {
-      return (
-        this.isGroupSendAsThread &&
-        this.sendAsResolved &&
-        !this.sendAsInboxId &&
-        !this.isGroupDisabled
-      );
-    },
-    // The group is off in every inbox: its conversation stays, and nothing goes out of it
-    // until the group is turned on again (GroupAudience#group_disabled? on the server).
-    isGroupDisabled() {
-      return (
-        this.isGroupConversation && this.currentChat?.group_disabled === true
       );
     },
     isGroupsDisabled() {
@@ -460,8 +431,6 @@ export default {
         isAIAssigneeType(this.currentChat?.meta?.assignee_type)
       );
     },
-    // A WhatsApp group's conversation is kept in a hidden inbox with no number: it is composed for
-    // the number it is sent through (GroupSendAsPicker).
     inboxId() {
       return chatInboxId(this.currentChat);
     },
@@ -469,8 +438,7 @@ export default {
     // For Instagram, combining them causes duplicate messages due to separate echo events per component.
     // For TikTok, the API rejects messages that mix text and media.
     // To handle both cases, text and attachments are always sent as separate messages. A WhatsApp
-    // group's thread is WhatsApp whichever number it leaves through, even before the agent's
-    // numbers in it are known.
+    // group's conversation is WhatsApp's too.
     sendsPartsSeparately() {
       if (this.isPrivate) return false;
       return (
@@ -480,18 +448,15 @@ export default {
         this.isATiktokChannel
       );
     },
-    // The inbox the reply leaves through decides how it is composed: in a WhatsApp group, the
-    // number picked, which may be the only one the agent has.
+    // The inbox the reply leaves through decides how it is composed: in a WhatsApp group's
+    // consolidated view, the replica it is written in (#1131).
     inbox() {
       if (this.sendingReplica) {
         return this.$store.getters['inboxes/getInbox'](
           this.sendingReplica.inbox_id
         );
       }
-      const sendingInboxId = this.isGroupSendAsThread
-        ? this.sendAsInboxId
-        : this.inboxId;
-      return this.$store.getters['inboxes/getInbox'](sendingInboxId);
+      return this.$store.getters['inboxes/getInbox'](this.inboxId);
     },
     messagePlaceHolder() {
       // A group contact's conversation left in a real inbox is never answered from
@@ -502,12 +467,6 @@ export default {
       }
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.GROUPS_DISABLED_RESTRICTED');
-      }
-      if (this.isGroupDisabled && !this.isOnPrivateNote) {
-        return this.$t('CONVERSATION.FOOTER.GROUP_DISABLED_RESTRICTED');
-      }
-      if (this.isGroupWithoutNumber && !this.isOnPrivateNote) {
-        return this.$t('CONVERSATION.FOOTER.GROUP_NO_NUMBER_RESTRICTED');
       }
       if (this.isAnnouncementModeRestricted && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.ANNOUNCEMENT_MODE_RESTRICTED');
@@ -800,12 +759,6 @@ export default {
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
         return true;
       }
-      if (this.isGroupDisabled && !this.isOnPrivateNote) {
-        return true;
-      }
-      if (this.isGroupWithoutNumber && !this.isOnPrivateNote) {
-        return true;
-      }
       if (this.isAnnouncementModeRestricted && !this.isOnPrivateNote) {
         return true;
       }
@@ -848,8 +801,6 @@ export default {
     currentChat(conversation, oldConversation) {
       if (oldConversation && oldConversation.id !== conversation.id) {
         setGroupReplicaTarget(oldConversation.id, null);
-        this.sendAsInboxId = null;
-        this.sendAsResolved = false;
         // The quote is the new chat's own, read before any early return below: a note quoted in the
         // chat left would otherwise carry its replica (noteReplyConversationId) into this one.
         this.fetchAndSetReplyTo();
@@ -1628,19 +1579,15 @@ export default {
 
       return payload;
     },
-    // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
-    // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
+    // In a WhatsApp group's consolidated view, every part of the reply goes to the replica picked
+    // (GroupReplicaSendAs), and a note quoting another replica's note to that replica.
     setSendAsInPayload(original) {
       if (original.private && this.noteReplyConversationId) {
         return { ...original, conversationId: this.noteReplyConversationId };
       }
-      const payload = this.sendingReplica
+      return this.sendingReplica
         ? { ...original, conversationId: this.sendingReplica.id }
         : original;
-      if (!this.sendAsInboxId || !this.isGroupSendAsThread || payload.private) {
-        return payload;
-      }
-      return { ...payload, sendAsInboxId: this.sendAsInboxId };
     },
     getMultipleMessagesPayload(message) {
       const multipleMessagePayload = [];
@@ -1921,16 +1868,6 @@ export default {
       :chat-id="currentChat.id"
       :replicas="consolidatedReplicas"
     />
-    <GroupSendAsPicker
-      v-if="isGroupSendAsThread && groupContactId"
-      v-show="!isOnPrivateNote"
-      :key="currentChat.id"
-      v-model="sendAsInboxId"
-      :contact-id="groupContactId"
-      :conversation-id="currentChat.id"
-      :audience-inbox-ids="currentChat.audience_inbox_ids || []"
-      @resolved="sendAsResolved = true"
-    />
     <ArticleSearchPopover
       v-if="showArticleSearchPopover && connectedPortalSlug"
       :selected-portal-slug="connectedPortalSlug"
@@ -2107,9 +2044,7 @@ export default {
         :message="message"
         :portal-slug="connectedPortalSlug"
         :new-conversation-modal-active="newConversationModalActive"
-        :show-schedule-options="
-          !isPrivate && (!isGroupSendAsThread || !!sendAsInboxId)
-        "
+        :show-schedule-options="!isPrivate"
         @select-whatsapp-template="openWhatsappTemplateModal"
         @select-content-template="openContentTemplateModal"
         @toggle-insert-article="toggleInsertArticle"
@@ -2142,7 +2077,6 @@ export default {
       :inbox-id="sendingInboxId"
       :initial-content="message"
       :initial-attachment="attachedFiles[0] || null"
-      :send-as-inbox-id="isGroupSendAsThread ? sendAsInboxId : null"
       @scheduled-message-created="onScheduledMessageCreated"
     />
     <ConversationResolveAttributesModal

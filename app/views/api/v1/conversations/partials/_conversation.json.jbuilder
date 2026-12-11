@@ -83,15 +83,10 @@ else
 end
 json.last_activity_at conversation.last_activity_at.to_i
 json.group_type conversation.group_type
-# Whether the group is off in every inbox (GroupAudience#group_disabled?): the composer gives way
-# to a notice.
-json.group_disabled conversation.group_disabled? if conversation.group_type_group?
 # Why a group contact's conversation in a real inbox cannot be answered there (Whatsapp::Groups::ReplyNotice),
 # shown in place of the reply window's notice, which a phone-paired inbox does not have. Absent on
 # everything else, as in the cable updates (Conversations::EventDataPresenter).
 json.group_reply_reason Whatsapp::Groups::ReplyNotice.reason_for(conversation) if Whatsapp::Groups::ReplyNotice.carried_by?(conversation)
-# The inboxes the group's conversation is seen through (GroupAudience), for the list filtered by inbox,
-# among those the requester sees (Conversations::AudienceNarrowing).
 # A group's replica (Whatsapp::Groups::Replicas) is answered through its own inbox, with no "Send as".
 json.group_replica true if Whatsapp::Groups::Replicas.conversation?(conversation)
 # The consolidated list's entry for a group (Whatsapp::Groups::Consolidation) carries the state of the
@@ -99,11 +94,8 @@ json.group_replica true if Whatsapp::Groups::Replicas.conversation?(conversation
 # into the entry when it updates.
 if conversation.group_entry
   json.group_entry conversation.group_entry
-elsif Whatsapp::Groups::Consolidation.group_replica?(conversation) && Whatsapp::Groups::Replicas.enabled?(conversation.account)
+elsif Whatsapp::Groups::Consolidation.group_replica?(conversation) && Whatsapp::Groups::Replicas.enabled?
   json.group_unread_keys Whatsapp::Groups::Consolidation.unread_keys(conversation)
-end
-if conversation.group_type_group?
-  json.audience_inbox_ids Conversations::ShownInbox.audience_ids(conversation, Conversations::AudienceNarrowing.ids_for(conversation, Current.user))
 end
 # When this number's session last answered that it has no WhatsApp account, which is what the
 # conversation warns about. Only WhatsApp inboxes carry it; nil once the number is known to exist.

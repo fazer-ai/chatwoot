@@ -2,8 +2,7 @@
 # the inbound handler, for the specs of what decides whether a group's messages are kept
 # (Whatsapp::Groups::Admission). The group starts off in both inboxes, with no system inbox yet.
 RSpec.shared_context 'with a group in two inboxes' do
-  # The system inbox path, kept until the move to replicas (#1134) is rolled out everywhere.
-  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
+  let(:account) { create(:account) }
   let(:first_inbox) { create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox }
   let(:second_inbox) do
     create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox
@@ -29,9 +28,30 @@ RSpec.shared_context 'with a group in two inboxes' do
                           status: status, last_activity_at: last_activity_at)
   end
 
-  # A conversation of the group contact in a real inbox, which nothing files into.
+  # A conversation of the group contact in a real inbox, which nothing files into: one an older
+  # release kept, so not a replica, which today's code would mark a new one as.
   def thread_in(row, status: :open, last_activity_at: Time.current)
-    create(:conversation, account: account, inbox: row.inbox, contact: group_contact, contact_inbox: row, group_type: :group,
-                          status: status, last_activity_at: last_activity_at)
+    conversation = create(:conversation, account: account, inbox: row.inbox, contact: group_contact, contact_inbox: row, group_type: :group,
+                                         status: status, last_activity_at: last_activity_at)
+    attributes = conversation.additional_attributes.to_h.except(ConversationGroupReplica::MARKER)
+    conversation.update_column(:additional_attributes, attributes) # rubocop:disable Rails/SkipsModelValidations
+    Whatsapp::Groups::Replicas.forget(group_contact)
+    conversation.reload
+  end
+end
+
+# The legacy data an older release left, which the upgrade's restore (Whatsapp::Groups::UpgradeRestore)
+# and the replica migration (Whatsapp::Groups::ReplicaMigration) read: groups filed the way the system
+# inbox release filed them, where a group with no replica and not moved yet was never one. Since #1138
+# no account files a group that way any more, so a spec of that legacy data writes it with this.
+RSpec.shared_context 'with groups filed as the system inbox release did' do
+  before do
+    allow(Whatsapp::Groups::Replicas).to receive(:group?).and_wrap_original do |original, group_contact|
+      next false unless group_contact&.group_type_group?
+      next false unless Conversation.group_replicas.exists?(contact_id: group_contact.id) ||
+                        Whatsapp::Groups::Replicas.moved?(group_contact)
+
+      original.call(group_contact)
+    end
   end
 end

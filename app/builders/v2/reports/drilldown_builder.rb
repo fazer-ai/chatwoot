@@ -61,7 +61,7 @@ class V2::Reports::DrilldownBuilder
   end
 
   def message_scope
-    scope.messages
+    scope.messages.outside_group_system_inbox
          .where(account_id: account.id, created_at: bucket_range)
          .public_send(MESSAGE_METRICS.fetch(metric))
          .includes(:sender, conversation: [:assignee, :contact, :inbox])
@@ -70,17 +70,18 @@ class V2::Reports::DrilldownBuilder
 
   def conversation_scope
     conversations = if Reports::HandledConversations.metric?(metric)
-                      handled = Reports::HandledConversations.messages(scope.messages.where(account_id: account.id, created_at: bucket_range))
+                      sent = scope.messages.outside_group_system_inbox.where(account_id: account.id, created_at: bucket_range)
+                      handled = Reports::HandledConversations.messages(sent)
                       account.conversations.where(id: handled.select(:conversation_id))
                     else
-                      scope.conversations.where(account_id: account.id, created_at: bucket_range)
+                      scope.conversations.outside_group_system_inbox.where(account_id: account.id, created_at: bucket_range)
                     end
 
     conversations.includes(:assignee, :contact, :inbox).order(created_at: :desc)
   end
 
   def reporting_event_scope
-    events = scope.reporting_events
+    events = scope.reporting_events.outside_group_system_inbox
                   .where(account_id: account.id, name: raw_event_name, created_at: bucket_range)
                   .includes(:user, :inbox, conversation: [:assignee, :contact, :inbox])
                   .order(created_at: :desc)
@@ -95,7 +96,7 @@ class V2::Reports::DrilldownBuilder
   end
 
   def bot_handoff_conversation_ids_subquery
-    scope.reporting_events
+    scope.reporting_events.outside_group_system_inbox
          .where(account_id: account.id, name: :conversation_bot_handoff, created_at: range)
          .where.not(conversation_id: nil)
          .select(:conversation_id)

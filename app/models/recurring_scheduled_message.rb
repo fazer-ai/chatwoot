@@ -34,7 +34,6 @@
 #  fk_rails_...  (inbox_id => inboxes.id)
 #
 class RecurringScheduledMessage < ApplicationRecord
-  include ScheduledGroupSendAs
   include Rails.application.routes.url_helpers
 
   FREQUENCIES = %w[daily weekly monthly yearly].freeze
@@ -85,8 +84,6 @@ class RecurringScheduledMessage < ApplicationRecord
       filename: attachment.filename.to_s
     }
   end
-
-  def scheduled_to_send? = active?
 
   private
 

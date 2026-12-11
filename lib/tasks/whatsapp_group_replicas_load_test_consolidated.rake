@@ -62,7 +62,6 @@ class WhatsappGroupConsolidationLoadTest < WhatsappGroupReplicaLoadTest
       {
         consolidated: timed_runs { render_page(ConversationFinder.new(admin, { status: 'open' }).perform) },
         by_inbox: timed_runs { render_page(ConversationFinder.new(admin, { status: 'open', inbox_id: inbox.id }).perform) },
-        switch_off: with_switch_off(account) { timed_runs { render_page(ConversationFinder.new(admin, { status: 'open' }).perform) } },
         entries_on_first_page: ConversationFinder.new(admin, { status: 'open' }).perform[:conversations].count { |c| c.group_entry.present? }
       }
     end
@@ -73,9 +72,7 @@ class WhatsappGroupConsolidationLoadTest < WhatsappGroupReplicaLoadTest
       {
         consolidated: timed_runs { ConversationFinder.new(admin, { status: 'open' }).perform_meta_only },
         by_inbox: timed_runs { ConversationFinder.new(admin, { status: 'open', inbox_id: inbox.id }).perform_meta_only },
-        switch_off: with_switch_off(account) { timed_runs { ConversationFinder.new(admin, { status: 'open' }).perform_meta_only } },
-        consolidated_all_count: ConversationFinder.new(admin, { status: 'open' }).perform_meta_only[:count][:all_count],
-        switch_off_all_count: with_switch_off(account) { ConversationFinder.new(admin, { status: 'open' }).perform_meta_only[:count][:all_count] }
+        consolidated_all_count: ConversationFinder.new(admin, { status: 'open' }).perform_meta_only[:count][:all_count]
       }
     end
   end
@@ -117,16 +114,6 @@ class WhatsappGroupConsolidationLoadTest < WhatsappGroupReplicaLoadTest
       end)
     end
     conversation
-  end
-
-  def with_switch_off(account)
-    settings = account.settings
-    account.update_columns(settings: settings.merge('whatsapp_group_replicas' => false))
-    Current.account = account.reload
-    yield
-  ensure
-    account.update_columns(settings: settings)
-    Current.account = account.reload
   end
 
   # The list as the dashboard gets it: the page, its message summaries and the JSON of each row.

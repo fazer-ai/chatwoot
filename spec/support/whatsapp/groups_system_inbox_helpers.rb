@@ -1,11 +1,10 @@
 # Two Baileys inboxes of one account in the same WhatsApp group, fed through the real inbound
-# handler, for the specs of the hidden inbox WhatsApp groups are kept in (#1050). A spec that
-# includes it gets `inbox_x`, `inbox_y`, the group's contact and conversation, and helpers to turn
-# the group on and off in either inbox.
+# handler. A spec that includes it gets `inbox_x`, `inbox_y`, the group's contact and its first
+# replica, and helpers to turn the group on and off in either inbox. Since #1138 a group enabled
+# here files in replicas (Whatsapp::Groups::Replicas): a spec of the system inbox kept for a
+# rollback seeds the group's standing there itself.
 RSpec.shared_context 'with a WhatsApp group in two Baileys inboxes' do
-  # The system inbox path, kept until the move to replicas (#1134) is rolled out everywhere: an account
-  # with the internal rollout flag off still files a newly enabled group there.
-  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
+  let(:account) { create(:account) }
   let(:token) { 'valid_token' }
   let(:channel_x) { groups_baileys_channel('+5511900000001', 'https://x.baileys.test') }
   let(:channel_y) { groups_baileys_channel('+5511900000002', 'https://y.baileys.test') }

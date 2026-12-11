@@ -472,15 +472,13 @@ describe Whatsapp::SendOnWhatsappService do
         with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') do
           group = create(:contact, account: whatsapp_channel.account, identifier: '123456789123456789@g.us', group_type: :group,
                                    phone_number: '+5511977776666')
-          create(:contact_inbox, inbox: whatsapp_channel.inbox, contact: group, source_id: '123456789123456789', group_enabled: true)
-          system_row = Whatsapp::Groups::SystemInbox.row_for!(group)
-          thread = create(:conversation, account: whatsapp_channel.account, inbox: system_row.inbox, contact: group, contact_inbox: system_row,
+          row = create(:contact_inbox, inbox: whatsapp_channel.inbox, contact: group, source_id: '123456789123456789', group_enabled: true)
+          thread = create(:conversation, account: whatsapp_channel.account, inbox: whatsapp_channel.inbox, contact: group, contact_inbox: row,
                                          group_type: :group)
           admin = create(:user, account: whatsapp_channel.account, role: :administrator)
-          message = create(:message, message_type: :outgoing, content: 'test', conversation: thread, inbox: system_row.inbox, sender: admin,
-                                     account: whatsapp_channel.account, sent_via_inbox_id: whatsapp_channel.inbox.id)
+          message = create(:message, message_type: :outgoing, content: 'test', conversation: thread, inbox: whatsapp_channel.inbox, sender: admin,
+                                     account: whatsapp_channel.account)
 
-          allow(Whatsapp::Groups::SendAs).to receive(:sending_channel).and_return(whatsapp_channel)
           allow(whatsapp_channel).to receive(:send_message).with('123456789123456789@g.us', message).and_return('msg_group')
 
           described_class.new(message: message).perform

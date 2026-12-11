@@ -20,9 +20,7 @@ class Messages::DeleteOnChannelJob < ApplicationJob
     message = Message.find_by(id: message_id)
     return if message.blank?
 
-    # The number that sent it, which for a WhatsApp group's message is the one it names, never the
-    # system inbox the conversation is kept in (Whatsapp::Groups::SendAs).
-    channel = Whatsapp::Groups::SendAs.sending_channel(message)
+    channel = message.inbox.channel
     return unless channel.respond_to?(:delete_message)
     return if message.source_id.blank?
 

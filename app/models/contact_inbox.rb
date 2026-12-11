@@ -42,10 +42,8 @@ class ContactInbox < ApplicationRecord
 
   # Whether this inbox shows a WhatsApp group it is in (`group_enabled`, only meaningful on a group
   # contact's row in a real inbox). A group starts off in every inbox, each inbox turns it on or off
-  # on its own, and the group's one conversation, kept in the account's hidden system inbox
-  # (Whatsapp::Groups::SystemInbox), is seen by whoever accesses any inbox it is on in (GroupAudience).
-  # The group's row in the system inbox holds the conversation, and `group_filed_since` there says
-  # since when the group's messages are kept.
+  # on its own, and the inbox's agents see the group in its replica there (Whatsapp::Groups::Replicas),
+  # whose row's `group_filed_since` says since when the group's messages are kept.
   scope :group_enabled, -> { where(group_enabled: true) }
   # The rows of groups this inbox's number is still in, read the way #group_left? reads them: the
   # column, or the legacy flag on the contact left by a worker from the release before it.
@@ -76,7 +74,7 @@ class ContactInbox < ApplicationRecord
     {
       id: id,
       contact: contact.try(:webhook_data),
-      inbox: Conversations::ShownInbox.webhook_data(inbox),
+      inbox: inbox.webhook_data,
       account: inbox.account.webhook_data,
       current_conversation: current_conversation.try(:webhook_data),
       source_id: source_id
@@ -235,9 +233,9 @@ class ContactInbox < ApplicationRecord
   # clears it and they never left.
   def group_left? = group_left_at.present? || legacy_group_left?
 
-  # The number leaving changes who sees the group's conversation and which numbers can answer it,
-  # never where the conversation is kept (GroupAudience). As when the group is turned off there, an
-  # assignee who saw it only through this inbox is left unassigned (Whatsapp::Groups::Disable.run).
+  # The number leaving closes the inbox's replica to replies (Whatsapp::Groups::Replicas.reply_open?).
+  # As when the group is turned off there, an assignee who saw it only through this inbox is left
+  # unassigned (Whatsapp::Groups::Disable.run).
   # The same departure is heard by every member inbox whose session is up
   # (Whatsapp::Groups::AccountNumbers), so the row is read again under the group lock and its own
   # row lock, which is the only lock a group never turned on has: whichever inbox comes second finds

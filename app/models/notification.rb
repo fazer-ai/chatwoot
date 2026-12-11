@@ -64,14 +64,22 @@ class Notification < ApplicationRecord
   PRIMARY_ACTORS = ['Conversation', 'InternalChat::Channel'].freeze
 
   # A member without internal chat access keeps their internal chat notifications stored, but they are
-  # not listed, fetched or delivered while the access is off.
+  # not listed, fetched or delivered while the access is off. Nobody's are about a conversation of the
+  # WhatsApp groups system inbox, which nobody sees since #1138, administrators included.
   scope :visible_to, lambda { |account_user|
-    next all if account_user && FeatureAccess.new(account_user.account).allows?(account_user, 'internal_chat.access')
+    visible = outside_group_system_inbox
+    next visible if account_user && FeatureAccess.new(account_user.account).allows?(account_user, 'internal_chat.access')
 
-    where.not(notification_type: INTERNAL_CHAT_NOTIFICATION_TYPES)
+    visible.where.not(notification_type: INTERNAL_CHAT_NOTIFICATION_TYPES)
+  }
+  scope :outside_group_system_inbox, lambda {
+    hidden = Conversation.where(inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id)).select(:id)
+    where.not(primary_actor_type: 'Conversation').or(where.not(primary_actor_id: hidden))
   }
 
   def visible_to_recipient?
+    return false if primary_actor.is_a?(Conversation) && Whatsapp::Groups::SystemInbox.system?(primary_actor.inbox)
+
     INTERNAL_CHAT_NOTIFICATION_TYPES.exclude?(notification_type) ||
       FeatureAccess.new(account).allows?(account.account_users.find_by(user: user), 'internal_chat.access')
   end
@@ -127,7 +135,7 @@ class Notification < ApplicationRecord
     return '' unless i18n_key
 
     if notification_type == 'conversation_creation'
-      I18n.t(i18n_key, display_id: conversation.display_id, inbox_name: Conversations::ShownInbox.for(primary_actor, user)&.name)
+      I18n.t(i18n_key, display_id: conversation.display_id, inbox_name: primary_actor.inbox.name)
     elsif %w[conversation_assignment assigned_conversation_new_message participating_conversation_new_message
              conversation_mention].include?(notification_type)
       I18n.t(i18n_key, display_id: conversation.display_id)

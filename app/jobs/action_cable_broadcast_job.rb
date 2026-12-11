@@ -15,9 +15,17 @@ class ActionCableBroadcastJob < ApplicationJob
     return if members.blank? && widget_members.blank?
 
     conversation = latest_conversation(event_name, data)
+    return if hidden?(conversation, data)
+
     broadcast_to_members(members, event_name, conversation ? refreshed_data(conversation, event_name, data) : data)
     broadcast_to_members(widget_members, event_name, conversation ? refreshed_widget_data(conversation, data) : widget_data)
   end
+
+  # A conversation of the WhatsApp groups system inbox, which nobody sees since #1138 and
+  # Account#conversations leaves out: an update queued before the group moved, or before a
+  # conversation became the group's (as .177.1 can leave them, #1097), is sent to no one. So is any
+  # other event about it (created, typing, a message, a notification) an older worker queued.
+  HIDDEN = Object.new.freeze
 
   private
 
@@ -27,7 +35,31 @@ class ActionCableBroadcastJob < ApplicationJob
   def latest_conversation(event_name, data)
     return unless CONVERSATION_UPDATE_EVENTS.include?(event_name)
 
-    Account.find(data[:account_id]).conversations.find_by!(display_id: data[:id])
+    account = Account.find(data[:account_id])
+    account.conversations.find_by(display_id: data[:id]) || hidden_or_missing(account, data[:id])
+  end
+
+  def hidden_or_missing(account, display_id)
+    hidden = Conversation.where(account_id: account.id, display_id: display_id)
+                         .where(inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id))
+    raise ActiveRecord::RecordNotFound, "Couldn't find Conversation with display_id #{display_id}" unless hidden.exists?
+
+    HIDDEN
+  end
+
+  def hidden?(conversation, data) = conversation.equal?(HIDDEN) || (conversation.nil? && about_group_system_inbox?(data))
+
+  # The payload names its inbox at the top (a conversation or a message), one level down (typing's
+  # conversation) or two (a notification's `notification.primary_actor`).
+  def about_group_system_inbox?(data)
+    ids = inbox_ids_in(data, 3).grep(Integer)
+    ids.any? && Inbox.exists?(id: ids, whatsapp_groups_system: true)
+  end
+
+  def inbox_ids_in(part, depth)
+    return [] unless part.is_a?(Hash) && depth.positive?
+
+    [part[:inbox_id] || part['inbox_id'], *part.values.flat_map { |value| inbox_ids_in(value, depth - 1) }].compact
   end
 
   def refreshed_data(conversation, event_name, data)
@@ -62,18 +94,13 @@ class ActionCableBroadcastJob < ApplicationJob
     conversation.widget_push_event_data.merge(account_id: data[:account_id])
   end
 
-  # A WhatsApp group's conversation names to each member only the inboxes that member sees
-  # (Conversations::AudienceNarrowing, #1064).
   def broadcast_to_members(members, event_name, broadcast_data)
-    if Conversations::AudienceNarrowing.carries_audience?(broadcast_data)
-      audience = Conversations::AudienceNarrowing.new(account_id: broadcast_data[:account_id] || broadcast_data['account_id'], tokens: members)
-    end
     members.each do |member|
       ActionCable.server.broadcast(
         member,
         {
           event: event_name,
-          data: audience ? audience.data_for(member, broadcast_data) : broadcast_data
+          data: broadcast_data
         }
       )
     end

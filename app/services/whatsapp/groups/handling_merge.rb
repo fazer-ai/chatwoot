@@ -76,7 +76,7 @@ class Whatsapp::Groups::HandlingMerge
 
   def inherits_assignee?(open_source, team_id)
     return false if open_source.assignee_id.nil? || @target.assignee_id || @target.assignee_agent_bot_id
-    return false if @target.assignable_agents.none? { |user| user.id == open_source.assignee_id }
+    return false if Whatsapp::Groups::UpgradeRestore::Audience.assignable_agents(@target).none? { |user| user.id == open_source.assignee_id }
 
     team_id.nil? || TeamMember.exists?(team_id: team_id, user_id: open_source.assignee_id)
   end

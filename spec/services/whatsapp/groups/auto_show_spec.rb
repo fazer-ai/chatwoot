@@ -5,8 +5,10 @@ require 'rails_helper'
 # inbox (Whatsapp::Groups::Admission). Groups the inbox already listed when the option was turned on
 # stay as they were.
 describe Whatsapp::Groups::AutoShow do
-  # The system inbox path, kept until the move to replicas (#1134) is rolled out everywhere.
-  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
+  # The path of a group the system inbox still holds, which the upgrade's hourly run moves (#1138).
+  include_context 'with groups filed as the system inbox release did'
+
+  let(:account) { create(:account) }
   let(:token) { 'valid_token' }
   let(:first_channel) { baileys_channel('+5511900000001', 'https://first.baileys.test') }
   let(:second_channel) { baileys_channel('+5511900000002', 'https://second.baileys.test') }

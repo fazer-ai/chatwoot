@@ -11,8 +11,9 @@ describe Whatsapp::Groups::SystemInbox do
     row_in(inbox_x).update_columns(source_id: '5541999990000') # rubocop:disable Rails/SkipsModelValidations
   end
 
+  # Since #1138 only the upgrade creates the row, for a group it still has to move to its replicas.
   it 'takes the group id from a row that addresses the group, not from the oldest row' do
-    Whatsapp::Groups::Enable.new(contact_inbox: row_in(inbox_y)).perform
+    described_class.row_for!(group_contact)
 
     expect(described_class.row_for(group_contact).source_id).to eq(group_source_id)
   end

@@ -42,8 +42,6 @@ import { mapGetters } from 'vuex';
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import { reactionConversationId } from 'dashboard/helper/groupConsolidation';
 import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
-import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
-import { useGroupReplyNotice } from 'dashboard/composables/useGroupReplyNotice';
 import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
 import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
 
@@ -201,11 +199,8 @@ export default {
       if (e.clipboardData?.files.length) revealReplyBox();
     });
 
-    const groupReplyNotice = useGroupReplyNotice();
-
     return {
       ...useCampaignHistory(),
-      groupReplyNotice,
       olderConversation,
       newerConversation,
       openConversation,
@@ -252,8 +247,6 @@ export default {
     currentInbox() {
       return this.$store.getters['inboxes/getInbox'](this.inboxId);
     },
-    // A WhatsApp group's conversation is kept in a hidden inbox with no number: it is read through
-    // the number it is sent through (dashboard/helper/groupPerspective).
     inboxId() {
       return chatInboxId(this.currentChat);
     },
@@ -363,24 +356,8 @@ export default {
     // Why a WhatsApp group's conversation left in a real inbox is closed there
     // (Whatsapp::Groups::ReplyNotice on the server). A phone-paired inbox has no
     // 24-hour window, so it takes the place of the reply window's notice.
-    // The answer asked for this conversation wins over the payload's, which a
-    // cached row may still hold from before a switch.
-    // The open conversation while it carries a reason, a new object on each of its
-    // updates, which is when the notice is asked again.
-    groupReplyChat() {
-      return this.currentChat?.group_reply_reason ? this.currentChat : null;
-    },
-    groupReplyAnswer() {
-      return this.groupReplyNotice.noticeFor(this.currentChat?.id);
-    },
     groupReplyReason() {
-      if (!this.currentChat?.group_reply_reason) return null;
-      return (
-        this.groupReplyAnswer?.reason || this.currentChat.group_reply_reason
-      );
-    },
-    groupReplyThreadId() {
-      return this.groupReplyAnswer?.thread_id || null;
+      return this.currentChat?.group_reply_reason || null;
     },
     replyWindowBannerMessage() {
       if (this.groupReplyReason) {
@@ -536,11 +513,6 @@ export default {
         !this.isInboxAdminInCurrentGroup
       );
     },
-    isGroupDisabled() {
-      return (
-        this.isGroupConversation && this.currentChat?.group_disabled === true
-      );
-    },
     isGroupsDisabled() {
       // The server already strips the group capabilities when the kill switch is off, so
       // the absence of `groups` is what "disabled" means here — for every provider.
@@ -641,14 +613,6 @@ export default {
   },
 
   watch: {
-    // Every update of the open conversation, not only a change of its reason: a
-    // switch in another inbox changes who may open the group's conversation.
-    groupReplyChat: {
-      immediate: true,
-      handler(chat) {
-        if (chat) this.groupReplyNotice.load(chat.id);
-      },
-    },
     isCampaignHistoryReady(ready) {
       if (!ready) return;
       this.onScrollToMessage({ messageId: this.$route.query.messageId });
@@ -1063,16 +1027,6 @@ export default {
       );
       return matches.length === 1 ? matches[0] : undefined;
     },
-    onOpenGroupThread() {
-      this.$router.push(
-        frontendURL(
-          conversationUrl({
-            accountId: this.currentChat.account_id,
-            id: this.groupReplyThreadId,
-          })
-        )
-      );
-    },
     onOpenGroupsEnabledLink() {
       window.open(wootConstants.FAZER_AI_GUIDES_URL, '_blank');
     },
@@ -1159,29 +1113,19 @@ export default {
         :banner-message="$t('CONVERSATION.ANONYMOUS_CALLER_CANNOT_REPLY')"
       />
       <Banner
-        v-else-if="!currentChat.can_reply && !isGroupDisabled"
+        v-else-if="!currentChat.can_reply"
         color-scheme="alert"
         class="mx-2 mt-2 overflow-hidden rounded-lg"
         :banner-message="replyWindowBannerMessage"
         :href-link="replyWindowLink"
         :href-link-text="replyWindowLinkText"
-        :has-action-button="!!groupReplyThreadId"
-        :action-button-label="$t('CONVERSATION.GROUP_REPLY_NOTICE.OPEN_GROUP')"
         data-testid="reply-window-banner"
-        @primary-action="onOpenGroupThread"
       />
       <Banner
         v-if="hasDuplicateInstagramInbox"
         color-scheme="alert"
         class="mx-2 mt-2 overflow-hidden rounded-lg"
         :banner-message="$t('CONVERSATION.OLD_INSTAGRAM_INBOX_REPLY_BANNER')"
-      />
-      <Banner
-        v-else-if="isGroupDisabled"
-        color-scheme="alert"
-        class="mx-2 mt-2 overflow-hidden rounded-lg"
-        :banner-message="$t('CONVERSATION.GROUP_DISABLED_BANNER')"
-        data-testid="group-disabled-banner"
       />
       <Banner
         v-else-if="isAnnouncementModeRestricted"

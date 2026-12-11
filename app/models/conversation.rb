@@ -78,7 +78,6 @@ class Conversation < ApplicationRecord
   include SortHandler
   include PushDataHelper
   include ConversationMuteHelpers
-  include GroupAudience
 
   UNREAD_INCOMING_MESSAGES_LIMIT = 10
   CONVERSATION_UPDATED_ADDITIONAL_ATTRIBUTE_KEYS = %w[conversation_language auto_translate_disabled].freeze
@@ -505,8 +504,6 @@ class Conversation < ApplicationRecord
       id: id,
       account_id: account_id,
       inbox_id: inbox_id,
-      # A WhatsApp group's conversation is counted under every inbox the group is on in.
-      inbox_ids: group_member_inbox_ids,
       assignee_id: assignee_id,
       team_id: team_id,
       cached_label_list: cached_label_list

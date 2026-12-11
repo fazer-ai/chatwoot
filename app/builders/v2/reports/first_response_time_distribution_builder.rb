@@ -20,14 +20,15 @@ class V2::Reports::FirstResponseTimeDistributionBuilder
   end
 
   def fetch_aggregated_counts
-    ReportingEvent
-      .where(account_id: account.id, name: 'first_response')
-      .where(range_condition)
-      .group(:inbox_id)
-      .select(
-        :inbox_id,
-        bucket_case_statements
-      )
+    # A group counts by its replicas only: what the hidden system inbox kept stays out (#1138).
+    ReportingEvent.outside_group_system_inbox
+                  .where(account_id: account.id, name: 'first_response')
+                  .where(range_condition)
+                  .group(:inbox_id)
+                  .select(
+                    :inbox_id,
+                    bucket_case_statements
+                  )
   end
 
   def bucket_case_statements
@@ -44,12 +45,8 @@ class V2::Reports::FirstResponseTimeDistributionBuilder
     range.present? ? { created_at: range } : {}
   end
 
-  # A WhatsApp group's first responses are kept under the hidden system inbox (#1091), whose own
-  # channel is internal: they count as WhatsApp, the channel they were answered on.
   def inbox_channel_types
     @inbox_channel_types ||= account.inboxes.pluck(:id, :channel_type).to_h
-                                    .merge(GroupAudience.system_inbox_ids.where(account_id: account.id).pluck(:id)
-                                                        .index_with('Channel::Whatsapp'))
   end
 
   def map_to_channel_types(results)

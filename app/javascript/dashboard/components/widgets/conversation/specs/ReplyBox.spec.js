@@ -334,31 +334,16 @@ describe('ReplyBox', () => {
     expect(bottomPanel(wrapper).isOnPrivateNote).toBe(true);
   });
 
-  // An agent who sees a WhatsApp group only through another inbox does not have the
-  // conversation's own inbox in the store: the reply is composed for the number it leaves
-  // through, which splits attachments into one message each as WhatsApp needs.
-  it('composes a group reply for the inbox it is sent as', async () => {
+  // A WhatsApp group's replica is composed for its own inbox (#1138), one part per message.
+  it('composes a group reply for its own inbox, one part per message', () => {
     const { wrapper } = mountWith({
       inbox: {},
-      inboxes: { 1: {}, 2: { channel_type: 'Channel::Whatsapp' } },
+      inboxes: { 1: { channel_type: 'Channel::Whatsapp' } },
       chat: { group_type: 'group', inbox_id: 1 },
     });
-    expect(wrapper.vm.isAWhatsAppChannel).toBe(false);
 
-    wrapper.vm.sendAsInboxId = 2;
-    await nextTick();
-
-    expect(wrapper.vm.inbox.id).toBe(2);
+    expect(wrapper.vm.inbox.id).toBe(1);
     expect(wrapper.vm.isAWhatsAppChannel).toBe(true);
-  });
-
-  it('sends a group reply one part per message before the numbers it can leave through are known', () => {
-    const { wrapper } = mountWith({
-      inbox: {},
-      chat: { group_type: 'group', inbox_id: 1 },
-    });
-
-    expect(wrapper.vm.sendAsInboxId).toBeNull();
     expect(wrapper.vm.sendsPartsSeparately).toBe(true);
   });
 
@@ -1499,9 +1484,8 @@ describe('ReplyBox', () => {
       ).toBeUndefined();
     });
 
-    it('carries the quoted message and the picked group inbox on every part', () => {
+    it('carries the quoted message on every part of a group reply, and no other number', () => {
       const wrapper = mountSigned(GROUP);
-      wrapper.vm.sendAsInboxId = 9;
       wrapper.vm.inReplyTo = { id: 42 };
       wrapper.vm.attachedFiles = [audioFile, voiceNote];
 
@@ -1509,41 +1493,9 @@ describe('ReplyBox', () => {
 
       expect(parts.map(part => part.message)).toEqual(['', '', sign('Áudios')]);
       parts.forEach(part => {
-        expect(part.sendAsInboxId).toBe(9);
+        expect(part.sendAsInboxId).toBeUndefined();
         expect(part.contentAttributes.in_reply_to).toBe(42);
       });
-    });
-  });
-
-  // The member inbox picked in a group (GroupSendAsPicker) rides on the public reply only.
-  describe('group send as', () => {
-    const WHATSAPP = { channel_type: 'Channel::Whatsapp', provider: 'baileys' };
-    const GROUP = { ...REPLIABLE, group_type: 'group' };
-
-    // A WhatsApp reply goes out split (sendMessageAsMultipleMessages), each part on its own.
-    it('carries the picked inbox on every part of a public group reply', () => {
-      const { wrapper } = mountWith({ inbox: WHATSAPP, chat: GROUP });
-      wrapper.vm.sendAsInboxId = 9;
-      wrapper.vm.message = 'oi';
-
-      expect(wrapper.vm.getMessagePayload('oi').sendAsInboxId).toBe(9);
-      const parts = wrapper.vm.getMultipleMessagesPayload('oi');
-      expect(parts.length).toBeGreaterThan(0);
-      expect(parts.every(part => part.sendAsInboxId === 9)).toBe(true);
-    });
-
-    it('leaves it out of a private note and of a conversation that is not a group', async () => {
-      const { wrapper } = mountWith({ inbox: WHATSAPP, chat: GROUP });
-      wrapper.vm.sendAsInboxId = 9;
-      wrapper
-        .findComponent({ name: 'ReplyTopPanel' })
-        .vm.$emit('setReplyMode', REPLY_EDITOR_MODES.NOTE);
-      await wrapper.vm.$nextTick();
-      expect(wrapper.vm.getMessagePayload('oi').sendAsInboxId).toBeUndefined();
-
-      const direct = mountWith({ inbox: WHATSAPP, chat: REPLIABLE }).wrapper;
-      direct.vm.sendAsInboxId = 9;
-      expect(direct.vm.getMessagePayload('oi').sendAsInboxId).toBeUndefined();
     });
   });
 });

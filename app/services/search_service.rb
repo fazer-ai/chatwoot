@@ -67,26 +67,25 @@ class SearchService # rubocop:disable Metrics/ClassLength
   end
 
   def advanced_search_with_fallback
-    visible_hits(advanced_search.load)
+    outside_group_system_inbox(advanced_search.load)
   rescue Faraday::Error, Searchkick::Error, OpenSearch::Transport::Transport::Error => e
     Rails.logger.warn("Elasticsearch unavailable, falling back to SQL search: #{e.message}")
     ChatwootExceptionTracker.new(e, user: current_user, account: current_account).capture_exception
     use_gin_search ? filter_messages_with_gin : filter_messages_with_like
   end
 
-  # The index lists the inboxes a group's messages are seen through as of their last indexing,
-  # and a change of who sees the group reaches it later (Whatsapp::Groups::AudienceChange), or
-  # never when groups are switched off. So a hit outside the searcher's own inboxes is kept only
-  # while its conversation is seen through one of them now (GroupAudience).
-  def visible_hits(results)
-    return results if should_skip_inbox_filtering?
+  # Nobody sees the WhatsApp groups system inbox (#1138): the groups moved to replicas, and their
+  # messages there are only kept for a rollback, so an index that still has them never shows them.
+  # Whoever searches: an agent's inbox filter in the index can still match the old document of a
+  # message filed there, which listed the inboxes it was seen through.
+  def outside_group_system_inbox(results)
+    return results if group_system_inbox_ids.empty?
 
-    elsewhere = results.reject { |message| accessable_inbox_ids.include?(message.inbox_id) }
-    return results if elsewhere.empty?
+    results.reject { |message| group_system_inbox_ids.include?(message.inbox_id) }
+  end
 
-    visible = current_account.conversations.through_inboxes(accessable_inbox_ids)
-                             .where(id: elsewhere.map(&:conversation_id)).pluck(:id).to_set
-    results.select { |message| accessable_inbox_ids.include?(message.inbox_id) || visible.include?(message.conversation_id) }
+  def group_system_inbox_ids
+    @group_system_inbox_ids ||= Inbox.where(account_id: current_account.id, whatsapp_groups_system: true).pluck(:id)
   end
 
   def should_run_advanced_search?
@@ -132,18 +131,11 @@ class SearchService # rubocop:disable Metrics/ClassLength
 
   def message_base_query
     query = current_account.messages.where('messages.created_at >= ?', search_window_start)
-    query = query.where(inbox_id: accessable_inbox_ids).or(group_messages(query)) unless should_skip_inbox_filtering?
-    query = without_retired_group_threads(query) if should_skip_inbox_filtering?
+    query = query.where(inbox_id: accessable_inbox_ids) unless should_skip_inbox_filtering?
+    # Nobody sees the WhatsApp groups system inbox (#1138), administrators included.
+    query = query.where.not(inbox_id: group_system_inbox_ids) if should_skip_inbox_filtering? && group_system_inbox_ids.any?
     query = query.where(conversation_id: accessible_conversations.select(:id)) if restricted_conversation_access?
     query
-  end
-
-  # A WhatsApp group's messages are kept in its conversation's inbox and seen through every inbox
-  # the group is on in (GroupAudience). None with groups switched off.
-  def group_messages(query, inbox_ids = accessable_inbox_ids)
-    return query.none unless GroupAudience.groups_enabled?
-
-    query.where(conversation_id: current_account.conversations.group_threads_on(inbox_ids).select(:id))
   end
 
   def accessible_conversations
@@ -154,16 +146,8 @@ class SearchService # rubocop:disable Metrics/ClassLength
                                       current_account
                                     ).perform
                                   else
-                                    current_account.conversations.without_retired_group_threads
+                                    current_account.conversations
                                   end
-  end
-
-  # The system conversation of a group moved to replicas is kept for a rollback only (#1134): its
-  # messages are the replicas' too, and would show twice.
-  def without_retired_group_threads(query)
-    return query unless WhatsappGroupReplicaMigration.ready?
-
-    query.where.not(conversation_id: Conversation.retired_group_threads.where(account_id: current_account.id).select(:id))
   end
 
   def permission_filter_required?
@@ -204,7 +188,7 @@ class SearchService # rubocop:disable Metrics/ClassLength
     return query if inbox_id.zero?
     return query unless validate_inbox_access(inbox_id)
 
-    query.where(inbox_id: inbox_id).or(group_messages(query, [inbox_id]))
+    query.where(inbox_id: inbox_id)
   end
 
   def validate_inbox_access(inbox_id)
@@ -217,11 +201,7 @@ class SearchService # rubocop:disable Metrics/ClassLength
     account_user.administrator? || user_has_access_to_all_inboxes?
   end
 
-  # Not while the account keeps WhatsApp groups: the system inbox has no members, and a group that
-  # is off everywhere is seen by administrators only (GroupAudience).
   def user_has_access_to_all_inboxes?
-    return false if Whatsapp::Groups::SystemInbox.find(current_account)
-
     accessable_inbox_ids.sort == current_account.inboxes.pluck(:id).sort
   end
 

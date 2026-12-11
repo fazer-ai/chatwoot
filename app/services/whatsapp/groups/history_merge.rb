@@ -85,10 +85,10 @@ class Whatsapp::Groups::HistoryMerge
 
   def system?(inbox) = Whatsapp::Groups::SystemInbox.system?(inbox)
 
-  # On as GroupAudience counts it: turned on, the number still in the group, and a provider that takes
-  # part in groups.
+  # On as the group's v3 audience counts it (Whatsapp::Groups::UpgradeRestore::Audience): turned on,
+  # the number still in the group, and a provider that takes part in groups.
   def on?(inbox_id)
-    @on_inbox_ids ||= GroupAudience.visible_rows.where(contact_id: group_contact.id).pluck(:inbox_id)
+    @on_inbox_ids ||= Whatsapp::Groups::UpgradeRestore::Audience.visible_rows.where(contact_id: group_contact.id).pluck(:inbox_id)
     @on_inbox_ids.include?(inbox_id)
   end
 

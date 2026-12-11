@@ -93,7 +93,9 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
   has_many :categories, dependent: :destroy_async, class_name: '::Category'
   has_many :contacts, dependent: :destroy_async
   has_many :companies, dependent: :destroy_async
-  has_many :conversations, dependent: :destroy_async
+  # Without the conversations of the hidden WhatsApp groups inbox, which nobody sees
+  # (ConversationGroupReplica.outside_group_system_inbox). They go with that inbox.
+  has_many :conversations, -> { outside_group_system_inbox }, dependent: :destroy_async, inverse_of: :account
   has_many :csat_survey_responses, dependent: :destroy_async
   has_many :custom_attribute_definitions, dependent: :destroy_async
   has_many :custom_filters, dependent: :destroy_async
@@ -106,19 +108,21 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
   has_many :tiktok_channels, dependent: :destroy_async, class_name: '::Channel::Tiktok'
   has_one :shopify_custom_app, dependent: :destroy, class_name: 'Shopify::CustomApp'
   has_many :hooks, dependent: :destroy_async, class_name: 'Integrations::Hook'
-  # The account's real inboxes. The hidden inbox that keeps its WhatsApp group conversations
-  # (Whatsapp::Groups::SystemInbox) is left out, so no listing, lookup by id, plan limit or
-  # billing count reaches it; reports reach it through inboxes_with_system.
+  # The account's real inboxes. The hidden inbox that kept its WhatsApp group conversations
+  # (Whatsapp::Groups::SystemInbox) is left out, so no listing, lookup by id, plan limit, billing
+  # count or report reaches it.
   has_many :inboxes, -> { where(whatsapp_groups_system: false) }, dependent: :destroy_async, inverse_of: :account
   has_one :whatsapp_groups_inbox, -> { where(whatsapp_groups_system: true) }, class_name: 'Inbox', dependent: :destroy_async,
                                                                               inverse_of: :account
-  has_many :inboxes_with_system, class_name: 'Inbox', dependent: nil, inverse_of: :account
   has_many :internal_chat_categories, class_name: 'InternalChat::Category', dependent: :destroy_async
   has_many :internal_chat_channels, class_name: 'InternalChat::Channel', dependent: :destroy_async
   has_many :labels, dependent: :destroy_async
   has_many :line_channels, dependent: :destroy_async, class_name: '::Channel::Line'
   has_many :mentions, dependent: :destroy_async
-  has_many :messages, dependent: :destroy_async
+  # Same as the conversations: the system inbox's messages are destroyed with its inbox (#1138).
+  has_many :messages, -> { outside_group_system_inbox }, dependent: :destroy_async, inverse_of: :account
+  # And their reporting events (Reportable's association, narrowed): a group counts by its replicas only.
+  has_many :reporting_events, -> { outside_group_system_inbox }, dependent: :destroy, inverse_of: :account
   has_many :notes, dependent: :destroy_async
   has_many :notification_settings, dependent: :destroy_async
   has_many :notifications, dependent: :destroy_async

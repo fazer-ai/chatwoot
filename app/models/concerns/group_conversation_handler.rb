@@ -70,11 +70,12 @@ module GroupConversationHandler # rubocop:disable Metrics/ModuleLength
     )
   end
 
-  # With WhatsApp groups on, a group is one conversation (GroupAudience): resolved or snoozed, it
-  # takes the group's next message, which reopens it only when a participant wrote it.
+  # With WhatsApp groups on, a group is one conversation in each inbox (Whatsapp::Groups::Replicas):
+  # resolved or snoozed, it takes the group's next message, which reopens it only when a participant
+  # wrote it.
   def group_conversations(group_contact_inbox)
     conversations = group_contact_inbox.conversations
-    GroupAudience.groups_enabled? ? conversations : conversations.where(status: %i[open pending])
+    Whatsapp::Session::Registry.groups_enabled? ? conversations : conversations.where(status: %i[open pending])
   end
 
   # That a contact is in the group, as a message proves, without touching the role an

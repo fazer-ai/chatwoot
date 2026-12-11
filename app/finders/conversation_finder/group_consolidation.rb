@@ -29,7 +29,7 @@ module ConversationFinder::GroupConsolidation
   def consolidated_list?
     return @consolidated_list if defined?(@consolidated_list)
 
-    @consolidated_list = Whatsapp::Groups::Consolidation.list?(current_account, params) &&
+    @consolidated_list = Whatsapp::Groups::Consolidation.list?(params) &&
                          !(@conversations.limit_value || @conversations.offset_value || @conversations.eager_loading?)
   end
 end

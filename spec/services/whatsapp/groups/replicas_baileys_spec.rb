@@ -1,6 +1,6 @@
 require 'rails_helper'
 
-# WhatsApp group replicas (#1128): with the account switch on, a group turned on in an inbox is filed
+# WhatsApp group replicas (#1128): a group turned on in an inbox is filed
 # in that inbox's own conversation, through the real Baileys handler, and the replicas share their
 # content and file (GroupMessageContent).
 describe Whatsapp::Groups::Replicas do
@@ -56,25 +56,8 @@ describe Whatsapp::Groups::Replicas do
     Whatsapp::Groups::Enable.new(contact_inbox: row).perform
   end
 
-  def switch(value)
-    account.update!(settings: account.settings.merge('whatsapp_group_replicas' => value))
-  end
-
-  context 'with the internal rollout flag off' do
-    it 'files the group in the system inbox, as before' do
-      switch(false)
-      turn_on(inbox_x)
-      deliver(inbox_x, group_message('OFF1'))
-
-      message = Message.find_by(source_id: 'OFF1')
-      expect(message.inbox).to eq(Whatsapp::Groups::SystemInbox.find(account))
-      expect(replica(inbox_x)).to be_nil
-    end
-  end
-
-  context 'with the switch on' do
+  context 'with the group on in both inboxes' do
     before do
-      switch(true)
       turn_on(inbox_x)
       turn_on(inbox_y)
     end
@@ -200,13 +183,13 @@ describe Whatsapp::Groups::Replicas do
       expect(conversation.reload.can_reply?).to be(true)
     end
 
-    it 'keeps groups already filed in the system inbox there' do
-      switch(false)
+    # A group whose move failed, which the upgrade's hourly run moves (#1138): kept there, unseen.
+    it 'keeps a group the system inbox still holds there until it moves' do
       other_jid = %w[120363000000000002 g.us].join('@')
       old = create(:contact, account: account, identifier: other_jid, group_type: :group, name: 'Antigo')
       row = ContactInbox.create!(inbox: inbox_x, contact: old, source_id: '120363000000000002')
+      Whatsapp::Groups::SystemInbox.row_for!(old)
       Whatsapp::Groups::Enable.new(contact_inbox: row).perform
-      switch(true)
       old_message = group_message('LEGACY1').tap { |raw| raw[:key][:remoteJid] = other_jid }
       deliver(inbox_x, old_message)
 

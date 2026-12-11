@@ -1,11 +1,12 @@
 require 'rails_helper'
 
-# Each inbox turns a group on or off on its own, which only changes who sees the group's one
-# conversation, kept in the account's system inbox, and which numbers can answer it. Nothing
-# moves. Off everywhere, the conversation stays, seen by administrators only, and nothing is filed
-# until the group is turned on again.
+# A group the system inbox still holds (one whose move to replicas failed, which the upgrade's hourly
+# run moves): each inbox turns it on or off on its own, which only changes where it is kept and who
+# would be its assignee once it moves. Nothing moves, and since #1138 nobody sees its conversation
+# there, administrators included. Off everywhere, nothing is filed until it is turned on again.
 RSpec.describe 'Whatsapp::Groups::Enable and Disable' do # rubocop:disable RSpec/DescribeClass
   include_context 'with a group in two inboxes'
+  include_context 'with groups filed as the system inbox release did'
 
   let(:first_agent) { create(:user, account: account, role: :agent) }
   let(:second_agent) { create(:user, account: account, role: :agent) }
@@ -72,14 +73,15 @@ RSpec.describe 'Whatsapp::Groups::Enable and Disable' do # rubocop:disable RSpec
       expect(admission.admits_history_at?(2.minutes.from_now)).to be(true)
     end
 
-    it 'shows the conversation to the agents of the inbox it is turned on in' do
+    it 'shows the conversation to nobody, whichever inbox it is turned on in' do
       enable(first_row)
       thread = system_thread
-      expect(visible(second_agent)).not_to include(thread)
 
       enable(second_row)
 
-      expect(visible(second_agent)).to include(thread)
+      expect(visible(first_agent)).not_to include(thread)
+      expect(visible(second_agent)).not_to include(thread)
+      expect(visible(create(:user, account: account, role: :administrator))).not_to include(thread)
     end
   end
 
@@ -99,13 +101,6 @@ RSpec.describe 'Whatsapp::Groups::Enable and Disable' do # rubocop:disable RSpec
       expect(second_row.reload).to be_group_enabled
       expect(thread.reload).to have_attributes(inbox_id: system_row.inbox_id, contact_inbox_id: system_row.id, status: 'open')
       expect(said.reload.inbox_id).to eq(system_row.inbox_id)
-    end
-
-    it 'stops showing it to agents of the inbox it was turned off in, and keeps showing it to the others' do
-      disable(first_row)
-
-      expect(visible(second_agent)).to include(thread)
-      expect(visible(first_agent)).not_to include(thread)
     end
 
     it 'keeps the assignee who still sees it through an inbox the group is on in' do
@@ -145,16 +140,12 @@ RSpec.describe 'Whatsapp::Groups::Enable and Disable' do # rubocop:disable RSpec
       expect(thread.reload.assignee).to eq(admin)
     end
 
-    it 'leaves the conversation where it is, open, for administrators only, when the last inbox turns it off, and files nothing more' do
-      admin = create(:user, account: account, role: :administrator)
+    it 'leaves the conversation where it is, open, when the last inbox turns it off, and files nothing more' do
       disable(second_row)
       disable(first_row)
 
       expect(thread.reload).to have_attributes(inbox_id: system_row.inbox_id, status: 'open')
-      expect(thread.group_disabled?).to be(true)
       expect(thread.can_reply?).to be(false)
-      expect(visible(first_agent)).not_to include(thread)
-      expect(visible(admin)).to include(thread)
       expect(Whatsapp::Groups::Admission.new(inbox: first_inbox, group_contact_inbox: first_row.reload)).not_to be_filed
     end
 
@@ -178,23 +169,23 @@ RSpec.describe 'Whatsapp::Groups::Enable and Disable' do # rubocop:disable RSpec
       expect(thread.reload.assignee).to be_nil
     end
 
-    it 'tells open dashboards when the group is turned off in its last inbox, with nothing moved' do
-      admin = create(:user, account: account, role: :administrator)
+    it 'tells no open dashboard when the group is turned off in its last inbox' do
+      create(:user, account: account, role: :administrator)
       disable(second_row)
       allow(ActionCableBroadcastJob).to receive(:perform_later)
 
       disable(first_row)
 
-      expect(ActionCableBroadcastJob).to have_received(:perform_later)
-        .with(include(admin.pubsub_token), 'conversation.updated', hash_including(id: thread.display_id, group_disabled: true))
+      expect(ActionCableBroadcastJob).not_to have_received(:perform_later)
+        .with(anything, 'conversation.updated', hash_including(id: thread.display_id))
     end
 
-    it 'lands a conversation started for the group through either inbox in its one conversation' do
+    it 'opens no conversation for the group through either inbox while the system inbox holds it' do
       [first_row, second_row].each do |row|
-        started = ConversationBuilder.new(contact_inbox: row, params: ActionController::Parameters.new({})).perform
-        expect(started).to eq(thread)
+        expect { ConversationBuilder.new(contact_inbox: row, params: ActionController::Parameters.new({})).perform }
+          .to raise_error(Whatsapp::Groups::SendAs::NotAllowed)
       end
-      expect(group_contact.conversations.group_type_group.count).to eq(1)
+      expect(group_contact.conversations.group_type_group).to eq([thread])
     end
   end
 
@@ -210,8 +201,7 @@ RSpec.describe 'Whatsapp::Groups::Enable and Disable' do # rubocop:disable RSpec
       first_row.mark_group_left!
 
       expect(thread.reload.inbox_id).to eq(system_row.inbox_id)
-      expect(thread.audience_inbox_ids).not_to include(first_inbox.id)
-      expect(visible(first_agent)).not_to include(thread)
+      expect(Whatsapp::Groups::UpgradeRestore::Audience.inbox_ids(thread)).not_to include(first_inbox.id)
       expect(Whatsapp::Groups::Admission.kept?(group_contact)).to be(true)
     end
 
@@ -228,14 +218,14 @@ RSpec.describe 'Whatsapp::Groups::Enable and Disable' do # rubocop:disable RSpec
       second_row.mark_group_left!
 
       expect(Whatsapp::Groups::Admission.kept?(group_contact)).to be(false)
-      expect(thread.reload.group_disabled?).to be(true)
+      expect(thread.reload.can_reply?).to be(false)
     end
 
     it 'counts the inbox again when the number comes back' do
       first_row.mark_group_left!
       first_row.reload.mark_group_rejoined!
 
-      expect(thread.reload.audience_inbox_ids).to include(first_inbox.id)
+      expect(Whatsapp::Groups::UpgradeRestore::Audience.inbox_ids(thread.reload)).to include(first_inbox.id)
     end
   end
 end

@@ -31,7 +31,7 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
   # (the group had no conversation there yet when it moved).
   def system_threads(record, group_contact)
     Conversation.where(id: record.system_conversation_ids)
-                .or(Conversation.where(contact_id: group_contact.id, inbox_id: GroupAudience.system_inbox_ids))
+                .or(Conversation.where(contact_id: group_contact.id, inbox_id: Whatsapp::Groups::UpgradeRestore::Audience.system_inbox_ids))
                 .order(:id).to_a
   end
 

@@ -216,15 +216,9 @@ Rails.application.routes.draw do
               resources :campaign_history, only: [:index] if ChatwootApp.enterprise?
               resources :messages, only: [:index, :create, :destroy, :update] do
                 post :auto_translate, on: :collection if ChatwootApp.enterprise?
-                # A reply sent as another member inbox of a group (Whatsapp::Groups::SendAs). Its own path so
-                # that a server without send-as answers 404 instead of sending it as the owner.
-                post :send_as, on: :collection, action: :create, defaults: { send_as_route: true }
                 member do
                   post :translate
                   post :retry
-                  # Retry and delete of a send-as reply, for the same reason as `send_as`.
-                  post :retry_send_as, action: :retry
-                  delete :send_as, action: :destroy, as: :destroy_send_as
                   patch :edit_content
                   post :fetch_media
                 end
@@ -236,7 +230,6 @@ Rails.application.routes.draw do
               resources :scheduled_messages, only: [:index, :create, :update, :destroy]
               resources :recurring_scheduled_messages, only: [:index, :create, :update, :destroy]
               resource :contact_info_request, only: [:show, :create]
-              resource :group_reply_notice, only: [:show]
               resource :group_replicas, only: [:show] do
                 post :seen
               end

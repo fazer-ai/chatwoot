@@ -35,8 +35,8 @@ class Integrations::Slack::SlackLinkUnfurlService
     Integrations::Slack::LinkUnfurlFormatter.new(
       url: url,
       user_info: user_info,
-      inbox_name: Conversations::ShownInbox.integration_name(inbox),
-      inbox_type: Conversations::ShownInbox.integration_channel(inbox, inbox.channel.name)
+      inbox_name: inbox.name,
+      inbox_type: inbox.channel.name
     ).perform
   end
 
@@ -62,7 +62,7 @@ class Integrations::Slack::SlackLinkUnfurlService
   end
 
   def find_conversation_by_id(conversation_id)
-    Conversation.find_by(display_id: conversation_id, account_id: integration_hook.account_id)
+    Conversation.outside_group_system_inbox.find_by(display_id: conversation_id, account_id: integration_hook.account_id)
   end
 
   def valid_account?(url)

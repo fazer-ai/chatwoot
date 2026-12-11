@@ -292,13 +292,6 @@ describe('#ConversationAPI', () => {
       );
     });
 
-    it('#getGroupReplyNotice', () => {
-      conversationAPI.getGroupReplyNotice(12);
-      expect(axiosMock.get).toHaveBeenCalledWith(
-        '/api/v1/conversations/12/group_reply_notice'
-      );
-    });
-
     it('#getAllAttachments', () => {
       conversationAPI.getAllAttachments(1);
       expect(axiosMock.get).toHaveBeenCalledWith(

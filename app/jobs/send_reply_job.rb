@@ -72,7 +72,7 @@ class SendReplyJob < ApplicationJob
     return if message.blank?
     return unless delivers_message?(message)
 
-    return fail_email_message(message, reason) if routing_channel(message).is_a?(Channel::Email)
+    return fail_email_message(message, reason) if message.conversation.inbox.channel.is_a?(Channel::Email)
 
     Whatsapp::Session::Inbound::StatusTransition.fail_send(message, reason)
   rescue StandardError => e
@@ -120,7 +120,7 @@ class SendReplyJob < ApplicationJob
   # purpose and its empty content is the payload that clears the emoji on the contact's
   # phone, so it is a send like any other and a send that failed has to say so.
   def self.delivers_message?(message)
-    return false if CHANNEL_SERVICES[routing_channel(message).class.to_s] == NOTIFICATION_ONLY_SERVICE
+    return false if CHANNEL_SERVICES[message.conversation.inbox.channel.class.to_s] == NOTIFICATION_ONLY_SERVICE
 
     (message.outgoing? || message.template?) && !message.private? &&
       message.content_type != 'voice_call' && !(message.deleted? && !message.removed_reaction?)
@@ -140,34 +140,17 @@ class SendReplyJob < ApplicationJob
     'Channel::Api' => '::Messages::SendEmailNotificationService'
   }.freeze
 
-  # The channel a message is sent through: its conversation's, except in a WhatsApp group, whose
-  # conversation is kept in the account's system inbox (Whatsapp::Groups::SystemInbox) and leaves
-  # through the number the message names (Whatsapp::Groups::SendAs.sending_channel), nil when it
-  # names none it can use. The system inbox's own channel is never one, groups switched off for the
-  # installation included: a message queued in a group then reaches no channel at all.
-  def self.routing_channel(message)
-    inbox = message.conversation.inbox
-    return inbox.channel unless Whatsapp::Groups::SystemInbox.system?(inbox)
-    return unless Whatsapp::Groups::SendAs.group_thread?(message.conversation)
-
-    Whatsapp::Groups::SendAs.sending_channel(message)
-  end
-
   # The value the two notification-only channels above share, named so delivers_message?
   # can ask the table about them instead of keeping a second list of channels.
   NOTIFICATION_ONLY_SERVICE = '::Messages::SendEmailNotificationService'.freeze
 
   def perform(message_id)
     message = Message.find(message_id)
-    # The text of a split WhatsApp reply goes after the audio it follows. self.class keeps
-    # a send-as job on its own class (Whatsapp::Groups::SendAsReplyJob).
-    return self.class.set(wait: Whatsapp::SplitReplyOrder::WAIT).perform_later(message_id) if Whatsapp::SplitReplyOrder.wait?(message)
+    return refuse_group_system_inbox(message) if Whatsapp::Groups::SystemInbox.system?(message.inbox)
+    # The text of a split WhatsApp reply goes after the audio it follows.
+    return ::SendReplyJob.set(wait: Whatsapp::SplitReplyOrder::WAIT).perform_later(message_id) if Whatsapp::SplitReplyOrder.wait?(message)
 
-    channel = self.class.routing_channel(message)
-    # A group message with no number to leave through reaches no provider at all.
-    return self.class.fail_message(message.id, I18n.t('errors.whatsapp.send_as_not_allowed')) if channel.nil?
-
-    channel_name = channel.class.to_s
+    channel_name = message.conversation.inbox.channel.class.to_s
 
     Captain::Conversation::AgentMessageTranslationService.new(message: message).perform if message.content_attributes['translation_pending']
 
@@ -180,6 +163,15 @@ class SendReplyJob < ApplicationJob
   end
 
   private
+
+  # The WhatsApp groups system inbox sends nothing since #1138, and its Api channel would hand the message
+  # to the email notification instead. A phone's echo the provider filed there is already out; a reply an
+  # older release queued there is marked failed, so it does not sit on "sent".
+  def refuse_group_system_inbox(message)
+    return if message.source_id.present? || message.private? || !(message.outgoing? || message.template?)
+
+    Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.group_thread_moved'))
+  end
 
   def send_on_facebook_page(message)
     if message.conversation.additional_attributes['type'] == 'instagram_direct_message'

@@ -172,7 +172,6 @@ export default {
         await this.$store.dispatch('deleteMessage', {
           conversationId: this.conversationId,
           messageId: this.messageId,
-          sentViaInboxId: this.message.sent_via_inbox_id,
         });
         useAlert(this.$t('CONVERSATION.SUCCESS_DELETE_MESSAGE'));
         this.handleClose();

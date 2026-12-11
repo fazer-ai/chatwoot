@@ -51,7 +51,7 @@ class WhatsappGroupReplicaMigrationLoadTest < WhatsappGroupReplicaLoadTest
   def own_rate = ENV.fetch('OWN_RATE', '0.05').to_f
 
   def seed_held_groups
-    account = Account.create!(name: "Replica migration load test #{SecureRandom.hex(3)}", settings: { 'whatsapp_group_replicas' => false })
+    account = Account.create!(name: "Replica migration load test #{SecureRandom.hex(3)}", settings: {})
     inboxes = create_inboxes(account)
     groups = create_groups(account, inboxes)
     seed_system_inbox(account, groups)

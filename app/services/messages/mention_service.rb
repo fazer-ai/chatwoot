@@ -56,7 +56,10 @@ class Messages::MentionService
   end
 
   def valid_mentionable_user_ids
-    @valid_mentionable_user_ids ||= message.inbox.account.administrators.pluck(:id) + message.conversation.audience_members.pluck(:id)
+    @valid_mentionable_user_ids ||= begin
+      inbox = message.inbox
+      inbox.account.administrators.pluck(:id) + inbox.members.pluck(:id)
+    end
   end
 
   def filter_mentioned_ids_by_inbox

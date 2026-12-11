@@ -21,9 +21,7 @@ class Whatsapp::Session::Outbound::AnnouncementGuard
   private
 
   def contact = message.conversation.contact
-  # The number the message leaves through: its own inbox, or the group member inbox it was
-  # sent as (Whatsapp::Groups::SendAs).
-  def channel = Whatsapp::Groups::SendAs.sending_inbox(message).channel
+  def channel = message.inbox.channel
 
   def inbox_admin?
     contact.group_memberships.active.where(role: :admin).includes(:contact).any? do |member|

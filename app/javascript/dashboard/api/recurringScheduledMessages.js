@@ -10,7 +10,6 @@ export const buildRecurringScheduledMessagePayload = ({
   removeAttachment,
   recurrenceRule,
   holdOnReply,
-  sendAsInboxId,
 } = {}) => {
   if (!attachment) {
     return {
@@ -21,7 +20,6 @@ export const buildRecurringScheduledMessagePayload = ({
       remove_attachment: removeAttachment || undefined,
       recurrence_rule: recurrenceRule,
       hold_on_reply: holdOnReply,
-      send_as_inbox_id: sendAsInboxId || undefined,
     };
   }
 
@@ -47,7 +45,6 @@ export const buildRecurringScheduledMessagePayload = ({
   if (holdOnReply !== undefined) {
     payload.append('hold_on_reply', holdOnReply);
   }
-  if (sendAsInboxId) payload.append('send_as_inbox_id', sendAsInboxId);
 
   return payload;
 };

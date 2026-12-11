@@ -1,13 +1,14 @@
-# The hidden inbox each account keeps its WhatsApp group conversations in (#1050). A group has one
-# conversation in the account, kept here for as long as the group exists, whatever happens to the
-# real inboxes whose numbers are in it: turning the group on or off in one of them, deleting one,
-# converting one to another provider or its number leaving the group only changes who sees the
-# conversation (GroupAudience) and which numbers it is answered through (Whatsapp::Groups::SendAs).
+# The hidden inbox the releases from #1050 to #1129 kept each account's WhatsApp group conversations
+# in. Since checkpoint 4 (#1138) a group lives in its replicas (Whatsapp::Groups::Replicas), and this
+# inbox is only a staging area nobody sees: the group's row here carries its filing boundary, and a
+# group the upgrade has not moved yet (a failed move, or a restore from .156.1 or .177.1 still waiting,
+# Whatsapp::Groups::Replicas.standing) files here until it moves. Its conversations and the
+# conversations it held before the move stay, unseen (Account#conversations leaves them out), for the
+# rollback of the move (Whatsapp::Groups::ReplicaMigration::Rollback).
 #
-# It has no number, no agents, no bot, no working hours, no assignment and no automatic messages,
-# so nothing configured on a real inbox reaches a group's conversation. It is built on the API
-# channel, which talks to no provider, and Account#inboxes leaves it out, so no listing, settings
-# page, channel picker or inbox filter shows it. Reports do, through Account#inboxes_with_system.
+# It has no number, no agents, no bot, no working hours, no assignment and no automatic messages. It
+# is built on the API channel, which talks to no provider, and Account#inboxes leaves it out, so no
+# listing, settings page, channel picker or inbox filter shows it.
 module Whatsapp::Groups::SystemInbox
   # Nameless: code that prints an inbox straight from the model shows nothing internal (#1100).
   NAME = ''.freeze

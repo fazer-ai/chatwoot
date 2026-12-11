@@ -6,7 +6,9 @@ require Rails.root.join('db/migrate/20261205231847_add_whatsapp_groups_system_in
 # release left it, and migrated forward.
 RSpec.describe AddWhatsappGroupsSystemInbox do
   # The system inbox path this migration built; the move to replicas after it is #1134's own spec.
-  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
+  include_context 'with groups filed as the system inbox release did'
+
+  let(:account) { create(:account) }
   let(:owner_inbox) { baileys_inbox }
   let(:reply_inbox) { baileys_inbox }
   let(:hidden_inbox) { baileys_inbox }
@@ -58,12 +60,15 @@ RSpec.describe AddWhatsappGroupsSystemInbox do
   # Today's conversation broadcast adds the group reply notice (Whatsapp::Groups::ReplyNotice), which
   # reads `group_enabled`, a column that schema does not have and that release never computed, so it
   # is left out while they are written. The migrations create no conversation before the column
-  # exists, so this only concerns how the spec builds the old data.
+  # exists, so this only concerns how the spec builds the old data. Nor is a conversation of that
+  # release a replica, which today's code asks of the system inbox that schema does not have yet.
   def on_old_schema
     allow(Whatsapp::Groups::ReplyNotice).to receive(:reason_for).and_return(nil)
+    allow(Whatsapp::Groups::Replicas).to receive(:conversation?).and_return(false)
     yield
   ensure
     allow(Whatsapp::Groups::ReplyNotice).to receive(:reason_for).and_call_original
+    allow(Whatsapp::Groups::Replicas).to receive(:conversation?).and_call_original
   end
 
   it 'keeps a group on where it was owned or answered, moves its history and leaves the rest off' do

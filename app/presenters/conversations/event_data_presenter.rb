@@ -76,7 +76,7 @@ class Conversations::EventDataPresenter < SimpleDelegator
       priority: priority,
       waiting_since: waiting_since.to_i,
       **push_timestamps,
-      **group_audience_data,
+      **group_replica_data,
       **whatsapp_missing_data,
       **group_reply_data,
       **redirect_origin_data
@@ -90,19 +90,13 @@ class Conversations::EventDataPresenter < SimpleDelegator
     { group_reply_reason: Whatsapp::Groups::ReplyNotice.reason_for(self) }
   end
 
-  # Whether no number keeps the WhatsApp group any more, and the inboxes it is seen through
-  # (GroupAudience). Absent, rather than false, on everything that is not a group: the question does
-  # not apply there, and the conversation partial leaves it out on the same terms.
-  def group_audience_data
-    return {} unless group_type_group?
+  # A WhatsApp group's replica (Whatsapp::Groups::Replicas), with its unread rows, which the dashboard
+  # merges into the group's consolidated entry (Whatsapp::Groups::Consolidation). Absent on everything
+  # else, as in the conversation partial.
+  def group_replica_data
+    return {} unless group_type_group? && Whatsapp::Groups::Replicas.conversation?(self)
 
-    data = { group_disabled: group_disabled?, audience_inbox_ids: Conversations::ShownInbox.audience_ids(self, audience_inbox_ids) }
-    # Same as the conversation partial: a replica is answered through its own inbox.
-    return data unless Whatsapp::Groups::Replicas.conversation?(self)
-
-    # Its unread rows, which the dashboard merges into the group's consolidated entry
-    # (Whatsapp::Groups::Consolidation).
-    data.merge(group_replica: true, group_unread_keys: Whatsapp::Groups::Consolidation.unread_keys(__getobj__))
+    { group_replica: true, group_unread_keys: Whatsapp::Groups::Consolidation.unread_keys(__getobj__) }
   end
 
   # Same field, on the same terms, as the conversation partial: see the comment there.

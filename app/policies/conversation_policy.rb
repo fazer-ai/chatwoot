@@ -7,9 +7,9 @@ class ConversationPolicy < ApplicationPolicy
     administrator?
   end
 
-  # Never a group's system conversation once the group moved to replicas: it is kept only for a rollback.
+  # Never a conversation of the WhatsApp groups system inbox, which nobody sees (#1138).
   def show?
-    return false if Whatsapp::Groups::Replicas.retired_thread?(record)
+    return false if Whatsapp::Groups::SystemInbox.system?(record.inbox)
 
     administrator? || agent_bot? || agent_can_view_conversation?
   end
@@ -47,14 +47,12 @@ class ConversationPolicy < ApplicationPolicy
     user.is_a?(AgentBot)
   end
 
-  # Through any inbox the conversation is seen through (GroupAudience).
   def inbox_access?
-    user.inboxes.where(account_id: account&.id).exists?(id: record.audience_inbox_ids)
+    user.inboxes.where(account_id: account&.id).exists?(id: record.inbox_id)
   end
 
-  # Never to a WhatsApp group's conversation in the system inbox (GroupAudience.reached_by_teams).
   def team_access?
-    return false if record.team_id.blank? || Whatsapp::Groups::SystemInbox.system?(record.inbox)
+    return false if record.team_id.blank?
 
     user.teams.where(account_id: account&.id).exists?(id: record.team_id)
   end

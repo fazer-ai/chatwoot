@@ -244,7 +244,6 @@ const groupNumberIds = computed(() => {
   if (!isGroupConversation.value) return [];
   return groupNumberOrder({
     kept: keptGroupNumberOrder.get(currentChat.value?.id),
-    audienceInboxIds: currentChat.value?.audience_inbox_ids,
     messages: visibleMessages.value,
     hiddenInboxId: currentChat.value?.inbox_id,
   });

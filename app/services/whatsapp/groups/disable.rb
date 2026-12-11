@@ -1,8 +1,7 @@
-# Turns a WhatsApp group off in one inbox: agents who see it only through that inbox stop seeing it
-# (GroupAudience), and the other inboxes do not change. Nothing is resolved and the conversation
-# stays where it is, in the account's system inbox. Off in the last inbox, the conversation is seen
-# by administrators only, with the composer replaced by a notice, and nothing the group sends is
-# kept until it is turned on again (Whatsapp::Groups::Admission.kept?).
+# Turns a WhatsApp group off in one inbox: that inbox's replica stays, read only, with a notice in
+# place of the composer (Whatsapp::Groups::ReplyNotice), and the other inboxes do not change.
+# Nothing is resolved. Off in the last inbox, nothing the group sends is kept until it is turned on
+# again (Whatsapp::Groups::Admission.kept?).
 class Whatsapp::Groups::Disable
   attr_reader :contact_inbox
 
@@ -57,14 +56,23 @@ class Whatsapp::Groups::Disable
     end
   end
 
-  # Asked of the conversation policy, which knows teams and custom roles.
+  # Asked of the conversation policy, which knows teams and custom roles. A conversation the system
+  # inbox keeps is asked of the group's v3 audience (Whatsapp::Groups::UpgradeRestore::Audience), and
+  # only while the system inbox still holds the group: once the group moved to replicas, that
+  # conversation is kept untouched for a rollback (#1134).
   def self.release_unseen_assignees(group_contact)
-    group_contact.conversations.group_type_group.where.not(assignee_id: nil).find_each do |conversation|
+    conversations = group_contact.conversations.group_type_group.where.not(assignee_id: nil)
+    if Whatsapp::Groups::Replicas.moved?(group_contact)
+      conversations = conversations.where.not(inbox_id: Whatsapp::Groups::UpgradeRestore::Audience.system_inbox_ids)
+    end
+    conversations.includes(:inbox).find_each do |conversation|
       conversation.update!(assignee_id: nil) unless sees?(conversation.assignee, conversation)
     end
   end
 
   def self.sees?(user, conversation)
+    return Whatsapp::Groups::UpgradeRestore::Audience.sees?(user, conversation) if Whatsapp::Groups::SystemInbox.system?(conversation.inbox)
+
     account_user = AccountUser.find_by(account_id: conversation.account_id, user_id: user.id)
     return false if account_user.nil?
 

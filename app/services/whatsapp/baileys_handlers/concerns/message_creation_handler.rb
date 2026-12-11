@@ -97,7 +97,7 @@ module Whatsapp::BaileysHandlers::Concerns::MessageCreationHandler # rubocop:dis
       reserved, { source_id: raw_message_id }
     ) == :revoke
 
-    Whatsapp::Groups::SendAsDeleteJob.for(reserved).perform_later(reserved.id)
+    Messages::DeleteOnChannelJob.perform_later(reserved.id)
   end
 
   # Mirrors the Cloud provider (create_contact_messages): one message per shared

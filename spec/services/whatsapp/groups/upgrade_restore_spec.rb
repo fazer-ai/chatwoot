@@ -5,6 +5,7 @@ require 'rails_helper'
 # inbox held for it is moved into the group's one conversation in the system inbox (#1083).
 RSpec.describe Whatsapp::Groups::UpgradeRestore do
   include_context 'with a group in two inboxes'
+  include_context 'with groups filed as the system inbox release did'
 
   let(:agent) { create(:user, account: account, role: :agent) }
   let(:participant) { create(:contact, account: account, name: 'Participante', phone_number: '+5511988887777') }
@@ -57,14 +58,15 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(Contacts::SyncGroupJob).to have_received(:perform_later).with(group_contact, channel: first_inbox.channel, reroute: true)
     end
 
-    it 'moves the history into one conversation in the system inbox, seen through the inbox it is on in' do
+    it 'moves the history into one conversation in the system inbox, which nobody sees (#1138)' do
       restore
 
       expect(group_threads.where.not(inbox_id: system_inbox.id)).to be_empty
       thread = group_threads.sole
       expect(thread.inbox).to eq(system_inbox)
       expect(thread.contact_inbox).to eq(Whatsapp::Groups::SystemInbox.row_for(group_contact))
-      expect(visible(agent)).to include(thread)
+      expect(visible(agent)).not_to include(thread)
+      expect(visible(create(:user, account: account, role: :administrator))).not_to include(thread)
       expect(first_inbox.conversations.group_type_group).to be_empty
     end
 
@@ -326,14 +328,17 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     expect(newest.reload).to have_attributes(status: 'open', assignee: agent, inbox: system_inbox)
   end
 
-  it 'tells the open dashboards about the group conversation that now holds the history of a group nobody has on' do
+  # Since #1138 nobody sees a conversation of the system inbox, administrators included.
+  it 'tells no open dashboard about the group conversation that now holds the history of a group nobody has on' do
     create(:user, account: account, role: :administrator)
     thread_in(second_row)
     second_row.update!(group_left_at: 1.day.ago)
 
     restore
 
-    expect(ActionCableBroadcastJob).to have_been_enqueued.with(anything, 'conversation.updated', hash_including(id: group_threads.sole.display_id))
+    expect(group_threads.sole.inbox).to eq(system_inbox)
+    expect(ActionCableBroadcastJob).not_to have_been_enqueued
+      .with(anything, 'conversation.updated', hash_including(id: group_threads.sole.display_id))
   end
 
   it 'removes the file of a spare copy along with it' do
@@ -393,14 +398,16 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       expect(current.reload).to have_attributes(assignee: other_agent, team: old_team, status: 'open')
     end
 
-    it 'leaves no old conversation behind that would refuse a reply as if a 24-hour window had closed' do
+    # The conversation the group keeps is in the system inbox, where nothing is answered since #1138:
+    # the replica migration moves the group next.
+    it 'leaves no old conversation behind, and nothing answerable in the system inbox' do
       expect(Whatsapp::Groups::SendAs.reply_open(old_open)).to be(false)
 
       restore
 
       expect(Conversation.exists?(old_open.id)).to be(false)
       expect(Conversation.exists?(old_resolved.id)).to be(false)
-      expect(Whatsapp::Groups::SendAs.reply_open(current.reload)).to be(true)
+      expect(Whatsapp::Groups::SendAs.reply_open(current.reload)).to be(false)
     end
   end
 

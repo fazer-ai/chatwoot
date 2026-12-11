@@ -4,6 +4,7 @@ RSpec.describe Whatsapp::Groups::Admission do
   subject(:admission) { described_class.new(inbox: second_inbox, group_contact_inbox: second_row) }
 
   include_context 'with a group in two inboxes'
+  include_context 'with groups filed as the system inbox release did'
 
   let(:admin) { create(:user, account: account, role: :administrator) }
 
@@ -47,8 +48,10 @@ RSpec.describe Whatsapp::Groups::Admission do
   end
 
   it 'finds a message the group reserved the id for but has not confirmed' do
+    # Written by the system inbox release, which named the number a reply left through.
     reserved = create(:message, conversation: system_thread, account: account, inbox: system_row.inbox, message_type: :outgoing,
-                                sender: admin, sent_via_inbox_id: first_inbox.id, content_attributes: { pending_source_id: '3EB0RESERVED' })
+                                sender: admin, sent_via_inbox_id: first_inbox.id, content_attributes: { pending_source_id: '3EB0RESERVED' },
+                                provider_ingested: true)
 
     expect(admission.reserved_message('3EB0RESERVED')).to eq(reserved)
     expect(admission.stored_message('3EB0RESERVED')).to be_nil
@@ -117,8 +120,9 @@ RSpec.describe Whatsapp::Groups::Admission do
 
     it 'falls back to the number a message was sent through, then to a number still in the group, never the system inbox' do
       Whatsapp::Groups::Enable.new(contact_inbox: second_row).perform
+      # Written by the system inbox release, which named the number a reply left through.
       sent = create(:message, conversation: system_thread, account: account, inbox: system_row.inbox, message_type: :outgoing,
-                              sender: admin, sent_via_inbox_id: second_inbox.id)
+                              sender: admin, sent_via_inbox_id: second_inbox.id, provider_ingested: true)
       orphan = create(:message, conversation: sent.conversation, account: account, inbox: system_row.inbox,
                                 content_attributes: { described_class::DELIVERED_BY => 0 })
 

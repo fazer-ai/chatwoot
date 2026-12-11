@@ -31,7 +31,7 @@ module Conversations::FilterService::GroupConsolidation
   def consolidated_filter?
     return @consolidated_filter if defined?(@consolidated_filter)
 
-    @consolidated_filter = Whatsapp::Groups::Replicas.enabled?(@account) && !filter_selects_inbox?
+    @consolidated_filter = Whatsapp::Groups::Replicas.enabled? && !filter_selects_inbox?
   end
 
   def filter_selects_inbox?

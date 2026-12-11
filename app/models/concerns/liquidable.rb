@@ -14,7 +14,7 @@ module Liquidable
       'contact' => ContactDrop.new(conversation.contact),
       'agent' => UserDrop.new(sender || conversation.assignee),
       'conversation' => ConversationDrop.new(conversation),
-      'inbox' => InboxDrop.new(Conversations::ShownInbox.sending(self)),
+      'inbox' => InboxDrop.new(inbox),
       'account' => AccountDrop.new(conversation.account)
     }
   end

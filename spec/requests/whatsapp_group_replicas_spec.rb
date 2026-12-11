@@ -16,7 +16,7 @@ RSpec.describe 'WhatsApp group replicas', type: :request do
       patch "/api/v1/accounts/#{account.id}", params: { whatsapp_group_replicas: false }, headers: admin.create_new_auth_token, as: :json
       expect(response).to have_http_status(:success)
       expect(account.reload.settings).not_to have_key('whatsapp_group_replicas')
-      expect(Whatsapp::Groups::Replicas.enabled?(account)).to be(true)
+      expect(Whatsapp::Groups::Replicas.enabled?).to be(true)
     end
   end
 

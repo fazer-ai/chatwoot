@@ -1,5 +1,5 @@
 # The WhatsApp groups an inbox's number is in, and whether each is on here: a group that is on in
-# an inbox is seen by that inbox's agents (GroupAudience), and each inbox turns it on or off on
+# an inbox is seen by that inbox's agents in its replica there (Whatsapp::Groups::Replicas), and each inbox turns it on or off on
 # its own. Listing is open to whoever can see the inbox, in numbered pages of 25 with the totals of
 # the search; turning a group on or off, one or many at once, is for administrators. A group the
 # number left is not listed: it cannot be turned on here, and it is listed again when the number

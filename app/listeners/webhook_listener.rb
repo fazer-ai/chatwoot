@@ -194,7 +194,11 @@ class WebhookListener < BaseListener
                              secret: inbox.channel.secret, delivery_id: SecureRandom.uuid)
   end
 
+  # Nothing about the WhatsApp groups system inbox leaves the app (#1138): a group the upgrade has not
+  # moved yet still receives there, unseen.
   def deliver_webhook_payloads(payload, inbox)
+    return if Whatsapp::Groups::SystemInbox.system?(inbox)
+
     deliver_account_webhooks(payload, inbox.account)
     deliver_api_inbox_webhooks(payload, inbox)
   end

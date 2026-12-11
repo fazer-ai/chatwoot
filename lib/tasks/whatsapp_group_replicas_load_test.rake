@@ -1,7 +1,8 @@
-# Load test for WhatsApp group replicas (#1128). Builds two synthetic accounts with the shape of the
-# largest account served today and no real data, one with the replicas switch off (groups in the
-# system inbox) and one with it on, and measures ingestion, conversation list latency, conversation
-# open latency and table and index sizes in each.
+# Load test for WhatsApp group replicas (#1128). Builds a synthetic account with the shape of the
+# largest account served today and no real data, and measures ingestion, conversation list latency,
+# conversation open latency and table and index sizes. The arm that kept the groups in the system
+# inbox went with that path (#1138); its seed stays for the migration load test
+# (lib/tasks/whatsapp_group_replicas_migration_load_test.rake).
 #
 #   bundle exec rails whatsapp_groups:replica_load_test
 #
@@ -9,7 +10,7 @@
 # conversations of 8 messages), LIVE (40 live group messages per measured group), MEDIA_RATE (0.1).
 # Refuses to run in production. Writes the result as JSON to OUT when given.
 namespace :whatsapp_groups do
-  desc 'Synthetic load test of WhatsApp group replicas, switch off and on'
+  desc 'Synthetic load test of WhatsApp group replicas'
   task replica_load_test: :environment do
     abort 'Refusing to run in production' if Rails.env.production?
 
@@ -57,7 +58,6 @@ class WhatsappGroupReplicaLoadTest
     ENV['WHATSAPP_GROUPS_ENABLED'] = 'true'
     ActiveJob::Base.queue_adapter = :test
     results = { shape: shape }
-    results[:off] = measure(replicas: false)
     results[:on] = measure(replicas: true)
     report(results)
   end
@@ -95,7 +95,7 @@ class WhatsappGroupReplicaLoadTest
 
   def seed(replicas:)
     account = Account.create!(name: "Replica load test #{replicas ? 'on' : 'off'} #{SecureRandom.hex(3)}",
-                              settings: { 'whatsapp_group_replicas' => replicas })
+                              settings: {})
     inboxes = create_inboxes(account)
     groups = create_groups(account, inboxes)
     replicas ? seed_replicas(account, groups) : seed_system_inbox(account, groups)

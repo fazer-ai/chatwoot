@@ -1,5 +1,5 @@
 # The consolidated view of a WhatsApp group's replicas (#1127, checkpoint 2, #1131), on wherever the
-# replicas are (Whatsapp::Groups::Replicas.enabled?).
+# replicas are (Whatsapp::Groups::Replicas.enabled?: groups on for the installation).
 #
 # A person who sees two or more of a group's replicas sees the group once: one entry in a conversation
 # list that is not filtered by inbox, one timeline, and a panel with each replica's state. The
@@ -21,10 +21,10 @@ module Whatsapp::Groups::Consolidation
 
   module_function
 
-  # Whether this list is consolidated: the account files groups in replicas and the list is not
+  # Whether this list is consolidated: groups are on for the installation and the list is not
   # filtered by inbox.
-  def list?(account, params)
-    Whatsapp::Groups::Replicas.enabled?(account) && params[:inbox_id].blank?
+  def list?(params)
+    Whatsapp::Groups::Replicas.enabled? && params[:inbox_id].blank?
   end
 
   # The list with each group's replicas reduced to the one with the latest activity among those the
@@ -119,10 +119,8 @@ module Whatsapp::Groups::Consolidation
   end
 
   # The replicas the person may open in the consolidated view of `conversation`: itself and its
-  # siblings (Whatsapp::Groups::Replicas.siblings), the oldest inbox first. None in an account the
-  # internal rollout flag still keeps on the system inbox (Whatsapp::Groups::Replicas::SETTING).
+  # siblings (Whatsapp::Groups::Replicas.siblings), the oldest inbox first.
   def visible_replicas(conversation, user_context)
-    return [] unless Whatsapp::Groups::Replicas.enabled?(conversation.account)
     return [] unless Whatsapp::Groups::Replicas.conversation?(conversation)
 
     ([conversation] + Whatsapp::Groups::Replicas.siblings(conversation, user_context)).sort_by(&:inbox_id)
