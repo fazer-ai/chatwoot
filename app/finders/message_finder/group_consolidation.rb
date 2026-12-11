@@ -49,15 +49,34 @@ module MessageFinder::GroupConsolidation
   def consolidated_window(ids, cursor_sql)
     window = Message.where("messages.id IN (#{newest_rows_sql(ids, cursor_sql)})").where(single_row_per_group_message(ids))
                     .reorder('messages.created_at desc, messages.id desc').limit(MessageFinder::PAGE_LIMIT)
-                    .pluck(:id, :conversation_id)
+                    .pluck(:id, :conversation_id, :created_at, :group_message_content_id, :source_id)
     return Message.none if window.empty?
 
-    window_ids = window.map(&:first)
-    json_path = "(messages.content_attributes#>>'{}')::jsonb"
-    reactions = "(#{json_path}->>'is_reaction') = 'true' AND (#{json_path}->>'in_reply_to')::bigint IN (:ids)"
     base = conversation_messages.unscope(:where)
-    base.where(id: window_ids).or(base.where(conversation_id: window.map(&:last).uniq).where(reactions, ids: window_ids))
-        .reorder('messages.created_at asc, messages.id asc')
+    base.where(id: window.map(&:first)).or(window_reactions(base, ids, window)).reorder('messages.created_at asc, messages.id asc')
+  end
+
+  # The reactions to the page's rows and to the other replicas' own rows of the same group messages:
+  # a number reacting through "Send as" reacts to its replica's row (ReactionsController through
+  # Whatsapp::Groups::Consolidation.own_row). The rows are found by the indexed group message and
+  # WhatsApp id, and their reactions only in the conversations holding them and from the oldest row
+  # on, since a reaction comes after what it reacts to.
+  def window_reactions(base, replica_ids, window)
+    rows = window.map { |id, conversation_id, created_at| [id, conversation_id, created_at] } + sibling_rows(replica_ids, window)
+    json_path = "(messages.content_attributes#>>'{}')::jsonb"
+    base.where(conversation_id: rows.pluck(1).uniq)
+        .where('messages.created_at >= ?', rows.map(&:last).min)
+        .where("(#{json_path}->>'is_reaction') = 'true' AND (#{json_path}->>'in_reply_to')::bigint IN (:ids)", ids: rows.map(&:first))
+  end
+
+  def sibling_rows(replica_ids, window)
+    content_ids = window.filter_map { |row| row[3] }
+    source_ids = window.filter_map { |row| row[4] if row[3].nil? }
+    return [] if content_ids.empty? && source_ids.empty?
+
+    replica_rows = Message.where(conversation_id: replica_ids, private: false).where.not(id: window.map(&:first))
+    replica_rows.where(group_message_content_id: content_ids).or(replica_rows.where(source_id: source_ids))
+                .pluck(:id, :conversation_id, :created_at)
   end
 
   def newest_rows_sql(ids, cursor_sql)

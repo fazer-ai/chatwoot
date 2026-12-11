@@ -18,7 +18,7 @@ export function useMacroHotKeys() {
   const route = useRoute();
 
   const { orderedMacros } = useOrderedMacros();
-  const { execute, submitPendingAttributes, dismissPendingAttributes } =
+  const { executeOnChat, submitPendingAttributes, dismissPendingAttributes } =
     useMacroExecution();
   const { isFeatureFlagEnabled } = usePolicy();
 
@@ -50,8 +50,8 @@ export function useMacroHotKeys() {
       parent: 'execute_a_macro',
       section: t('COMMAND_BAR.SECTIONS.EXECUTE_MACRO'),
       icon: ICON_TOY_BRICK,
-      handler: () => {
-        pendingAttributes.value = execute(macro, currentChat.value.id);
+      handler: async () => {
+        pendingAttributes.value = await executeOnChat(macro, currentChat.value);
       },
     }));
 

@@ -14,6 +14,7 @@ import ReplyTopPanel from 'dashboard/components/widgets/WootWriter/ReplyTopPanel
 import GroupSendAsPicker from './GroupSendAsPicker.vue';
 import GroupReplicaSendAs from './GroupReplicaSendAs.vue';
 import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
+import { setGroupReplicaTarget } from 'dashboard/helper/groupConsolidation';
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import ReplyEmailHead from './ReplyEmailHead.vue';
 import ReplyBottomPanel from 'dashboard/components/widgets/WootWriter/ReplyBottomPanel.vue';
@@ -699,6 +700,21 @@ export default {
     sendingConversationId() {
       return this.sendingReplica?.id || this.conversationId;
     },
+    // A note answering a private note of another replica of a consolidated group is written in the
+    // note's own replica, whatever "Send as" holds and whether or not the replicas panel loaded: a
+    // note never leaves its inbox, and the quote only resolves inside the note's conversation. The
+    // server refuses it when the person cannot open that conversation.
+    noteReplyConversationId() {
+      if (!this.isPrivate || !this.inReplyTo?.private) return null;
+      const noteConversationId = this.inReplyTo.conversation_id;
+      if (
+        !noteConversationId ||
+        noteConversationId === this.sendingConversationId
+      ) {
+        return null;
+      }
+      return noteConversationId;
+    },
     sendingInboxId() {
       return this.sendingReplica?.inbox_id || this.inbox?.id;
     },
@@ -820,10 +836,23 @@ export default {
     },
   },
   watch: {
+    // The timeline's reactions follow the replica picked under "Send as" (reactionConversationId).
+    sendingReplica: {
+      handler(replica) {
+        if (this.currentChat?.id) {
+          setGroupReplicaTarget(this.currentChat.id, replica?.id ?? null);
+        }
+      },
+      immediate: true,
+    },
     currentChat(conversation, oldConversation) {
       if (oldConversation && oldConversation.id !== conversation.id) {
+        setGroupReplicaTarget(oldConversation.id, null);
         this.sendAsInboxId = null;
         this.sendAsResolved = false;
+        // The quote is the new chat's own, read before any early return below: a note quoted in the
+        // chat left would otherwise carry its replica (noteReplyConversationId) into this one.
+        this.fetchAndSetReplyTo();
         // Only update email fields when switching to a completely different conversation (by ID)
         // This prevents overwriting user input (e.g., CC/BCC fields) when performing actions
         // like self-assign or other updates that do not actually change the conversation context
@@ -1181,14 +1210,10 @@ export default {
       this.showMacrosMenu = value;
     },
     async onExecuteMacro(macro) {
-      const target = this.sendingConversationId;
-      // A sibling replica picked under "Send as" may not be in the list (the list holds the group's
-      // representative): it is loaded first, so the required-attributes check reads and merges its
-      // own saved attributes.
-      if (!this.$store.getters.getConversationById(target)) {
-        await this.$store.dispatch('getConversation', target);
-      }
-      const pending = this.macroExecution.execute(macro, target);
+      const pending = await this.macroExecution.executeOn(
+        macro,
+        this.sendingConversationId
+      );
       if (pending) {
         this.$refs.resolveAttributesModal?.open(
           pending.missing,
@@ -1606,6 +1631,9 @@ export default {
     // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
     // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
     setSendAsInPayload(original) {
+      if (original.private && this.noteReplyConversationId) {
+        return { ...original, conversationId: this.noteReplyConversationId };
+      }
       const payload = this.sendingReplica
         ? { ...original, conversationId: this.sendingReplica.id }
         : original;

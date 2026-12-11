@@ -5,12 +5,21 @@ import { findPendingMessageIndex, insertImported } from './helpers';
 import {
   betterGroupRow,
   dedupeGroupMessages,
+  sendAsReplicaId,
 } from 'dashboard/helper/groupConsolidation';
 
 // A group replica opened outside an inbox's own list is shown consolidated. The server answers with
 // the replica's plain timeline when the person sees no other replica of the group.
 export const isConsolidatedChat = (state, chat) =>
   chat?.group_replica === true && !state.currentInbox;
+
+// The conversation an action on `chat` runs on: in a consolidated view, the replica picked under
+// "Send as" (sendAsReplicaId), elsewhere `chat` itself.
+export const actionConversationId = (state, chat) => {
+  if (!chat) return null;
+  if (!isConsolidatedChat(state, chat)) return chat.id;
+  return sendAsReplicaId(chat, chat.consolidatedReplicas || []);
+};
 
 // A sibling's row goes in by time, the way ADD_MESSAGE files imported history: one older than the
 // first loaded message waits for the paging back unless the thread is loaded to its start, because
@@ -52,6 +61,16 @@ const ownRowSuperseded = (chat, message) => {
 // Runs before ADD_MESSAGE's own work. Keeps the unread rows of the replica and of the consolidated
 // entries that carry it up to date, and puts a sibling replica's row in the consolidated timeline
 // that is open. True when ADD_MESSAGE has nothing left to do.
+// A replica of the consolidated view open on `open`: one of its replicas, or, when the replicas
+// panel did not load, one whose rows the timeline already shows (a note answered in its own replica
+// lands there, failed or sent, and stays where the agent can retry it).
+const inOpenView = (state, open, conversationId) =>
+  open.consolidatedReplicaIds?.includes(conversationId) ||
+  (isConsolidatedChat(state, open) &&
+    (open.messages || []).some(
+      message => message.conversation_id === conversationId
+    ));
+
 export const routeGroupMessage = (state, message) => {
   const { conversation_id: conversationId, conversation } = message;
   const keys = conversation?.group_unread_keys;
@@ -86,7 +105,7 @@ export const routeGroupMessage = (state, message) => {
   const open = state.allConversations.find(
     chat => chat.id === state.selectedChatId
   );
-  if (!open?.consolidatedReplicaIds?.includes(conversationId)) return false;
+  if (!open || !inOpenView(state, open, conversationId)) return false;
   if (conversationId === open.id) return ownRowSuperseded(open, message);
 
   mergeSiblingRow(open, message);

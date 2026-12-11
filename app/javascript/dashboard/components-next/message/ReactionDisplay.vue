@@ -48,9 +48,11 @@ const groupedReactions = computed(() => {
     }
     groups[emoji].count += 1;
     const isMine =
-      (reaction.senderType === 'user' &&
-        reaction.senderId === props.currentUserId) ||
-      (reaction.messageType === 1 && reaction.senderId == null);
+      reaction.isMine !== undefined
+        ? reaction.isMine
+        : (reaction.senderType === 'user' &&
+            reaction.senderId === props.currentUserId) ||
+          (reaction.messageType === 1 && reaction.senderId == null);
     if (isMine) groups[emoji].isMine = true;
     groups[emoji].users.push({
       id: reaction.id,

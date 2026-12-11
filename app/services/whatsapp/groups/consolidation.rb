@@ -88,6 +88,32 @@ module Whatsapp::Groups::Consolidation
     end
   end
 
+  # The row `conversation` keeps for the group message that another replica's row `message_id`
+  # carries. A quote or a reaction picked in the consolidated view names the row shown, which can be
+  # a sibling's, and goes out through `conversation`, so it has to point at that replica's own row of
+  # the same message: by the group message both rows share, else, for a row not linked to it yet (a
+  # reply sent from the dashboard links only when the provider confirms it), by the WhatsApp id within
+  # the same group. Nil for anything else, a private note included: it stays in its replica.
+  def own_row(conversation, message_id)
+    return if message_id.blank? || !group_replica?(conversation)
+
+    shown = Message.where(account_id: conversation.account_id, private: false).find_by(id: message_id)
+    return if shown.nil?
+
+    by_content = conversation.messages.find_by(group_message_content_id: shown[:group_message_content_id]) if shown[:group_message_content_id]
+    by_content || same_group_row_by_source(conversation, shown)
+  end
+
+  # Only when the WhatsApp id names one row on each side: the cards of a multi-contact share all carry
+  # the share's id, so a match among them could quote another person's card.
+  def same_group_row_by_source(conversation, shown)
+    return if shown.source_id.blank? || shown.conversation.contact_id != conversation.contact_id
+    return if shown.conversation.messages.where(source_id: shown.source_id).count > 1
+
+    rows = conversation.messages.where(private: false, source_id: shown.source_id).where.not(id: shown.id).limit(2).to_a
+    rows.first if rows.one?
+  end
+
   def group_replica?(conversation)
     conversation.additional_attributes.to_h[ConversationGroupReplica::MARKER] == true
   end

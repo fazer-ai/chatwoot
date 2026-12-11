@@ -2,6 +2,10 @@ import {
   betterGroupRow,
   consolidateGroupReplicas,
   dedupeGroupMessages,
+  groupReplicaTarget,
+  reactionConversationId,
+  sendAsReplicaId,
+  setGroupReplicaTarget,
 } from '../groupConsolidation';
 
 const replica = (id, extra = {}) => ({
@@ -113,5 +117,57 @@ describe('dedupeGroupMessages', () => {
     const own = { id: 2, conversation_id: 10, group_content_key: 'g1' };
     expect(betterGroupRow(own, other, 10)).toBe(true);
     expect(dedupeGroupMessages([other, own], 10)).toEqual([own]);
+  });
+});
+
+describe('reactionConversationId', () => {
+  const chat = { id: 10 };
+  const replicas = [{ id: 10 }, { id: 20 }, { id: 30 }];
+
+  afterEach(() => setGroupReplicaTarget(10, null));
+
+  it('posts to the opened chat outside a consolidated view', () => {
+    setGroupReplicaTarget(10, 20);
+
+    expect(reactionConversationId(chat, { id: 1, conversation_id: 30 })).toBe(
+      10
+    );
+  });
+
+  it('goes through the replica picked under Send as, for a row of any replica', () => {
+    setGroupReplicaTarget(10, 20);
+
+    expect(
+      reactionConversationId(chat, { id: 1, conversation_id: 30 }, replicas)
+    ).toBe(20);
+    expect(groupReplicaTarget(10)).toBe(20);
+  });
+
+  it('ignores a pick that is not one of the view replicas', () => {
+    setGroupReplicaTarget(10, 99);
+
+    expect(sendAsReplicaId(chat, replicas)).toBe(10);
+  });
+
+  it("keeps a private note's reaction on the note's own replica", () => {
+    setGroupReplicaTarget(10, 20);
+
+    expect(
+      reactionConversationId(
+        chat,
+        { id: 1, private: true, conversation_id: 30 },
+        replicas
+      )
+    ).toBe(30);
+  });
+
+  it('forgets the pick when it is cleared', () => {
+    setGroupReplicaTarget(10, 20);
+    setGroupReplicaTarget(10, null);
+
+    expect(groupReplicaTarget(10)).toBeNull();
+    expect(
+      reactionConversationId(chat, { id: 1, conversation_id: 30 }, replicas)
+    ).toBe(10);
   });
 });
