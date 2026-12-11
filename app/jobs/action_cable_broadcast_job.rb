@@ -49,13 +49,17 @@ class ActionCableBroadcastJob < ApplicationJob
 
   def hidden?(conversation, data) = conversation.equal?(HIDDEN) || (conversation.nil? && about_group_system_inbox?(data))
 
-  # The payload names its inbox at the top (a conversation or a message) or one level down (typing, a
-  # notification's conversation).
+  # The payload names its inbox at the top (a conversation or a message), one level down (typing's
+  # conversation) or two (a notification's `notification.primary_actor`).
   def about_group_system_inbox?(data)
-    return false unless data.is_a?(Hash)
-
-    ids = [data, *data.values.grep(Hash)].filter_map { |part| part[:inbox_id] || part['inbox_id'] }.grep(Integer)
+    ids = inbox_ids_in(data, 3).grep(Integer)
     ids.any? && Inbox.exists?(id: ids, whatsapp_groups_system: true)
+  end
+
+  def inbox_ids_in(part, depth)
+    return [] unless part.is_a?(Hash) && depth.positive?
+
+    [part[:inbox_id] || part['inbox_id'], *part.values.flat_map { |value| inbox_ids_in(value, depth - 1) }].compact
   end
 
   def refreshed_data(conversation, event_name, data)

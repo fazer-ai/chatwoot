@@ -5,12 +5,13 @@ module MessageFilterHelpers
     incoming? || outgoing?
   end
 
+  # Never from the WhatsApp groups system inbox, which nothing outside the app hears about (#1138).
   def webhook_sendable?
-    incoming? || outgoing? || template?
+    (incoming? || outgoing? || template?) && !Whatsapp::Groups::SystemInbox.system?(inbox)
   end
 
   def slack_hook_sendable?
-    incoming? || outgoing? || template?
+    (incoming? || outgoing? || template?) && !Whatsapp::Groups::SystemInbox.system?(inbox)
   end
 
   def notifiable?

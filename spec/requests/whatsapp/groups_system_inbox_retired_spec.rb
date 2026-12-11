@@ -195,9 +195,10 @@ describe 'WhatsApp groups system inbox retired', type: :request do
     # An event an older worker queued about it, of any shape, reaches no one.
     it 'sends nothing from a queued creation, typing or notification about it' do
       allow(ActionCable.server).to receive(:broadcast)
+      notification = create(:notification, account: account, user: admin, primary_actor: kept, notification_type: :conversation_mention)
       payloads = { 'conversation.created' => kept.push_event_data.merge(account_id: account.id),
                    'conversation.typing_on' => { conversation: kept.push_event_data, account_id: account.id },
-                   'notification.created' => { primary_actor: kept.push_event_data, account_id: account.id } }
+                   'notification.created' => { notification: notification.push_event_data, unread_count: 1, count: 1, account_id: account.id } }
 
       payloads.each { |event, data| ActionCableBroadcastJob.new.perform([admin.pubsub_token], event, data) }
       expect(ActionCable.server).not_to have_received(:broadcast)
@@ -205,6 +206,38 @@ describe 'WhatsApp groups system inbox retired', type: :request do
       ActionCableBroadcastJob.new.perform([admin.pubsub_token], 'conversation.created',
                                           replica(inbox_x).push_event_data.merge(account_id: account.id))
       expect(ActionCable.server).to have_received(:broadcast).once
+    end
+
+    # A notification stored before the move is about a conversation nobody opens now.
+    it 'lists, fetches and delivers no notification about it, to an administrator either' do
+      hidden = create(:notification, account: account, user: admin, primary_actor: kept, notification_type: :conversation_mention)
+      shown = create(:notification, account: account, user: admin, primary_actor: replica(inbox_x), notification_type: :conversation_mention)
+      allow(Notification::EmailNotificationService).to receive(:new).and_call_original
+
+      listed = read("#{base}/notifications", admin).parsed_body.dig('data', 'payload').pluck('id')
+      expect(listed).to include(shown.id)
+      expect(listed).not_to include(hidden.id)
+      patch "#{base}/notifications/#{hidden.id}", params: { read_at: Time.current }, headers: admin.create_new_auth_token, as: :json
+      expect(response).to have_http_status(:not_found)
+      Notification::EmailNotificationJob.new.perform(hidden)
+      expect(Notification::EmailNotificationService).not_to have_received(:new)
+    end
+
+    # A group the upgrade has not moved yet still receives there: nothing of it leaves the app.
+    it 'sends nothing about it to webhooks, integration hooks or Slack unfurls' do
+      create(:webhook, account: account, url: 'https://example.com/hook', subscriptions: %w[message_created conversation_updated])
+      hook = create(:integrations_hook, account: account, app_id: 'slack')
+      message = kept.messages.last
+      event = Events::Base.new('message.created', Time.zone.now, message: message)
+
+      expect { WebhookListener.instance.message_created(event) }.not_to have_enqueued_job(WebhookJob)
+      expect { HookListener.instance.message_created(event) }.not_to have_enqueued_job(HookJob)
+      expect do
+        WebhookListener.instance.conversation_updated(Events::Base.new('conversation.updated', Time.zone.now, conversation: kept))
+      end.not_to have_enqueued_job(WebhookJob)
+      unfurl = Integrations::Slack::SlackLinkUnfurlService.new(params: {}, integration_hook: hook)
+      expect(unfurl.send(:find_conversation_by_id, kept.display_id)).to be_nil
+      expect(unfurl.send(:find_conversation_by_id, replica(inbox_x).display_id)).to eq(replica(inbox_x))
     end
 
     # An update queued before the group moved runs after it.
