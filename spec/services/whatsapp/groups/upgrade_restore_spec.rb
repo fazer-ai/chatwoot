@@ -480,7 +480,9 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
       with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { Internal::TriggerHourlyScheduledItemsJob.perform_now }
       with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { perform_enqueued_jobs(only: Whatsapp::Groups::UpgradeRestoreJob) }
 
-      expect(Conversation.where(contact_id: group_contact.id).sole.inbox).to eq(system_inbox)
+      # Restored into the system inbox, then moved on to replicas in the same run (#1134).
+      expect(Conversation.where(contact_id: group_contact.id, inbox: system_inbox).count).to eq(1)
+      expect(WhatsappGroupReplicaMigration.find_by!(group_contact_id: group_contact.id).replica_conversation_ids).to be_present
       expect(described_class).not_to be_deferred
     end
   end

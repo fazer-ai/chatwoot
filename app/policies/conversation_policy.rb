@@ -7,7 +7,10 @@ class ConversationPolicy < ApplicationPolicy
     administrator?
   end
 
+  # Never a group's system conversation once the group moved to replicas: it is kept only for a rollback.
   def show?
+    return false if Whatsapp::Groups::Replicas.retired_thread?(record)
+
     administrator? || agent_bot? || agent_can_view_conversation?
   end
 

@@ -33,14 +33,6 @@
           "LOGO_REMOVED": "Logo eliminado",
           "LOGO_ERROR": "No se pudo actualizar el logo"
         }
-      },
-      "WHATSAPP_GROUP_REPLICAS": {
-        "TITLE": "Grupos de WhatsApp por bandeja",
-        "NOTE": "Cada bandeja con el grupo activado tiene su propia conversación del grupo, con la asignación, el bot, las automatizaciones y los informes de esa bandeja. Se aplica a los grupos activados después de habilitarlo.",
-        "API": {
-          "SUCCESS": "Configuración actualizada",
-          "ERROR": "No se pudo actualizar la configuración"
-        }
       }
     },
     "UPDATE": {

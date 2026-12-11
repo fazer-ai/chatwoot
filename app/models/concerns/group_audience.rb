@@ -25,6 +25,18 @@ module GroupAudience
     # system inbox. A conversation of the group contact anywhere else is its own inbox's.
     scope :group_threads_on, lambda { |inbox_ids|
       group_type_group.where(inbox_id: GroupAudience.system_inbox_ids, contact_id: GroupAudience.group_contacts_on(inbox_ids))
+                      .where.not(contact_id: WhatsappGroupReplicaMigration.group_ids)
+    }
+
+    # The system conversations of groups moved to replicas (#1134), kept for a rollback and seen by
+    # nobody, administrators included.
+    scope :retired_group_threads, lambda {
+      group_type_group.where(inbox_id: GroupAudience.system_inbox_ids, contact_id: WhatsappGroupReplicaMigration.group_ids)
+    }
+    scope :without_retired_group_threads, lambda {
+      next all unless WhatsappGroupReplicaMigration.ready?
+
+      where.not(id: Conversation.unscoped.retired_group_threads.select(:id))
     }
 
     # What a team reaches: never a group's conversation in the system inbox, which is seen through the
@@ -43,6 +55,7 @@ module GroupAudience
     group_rows = visible_rows.where("contact_inboxes.inbox_id IN (#{inbox_ids_sql})").select(:contact_id).to_sql
     group_thread = "conversations.group_type = #{Conversation.group_types[:group]} AND " \
                    "conversations.inbox_id IN (#{system_inbox_ids.to_sql})"
+    group_thread += " AND conversations.contact_id NOT IN (#{WhatsappGroupReplicaMigration.group_ids.to_sql})" if WhatsappGroupReplicaMigration.ready?
     "(#{own} OR (#{group_thread} AND conversations.contact_id IN (#{group_rows})))"
   end
 

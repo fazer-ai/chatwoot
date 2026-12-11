@@ -45,6 +45,7 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     belongs_to :group_message_content, optional: true, inverse_of: :messages
 
     before_create :share_group_content!, if: :group_content_shareable?
+    validate :refuse_retired_group_thread, on: :create
     before_update :note_group_revoke, if: :group_shared?
     before_update :route_group_content_change, if: :group_shared?
     before_destroy :hand_off_group_content, prepend: true, if: :group_shared?
@@ -61,6 +62,14 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   end
 
   private
+
+  # A group moved to replicas (#1134) keeps its system conversation for a rollback only: nothing new is
+  # written there, reply or note, by anyone.
+  def refuse_retired_group_thread
+    return unless conversation && Whatsapp::Groups::Replicas.retired_thread?(conversation)
+
+    errors.add(:base, I18n.t('errors.whatsapp.group_thread_moved'))
+  end
 
   # A group message arriving in a replica, with the WhatsApp id it is shared by. Never a reaction,
   # which stays a row of its own, nor an activity line or a private note. Nor a placeholder for a

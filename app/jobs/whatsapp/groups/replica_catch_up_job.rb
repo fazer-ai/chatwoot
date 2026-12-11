@@ -1,0 +1,68 @@
+# Copies into the replicas of the groups moved by Whatsapp::Groups::ReplicaMigration whatever their
+# system conversation received after the move: during the deploy, a worker of the previous release
+# still files there. Enqueued by the migration and run hourly (Internal::TriggerHourlyScheduledItemsJob);
+# a group with nothing new costs one query. A WhatsApp message a replica already holds is not copied
+# again.
+class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
+  queue_as :low
+
+  def perform
+    return unless WhatsappGroupReplicaMigration.ready?
+
+    WhatsappGroupReplicaMigration.includes(:group_contact).find_each { |record| catch_up(record) }
+  end
+
+  private
+
+  def catch_up(record)
+    group_contact = record.group_contact
+    return if group_contact.nil?
+
+    threads = system_threads(record, group_contact)
+    return unless behind?(record, threads)
+
+    replicas = Conversation.where(id: record.replica_conversation_ids).includes(:contact_inbox).to_a
+    return move_again(record, group_contact) if replicas.empty?
+
+    copy_late(record, threads, replicas)
+  end
+
+  # The conversations the move recorded, and any an older worker opened in the system inbox after it
+  # (the group had no conversation there yet when it moved).
+  def system_threads(record, group_contact)
+    Conversation.where(id: record.system_conversation_ids)
+                .or(Conversation.where(contact_id: group_contact.id, inbox_id: GroupAudience.system_inbox_ids))
+                .order(:id).to_a
+  end
+
+  # Something an older worker filed in the system inbox after the last copy, a conversation it opened, or
+  # a reply it scheduled there (which writes no message).
+  def behind?(record, threads)
+    ids = threads.map(&:id)
+    (ids - record.system_conversation_ids).any? ||
+      Message.where(conversation_id: ids).exists?(['id > ?', record.copied_through_message_id.to_i]) ||
+      Whatsapp::Groups::ReplicaMigration::Schedules::OPEN.any? do |model, statuses|
+        model.where(conversation_id: ids, status: statuses).exists?(['created_at > ?', record.migrated_at])
+      end
+  end
+
+  # A group that moved with no conversation, so with no replica, and got one since: it moves again, whole.
+  # Its record is replaced in the move's own transaction, so a move that fails leaves it to the next run.
+  def move_again(_record, group_contact)
+    Whatsapp::Groups::ReplicaMigration.new(group_ids: [group_contact.id], again: true).perform
+  end
+
+  def copy_late(record, threads, replicas)
+    Whatsapp::Groups::SystemInbox.under_group_lock(record.group_contact) do
+      Conversation.transaction do
+        copier = Whatsapp::Groups::ReplicaMigration::Copier.new(record.group_contact, threads, rows: [], off: false)
+        copier.adopt(replicas)
+        copier.catch_up(after: record.copied_through_message_id)
+        Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, replicas)
+        Whatsapp::Groups::ReplicaMigration.disarm(threads.map(&:id))
+        record.update!(system_conversation_ids: threads.map(&:id),
+                       copied_through_message_id: copier.copied_through || record.copied_through_message_id)
+      end
+    end
+  end
+end

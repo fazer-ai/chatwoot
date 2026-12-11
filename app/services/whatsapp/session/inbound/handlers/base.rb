@@ -69,8 +69,8 @@ class Whatsapp::Session::Inbound::Handlers::Base
     admission = group_admission
     return own if admission&.system_row.nil?
 
-    # A message filed in this inbox's replica before the account turned replicas off stays there
-    # (Whatsapp::Groups::ReplicasOffJob), and its edits and revokes still find it.
+    # A message filed in this inbox's replica while the group was held by the system inbox stays
+    # there, and its edits and revokes still find it.
     group = group_messages(admission, source_id)
     group.exists? ? group : own
   end

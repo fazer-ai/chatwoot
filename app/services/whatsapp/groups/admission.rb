@@ -97,7 +97,9 @@ class Whatsapp::Groups::Admission
   def self.kept?(group_contact)
     return false if group_contact.blocked?
     return active_rows(group_contact).any?(&:group_enabled?) if Whatsapp::Groups::Replicas.group?(group_contact)
-    return false if Whatsapp::Groups::SystemInbox.row_for(group_contact).nil?
+    # A legacy group waiting for the upgrade's restore is kept where it was on: what arrives meanwhile
+    # is filed in the system inbox, where the restore merges the old threads (#system_row).
+    return false if Whatsapp::Groups::SystemInbox.row_for(group_contact).nil? && !awaiting_restore?(group_contact)
 
     active_rows(group_contact).any?(&:group_enabled?)
   end
@@ -170,7 +172,12 @@ class Whatsapp::Groups::Admission
   def system_row
     return @system_row if defined?(@system_row)
 
-    @system_row = Whatsapp::Groups::SystemInbox.row_for(group_contact)
+    @system_row = Whatsapp::Groups::SystemInbox.row_for(group_contact) ||
+                  (Whatsapp::Groups::SystemInbox.row_for!(group_contact) if self.class.awaiting_restore?(group_contact))
+  end
+
+  def self.awaiting_restore?(group_contact)
+    Whatsapp::Groups::Replicas.standing(group_contact) == :awaiting_restore
   end
 
   def system_inbox = system_row&.inbox

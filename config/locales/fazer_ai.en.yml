@@ -73,6 +73,7 @@ en:
       group_address_unknown: Not sent because this conversation does not record which WhatsApp group it belongs to.
       group_provider_unsupported: Not sent because this inbox's WhatsApp connection does not send to groups.
       send_as_not_allowed: This inbox can't send in this group. Pick an inbox whose number is in the group and that you have access to.
+      group_thread_moved: This group's conversation moved to the conversations of the inboxes it is on in. Reply there.
       group_replica_read_only: 'This group is read only in this inbox: it was turned off here, blocked, or this number left it.'
       send_as_no_longer_allowed: Not sent because the inbox it was sent as can no longer reply in this group.
       written_in_groups_archive: "Not sent: written in the WhatsApp groups inbox while this installation ran a version in which that inbox does not reach WhatsApp."

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_12_10_153427) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_10_200001) do
   create_schema "whatsapp_connector"
 
   # These extensions should be enabled to support this database
@@ -2187,6 +2187,19 @@ ActiveRecord::Schema[7.2].define(version: 2026_12_10_153427) do
     t.string "name"
     t.string "secret"
     t.index ["account_id", "url"], name: "index_webhooks_on_account_id_and_url", unique: true
+  end
+
+  create_table "whatsapp_group_replica_migrations", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "group_contact_id", null: false
+    t.bigint "system_conversation_ids", default: [], null: false, array: true
+    t.bigint "replica_conversation_ids", default: [], null: false, array: true
+    t.bigint "copied_through_message_id"
+    t.datetime "migrated_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_whatsapp_group_replica_migrations_on_account_id"
+    t.index ["group_contact_id"], name: "index_whatsapp_group_replica_migrations_on_group_contact_id", unique: true
   end
 
   create_table "working_hours", force: :cascade do |t|

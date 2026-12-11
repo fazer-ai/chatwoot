@@ -57,7 +57,9 @@ class Whatsapp::Groups::UpgradeRestore
   def group_ids
     with_threads = Conversation.group_type_group.where(inbox_id: real_inbox_ids).where.not(contact_id: replica_groups).select(:contact_id)
     groups = Contact.group_type_group
-    groups.where(id: with_threads).or(groups.where(id: kept_by_migration)).or(groups.where(id: split_in_system)).order(:id).pluck(:id)
+    # A group already moved to replicas (#1134) keeps its system conversations for a rollback, untouched.
+    groups.where(id: with_threads).or(groups.where(id: kept_by_migration)).or(groups.where(id: split_in_system))
+          .where.not(id: WhatsappGroupReplicaMigration.group_ids).order(:id).pluck(:id)
   end
 
   # A group filed in replicas (Whatsapp::Groups::Replicas) has threads in real inboxes and rows on
@@ -94,6 +96,7 @@ class Whatsapp::Groups::UpgradeRestore
   # must find its assignee where it was.
   def release_unseen_assignees(failed)
     conversations = Conversation.group_type_group.where(inbox_id: system_inbox_ids).where.not(assignee_id: nil)
+    conversations = conversations.where.not(contact_id: WhatsappGroupReplicaMigration.group_ids)
     conversations.where.not(contact_id: failed).includes(:assignee).find_each do |conversation|
       next if Whatsapp::Groups::Disable.sees?(conversation.assignee, conversation)
 

@@ -4,7 +4,8 @@ require 'rails_helper'
 # of the account's numbers writes in it lands there, resolved or not, and names the number it came
 # from.
 describe Whatsapp::Groups::Admission do
-  let(:account) { create(:account) }
+  # The system inbox path, kept until the move to replicas (#1134) is rolled out everywhere.
+  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
   let(:token) { 'valid_token' }
   let(:channel_x) { baileys_channel('+5511900000001', 'https://x.baileys.test') }
   let(:channel_y) { baileys_channel('+5511900000002', 'https://y.baileys.test') }
