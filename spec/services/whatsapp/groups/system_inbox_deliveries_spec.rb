@@ -34,6 +34,26 @@ describe 'Deliveries of a conversation in the WhatsApp groups system inbox' do #
     end
   end
 
+  describe 'an SLA mail' do
+    it 'renders nothing about the hidden conversation' do
+      sla_policy = create(:sla_policy, account: account)
+
+      AgentNotifications::ConversationNotificationsMailer.with(account: account).sla_missed_first_response(hidden, agent, sla_policy).deliver_now
+
+      expect(ActionMailer::Base.deliveries).to be_empty
+    end
+  end
+
+  describe 'a message an API client writes' do
+    it 'cannot claim to come from a moved group message' do
+      key = Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM
+      params = ActionController::Parameters.new(content: 'oi', content_attributes: { key => 1 }).permit!
+      message = Messages::MessageBuilder.new(agent, visible, params).perform
+
+      expect(message.content_attributes).not_to have_key(key)
+    end
+  end
+
   describe 'a transcript mail' do
     it 'sends nothing of the hidden conversation' do
       history_message(hidden)

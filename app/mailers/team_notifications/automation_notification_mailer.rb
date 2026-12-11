@@ -1,7 +1,6 @@
 class TeamNotifications::AutomationNotificationMailer < ApplicationMailer
   def conversation_creation(conversation, team, message)
     return unless smtp_config_set_or_development?
-    return if hidden_group_conversation?(conversation)
 
     @agents = team.team_members
     @conversation = conversation

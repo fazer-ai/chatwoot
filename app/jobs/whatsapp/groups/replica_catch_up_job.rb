@@ -64,24 +64,41 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
 
   # Under the group's lock, only into the replicas of the inboxes the group is still seen through, each
   # from its own filing boundary (#1142): turning the group off in an inbox, or back on, takes the same
-  # lock, and a live delivery there would not have been filed either.
+  # lock, and a live delivery there would not have been filed either. An inbox the group was turned on in
+  # since, with no replica yet, gets one when something was filed for it.
   def copy_late(record, threads, replicas)
     Whatsapp::Groups::SystemInbox.under_group_lock(record.group_contact) do
       Conversation.transaction do
-        open = seen_through(record.group_contact, replicas)
         copier = Whatsapp::Groups::ReplicaMigration::Copier.new(record.group_contact, threads, { rows: [], off: false })
+        open = destinations_now(record, threads, replicas, copier)
         copier.adopt(open, from_boundary: true)
         copier.catch_up(after: record.copied_through_message_id)
         Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, open)
         Whatsapp::Groups::ReplicaMigration.disarm(threads.map(&:id))
-        record.update!(system_conversation_ids: threads.map(&:id), replica_conversation_ids: (record.replica_conversation_ids | replicas.map(&:id)),
+        record.update!(system_conversation_ids: threads.map(&:id),
+                       replica_conversation_ids: record.replica_conversation_ids | (replicas + open).map(&:id),
                        copied_through_message_id: copier.copied_through || record.copied_through_message_id)
       end
     end
   end
 
-  def seen_through(group_contact, replicas)
-    rows = Whatsapp::Groups::UpgradeRestore::Audience.visible_rows.where(contact_id: group_contact.id).pluck(:id)
-    replicas.select { |replica| rows.include?(replica.contact_inbox_id) }
+  # The replicas of the inboxes the group is seen through now, read under the lock, plus one opened for
+  # each of them with none yet.
+  def destinations_now(record, threads, replicas, copier)
+    rows = Whatsapp::Groups::UpgradeRestore::Audience.visible_rows.where(contact_id: record.group_contact.id).to_a
+    open = replicas.select { |replica| rows.map(&:id).include?(replica.contact_inbox_id) }
+    open + missing(record, threads, rows, open).map { |row| copier.open_late(threads.last, row) }
+  end
+
+  # The rows the group is seen through with no replica, for which an older worker filed something sent
+  # from their filing boundary on.
+  def missing(record, threads, rows, open)
+    sent_at = Whatsapp::Groups::ReplicaMigration::Copier::SENT_AT.gsub('m.', 'messages.')
+    rows.reject { |row| open.any? { |replica| replica.contact_inbox_id == row.id } }.select do |row|
+      late = Message.where(conversation_id: threads.map(&:id)).where.not(message_type: :activity)
+                    .where('messages.id > ?', record.copied_through_message_id.to_i)
+      late = late.where("#{sent_at} >= ?", row.group_filed_since.floor) if row.group_filed_since
+      late.exists?
+    end
   end
 end

@@ -466,4 +466,121 @@ describe Whatsapp::Groups::ReplicaMigration do
       expect(WhatsappGroupReplicaMigration.find_by(group_contact_id: group.id).replica_conversation_ids).to include(y_live.id)
     end
   end
+
+  # Review round 3 of #1143.
+  describe 'the cases review round 3 found' do
+    def stamp(message, at)
+      message.update_columns(content_attributes: message.content_attributes.merge('external_created_at' => at.to_i)) # rubocop:disable Rails/SkipsModelValidations
+      message
+    end
+
+    it 'gives an inbox nothing sent before its filing boundary that an older worker filed late' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 2.hours.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      ContactInbox.where(inbox: inbox_x, contact: group).update_all(group_filed_since: 5.minutes.ago) # rubocop:disable Rails/SkipsModelValidations
+      stamp(system_message(thread, at: Time.current, source_id: 'SENT_WHILE_OFF', sender: author), 10.minutes.ago)
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(replica_in(inbox_x).messages.pluck(:source_id)).to eq(%w[S1])
+    end
+
+    it 'opens the replica of an inbox the group was turned on in, for the first message an older worker files for it' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      member(inbox_y).update_columns(group_filed_since: 10.minutes.ago) # rubocop:disable Rails/SkipsModelValidations
+      system_message(thread, at: 1.minute.ago, source_id: 'FIRST_Y', sender: author)
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(replica_in(inbox_y).messages.pluck(:source_id)).to eq(%w[FIRST_Y])
+      expect(WhatsappGroupReplicaMigration.find_by(group_contact_id: group.id).replica_conversation_ids).to include(replica_in(inbox_y).id)
+    end
+
+    it 'gives back what a replica of an inbox turned off before the move again received' do
+      x_row = member(inbox_x)
+      Whatsapp::Groups::SystemInbox.row_for!(group)
+      described_class.new.perform
+      live = Conversation.create!(account: account, inbox: inbox_x, contact: group, contact_inbox: x_row, group_type: :group)
+      replica_message(live, source_id: 'IN_X', sender: author, message_type: :incoming)
+      x_row.update_columns(group_enabled: false) # rubocop:disable Rails/SkipsModelValidations
+      member(inbox_y)
+      travel 1.minute do
+        system_message(system_thread, at: Time.current, source_id: 'OLD1', sender: author)
+        Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+      end
+
+      roll_back
+
+      system_rows = Message.where(inbox_id: Whatsapp::Groups::SystemInbox.find(account).id)
+      expect(system_rows.pluck(:source_id)).to include('IN_X', 'OLD1')
+    end
+
+    it 'gives back the edit and the file state of a message both workers filed' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      live = replica_message(replica_in(inbox_x), source_id: 'DUP1', sender: author, message_type: :incoming, content: 'original')
+      bare = system_message(thread, at: Time.current, source_id: 'DUP1', sender: author, content: 'original',
+                                    content_attributes: { 'is_unsupported' => true })
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+      live.group_message_content.update_columns(content: 'editada') # rubocop:disable Rails/SkipsModelValidations
+      live.update_columns(updated_at: 1.minute.from_now) # rubocop:disable Rails/SkipsModelValidations
+
+      roll_back
+
+      expect(bare.reload.content).to eq('editada')
+      expect(bare.content_attributes['is_unsupported']).to be_nil
+    end
+
+    it 'keeps the notes a rollback left in an inbox out of a later restore of the legacy history' do
+      member(inbox_x)
+      member(inbox_y)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica_message(replica_in(inbox_x), private: true, message_type: :outgoing, sender: admin, content: 'só de X')
+      roll_back
+
+      Whatsapp::Groups::HistoryMerge.new(group).perform
+
+      expect(Message.find_by!(content: 'só de X').conversation.inbox_id).to eq(inbox_x.id)
+    end
+
+    it 'takes a survey answer to the system conversation even when its replica stays for a note' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica = replica_in(inbox_x)
+      survey = replica_message(replica, message_type: :template, content_type: 'input_csat', sender: nil)
+      response = create(:csat_survey_response, account: account, conversation: replica, message: survey, contact: author)
+      replica_message(replica, private: true, message_type: :outgoing, sender: admin, content: 'só de X')
+
+      roll_back
+
+      expect(response.reload.conversation_id).to eq(response.message.conversation_id)
+      expect(response.conversation_id).to eq(thread.id)
+    end
+
+    it 'does not point a survey answer at a message another account owns, by a forged origin' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      foreign = create(:message)
+      survey = replica_message(replica_in(inbox_x), message_type: :template, content_type: 'input_csat', sender: nil,
+                                                    content_attributes: { Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM => foreign.id })
+      response = create(:csat_survey_response, account: account, conversation: replica_in(inbox_x), message: survey, contact: author)
+
+      roll_back
+
+      expect(response.reload.message_id).not_to eq(foreign.id)
+    end
+  end
 end

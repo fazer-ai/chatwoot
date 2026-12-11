@@ -25,6 +25,12 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
   # that row what changed through the replica (ReplicaMigration::Rollback).
   MIGRATED_FROM = 'group_migrated_from'.freeze
 
+  # When a message was sent: the provider's timestamp a live delivery keeps (`external_created_at`), else
+  # the row's time, which a history import dates to the send. By the second, which is all a WhatsApp
+  # timestamp carries, as Whatsapp::Groups::Admission#admits_history_at? compares it.
+  SENT_AT = "COALESCE(to_timestamp(NULLIF((m.content_attributes #>> '{}')::jsonb ->> 'external_created_at', '')::numeric), " \
+            'm.created_at)'.freeze
+
   attr_reader :copied_through
 
   # `targets` is ReplicaMigration#target_rows: the inbox rows that get a replica and whether the group is
@@ -78,6 +84,10 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
     @threads.each { |thread| @replicas[thread.id] = latest }
     @since = boundaries(latest) if from_boundary
   end
+
+  # Opens the replica of an inbox the group was turned on in after the move, for what an older worker
+  # filed for it since (Whatsapp::Groups::ReplicaCatchUpJob).
+  def open_late(thread, row) = open_replica(thread, row)
 
   private
 
@@ -188,8 +198,7 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
 
   def boundary_filter(replica)
     since = @since&.dig(replica.id)
-    # By the second, which is all a WhatsApp timestamp carries (Whatsapp::Groups::Admission#admits_history_at?).
-    since ? "AND m.created_at >= #{quote(since.floor)}" : ''
+    since ? "AND #{SENT_AT} >= #{quote(since.floor)}" : ''
   end
 
   def present_filter(replica)

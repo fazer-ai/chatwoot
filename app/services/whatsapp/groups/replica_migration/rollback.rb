@@ -28,6 +28,9 @@
 # Then the automation rules the move rewrote get their conditions back.
 class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/ClassLength
   MIGRATED_FROM = Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM
+  # A conversation a rollback left with an inbox's private notes only: a restore of the legacy history
+  # (Whatsapp::Groups::HistoryMerge) leaves it where it is, whether or not the group is on in that inbox.
+  ARCHIVE = 'group_rollback_notes'.freeze
   Audience = Whatsapp::Groups::UpgradeRestore::Audience
 
   # `group_ids` and `account_ids` limit it to some groups and to the rules of some accounts (the load test
@@ -60,7 +63,7 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
     @thread = nil
     @copied = {}
     @target = -> { @thread ||= threads.last || open_thread(group_contact) }
-    kept = Message.where(conversation_id: threads.map(&:id)).index_by(&:id)
+    kept = @kept = Message.where(conversation_id: threads.map(&:id)).index_by(&:id)
     sync_kept(record, kept, replicas)
     reclaim_files(kept, replicas)
     copy_back(record, threads, replicas)
@@ -130,10 +133,24 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
   # from (Copier::MIGRATED_FROM), from the replica that changed it last: its text is the shared record's,
   # which holds every edit. A private note or a card is matched to its own row, not by WhatsApp id.
   def sync_kept(record, kept, replicas)
-    changed_since(record, replicas).group_by { |copy| copy.content_attributes.to_h[MIGRATED_FROM].to_i }.each do |origin, copies|
+    copies = changed_since(record, replicas).group_by { |copy| copy.content_attributes.to_h[MIGRATED_FROM].to_i }
+    live_duplicates(kept, replicas).each { |origin, rows| (copies[origin] ||= []).concat(rows) }
+    copies.each do |origin, changed|
       row = kept[origin]
-      write_state(row, copies.max_by { |copy| [copy.updated_at, copy.id] }) if row
+      write_state(row, changed.max_by { |copy| [copy.updated_at, copy.id] }) if row
     end
+  end
+
+  # A message a newer worker filed in a replica and an older one in the system conversation too, which
+  # catch-up did not copy again (Copier#present_filter): the replica's own row is the one edited,
+  # deleted or given its file since, and its state goes to the system row of the same WhatsApp id.
+  def live_duplicates(kept, replicas)
+    by_source = kept.values.select { |row| row.source_id.present? }.group_by(&:source_id).transform_values { |rows| rows.first.id }
+    return {} if by_source.empty?
+
+    Message.where(conversation_id: replicas, source_id: by_source.keys, private: false).where.not(message_type: :activity)
+           .where.not("COALESCE((messages.content_attributes #>> '{}')::jsonb ? :key, false)", key: MIGRATED_FROM)
+           .includes(:group_message_content).group_by { |row| by_source[row.source_id] }
   end
 
   def changed_since(record, replicas)
@@ -227,8 +244,29 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
     rest.in_batches(of: 5_000).delete_all
     unmarked = Arel::Nodes::InfixOperation.new('-', Conversation.arel_table[:additional_attributes],
                                                Arel::Nodes.build_quoted(ConversationGroupReplica::MARKER))
-    Conversation.where(id: archives).update_all(additional_attributes: unmarked) # rubocop:disable Rails/SkipsModelValidations
+    archived = Arel::Nodes::InfixOperation.new('||', unmarked, Arel::Nodes.build_quoted({ ARCHIVE => true }.to_json))
+    Conversation.where(id: archives).update_all(additional_attributes: archived) # rubocop:disable Rails/SkipsModelValidations
+    move_message_dependents(archives)
     archives
+  end
+
+  # What hangs off a message that left a kept replica (a survey answer) follows the message's
+  # conversation, and a notification about it too: the replica keeps only what its notes have.
+  def move_message_dependents(archives)
+    connection = ActiveRecord::Base.connection
+    Whatsapp::Groups::HistoryMerge::Repoint.tables_with('conversation_id').each do |table|
+      next unless connection.column_exists?(table, :message_id)
+
+      connection.exec_update(<<~SQL.squish)
+        UPDATE #{table} AS t SET conversation_id = m.conversation_id FROM messages m
+        WHERE t.message_id = m.id AND t.conversation_id IN (#{archives.map { |id| Integer(id) }.join(', ')}) AND m.conversation_id <> t.conversation_id
+      SQL
+    end
+    connection.exec_update(<<~SQL.squish)
+      UPDATE notifications AS n SET primary_actor_id = m.conversation_id FROM messages m
+      WHERE n.primary_actor_type = 'Conversation' AND n.primary_actor_id IN (#{archives.map { |id| Integer(id) }.join(', ')})
+        AND n.secondary_actor_type = 'Message' AND n.secondary_actor_id = m.id AND m.conversation_id <> n.primary_actor_id
+    SQL
   end
 
   def restore_boundary(group_contact)
@@ -257,8 +295,8 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
   end
 
   def system_row_for(message)
-    origin = message.content_attributes.to_h[MIGRATED_FROM]
-    return origin.to_i if origin
+    origin = message.content_attributes.to_h[MIGRATED_FROM].to_i
+    return origin if @kept.key?(origin)
     return @copied[message.id] if @copied.key?(message.id)
 
     Message.where(conversation_id: @target.call.id, source_id: message.source_id).order(:id).pick(:id) if message.source_id.present?

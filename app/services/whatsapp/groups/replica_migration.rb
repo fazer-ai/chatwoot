@@ -134,6 +134,12 @@ class Whatsapp::Groups::ReplicaMigration
     record!(group_contact, threads, copier, first_move)
   end
 
+  # Moving again, every replica the group got since its first move, an inbox it was turned off in since
+  # included: a rollback gives back what they received (#1142). No release had replicas before the move.
+  def opened_since(group_contact, first_move)
+    first_move ? Conversation.group_replicas.where(contact_id: group_contact.id).pluck(:id) : []
+  end
+
   # When the group moved first, for a move again.
   def moved_at(group_contact)
     WhatsappGroupReplicaMigration.where(group_contact_id: group_contact.id).pick(:migrated_at) if @again
@@ -173,7 +179,8 @@ class Whatsapp::Groups::ReplicaMigration
     WhatsappGroupReplicaMigration.where(group_contact_id: group_contact.id).delete_all if @again
     WhatsappGroupReplicaMigration.create!(
       account_id: group_contact.account_id, group_contact_id: group_contact.id, system_conversation_ids: threads.map(&:id),
-      replica_conversation_ids: copier.replica_ids, copied_through_message_id: copier.copied_through, migrated_at: first_move || Time.current
+      replica_conversation_ids: copier.replica_ids | opened_since(group_contact, first_move),
+      copied_through_message_id: copier.copied_through, migrated_at: first_move || Time.current
     )
   end
 end

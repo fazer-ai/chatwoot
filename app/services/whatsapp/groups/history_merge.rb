@@ -72,7 +72,10 @@ class Whatsapp::Groups::HistoryMerge
                            .includes(:inbox).to_a
     only_notes = Message.where(conversation_id: threads.map(&:id)).reorder(nil).group(:conversation_id).having('BOOL_AND(private)')
                         .pluck(:conversation_id)
-    threads.reject { |thread| only_notes.include?(thread.id) && !on?(thread.inbox_id) }
+    threads.reject do |thread|
+      (only_notes.include?(thread.id) && !on?(thread.inbox_id)) ||
+        thread.additional_attributes.to_h[Whatsapp::Groups::ReplicaMigration::Rollback::ARCHIVE]
+    end
   end
 
   def extra_system_threads
