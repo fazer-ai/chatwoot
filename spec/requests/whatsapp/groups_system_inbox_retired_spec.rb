@@ -82,8 +82,9 @@ describe 'WhatsApp groups system inbox retired', type: :request do
       held = create(:reporting_event, account: account, inbox: system_inbox, conversation: kept, name: 'conversation_resolved', value: 60)
       moved = create(:reporting_event, account: account, inbox: inbox_x, conversation: replica(inbox_x), name: 'conversation_resolved', value: 60)
       no_inbox = create(:reporting_event, account: account, inbox: nil, conversation: nil, name: 'conversation_bot_handoff', value: 0)
+      merged = create(:reporting_event, account: account, inbox: inbox_y, conversation: kept, name: 'conversation_resolved', value: 60)
       expect(account.reporting_events).to contain_exactly(moved, no_inbox)
-      expect(account.reporting_events).not_to include(held)
+      expect(account.reporting_events).not_to include(held, merged)
 
       range = { metric: 'resolutions_count', type: 'account', since: 1.day.ago.to_i.to_s, until: 1.day.from_now.to_i.to_s }
       expect(read("/api/v2/accounts/#{account.id}/reports", admin, range).parsed_body.sum { |point| point['value'].to_i }).to eq(1)
@@ -152,6 +153,33 @@ describe 'WhatsApp groups system inbox retired', type: :request do
                          source_id: 'ECHO-1', provider_ingested: true)
       expect(echo).to be_valid
     end
+
+    # Its inbox's Api channel would hand a message to the email notification: the job sends nothing there.
+    it 'sends nothing from it on a reply job, and fails a reply an older release queued there' do
+      echo = Message.new(account: account, inbox: system_inbox, conversation: kept, content: 'do celular', message_type: :outgoing,
+                         source_id: 'ECHO-2')
+      queued = Message.new(account: account, inbox: system_inbox, conversation: kept, content: 'antes', message_type: :outgoing, sender: admin)
+      [echo, queued].each { |message| message.save!(validate: false) }
+      allow(Messages::SendEmailNotificationService).to receive(:new).and_call_original
+
+      [echo, queued].each { |message| SendReplyJob.new.perform(message.id) }
+
+      expect(Messages::SendEmailNotificationService).not_to have_received(:new)
+      expect(echo.reload.status).not_to eq('failed')
+      expect(queued.reload.status).to eq('failed')
+    end
+
+    # A group the upgrade has not moved yet still receives there, and its inbox is no inbox a rule names.
+    it 'is matched by no automation rule, without marking the rule broken' do
+      rule = create(:automation_rule, account: account, event_name: 'message_created',
+                                      conditions: [{ 'attribute_key' => 'inbox_id', 'filter_operator' => 'not_equal_to', 'values' => [inbox_y.id],
+                                                     'query_operator' => nil }],
+                                      actions: [{ 'action_name' => 'add_label', 'action_params' => ['x'] }])
+
+      expect(AutomationRules::ConditionsFilterService.new(rule, kept, {}).perform).to be(false)
+      expect(AutomationRules::ConditionsFilterService.new(rule, replica(inbox_x), {}).perform).to be_present
+      expect(rule.reload).to be_active
+    end
   end
 
   describe 'events' do
@@ -162,6 +190,21 @@ describe 'WhatsApp groups system inbox retired', type: :request do
       ActionCableListener.instance.conversation_updated(Events::Base.new(:'conversation.updated', Time.zone.now, conversation: kept))
 
       expect(ActionCableBroadcastJob).not_to have_received(:perform_later).with(include(admin.pubsub_token), anything, anything)
+    end
+
+    # An event an older worker queued about it, of any shape, reaches no one.
+    it 'sends nothing from a queued creation, typing or notification about it' do
+      allow(ActionCable.server).to receive(:broadcast)
+      payloads = { 'conversation.created' => kept.push_event_data.merge(account_id: account.id),
+                   'conversation.typing_on' => { conversation: kept.push_event_data, account_id: account.id },
+                   'notification.created' => { primary_actor: kept.push_event_data, account_id: account.id } }
+
+      payloads.each { |event, data| ActionCableBroadcastJob.new.perform([admin.pubsub_token], event, data) }
+      expect(ActionCable.server).not_to have_received(:broadcast)
+
+      ActionCableBroadcastJob.new.perform([admin.pubsub_token], 'conversation.created',
+                                          replica(inbox_x).push_event_data.merge(account_id: account.id))
+      expect(ActionCable.server).to have_received(:broadcast).once
     end
 
     # An update queued before the group moved runs after it.

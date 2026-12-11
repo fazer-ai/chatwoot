@@ -658,6 +658,16 @@ RSpec.describe AutomationRule do
       expect(rule.reload.conditions.pluck('filter_operator')).to eq(%w[equal_to does_not_contain])
     end
 
+    # An older web process can still write the alias while a deploy rolls out.
+    it 'reads an alias stored by another writer as the operator, and evaluates the rule' do
+      rule = create(:automation_rule, account: account, event_name: 'conversation_created', conditions: [condition('equal_to')],
+                                      actions: [{ 'action_name' => 'add_label', 'action_params' => ['x'] }])
+      rule.update_column(:conditions, [condition('contains')]) # rubocop:disable Rails/SkipsModelValidations
+
+      expect(rule.reload.conditions.first['filter_operator']).to eq('equal_to')
+      expect(AutomationRules::ConditionValidationService.new(rule).perform).to be(true)
+    end
+
     it 'does not discard armed waits when a client sends the alias of what is stored' do
       rule = create(:automation_rule, account: account, event_name: 'conversation_updated', execution_delay: 60,
                                       conditions: [condition('not_equal_to')], actions: [{ 'action_name' => 'add_label', 'action_params' => ['x'] }])

@@ -40,6 +40,23 @@ RSpec.describe RetireWhatsappGroupsSystemInbox do
       expect(untouched.reload.conditions.first['filter_operator']).to eq('equal_to')
     end
 
+    # The rollback of checkpoint 3 puts a rule back only while it reads exactly what the move left.
+    it 'writes the same operators in what the move of checkpoint 3 recorded it left, keeping what the rule was' do
+      before = [{ 'attribute_key' => 'inbox_id', 'filter_operator' => 'contains', 'values' => [inbox.id, 999], 'query_operator' => nil }]
+      left = [{ 'attribute_key' => 'inbox_id', 'filter_operator' => 'contains', 'values' => [inbox.id], 'query_operator' => nil }]
+      rule = rule_with(left)
+      InstallationConfig.create!(name: Whatsapp::Groups::ReplicaMigration::Rules::BACKUP,
+                                 value: { rule.id.to_s => { 'conditions' => before, 'active' => true,
+                                                            'migrated' => { 'conditions' => left, 'active' => false } } })
+
+      migrate(:up)
+      saved = InstallationConfig.find_by!(name: Whatsapp::Groups::ReplicaMigration::Rules::BACKUP).value[rule.id.to_s]
+
+      expect(saved['conditions']).to eq(before)
+      expect(saved['migrated']['conditions']).to eq(rule.reload.conditions)
+      expect(saved['migrated']['conditions'].first['filter_operator']).to eq('equal_to')
+    end
+
     it 'drops the cached unread counts of an account with a system inbox only' do
       Whatsapp::Groups::SystemInbox.for!(account)
       other = create(:account)

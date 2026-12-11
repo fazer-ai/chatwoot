@@ -1,6 +1,6 @@
 require 'json'
 
-class AutomationRules::ConditionsFilterService < FilterService
+class AutomationRules::ConditionsFilterService < FilterService # rubocop:disable Metrics/ClassLength
   ATTRIBUTE_MODEL = 'contact_attribute'.freeze
 
   def initialize(rule, conversation = nil, options = {})
@@ -26,7 +26,7 @@ class AutomationRules::ConditionsFilterService < FilterService
   # so a rule that gives the same result with every Captain condition unmet and met gives that result
   # whatever Captain would answer.
   def perform
-    return false unless rule_valid?
+    return false if group_system_inbox? || !rule_valid?
     return matches?({}) if captain_indexes.empty?
 
     unmet_result = matches?(captain_indexes.index_with(false))
@@ -40,6 +40,10 @@ class AutomationRules::ConditionsFilterService < FilterService
     Rails.logger.info "AutomationRules::ConditionsFilterService failed while processing rule #{@rule.id} for conversation #{@conversation.id}"
     false
   end
+
+  # No rule acts on a conversation of the WhatsApp groups system inbox (#1138): a group the upgrade has
+  # not moved yet still receives there, unseen, and its inbox is no inbox a rule names.
+  def group_system_inbox? = Whatsapp::Groups::SystemInbox.system?(@conversation&.inbox)
 
   def rule_valid?
     is_valid = AutomationRules::ConditionValidationService.new(@rule).perform

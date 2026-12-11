@@ -15,7 +15,7 @@ class ActionCableBroadcastJob < ApplicationJob
     return if members.blank? && widget_members.blank?
 
     conversation = latest_conversation(event_name, data)
-    return if conversation.equal?(HIDDEN)
+    return if hidden?(conversation, data)
 
     broadcast_to_members(members, event_name, conversation ? refreshed_data(conversation, event_name, data) : data)
     broadcast_to_members(widget_members, event_name, conversation ? refreshed_widget_data(conversation, data) : widget_data)
@@ -23,7 +23,8 @@ class ActionCableBroadcastJob < ApplicationJob
 
   # A conversation of the WhatsApp groups system inbox, which nobody sees since #1138 and
   # Account#conversations leaves out: an update queued before the group moved, or before a
-  # conversation became the group's (as .177.1 can leave them, #1097), is sent to no one.
+  # conversation became the group's (as .177.1 can leave them, #1097), is sent to no one. So is any
+  # other event about it (created, typing, a message, a notification) an older worker queued.
   HIDDEN = Object.new.freeze
 
   private
@@ -44,6 +45,17 @@ class ActionCableBroadcastJob < ApplicationJob
     raise ActiveRecord::RecordNotFound, "Couldn't find Conversation with display_id #{display_id}" unless hidden.exists?
 
     HIDDEN
+  end
+
+  def hidden?(conversation, data) = conversation.equal?(HIDDEN) || (conversation.nil? && about_group_system_inbox?(data))
+
+  # The payload names its inbox at the top (a conversation or a message) or one level down (typing, a
+  # notification's conversation).
+  def about_group_system_inbox?(data)
+    return false unless data.is_a?(Hash)
+
+    ids = [data, *data.values.grep(Hash)].filter_map { |part| part[:inbox_id] || part['inbox_id'] }.grep(Integer)
+    ids.any? && Inbox.exists?(id: ids, whatsapp_groups_system: true)
   end
 
   def refreshed_data(conversation, event_name, data)
