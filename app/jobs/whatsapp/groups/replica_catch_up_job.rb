@@ -21,10 +21,19 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
     threads = system_threads(record, group_contact)
     return unless behind?(record, threads)
 
-    replicas = Conversation.includes(:contact_inbox).where(id: record.replica_conversation_ids).to_a
-    return move_again(record, group_contact) if replicas.empty?
+    return move_again(record, group_contact) if record.replica_conversation_ids.empty?
+
+    replicas = destinations(record, group_contact)
 
     copy_late(record, threads, replicas)
+  end
+
+  # The replicas the move recorded, and those opened since (the group turned on in another inbox, a
+  # conversation of an inbox opened after one was resolved), told apart by id as Rollback does (#1142).
+  def destinations(record, group_contact)
+    Conversation.includes(:contact_inbox).where(id: record.replica_conversation_ids).to_a |
+      Conversation.includes(:contact_inbox).group_replicas.where(contact_id: group_contact.id)
+                  .where(conversations: { id: record.replica_conversation_ids.min.. }).to_a
   end
 
   # The conversations the move recorded, and any an older worker opened in the system inbox after it

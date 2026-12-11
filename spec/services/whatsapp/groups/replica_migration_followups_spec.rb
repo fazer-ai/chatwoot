@@ -323,7 +323,7 @@ describe Whatsapp::Groups::ReplicaMigration do
       Conversation.create!(account: account, inbox: seeded_row.inbox, contact: seeded, contact_inbox: seeded_row, group_type: :group)
       load_test = WhatsappGroupReplicaMigrationLoadTest.new
       allow(load_test).to receive_messages(seed_held_groups: [account, [{ contact: seeded, inboxes: [inbox_y] }]], analyze: nil, sizes: {},
-                                           database_size: 0, start_probe: Thread.new { nil }, report: nil, stats: {})
+                                           database_size: 0, start_probe: instance_double(Thread, join: nil), report: nil, stats: {})
       # Its timing hooks prepend to the move's classes for the rest of the process: not here.
       allow(load_test).to receive(:instrument_lock) do
         load_test.instance_variable_set(:@per_group, [])
@@ -335,6 +335,135 @@ describe Whatsapp::Groups::ReplicaMigration do
       expect(Conversation.exists?(existing.id)).to be(true)
       expect(WhatsappGroupReplicaMigration.where(group_contact_id: group.id)).to exist
       expect(WhatsappGroupReplicaMigration.where(group_contact_id: seeded.id)).not_to exist
+    end
+  end
+
+  # Review round 2 of #1143.
+  describe 'rolling back, the cases review found' do
+    def attach(message)
+      message.attachments.create!(account_id: account.id, file_type: :image,
+                                  file: Rack::Test::UploadedFile.new(Rails.root.join('spec/assets/avatar.png'), 'image/png'))
+    end
+
+    it 'keeps a note an integration wrote with an external id in its replica, out of the shared thread' do
+      member(inbox_x)
+      member(inbox_y)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica_message(replica_in(inbox_x), private: true, message_type: :outgoing, sender: admin, content: 'nota da integração', source_id: 'EXT1')
+
+      roll_back
+
+      expect(thread.messages.reload.where(content: 'nota da integração')).not_to exist
+      expect(Message.find_by!(content: 'nota da integração').conversation.inbox_id).to eq(inbox_x.id)
+    end
+
+    it 'keeps a note written in a replica between a move with no conversation and the move again' do
+      x_row = member(inbox_x)
+      Whatsapp::Groups::SystemInbox.row_for!(group)
+      described_class.new.perform
+      live = Conversation.create!(account: account, inbox: inbox_x, contact: group, contact_inbox: x_row, group_type: :group)
+      replica_message(live, private: true, message_type: :outgoing, sender: admin, content: 'entre as duas')
+      travel 1.minute do
+        system_message(system_thread, at: Time.current, source_id: 'OLD1', sender: author)
+        Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+      end
+
+      roll_back
+
+      expect(Message.find_by!(content: 'entre as duas').conversation_id).to eq(live.id)
+    end
+
+    it 'gives back the file a newer worker filed with a message an older one filed without it' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      live = replica_message(replica_in(inbox_x), source_id: 'MEDIA2', sender: author, message_type: :incoming, content: nil)
+      file = attach(live)
+      bare = system_message(thread, at: Time.current, source_id: 'MEDIA2', sender: author, content: nil)
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      expect(Attachment.where(message_id: bare.id).pluck(:id)).to eq([file.id])
+    end
+
+    it 'points what hangs off a replica message at its system row' do
+      member(inbox_x)
+      thread = system_thread
+      origin = system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      copy = replica_in(inbox_x).messages.find_by!(source_id: 'S1')
+      survey = replica_message(replica_in(inbox_x), message_type: :template, content_type: 'input_csat', sender: nil)
+      response = create(:csat_survey_response, account: account, conversation: replica_in(inbox_x), message: survey, contact: author)
+      notification = create(:notification, account: account, user: admin, primary_actor: replica_in(inbox_x), secondary_actor: copy)
+
+      roll_back
+
+      expect(response.reload.message.conversation_id).to eq(thread.id)
+      expect(notification.reload.secondary_actor_id).to eq(origin.id)
+    end
+
+    it 'restores on the system row a reply retried and sent through a replica' do
+      member(inbox_x)
+      thread = system_thread
+      queued = system_message(thread, at: 1.hour.ago, message_type: :outgoing, sender: admin, content: 'resposta', status: :failed)
+      described_class.new.perform
+      copy = described_class.copies_of(queued).first
+      attributes = copy.content_attributes.slice(*Api::V1::Accounts::Conversations::MessagesController::RETRY_KEPT_CONTENT_ATTRIBUTES)
+      expect(attributes).to include(Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM => queued.id)
+      copy.update_columns(source_id: 'SENT1', status: Message.statuses[:sent], content_attributes: attributes, updated_at: 1.minute.from_now) # rubocop:disable Rails/SkipsModelValidations
+
+      roll_back
+
+      expect(queued.reload).to have_attributes(source_id: 'SENT1', status: 'sent')
+      expect(thread.messages.where(source_id: 'SENT1').count).to eq(1)
+    end
+  end
+
+  describe 'catching up, the cases review found' do
+    it 'reuses a replica a history import dated before the first move' do
+      x_row = member(inbox_x)
+      Whatsapp::Groups::SystemInbox.row_for!(group)
+      described_class.new.perform
+      imported = Conversation.create!(account: account, inbox: inbox_x, contact: group, contact_inbox: x_row, group_type: :group,
+                                      created_at: 2.days.ago)
+      system_message(system_thread, at: Time.current, source_id: 'OLD1', sender: author)
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(replicas.where(inbox_id: inbox_x.id).pluck(:id)).to eq([imported.id])
+    end
+
+    it 'moving again, gives an inbox only what came after its filing boundary' do
+      member(inbox_x)
+      Whatsapp::Groups::SystemInbox.row_for!(group)
+      described_class.new.perform
+      system_message(system_thread, at: 10.minutes.ago, source_id: 'WHILE_OFF', sender: author)
+      system_message(Conversation.where(contact_id: group.id).last, at: 1.minute.ago, source_id: 'AFTER', sender: author)
+      ContactInbox.where(inbox: inbox_x, contact: group).update_all(group_filed_since: 5.minutes.ago) # rubocop:disable Rails/SkipsModelValidations
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(replica_in(inbox_x).messages.pluck(:source_id)).to eq(%w[AFTER])
+    end
+
+    it 'copies into the replica of an inbox the group was turned on in after the move' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      y_row = member(inbox_y)
+      y_row.update_columns(group_filed_since: 10.minutes.ago) # rubocop:disable Rails/SkipsModelValidations
+      y_live = Conversation.create!(account: account, inbox: inbox_y, contact: group, contact_inbox: y_row, group_type: :group)
+      system_message(thread, at: 1.minute.ago, source_id: 'LATE', sender: author)
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(y_live.messages.pluck(:source_id)).to eq(%w[LATE])
+      expect(WhatsappGroupReplicaMigration.find_by(group_contact_id: group.id).replica_conversation_ids).to include(y_live.id)
     end
   end
 end

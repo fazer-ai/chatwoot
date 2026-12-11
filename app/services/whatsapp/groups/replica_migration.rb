@@ -107,17 +107,18 @@ class Whatsapp::Groups::ReplicaMigration
   end
 
   def migrate(group_contact)
+    first_move = moved_at(group_contact)
     system_inbox = Whatsapp::Groups::SystemInbox.find(group_contact.account)
     threads = Conversation.where(inbox_id: system_inbox.id, contact_id: group_contact.id).order(:id).to_a
     rows = target_rows(group_contact, threads.any?)
 
     Conversation.transaction do
-      copier = Whatsapp::Groups::ReplicaMigration::Copier.new(group_contact, threads, rows, reuse_since: moved_at(group_contact))
+      copier = Whatsapp::Groups::ReplicaMigration::Copier.new(group_contact, threads, rows, again: first_move.present?)
       copier.copy_history
       Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) do
         raise TargetsChanged unless same_targets?(rows, target_rows(group_contact, threads.any?))
 
-        cut_over(group_contact, threads, rows[:rows], copier)
+        cut_over(group_contact, threads, rows[:rows], copier, first_move)
       end
     end
     Whatsapp::Groups::Replicas.forget(group_contact)
@@ -125,12 +126,12 @@ class Whatsapp::Groups::ReplicaMigration
 
   # Under the group's lock: what the system inbox received meanwhile, the scheduled replies, the
   # automation runs left waiting, the filing boundary, and the record that switches the group over.
-  def cut_over(group_contact, threads, rows, copier)
+  def cut_over(group_contact, threads, rows, copier, first_move)
     copier.catch_up
     Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, Conversation.where(id: copier.replica_ids).to_a)
     self.class.disarm(threads.map(&:id))
     carry_boundary(group_contact, rows)
-    record!(group_contact, threads, copier)
+    record!(group_contact, threads, copier, first_move)
   end
 
   # When the group moved first, for a move again.
@@ -139,8 +140,10 @@ class Whatsapp::Groups::ReplicaMigration
   end
 
   def same_targets?(chosen, now)
-    chosen[:off] == now[:off] && chosen[:rows].map(&:id) == now[:rows].map(&:id)
+    chosen[:off] == now[:off] && boundaries(chosen) == boundaries(now)
   end
+
+  def boundaries(targets) = targets[:rows].map { |row| [row.id, row.group_filed_since&.to_i] }
 
   # The rows of the inboxes that get a replica, and whether the group is off in all of them.
   def target_rows(group_contact, any_thread)
@@ -164,11 +167,13 @@ class Whatsapp::Groups::ReplicaMigration
                 .update_all(group_filed_since: since) # rubocop:disable Rails/SkipsModelValidations
   end
 
-  def record!(group_contact, threads, copier)
+  # Moving again keeps the time of the first move: what a replica received from then on is what a
+  # rollback gives back (#1142).
+  def record!(group_contact, threads, copier, first_move)
     WhatsappGroupReplicaMigration.where(group_contact_id: group_contact.id).delete_all if @again
     WhatsappGroupReplicaMigration.create!(
       account_id: group_contact.account_id, group_contact_id: group_contact.id, system_conversation_ids: threads.map(&:id),
-      replica_conversation_ids: copier.replica_ids, copied_through_message_id: copier.copied_through, migrated_at: Time.current
+      replica_conversation_ids: copier.replica_ids, copied_through_message_id: copier.copied_through, migrated_at: first_move || Time.current
     )
   end
 end

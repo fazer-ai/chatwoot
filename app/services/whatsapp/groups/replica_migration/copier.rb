@@ -29,10 +29,12 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
 
   # `targets` is ReplicaMigration#target_rows: the inbox rows that get a replica and whether the group is
   # off in all of them.
-  # `reuse_since`: a group moving again (ReplicaCatchUpJob#move_again) takes the replica a newer worker
-  # opened in an inbox after its first move, rather than a second one there.
-  def initialize(group_contact, threads, targets, reuse_since: nil)
-    @reuse_since = reuse_since
+  # `again`: a group moving again (ReplicaCatchUpJob#move_again), which moved first with no conversation.
+  # Its replicas are those a newer worker opened since, whatever date a history import gave them (no
+  # release had replicas before the move), and each inbox takes only what came from its filing boundary
+  # on, as a live delivery there would (#1142).
+  def initialize(group_contact, threads, targets, again: false)
+    @again = again
     @group_contact = group_contact
     @threads = threads
     @rows = targets[:rows]
@@ -55,6 +57,7 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
         reused || open_replica(thread, row)
       end
     end
+    @since = boundaries(@replicas.values.flatten) if @again
     copy(after: 0, skip_present: false)
   end
 
@@ -177,7 +180,11 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
     point_replies(replica, first_new)
   end
 
-  def boundaries(replicas) = replicas.to_h { |replica| [replica.id, replica.contact_inbox&.group_filed_since] }
+  # Read now, not from a row loaded before the group's lock was taken.
+  def boundaries(replicas)
+    since = ContactInbox.where(id: replicas.map(&:contact_inbox_id)).pluck(:id, :group_filed_since).to_h
+    replicas.to_h { |replica| [replica.id, since[replica.contact_inbox_id]] }
+  end
 
   def boundary_filter(replica)
     since = @since&.dig(replica.id)
@@ -280,12 +287,12 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
                .group_by(&:first).transform_values { |pairs| pairs.map(&:last).min }
   end
 
-  # The latest replica opened since `reuse_since` in each of the target rows, by row id.
+  # The latest replica of each of the target rows, by row id, when moving again.
   def live_replicas
-    return {} if @reuse_since.nil?
+    return {} unless @again
 
     Conversation.group_replicas.where(contact_id: group_contact.id, contact_inbox_id: @rows.map(&:id))
-                .where('conversations.created_at > ?', @reuse_since).order(:id).index_by(&:contact_inbox_id)
+                .order(:id).index_by(&:contact_inbox_id)
   end
 
   def open_replica(thread, row)

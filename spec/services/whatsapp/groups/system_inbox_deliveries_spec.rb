@@ -44,6 +44,19 @@ describe 'Deliveries of a conversation in the WhatsApp groups system inbox' do #
     end
   end
 
+  describe 'an email continuity reply' do
+    it 'sends nothing of the hidden conversation, with or without a summary' do
+      group.update!(email: 'grupo@example.test')
+      queued = history_message(hidden, message_type: :outgoing)
+
+      ConversationReplyMailer.with(account: account).reply_with_summary(hidden, queued.id).deliver_now
+      ConversationReplyMailer.with(account: account).reply_without_summary(hidden, queued.id).deliver_now
+      ConversationReplyMailer.with(account: account).email_reply(queued).deliver_now
+
+      expect(ActionMailer::Base.deliveries).to be_empty
+    end
+  end
+
   describe 'an integration job' do
     it 'hands nothing of the hidden conversation to LeadSquared' do
       hook = build(:integrations_hook, app_id: 'leadsquared', account: account, settings: { access_key: 'key', secret_key: 'secret' })

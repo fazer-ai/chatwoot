@@ -11,6 +11,7 @@ class ConversationReplyMailer < ApplicationMailer # rubocop:disable Metrics/Clas
 
   def reply_with_summary(conversation, last_queued_id)
     return unless smtp_config_set_or_development?
+    return if hidden_group_conversation?(conversation)
 
     init_conversation_attributes(conversation)
     return if conversation_already_viewed?
@@ -24,6 +25,7 @@ class ConversationReplyMailer < ApplicationMailer # rubocop:disable Metrics/Clas
 
   def reply_without_summary(conversation, last_queued_id)
     return unless smtp_config_set_or_development?
+    return if hidden_group_conversation?(conversation)
 
     init_conversation_attributes(conversation)
     return if conversation_already_viewed?
@@ -36,6 +38,8 @@ class ConversationReplyMailer < ApplicationMailer # rubocop:disable Metrics/Clas
   end
 
   def email_reply(message)
+    return if hidden_group_conversation?(message.conversation)
+
     init_conversation_attributes(message.conversation)
     return unless smtp_config_set_or_development? || email_smtp_enabled? || (email_imap_enabled? && email_oauth_enabled?)
 

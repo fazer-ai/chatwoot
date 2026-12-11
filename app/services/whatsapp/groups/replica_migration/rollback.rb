@@ -67,6 +67,7 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
     Message.where(conversation_id: threads.map(&:id)).where.not(group_message_content_id: nil)
            .update_all(group_message_content_id: nil) # rubocop:disable Rails/SkipsModelValidations
     move_schedules(replicas)
+    repoint_messages(record, replicas)
     archives = keep_notes(record, replicas)
     remove_replicas(replicas - archives)
     restore_boundary(group_contact)
@@ -97,13 +98,14 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
   end
 
   # What the replicas hold that the system conversation does not: each WhatsApp message once (its
-  # own inbox's row over an echo), and the notes and other rows with no WhatsApp id written after the move.
+  # own inbox's row over an echo), and the other rows with no WhatsApp id written after the move.
   def rows_to_copy(record, threads, replicas)
-    candidates = Message.where(conversation_id: replicas).where.not(message_type: :activity)
+    # A private note written after the move stays in its replica (#keep_notes), with an external id too.
+    candidates = Message.where(conversation_id: replicas, private: false).where.not(message_type: :activity)
                         .where.not("COALESCE((messages.content_attributes #>> '{}')::jsonb ? :key, false)", key: MIGRATED_FROM)
                         .includes(:group_message_content).order(:created_at, :id)
     with_id, without_id = candidates.partition { |row| row.source_id.present? }
-    (fresh(with_id, known_source_ids(threads)) + without_id.select { |row| row.created_at > record.migrated_at && !row.private })
+    (fresh(with_id, known_source_ids(threads)) + without_id.select { |row| row.created_at > record.migrated_at })
       .sort_by { |row| [row.created_at, row.id] }
   end
 
@@ -143,8 +145,9 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
   def write_state(row, copy)
     attributes = copy.content_attributes.to_h.except(Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR, MIGRATED_FROM, 'in_reply_to')
     attributes['in_reply_to'] = row.content_attributes['in_reply_to'] if row.content_attributes.to_h.key?('in_reply_to')
+    # A reply retried through the replica and sent there is that send (#1142): its WhatsApp id with it.
     row.update_columns(content: copy.content, processed_message_content: copy.processed_message_content, # rubocop:disable Rails/SkipsModelValidations
-                       content_attributes: attributes, status: copy.status_before_type_cast)
+                       content_attributes: attributes, status: copy.status_before_type_cast, source_id: copy.source_id.presence || row.source_id)
     # Deleted through the replica, which let go of the shared record and so of the file the system row
     # holds for it (#1142).
     Attachment.where(message_id: row.id).find_each(&:destroy!) if attributes['deleted']
@@ -162,13 +165,60 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
 
       Attachment.where(message_id: copy.id).update_all(message_id: row.id) # rubocop:disable Rails/SkipsModelValidations
     end
+    reclaim_live_files(kept, replicas)
+  end
+
+  # A message a newer worker filed with its file in a replica and an older one filed without it in the
+  # system conversation: catch-up did not copy it again (Copier#present_filter), so its file is on the
+  # replica's own row, which goes. The system row of the same WhatsApp id takes it.
+  def reclaim_live_files(kept, replicas)
+    by_source = kept.values.select { |row| row.source_id.present? }.group_by(&:source_id).transform_values(&:first)
+    return if by_source.empty?
+
+    Message.where(conversation_id: replicas, id: Attachment.select(:message_id), source_id: by_source.keys)
+           .where.not("COALESCE((messages.content_attributes #>> '{}')::jsonb ? :key, false)", key: MIGRATED_FROM).find_each do |holder|
+      row = by_source[holder.source_id]
+      next if row.content_attributes.to_h['deleted'] || Attachment.exists?(message_id: row.id)
+
+      Attachment.where(message_id: holder.id).update_all(message_id: row.id) # rubocop:disable Rails/SkipsModelValidations
+    end
+  end
+
+  # What points at a replica's row about to go (a survey answer, a notification, a call) points at the
+  # system row of the same message, as HistoryMerge::Duplicates#repoint does (#1142). Only the rows
+  # something points at are looked up: a group's history is tens of thousands of rows.
+  def repoint_messages(record, replicas)
+    gone = Message.where(conversation_id: replicas).where.not(id: kept_notes(record, replicas).select(:id))
+    mapping = referenced(gone).filter_map { |message| (to = system_row_for(message)) && [message.id, to] }.to_h
+    return if mapping.empty?
+
+    repoint = Whatsapp::Groups::HistoryMerge::Repoint
+    repoint.tables_with('message_id', except: %w[attachments]).each { |table| repoint.remap(table, 'message_id', mapping, on_conflict: :drop) }
+    %w[primary secondary].each do |actor|
+      repoint.remap('notifications', "#{actor}_actor_id", mapping, scope: "t.#{actor}_actor_type = 'Message'")
+    end
+  end
+
+  def referenced(rows)
+    repoint = Whatsapp::Groups::HistoryMerge::Repoint
+    ids = repoint.tables_with('message_id', except: %w[attachments]).flat_map do |table|
+      ActiveRecord::Base.connection.select_values("SELECT DISTINCT message_id FROM #{table} WHERE message_id IN (#{rows.select(:id).to_sql})")
+    end
+    ids += %w[primary secondary].flat_map do |actor|
+      Notification.where("#{actor}_actor_type": 'Message', "#{actor}_actor_id": rows.select(:id)).distinct.pluck(:"#{actor}_actor_id")
+    end
+    Message.where(id: ids.uniq).to_a
+  end
+
+  def kept_notes(record, replicas)
+    Message.where(conversation_id: replicas, private: true).where('messages.created_at > ?', record.migrated_at)
+           .where.not("COALESCE((messages.content_attributes #>> '{}')::jsonb ? :key, false)", key: MIGRATED_FROM)
   end
 
   # The replicas holding a private note written in them after the move, kept with those notes only and
   # no longer marked as replicas.
   def keep_notes(record, replicas)
-    notes = Message.where(conversation_id: replicas, private: true).where('messages.created_at > ?', record.migrated_at)
-                   .where.not("COALESCE((messages.content_attributes #>> '{}')::jsonb ? :key, false)", key: MIGRATED_FROM)
+    notes = kept_notes(record, replicas)
     archives = notes.reorder(nil).distinct.pluck(:conversation_id)
     return [] if archives.empty?
 
