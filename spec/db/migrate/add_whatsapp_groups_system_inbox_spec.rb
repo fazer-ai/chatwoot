@@ -43,10 +43,15 @@ RSpec.describe AddWhatsappGroupsSystemInbox do
     SQL
   end
 
+  # The restore runs before the migration that creates the replica move's table (#1134), so it does
+  # not move the groups to replicas. Today's schema already has that table, so the spec says so.
   def upgrade
     migrate(:up)
     require Rails.root.join('db/migrate/20261208120347_restore_whatsapp_groups_after_upgrade.rb')
+    allow(WhatsappGroupReplicaMigration).to receive(:ready?).and_return(false)
     ActiveRecord::Migration.suppress_messages { RestoreWhatsappGroupsAfterUpgrade.new.migrate(:up) }
+  ensure
+    allow(WhatsappGroupReplicaMigration).to receive(:ready?).and_call_original
   end
 
   # Rows as the owner-model release wrote them, created with today's code on that release's schema.
