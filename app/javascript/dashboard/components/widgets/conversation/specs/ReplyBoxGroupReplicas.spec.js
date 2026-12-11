@@ -162,6 +162,32 @@ describe('the Send as pick reaching the timeline', () => {
     expect(groupReplicaTarget(1)).toBeNull();
   });
 
+  it('drops the quote of the chat left, even in note mode', () => {
+    const context = {
+      sendingReplica: null,
+      isOnPrivateNote: true,
+      conversationId: 2,
+      inReplyTo: { id: 5, private: true, conversation_id: 30 },
+      currentChat: { id: 2, messages: [] },
+      copilot: { reset: vi.fn() },
+    };
+    context.fetchAndSetReplyTo = () =>
+      ReplyBox.methods.fetchAndSetReplyTo.call(context);
+    ReplyBox.watch.currentChat.call(
+      new Proxy(context, {
+        get: (target, key) => (key in target ? target[key] : () => {}),
+        set: (target, key, value) => {
+          target[key] = value;
+          return true;
+        },
+      }),
+      { id: 2 },
+      { id: 1 }
+    );
+
+    expect(context.inReplyTo).toEqual({});
+  });
+
   const consolidatedContext = (messages, replicas = REPLICAS_VIEW) => {
     const context = {
       currentChat: {
@@ -219,6 +245,26 @@ describe('the Send as pick reaching the timeline', () => {
 
     expect(find.call(consolidatedContext([viaA]), 5, 'M1')).toBeFalsy();
     expect(find.call(consolidatedContext([viaA, viaB]), 5, 'M1')).toEqual(viaB);
+  });
+
+  it("toggles a note's reaction in the note's replica, whatever Send as holds", () => {
+    setGroupReplicaTarget(1, 1);
+    const onNote = {
+      id: 51,
+      conversation_id: 20,
+      message_type: 1,
+      sender: { id: 7, type: 'user' },
+      content: '👍',
+      content_attributes: { is_reaction: true, in_reply_to: 6 },
+    };
+    const context = consolidatedContext([
+      { id: 6, conversation_id: 20, private: true },
+      onNote,
+    ]);
+
+    expect(
+      MessagesView.methods.findCurrentUserReaction.call(context, 6)
+    ).toEqual(onNote);
   });
 
   it("shows the quote of a reply written through another replica's own row", () => {

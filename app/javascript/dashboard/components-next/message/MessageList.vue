@@ -113,11 +113,16 @@ const reactionsByMessageId = computed(() => {
   // Build a sourceId → id lookup so reactions that only carry
   // `inReplyToExternalId` (WhatsApp echo/phone-originated) can still resolve
   // to a visible target when `inReplyTo` wasn't populated at save time.
-  const messageIdBySourceId = new Map(
-    allMessages.value
-      .filter(m => !!m.sourceId && !m.contentAttributes?.isReaction)
-      .map(m => [m.sourceId, m.id])
-  );
+  // A source id several rows share (the cards of one multi-contact share) names none of them.
+  const messageIdBySourceId = new Map();
+  const sharedSourceIds = new Set();
+  allMessages.value
+    .filter(m => !!m.sourceId && !m.contentAttributes?.isReaction)
+    .forEach(m => {
+      if (messageIdBySourceId.has(m.sourceId)) sharedSourceIds.add(m.sourceId);
+      messageIdBySourceId.set(m.sourceId, m.id);
+    });
+  sharedSourceIds.forEach(sourceId => messageIdBySourceId.delete(sourceId));
   // A reaction another replica's number made points at that replica's own row, which the
   // consolidated timeline shows as another row of the same WhatsApp message: it is found by its id.
   const shownIds = new Set(allMessages.value.map(m => m.id));
@@ -130,13 +135,33 @@ const reactionsByMessageId = computed(() => {
     );
   };
   const replicaOfMine = reactingReplicaId.value;
-  const isMine = msg =>
-    isSelfReaction(msg) &&
-    (replicaOfMine == null || msg.conversationId === replicaOfMine);
+  const messagesById = new Map(allMessages.value.map(m => [m.id, m]));
+  // The replica whose reaction is the agent's own on `targetId`: a private note's own replica, since
+  // a note's reaction stays there, else the one reactions go through.
+  const ownReplicaFor = targetId => {
+    const target = messagesById.get(targetId);
+    return target?.private ? target.conversationId : replicaOfMine;
+  };
+  const isMine = (msg, targetId) => {
+    if (!isSelfReaction(msg)) return false;
+    if (replicaOfMine == null) return true;
+    return msg.conversationId === ownReplicaFor(targetId);
+  };
+  // A number's reaction is stored in its own replica and, as an echo stamped with its inbox, in
+  // every other replica that heard it: in the consolidated view the echo of a number whose own
+  // replica is shown would count the same reaction twice.
+  const viewInboxIds = new Set(
+    replicaOfMine == null
+      ? []
+      : (currentChat.value?.consolidatedReplicas || []).map(r => r.inbox_id)
+  );
+  const isShownEcho = msg =>
+    viewInboxIds.has(msg.contentAttributes?.accountAuthorInboxId);
 
   const latestPerKey = new Map();
   allMessages.value.forEach(msg => {
     if (!msg.contentAttributes?.isReaction) return;
+    if (isShownEcho(msg)) return;
     const originalId = targetOf(msg);
     if (!originalId) return;
     const senderId = msg.senderId ?? msg.sender?.id;
@@ -176,7 +201,7 @@ const reactionsByMessageId = computed(() => {
       senderType: senderTypeOf(reaction),
       sender: reaction.sender,
       messageType: reaction.messageType,
-      isMine: isMine(reaction),
+      isMine: isMine(reaction, originalId),
     });
   });
   return map;
@@ -356,10 +381,12 @@ const getInReplyToMessage = parentMessage => {
     parentMessage.contentAttributes?.inReplyToExternalId ??
     parentMessage.content_attributes?.in_reply_to_external_id;
   if (!replyMessage && externalId) {
-    replyMessage = props.messages?.find(
+    const matches = (props.messages || []).filter(
       msg =>
         msg.source_id === externalId && !msg.content_attributes?.is_reaction
     );
+    // Several rows share it for the cards of a multi-contact share: none is the one quoted.
+    if (matches.length === 1) [replyMessage] = matches;
   }
 
   // Then check fetch cache
@@ -369,7 +396,14 @@ const getInReplyToMessage = parentMessage => {
 
   // If still not found and we have conversation context, fetch it
   if (!replyMessage && currentChat.value?.id) {
-    fetchReplyMessage(inReplyToMessageId, currentChat.value.id);
+    // The id is local to the replying row's replica, which in a consolidated group need not be the
+    // opened chat.
+    fetchReplyMessage(
+      inReplyToMessageId,
+      parentMessage.conversationId ??
+        parentMessage.conversation_id ??
+        currentChat.value.id
+    );
     return null; // Let UI handle loading state
   }
 

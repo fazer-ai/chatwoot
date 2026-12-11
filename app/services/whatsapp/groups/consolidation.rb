@@ -104,10 +104,14 @@ module Whatsapp::Groups::Consolidation
     by_content || same_group_row_by_source(conversation, shown)
   end
 
+  # Only when the WhatsApp id names one row on each side: the cards of a multi-contact share all carry
+  # the share's id, so a match among them could quote another person's card.
   def same_group_row_by_source(conversation, shown)
     return if shown.source_id.blank? || shown.conversation.contact_id != conversation.contact_id
+    return if shown.conversation.messages.where(source_id: shown.source_id).count > 1
 
-    conversation.messages.where(private: false).where.not(id: shown.id).find_by(source_id: shown.source_id)
+    rows = conversation.messages.where(private: false, source_id: shown.source_id).where.not(id: shown.id).limit(2).to_a
+    rows.first if rows.one?
   end
 
   def group_replica?(conversation)

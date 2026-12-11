@@ -132,7 +132,7 @@ describe('useMacroExecution', () => {
     expect(dispatch).toHaveBeenCalledWith('macros/execute', expect.anything());
   });
 
-  it('saves the submitted attributes before running the pending macro', async () => {
+  it('saves the submitted attributes, merged into the saved ones, before running the pending macro', async () => {
     checkMissingAttributes.mockReturnValue({
       hasMissing: true,
       missing: ['priority'],
@@ -141,12 +141,15 @@ describe('useMacroExecution', () => {
 
     const { execute, submitPendingAttributes } = useMacroExecution();
     execute(macroWith([resolveConversation]), CONVERSATION_ID);
+    // The conversation left the list while the prompt was open: its saved attributes read empty.
+    mockConversation({});
     await submitPendingAttributes({ attributes: { priority: 'high' } });
     await flushPromises();
 
     expect(dispatch).toHaveBeenNthCalledWith(1, 'updateCustomAttributes', {
       conversationId: CONVERSATION_ID,
-      customAttributes: { category: 'sales', priority: 'high' },
+      customAttributes: { priority: 'high' },
+      merge: true,
     });
     expect(dispatch).toHaveBeenNthCalledWith(2, 'macros/execute', {
       macroId: 7,

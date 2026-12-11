@@ -232,9 +232,11 @@ class ConversationApi extends ApiClient {
     return axios.post(`${this.url}/${conversationId}/contact_info_request`);
   }
 
-  updateCustomAttributes({ conversationId, customAttributes }) {
+  // `merge` updates only the keys sent and keeps the others the conversation has saved.
+  updateCustomAttributes({ conversationId, customAttributes, merge = false }) {
     return axios.post(`${this.url}/${conversationId}/custom_attributes`, {
       custom_attributes: customAttributes,
+      ...(merge ? { merge: true } : {}),
     });
   }
 

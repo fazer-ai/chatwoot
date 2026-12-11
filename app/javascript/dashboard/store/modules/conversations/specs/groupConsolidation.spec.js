@@ -169,3 +169,49 @@ describe('routeGroupMessage on a consolidated chat not on screen', () => {
     expect(cached.groupTimelineStale).toBe(false);
   });
 });
+
+describe('routeGroupMessage when the replicas panel did not load', () => {
+  // The timeline shows a note of replica 11 and the agent answers it there (#1135).
+  const openWithNoteOf11 = () =>
+    chat(10, {
+      group_replica: true,
+      messages: [
+        { id: 1, conversation_id: 10, created_at: 1 },
+        { id: 2, conversation_id: 11, created_at: 2, private: true },
+      ],
+    });
+
+  it('keeps the answer, pending or failed, of a replica the timeline shows', () => {
+    const open = openWithNoteOf11();
+    const state = {
+      allConversations: [open],
+      selectedChatId: 10,
+      currentInbox: null,
+    };
+    const failed = {
+      id: 'pending-1',
+      echo_id: 'pending-1',
+      conversation_id: 11,
+      created_at: 3,
+      private: true,
+      status: 'failed',
+    };
+
+    routeGroupMessage(state, failed);
+
+    expect(open.messages.map(message => message.id)).toContain('pending-1');
+  });
+
+  it('ignores a replica the timeline does not show', () => {
+    const open = openWithNoteOf11();
+    const state = {
+      allConversations: [open],
+      selectedChatId: 10,
+      currentInbox: null,
+    };
+
+    routeGroupMessage(state, { id: 9, conversation_id: 12, created_at: 3 });
+
+    expect(open.messages.map(message => message.id)).toEqual([1, 2]);
+  });
+});

@@ -61,6 +61,16 @@ const ownRowSuperseded = (chat, message) => {
 // Runs before ADD_MESSAGE's own work. Keeps the unread rows of the replica and of the consolidated
 // entries that carry it up to date, and puts a sibling replica's row in the consolidated timeline
 // that is open. True when ADD_MESSAGE has nothing left to do.
+// A replica of the consolidated view open on `open`: one of its replicas, or, when the replicas
+// panel did not load, one whose rows the timeline already shows (a note answered in its own replica
+// lands there, failed or sent, and stays where the agent can retry it).
+const inOpenView = (state, open, conversationId) =>
+  open.consolidatedReplicaIds?.includes(conversationId) ||
+  (isConsolidatedChat(state, open) &&
+    (open.messages || []).some(
+      message => message.conversation_id === conversationId
+    ));
+
 export const routeGroupMessage = (state, message) => {
   const { conversation_id: conversationId, conversation } = message;
   const keys = conversation?.group_unread_keys;
@@ -95,7 +105,7 @@ export const routeGroupMessage = (state, message) => {
   const open = state.allConversations.find(
     chat => chat.id === state.selectedChatId
   );
-  if (!open?.consolidatedReplicaIds?.includes(conversationId)) return false;
+  if (!open || !inOpenView(state, open, conversationId)) return false;
   if (conversationId === open.id) return ownRowSuperseded(open, message);
 
   mergeSiblingRow(open, message);

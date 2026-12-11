@@ -40,10 +40,7 @@ import { mapGetters } from 'vuex';
 
 // mixins
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
-import {
-  reactionConversationId,
-  sendAsReplicaId,
-} from 'dashboard/helper/groupConsolidation';
+import { reactionConversationId } from 'dashboard/helper/groupConsolidation';
 import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
 import { useGroupReplyNotice } from 'dashboard/composables/useGroupReplyNotice';
@@ -956,7 +953,7 @@ export default {
       const replicas = this.viewReplicas();
       const reactingReplica =
         replicas.length > 1
-          ? sendAsReplicaId(this.currentChat, replicas)
+          ? this.reactionTargetConversationId(messageId)
           : null;
       const matches = messages.filter(m => {
         if (!m.content_attributes?.is_reaction) return false;
@@ -1054,15 +1051,17 @@ export default {
       // row, which the timeline shows as another replica's row of the same WhatsApp message.
       const externalId =
         parentMessage.content_attributes?.in_reply_to_external_id;
-      return (
-        messages.find(message => message.id === inReplyToMessageId) ||
-        (externalId &&
-          messages.find(
-            message =>
-              message.source_id === externalId &&
-              !message.content_attributes?.is_reaction
-          ))
+      const direct = messages.find(
+        message => message.id === inReplyToMessageId
       );
+      if (direct || !externalId) return direct;
+      // Several rows share it for the cards of a multi-contact share: none is the one quoted.
+      const matches = messages.filter(
+        message =>
+          message.source_id === externalId &&
+          !message.content_attributes?.is_reaction
+      );
+      return matches.length === 1 ? matches[0] : undefined;
     },
     onOpenGroupThread() {
       this.$router.push(

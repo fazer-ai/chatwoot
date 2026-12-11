@@ -85,12 +85,13 @@ export function useMacroExecution() {
     pendingExecution.value = null;
 
     try {
+      // Only the fields filled in are sent, merged on the server into what the conversation has
+      // saved: the conversation may have left the list while the prompt was open (a sibling replica
+      // dropped on a list refresh), and its attributes read here would then come back empty.
       await store.dispatch('updateCustomAttributes', {
         conversationId: execution.conversationId,
-        customAttributes: {
-          ...customAttributesFor(execution.conversationId),
-          ...attributes,
-        },
+        customAttributes: attributes,
+        merge: true,
       });
     } catch (error) {
       useAlert(t('CUSTOM_ATTRIBUTES.FORM.UPDATE.ERROR'));

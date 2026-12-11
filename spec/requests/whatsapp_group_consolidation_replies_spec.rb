@@ -177,6 +177,17 @@ RSpec.describe 'WhatsApp group consolidated view: quotes and reactions', type: :
   end
 
   describe 'the consolidated timeline' do
+    it 'leaves out reactions to rows of messages outside the page' do
+      _row_a, row_b, = group_message('M1')
+      old_reaction = create(:message, account: account, inbox: inboxes[1], conversation: replicas[1], message_type: :outgoing,
+                                      content: '👍', sender: agent, content_attributes: { is_reaction: true, in_reply_to: row_b.id })
+      21.times { |i| group_message("NEW#{i}") }
+
+      get "#{base}/#{replicas[0].display_id}/messages", params: { consolidated: true }, headers: headers, as: :json
+
+      expect(response.parsed_body['payload'].pluck('id')).not_to include(old_reaction.id)
+    end
+
     it "shows a reaction made through another replica's number on the row it shows" do
       row_a, row_b, = group_message('M1')
       reaction = create(:message, account: account, inbox: inboxes[1], conversation: replicas[1], message_type: :outgoing, content: '👍',
@@ -187,6 +198,28 @@ RSpec.describe 'WhatsApp group consolidated view: quotes and reactions', type: :
       payload = response.parsed_body['payload']
       expect(payload.pluck('id')).to include(row_a.id, reaction.id)
       expect(payload.find { |message| message['id'] == reaction.id }['content_attributes']['in_reply_to_external_id']).to eq('M1')
+    end
+  end
+
+  describe 'a multi-contact share' do
+    # Baileys writes one row per card of a contactsArrayMessage, all with the share's WhatsApp id, and
+    # none of them shares content across replicas.
+    let!(:cards_a) { Array.new(2) { |i| share_card(replicas[0], inboxes[0], i) } }
+
+    before { Array.new(2) { |i| share_card(replicas[1], inboxes[1], i) } }
+
+    def share_card(replica, inbox, index)
+      row = create(:message, account: account, inbox: inbox, conversation: replica, message_type: :incoming, content: "card #{index}",
+                             sender: group)
+      row.update_columns(source_id: 'SHARE1', group_message_content_id: nil) # rubocop:disable Rails/SkipsModelValidations
+      row
+    end
+
+    it 'is not matched by its WhatsApp id, which names every card' do
+      react(replicas[1], cards_a[1])
+
+      expect(response).to have_http_status(:not_found)
+      expect(reactions_in(replicas[1])).to be_empty
     end
   end
 

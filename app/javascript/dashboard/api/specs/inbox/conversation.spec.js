@@ -202,6 +202,18 @@ describe('#ConversationAPI', () => {
       );
     });
 
+    it('#updateCustomAttributes with merge', () => {
+      conversationAPI.updateCustomAttributes({
+        conversationId: 45,
+        customAttributes: { order_d: '1001' },
+        merge: true,
+      });
+      expect(axiosMock.post).toHaveBeenCalledWith(
+        '/api/v1/conversations/45/custom_attributes',
+        { custom_attributes: { order_d: '1001' }, merge: true }
+      );
+    });
+
     it('#updateCustomAttributes', () => {
       conversationAPI.updateCustomAttributes({
         conversationId: 45,

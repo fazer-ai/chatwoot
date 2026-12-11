@@ -850,6 +850,9 @@ export default {
         setGroupReplicaTarget(oldConversation.id, null);
         this.sendAsInboxId = null;
         this.sendAsResolved = false;
+        // The quote is the new chat's own, read before any early return below: a note quoted in the
+        // chat left would otherwise carry its replica (noteReplyConversationId) into this one.
+        this.fetchAndSetReplyTo();
         // Only update email fields when switching to a completely different conversation (by ID)
         // This prevents overwriting user input (e.g., CC/BCC fields) when performing actions
         // like self-assign or other updates that do not actually change the conversation context
