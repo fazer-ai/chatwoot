@@ -79,6 +79,7 @@ class Whatsapp::Groups::ReplicaMigration
       copier.copy_history
       Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) do
         copier.catch_up
+        Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, Conversation.where(id: copier.replica_ids).to_a)
         record!(group_contact, threads, copier)
       end
     end

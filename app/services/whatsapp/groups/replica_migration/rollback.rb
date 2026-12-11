@@ -31,23 +31,27 @@ class Whatsapp::Groups::ReplicaMigration::Rollback
 
   private
 
-  def roll_back(record, group_contact)
+  def roll_back(record, group_contact) # rubocop:disable Metrics/AbcSize
     replicas = @replicas = Conversation.group_replicas.where(contact_id: group_contact.id).pluck(:id)
     threads = Conversation.where(id: record.system_conversation_ids).order(:id).to_a
-    copy_back(record, group_contact, threads, replicas)
+    @thread = nil
+    @target = -> { @thread ||= threads.last || open_thread(group_contact) }
+    sync_kept(record, threads, replicas)
+    copy_back(record, threads, replicas)
     Message.where(conversation_id: threads.map(&:id)).where.not(group_message_content_id: nil)
            .update_all(group_message_content_id: nil) # rubocop:disable Rails/SkipsModelValidations
+    move_schedules(replicas)
     remove_replicas(replicas)
     GroupMessageContent.where(group_contact_id: group_contact.id)
                        .where.not(id: Message.where.not(group_message_content_id: nil).select(:group_message_content_id)).delete_all
     record.destroy!
   end
 
-  def copy_back(record, group_contact, threads, replicas)
+  def copy_back(record, threads, replicas)
     rows = rows_to_copy(record, threads, replicas)
     return if rows.empty?
 
-    thread = threads.last || open_thread(group_contact)
+    thread = @target.call
     copied = {}
     rows.each { |row| copied[row.id] = copy_row(row, thread) }
     point_replies(copied, thread)
@@ -67,8 +71,55 @@ class Whatsapp::Groups::ReplicaMigration::Rollback
   end
 
   def fresh(rows, known)
-    rows.reject { |row| known.include?(row.source_id) }
-        .group_by(&:source_id).values.map { |copies| copies.min_by { |row| [row.account_echo? ? 1 : 0, row.id] } }
+    one_delivery(rows.reject { |row| known.include?(row.source_id) })
+  end
+
+  # The rows of each WhatsApp message from one replica only, every row of it (a share of several contacts
+  # is one row per card): the replica whose copy is its own number's, not an echo, else the first.
+  def one_delivery(rows)
+    rows.group_by(&:source_id).values.flat_map do |copies|
+      copies.group_by(&:conversation_id).values.min_by { |delivery| [delivery.first.account_echo? ? 1 : 0, delivery.map(&:id).min] }
+    end
+  end
+
+  # What changed after the move on a message the system conversation already holds (an edit, which the
+  # shared record took, a deletion, a delivery status) is written back on its system row, card by card,
+  # from the replica that changed it last: its text is the shared record's, which holds every edit.
+  def sync_kept(record, threads, replicas)
+    changed = changed_since(record, replicas)
+    return if changed.empty?
+
+    kept = Message.where(conversation_id: threads.map(&:id), source_id: changed.map(&:source_id).uniq).order(:id).group_by(&:source_id)
+    changed.group_by(&:source_id).each do |source_id, copies|
+      write_pairs(Array(kept[source_id]), last_changed(copies))
+    end
+  end
+
+  def write_pairs(rows, copies)
+    rows.zip(copies).each { |row, copy| write_state(row, copy) if copy }
+  end
+
+  def changed_since(record, replicas)
+    Message.where(conversation_id: replicas).where.not(source_id: [nil, '']).where('messages.updated_at > ?', record.migrated_at)
+           .includes(:group_message_content).order(:id).to_a
+  end
+
+  # The copies of one replica, every card of it: the replica that changed the message last.
+  def last_changed(copies)
+    copies.group_by(&:conversation_id).values.max_by { |delivery| delivery.map(&:updated_at).max }
+  end
+
+  def write_state(row, copy)
+    attributes = copy.content_attributes.to_h.except(Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR, 'in_reply_to')
+    attributes['in_reply_to'] = row.content_attributes['in_reply_to'] if row.content_attributes.to_h.key?('in_reply_to')
+    row.update_columns(content: copy.content, processed_message_content: copy.processed_message_content, # rubocop:disable Rails/SkipsModelValidations
+                       content_attributes: attributes, status: copy.status_before_type_cast)
+  end
+
+  def move_schedules(replicas)
+    return unless [ScheduledMessage, RecurringScheduledMessage].any? { |model| model.exists?(conversation_id: replicas) }
+
+    Whatsapp::Groups::ReplicaMigration::Schedules.new.back(replicas, @target.call)
   end
 
   def copy_row(row, thread) # rubocop:disable Metrics/AbcSize

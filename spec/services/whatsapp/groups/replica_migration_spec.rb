@@ -28,6 +28,7 @@ describe Whatsapp::Groups::ReplicaMigration do
     message
   end
 
+  def author_user = @author_user ||= create(:user, account: account, role: :administrator)
   def replicas = Conversation.group_replicas.where(contact_id: group.id).order(:inbox_id)
   def replica_in(inbox) = replicas.find_by(inbox_id: inbox.id)
 
@@ -309,6 +310,80 @@ describe Whatsapp::Groups::ReplicaMigration do
       expect(replicas).to be_empty
       expect(WhatsappGroupReplicaMigration.count).to eq(0)
       expect(Whatsapp::Groups::Replicas.group?(Contact.find(group.id))).to be(false)
+    end
+
+    it 'rolls back an edit and a deletion made through a replica on a message the system conversation holds' do
+      replica_in(inbox_x).messages.find_by!(source_id: 'S1').update!(content: 'editada', is_edited: true)
+      replica_in(inbox_y).messages.find_by!(source_id: 'S1').update!(deleted_by_contact: true)
+
+      Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+
+      kept = thread.messages.reload.find_by!(source_id: 'S1')
+      expect(kept.content).to eq('editada')
+      expect(kept.content_attributes['is_edited']).to be(true)
+      expect(kept.content_attributes['deleted_by_contact']).to be(true)
+    end
+
+    it 'rolls back every card of a contact share received after the move' do
+      cards = %w[um dois]
+      [inbox_x, inbox_y].each do |inbox|
+        cards.each do |name|
+          message = build(:message, account: account, inbox: inbox, conversation: replica_in(inbox), message_type: :incoming,
+                                    sender: author, source_id: 'CARD1', content: "cartão #{name}")
+          message.attachments.new(account_id: account.id, file_type: :contact, fallback_title: "+55119000000#{name.size}")
+          message.save!(validate: false)
+        end
+      end
+
+      Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+
+      expect(thread.messages.reload.where(source_id: 'CARD1').order(:id).pluck(:content)).to eq(['cartão um', 'cartão dois'])
+    end
+
+    it 'moves a scheduled reply created in a replica back with the number it sends through' do
+      scheduled = build(:scheduled_message, account: account, inbox: inbox_y, conversation: replica_in(inbox_y), author: author_user)
+      scheduled.save!(validate: false)
+
+      Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+
+      expect(scheduled.reload.attributes.values_at('conversation_id', 'inbox_id',
+                                                   'sent_via_inbox_id')).to eq([thread.id, thread.inbox_id, inbox_y.id])
+    end
+  end
+
+  describe 'scheduled replies' do
+    it 'go with the group to the replica of the number they send through' do
+      member(inbox_x)
+      member(inbox_y)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      pending = build(:scheduled_message, account: account, inbox: thread.inbox, conversation: thread, author: author_user,
+                                          sent_via_inbox_id: inbox_y.id)
+      pending.save!(validate: false)
+      series = build(:recurring_scheduled_message, account: account, inbox: thread.inbox, conversation: thread, author: author_user,
+                                                   sent_via_inbox_id: inbox_x.id, status: :active)
+      series.save!(validate: false)
+
+      described_class.new.perform
+
+      expect(pending.reload.attributes.values_at('conversation_id', 'inbox_id')).to eq([replica_in(inbox_y).id, inbox_y.id])
+      expect(series.reload.attributes.values_at('conversation_id', 'inbox_id')).to eq([replica_in(inbox_x).id, inbox_x.id])
+    end
+  end
+
+  describe 'a group that moved with no conversation' do
+    it 'moves again once an older worker opens one in the system inbox' do
+      member(inbox_x)
+      Whatsapp::Groups::SystemInbox.row_for!(group)
+      described_class.new.perform
+      expect(replicas).to be_empty
+
+      late = system_thread
+      system_message(late, at: Time.current, source_id: 'FIRST1', sender: author, content: 'primeira')
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(replica_in(inbox_x).messages.pluck(:source_id)).to eq(['FIRST1'])
+      expect(WhatsappGroupReplicaMigration.find_by!(group_contact_id: group.id).system_conversation_ids).to eq([late.id])
     end
   end
 end
