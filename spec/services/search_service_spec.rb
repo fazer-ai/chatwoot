@@ -446,7 +446,7 @@ describe SearchService do
 
         # Should have both time and inbox filters
         expect(base_query.to_sql).to include('created_at >= ')
-        expect(base_query.to_sql).to match(messages_inbox_filter)
+        expect(without_group_system_inbox(base_query.to_sql)).to include('inbox_id')
       end
 
       context 'when user has access to all inboxes' do

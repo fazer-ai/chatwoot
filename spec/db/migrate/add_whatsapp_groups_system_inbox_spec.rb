@@ -89,10 +89,8 @@ RSpec.describe AddWhatsappGroupsSystemInbox do
     expect(ContactInbox.find(reply_row)).to be_group_enabled
     expect(ContactInbox.find(hidden_row)).not_to be_group_enabled
     system_inbox = Whatsapp::Groups::SystemInbox.find(account)
-    # The restore's job then moves the group to its replicas (#1134), keeping the system conversation.
-    expect(group_contact.conversations.group_type_group.pluck(:inbox_id))
-      .to contain_exactly(system_inbox.id, owner_inbox.id, reply_inbox.id)
-    expect(Message.where(source_id: 'WA-1').pluck(:inbox_id)).to include(system_inbox.id)
+    expect(group_contact.conversations.group_type_group.pluck(:inbox_id)).to eq([system_inbox.id])
+    expect(Message.where(source_id: 'WA-1').pluck(:inbox_id)).to eq([system_inbox.id])
   end
 
   it 'keeps a group on in each inbox of the model before owners that holds its conversation, unless the number left' do
