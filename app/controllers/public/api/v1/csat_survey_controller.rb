@@ -19,6 +19,9 @@ class Public::Api::V1::CsatSurveyController < PublicController
     return if params[:id].blank?
 
     @conversation = Conversation.find_by!(uuid: params[:id])
+    # A link sent for a WhatsApp group's conversation the upgrade moved into the system inbox, kept for a
+    # rollback and seen by nobody: neither shown nor answered (#1142).
+    raise ActiveRecord::RecordNotFound if Whatsapp::Groups::SystemInbox.system?(@conversation.inbox)
   end
 
   def set_message

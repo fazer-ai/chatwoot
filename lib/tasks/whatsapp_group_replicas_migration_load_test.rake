@@ -8,7 +8,8 @@
 #
 # Knobs as in the replica load test (INBOXES, HISTORY, INDIVIDUAL, MEDIA_RATE), plus OWN_RATE (0.05), the
 # share of the history the account's numbers sent. Refuses to run in production. Writes the result as
-# JSON to OUT when given.
+# JSON to OUT when given. Both passes, the move and its rollback, touch only the synthetic account's groups
+# and rules, so an account already on the database is left as it is.
 namespace :whatsapp_groups do
   desc 'Synthetic load test of moving WhatsApp groups from the system inbox to replicas'
   task replica_migration_load_test: :environment do
@@ -34,14 +35,14 @@ class WhatsappGroupReplicaMigrationLoadTest < WhatsappGroupReplicaLoadTest
            migration: result, growth: diff(sizes, before), database_growth_bytes: database_size - database_before,
            replicas: Conversation.group_replicas.where(account_id: account.id).count,
            replica_rows: Message.where(conversation_id: Conversation.group_replicas.where(account_id: account.id).select(:id)).count,
-           rollback: roll_back)
+           rollback: roll_back(account, groups))
   end
 
   # The rollback (MigrateWhatsappGroupsToReplicas#down) over the same groups, with the connection's own
   # statement timeout, as a deploy runs it.
-  def roll_back
+  def roll_back(account, groups)
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    Whatsapp::Groups::ReplicaMigration::Rollback.new.perform
+    Whatsapp::Groups::ReplicaMigration::Rollback.new(group_ids: group_ids(groups), account_ids: [account.id]).perform
     { seconds: (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(2),
       statement_timeout: ActiveRecord::Base.connection.select_value('SHOW statement_timeout') }
   end
@@ -49,6 +50,7 @@ class WhatsappGroupReplicaMigrationLoadTest < WhatsappGroupReplicaLoadTest
   private
 
   def own_rate = ENV.fetch('OWN_RATE', '0.05').to_f
+  def group_ids(groups) = groups.map { |group| group[:contact].id }
 
   def seed_held_groups
     account = Account.create!(name: "Replica migration load test #{SecureRandom.hex(3)}", settings: {})
@@ -81,7 +83,7 @@ class WhatsappGroupReplicaMigrationLoadTest < WhatsappGroupReplicaLoadTest
     probe = start_probe(largest[:contact], waits)
     instrument_lock(held)
     started = clock
-    moved = Whatsapp::Groups::ReplicaMigration.new.perform
+    moved = Whatsapp::Groups::ReplicaMigration.new(group_ids: group_ids(groups)).perform
     total = clock - started
     @probing = false
     probe.join

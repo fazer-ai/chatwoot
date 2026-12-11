@@ -56,11 +56,14 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
   end
 
   # For a pass over a group moved earlier (Whatsapp::Groups::ReplicaCatchUpJob): the latest replica of
-  # each inbox the move opened, which is where what came after it goes.
-  def adopt(replicas)
+  # each inbox the move opened, which is where what came after it goes. `from_boundary`: each replica
+  # takes only what was sent from its inbox's filing boundary (`group_filed_since`) on, as a live
+  # delivery there would.
+  def adopt(replicas, from_boundary: false)
     latest = replicas.group_by(&:inbox_id).values.map { |same_inbox| same_inbox.max_by(&:id) }
     @rows = latest.filter_map(&:contact_inbox)
     @threads.each { |thread| @replicas[thread.id] = latest }
+    @since = boundaries(latest) if from_boundary
   end
 
   private
@@ -158,9 +161,17 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
       WHERE m.conversation_id = #{Integer(thread.id)} AND m.id > #{Integer(after)} AND m.id <= #{Integer(ceiling)}
         AND (NOT m.private OR m.id IN (#{note_ids_for(thread, replica)}))
         #{skip_present ? present_filter(replica) : ''}
+        #{boundary_filter(replica)}
       ORDER BY m.created_at, m.id
     SQL
     point_replies(replica, first_new)
+  end
+
+  def boundaries(replicas) = replicas.to_h { |replica| [replica.id, replica.contact_inbox&.group_filed_since] }
+
+  def boundary_filter(replica)
+    since = @since&.dig(replica.id)
+    since ? "AND m.created_at >= #{quote(since)}" : ''
   end
 
   def present_filter(replica)

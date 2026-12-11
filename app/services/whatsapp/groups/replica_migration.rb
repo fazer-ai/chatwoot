@@ -24,6 +24,10 @@
 # at the end (Incomplete), after the others, so the deploy stops where it is seen.
 class Whatsapp::Groups::ReplicaMigration
   class Incomplete < StandardError; end
+  # The inboxes the group is seen through changed while its history was copied (an administrator turned
+  # it on or off there): the group's move is undone and starts over, so no replica publishes the history
+  # in an inbox chosen before the change (#1142).
+  class TargetsChanged < StandardError; end
 
   LOCK_ATTEMPTS = 3
 
@@ -46,6 +50,15 @@ class Whatsapp::Groups::ReplicaMigration
     AutomationRulePendingExecution.where(conversation_id: thread_ids).delete_all
   end
 
+  # The rows the move copied from a system row (Copier::MIGRATED_FROM), in the group's replicas.
+  def self.copies_of(message)
+    group_contact = message.conversation&.contact
+    return Message.none unless group_contact&.group_type_group? && WhatsappGroupReplicaMigration.ready?
+
+    Message.where(conversation_id: Conversation.group_replicas.where(contact_id: group_contact.id).select(:id))
+           .where("(messages.content_attributes #>> '{}')::jsonb ->> :key = :id", key: Copier::MIGRATED_FROM, id: message.id.to_s)
+  end
+
   # The groups moved by this run. None while groups are off in the installation: what an inbox's agents
   # could see then is not the group's, so nothing moves and nothing is recorded until they are back on
   # (Internal::TriggerHourlyScheduledItemsJob runs it again then).
@@ -57,13 +70,18 @@ class Whatsapp::Groups::ReplicaMigration
     pending_groups.find_each do |group_contact|
       migrate_safely(group_contact) ? moved << group_contact.id : failed << group_contact.id
     end
-    Whatsapp::Groups::ReplicaMigration::Rules.new.perform
+    Whatsapp::Groups::ReplicaMigration::Rules.new(account_ids: rule_account_ids).perform
     raise Incomplete, "WhatsApp groups not moved to replicas, contact ids: #{failed.join(', ')}. Run the migration again." if failed.any?
 
     moved
   end
 
   private
+
+  # The accounts whose rules the run rewrites: every account, or the accounts of the groups named.
+  def rule_account_ids
+    @group_ids && Contact.where(id: @group_ids).distinct.pluck(:account_id)
+  end
 
   def pending_groups
     scope = Contact.group_type_group
@@ -78,7 +96,7 @@ class Whatsapp::Groups::ReplicaMigration
       attempts += 1
       migrate(group_contact)
       true
-    rescue Whatsapp::Session::Inbound::Locks::Busy
+    rescue Whatsapp::Session::Inbound::Locks::Busy, TargetsChanged
       retry if attempts < LOCK_ATTEMPTS
       raise
     end
@@ -96,7 +114,11 @@ class Whatsapp::Groups::ReplicaMigration
     Conversation.transaction do
       copier = Whatsapp::Groups::ReplicaMigration::Copier.new(group_contact, threads, rows)
       copier.copy_history
-      Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) { cut_over(group_contact, threads, rows[:rows], copier) }
+      Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) do
+        raise TargetsChanged unless same_targets?(rows, target_rows(group_contact, threads.any?))
+
+        cut_over(group_contact, threads, rows[:rows], copier)
+      end
     end
     Whatsapp::Groups::Replicas.forget(group_contact)
   end
@@ -109,6 +131,10 @@ class Whatsapp::Groups::ReplicaMigration
     self.class.disarm(threads.map(&:id))
     carry_boundary(group_contact, rows)
     record!(group_contact, threads, copier)
+  end
+
+  def same_targets?(chosen, now)
+    chosen[:off] == now[:off] && chosen[:rows].map(&:id) == now[:rows].map(&:id)
   end
 
   # The rows of the inboxes that get a replica, and whether the group is off in all of them.

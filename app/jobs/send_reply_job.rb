@@ -166,11 +166,14 @@ class SendReplyJob < ApplicationJob
 
   # The WhatsApp groups system inbox sends nothing since #1138, and its Api channel would hand the message
   # to the email notification instead. A phone's echo the provider filed there is already out; a reply an
-  # older release queued there is marked failed, so it does not sit on "sent".
+  # older release queued there is marked failed, so it does not sit on "sent". So are the copies the
+  # move to replicas made of it (#1142), which are what the agent sees and resends from.
   def refuse_group_system_inbox(message)
     return if message.source_id.present? || message.private? || !(message.outgoing? || message.template?)
 
-    Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.group_thread_moved'))
+    reason = I18n.t('errors.whatsapp.group_thread_moved')
+    Whatsapp::Session::Inbound::StatusTransition.fail_send(message, reason)
+    Whatsapp::Groups::ReplicaMigration.copies_of(message).each { |copy| Whatsapp::Session::Inbound::StatusTransition.fail_send(copy, reason) }
   end
 
   def send_on_facebook_page(message)

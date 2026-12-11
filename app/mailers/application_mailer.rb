@@ -39,6 +39,13 @@ class ApplicationMailer < ActionMailer::Base
 
   private
 
+  # A WhatsApp group's conversation the upgrade keeps in the system inbox is seen by nobody (#1138), and
+  # a mail an older release queued about one, which reads the conversation again only when it is
+  # delivered, renders nothing of it (#1142).
+  def hidden_group_conversation?(conversation)
+    Whatsapp::Groups::SystemInbox.system?(conversation&.inbox)
+  end
+
   def handle_smtp_exceptions(message)
     Rails.logger.warn 'Failed to send Email'
     Rails.logger.error "Exception: #{message}"

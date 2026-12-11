@@ -21,10 +21,19 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
     threads = system_threads(record, group_contact)
     return unless behind?(record, threads)
 
-    replicas = Conversation.where(id: record.replica_conversation_ids).includes(:contact_inbox).to_a
+    replicas = live_replicas(record, group_contact)
     return move_again(record, group_contact) if replicas.empty?
 
     copy_late(record, threads, replicas)
+  end
+
+  # The replicas the move opened, else, for a group that moved with no conversation, those a newer
+  # worker opened since (#1142): what came after goes there, not to a second replica of the same inbox.
+  def live_replicas(record, group_contact)
+    scope = Conversation.includes(:contact_inbox)
+    return scope.where(id: record.replica_conversation_ids).to_a if record.replica_conversation_ids.present?
+
+    scope.group_replicas.where(contact_id: group_contact.id).to_a
   end
 
   # The conversations the move recorded, and any an older worker opened in the system inbox after it
@@ -52,17 +61,26 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
     Whatsapp::Groups::ReplicaMigration.new(group_ids: [group_contact.id], again: true).perform
   end
 
+  # Under the group's lock, only into the replicas of the inboxes the group is still seen through, each
+  # from its own filing boundary (#1142): turning the group off in an inbox, or back on, takes the same
+  # lock, and a live delivery there would not have been filed either.
   def copy_late(record, threads, replicas)
     Whatsapp::Groups::SystemInbox.under_group_lock(record.group_contact) do
       Conversation.transaction do
+        open = seen_through(record.group_contact, replicas)
         copier = Whatsapp::Groups::ReplicaMigration::Copier.new(record.group_contact, threads, rows: [], off: false)
-        copier.adopt(replicas)
+        copier.adopt(open, from_boundary: true)
         copier.catch_up(after: record.copied_through_message_id)
-        Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, replicas)
+        Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, open)
         Whatsapp::Groups::ReplicaMigration.disarm(threads.map(&:id))
-        record.update!(system_conversation_ids: threads.map(&:id),
+        record.update!(system_conversation_ids: threads.map(&:id), replica_conversation_ids: (record.replica_conversation_ids | replicas.map(&:id)),
                        copied_through_message_id: copier.copied_through || record.copied_through_message_id)
       end
     end
+  end
+
+  def seen_through(group_contact, replicas)
+    rows = Whatsapp::Groups::UpgradeRestore::Audience.visible_rows.where(contact_id: group_contact.id).pluck(:id)
+    replicas.select { |replica| rows.include?(replica.contact_inbox_id) }
   end
 end

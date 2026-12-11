@@ -45,6 +45,7 @@ class ConversationReplyMailer < ApplicationMailer # rubocop:disable Metrics/Clas
 
   def conversation_transcript(conversation, to_email)
     return unless smtp_config_set_or_development?
+    return if hidden_group_conversation?(conversation)
 
     init_conversation_attributes(conversation)
 

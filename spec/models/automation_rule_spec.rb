@@ -678,5 +678,19 @@ RSpec.describe AutomationRule do
       expect(rule.reload.conditions.first['filter_operator']).to eq('not_equal_to')
       expect(rule.pending_executions.pending.count).to eq(1)
     end
+
+    # #1142: the alias is what is stored, and a save writes the operator it stands for.
+    it 'does not discard armed waits when only the name of a rule stored with an alias changes' do
+      rule = create(:automation_rule, account: account, event_name: 'conversation_updated', execution_delay: 60,
+                                      conditions: [condition('equal_to')], actions: [{ 'action_name' => 'add_label', 'action_params' => ['x'] }])
+      rule.update_column(:conditions, [condition('contains')]) # rubocop:disable Rails/SkipsModelValidations
+      AutomationRulePendingExecution.schedule(rule: rule, conversation: create(:conversation, account: account, status: :pending))
+
+      described_class.find(rule.id).update!(name: 'Outro nome')
+
+      expect(rule.reload.name).to eq('Outro nome')
+      expect(rule.read_attribute(:conditions).first['filter_operator']).to eq('equal_to')
+      expect(rule.pending_executions.pending.count).to eq(1)
+    end
   end
 end
