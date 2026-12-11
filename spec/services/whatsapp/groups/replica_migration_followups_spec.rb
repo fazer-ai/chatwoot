@@ -530,7 +530,7 @@ describe Whatsapp::Groups::ReplicaMigration do
                                     content_attributes: { 'is_unsupported' => true })
       Whatsapp::Groups::ReplicaCatchUpJob.perform_now
       live.group_message_content.update_columns(content: 'editada') # rubocop:disable Rails/SkipsModelValidations
-      live.update_columns(updated_at: 1.minute.from_now) # rubocop:disable Rails/SkipsModelValidations
+      live.update_columns(content_attributes: live.content_attributes.merge('is_edited' => true), updated_at: 1.minute.from_now) # rubocop:disable Rails/SkipsModelValidations
 
       roll_back
 
@@ -581,6 +581,95 @@ describe Whatsapp::Groups::ReplicaMigration do
       roll_back
 
       expect(response.reload.message_id).not_to eq(foreign.id)
+    end
+  end
+
+  # Review round 4 of #1143.
+  describe 'the cases review round 4 found' do
+    it 'keeps the readable text of a message an older worker filed when a newer one filed a placeholder' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica_message(replica_in(inbox_x), source_id: 'DUP2', sender: author, message_type: :incoming, content: nil,
+                                           content_attributes: { 'is_unsupported' => true })
+      readable = system_message(thread, at: Time.current, source_id: 'DUP2', sender: author, content: 'legível')
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      expect(readable.reload.content).to eq('legível')
+      expect(readable.content_attributes['is_unsupported']).to be_nil
+    end
+
+    it 'gives each card of a share both workers filed its own file back' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      files = %w[Ana Bia].map do |name|
+        card = build(:message, account: account, inbox: inbox_x, conversation: replica_in(inbox_x), source_id: 'CARDS', sender: author,
+                               message_type: :incoming, content: name)
+        file = card.attachments.build(account_id: account.id, file_type: :contact, fallback_title: name)
+        card.save!(validate: false)
+        file
+      end
+      cards = %w[Ana Bia].map { |name| system_message(thread, at: Time.current, source_id: 'CARDS', sender: author, content: name) }
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      expect(cards.map { |card| Attachment.where(message_id: card.id).pluck(:id) }).to eq(files.map { |file| [file.id] })
+    end
+
+    it 'opens the replica of an inbox turned on since the move for a reply an older worker scheduled through it' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      member(inbox_y)
+      schedule = build(:scheduled_message, account: account, inbox: thread.inbox, conversation: thread, author: admin, status: :pending,
+                                           scheduled_at: 1.hour.from_now, sent_via_inbox_id: inbox_y.id)
+      schedule.save!(validate: false)
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(schedule.reload.conversation_id).to eq(replica_in(inbox_y)&.id)
+    end
+
+    it 'gives a late note to an inbox of its author that was filing when it was written' do
+      member(inbox_x)
+      member(inbox_y)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      [inbox_x, inbox_y].each { |inbox| create(:inbox_member, user: admin, inbox: inbox) }
+      first, second = [inbox_x, inbox_y].sort_by(&:id)
+      ContactInbox.where(inbox: first, contact: group).update_all(group_filed_since: 1.minute.ago) # rubocop:disable Rails/SkipsModelValidations
+      ContactInbox.where(inbox: second, contact: group).update_all(group_filed_since: 30.minutes.ago) # rubocop:disable Rails/SkipsModelValidations
+      note = system_message(thread, at: 10.minutes.ago, private: true, message_type: :outgoing, sender: admin, content: 'nota tardia')
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(described_class.copies_of(note).map(&:conversation_id)).to eq([replica_in(second).id])
+    end
+
+    it 'rolls back two replicas kept for notes that waited on the same rule' do
+      member(inbox_x)
+      member(inbox_y)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      rule = create(:automation_rule, account: account)
+      [inbox_x, inbox_y].each do |inbox|
+        replica = replica_in(inbox)
+        create(:automation_rule_pending_execution, account: account, automation_rule: rule, conversation: replica,
+                                                   message: replica.messages.find_by!(source_id: 'S1'), episode_key: 'mesmo')
+        replica_message(replica, private: true, message_type: :outgoing, sender: admin, content: "nota de #{inbox.id}")
+      end
+
+      expect { roll_back }.not_to raise_error
+      expect(Message.where(content: ["nota de #{inbox_x.id}", "nota de #{inbox_y.id}"]).count).to eq(2)
     end
   end
 end
