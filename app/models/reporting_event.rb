@@ -38,6 +38,11 @@ class ReportingEvent < ApplicationRecord
   belongs_to :conversation, optional: true
 
   # Scopes for filtering
+  # Not of the WhatsApp groups system inbox, whose conversations are kept only for a rollback and count
+  # in no report (#1138). An event with no inbox is kept.
+  scope :outside_group_system_inbox, lambda {
+    where.not(inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id)).or(where(inbox_id: nil))
+  }
   scope :filter_by_date_range, lambda { |range|
     where(created_at: range) if range.present?
   }

@@ -77,6 +77,18 @@ describe 'WhatsApp groups system inbox retired', type: :request do
       expect(read("#{base}/inboxes/#{system_inbox.id}", admin)).to have_http_status(:not_found)
     end
 
+    # The system conversation's own metrics from before the move count nowhere: a group counts by its replicas.
+    it 'counts none of its reporting events, and keeps an event with no inbox' do
+      held = create(:reporting_event, account: account, inbox: system_inbox, conversation: kept, name: 'conversation_resolved', value: 60)
+      moved = create(:reporting_event, account: account, inbox: inbox_x, conversation: replica(inbox_x), name: 'conversation_resolved', value: 60)
+      no_inbox = create(:reporting_event, account: account, inbox: nil, conversation: nil, name: 'conversation_bot_handoff', value: 0)
+      expect(account.reporting_events).to contain_exactly(moved, no_inbox)
+      expect(account.reporting_events).not_to include(held)
+
+      range = { metric: 'resolutions_count', type: 'account', since: 1.day.ago.to_i.to_s, until: 1.day.from_now.to_i.to_s }
+      expect(read("/api/v2/accounts/#{account.id}/reports", admin, range).parsed_body.sum { |point| point['value'].to_i }).to eq(1)
+    end
+
     it 'has no system inbox row in the outgoing messages by inbox' do
       range = { since: 1.day.ago.to_i.to_s, until: 1.day.from_now.to_i.to_s, group_by: 'inbox' }
       rows = read("/api/v2/accounts/#{account.id}/reports/outgoing_messages_count", admin, range).parsed_body

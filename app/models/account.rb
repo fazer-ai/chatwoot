@@ -121,6 +121,8 @@ class Account < ApplicationRecord # rubocop:disable Metrics/ClassLength
   has_many :mentions, dependent: :destroy_async
   # Same as the conversations: the system inbox's messages are destroyed with its inbox (#1138).
   has_many :messages, -> { outside_group_system_inbox }, dependent: :destroy_async, inverse_of: :account
+  # And their reporting events (Reportable's association, narrowed): a group counts by its replicas only.
+  has_many :reporting_events, -> { outside_group_system_inbox }, dependent: :destroy, inverse_of: :account
   has_many :notes, dependent: :destroy_async
   has_many :notification_settings, dependent: :destroy_async
   has_many :notifications, dependent: :destroy_async

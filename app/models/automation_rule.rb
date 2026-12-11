@@ -41,6 +41,8 @@ class AutomationRule < ApplicationRecord
   has_many :pending_executions, class_name: 'AutomationRulePendingExecution', dependent: :delete_all
   has_many_attached :files
 
+  before_validation { self.conditions = AutomationRules::InboxOperatorAliases.canonical(conditions) }
+
   validate :json_conditions_format
   validate :group_type_condition_values
   validate :captain_conditions_feature

@@ -637,4 +637,36 @@ RSpec.describe AutomationRule do
       expect(rule.pending_executions.pending.count).to eq(1)
     end
   end
+
+  # The API accepts `contains`/`does_not_contain` on the inbox since #1121, and the editor shows them as
+  # equal_to/not_equal_to: stored as those since the system inbox went (#1138).
+  describe 'inbox operator aliases' do
+    let(:account) { create(:account) }
+    let(:inbox) { create(:inbox, account: account) }
+
+    def condition(operator)
+      { 'attribute_key' => 'inbox_id', 'filter_operator' => operator, 'values' => [inbox.id], 'query_operator' => nil }
+    end
+
+    def custom_inbox_id = condition('does_not_contain').merge('custom_attribute_type' => 'conversation_attribute')
+
+    it 'stores them as the operators the editor shows, and leaves a custom attribute called inbox_id alone' do
+      rule = create(:automation_rule, account: account, event_name: 'conversation_created',
+                                      conditions: [condition('contains').merge('query_operator' => 'and'), custom_inbox_id],
+                                      actions: [{ 'action_name' => 'add_label', 'action_params' => ['x'] }])
+
+      expect(rule.reload.conditions.pluck('filter_operator')).to eq(%w[equal_to does_not_contain])
+    end
+
+    it 'does not discard armed waits when a client sends the alias of what is stored' do
+      rule = create(:automation_rule, account: account, event_name: 'conversation_updated', execution_delay: 60,
+                                      conditions: [condition('not_equal_to')], actions: [{ 'action_name' => 'add_label', 'action_params' => ['x'] }])
+      AutomationRulePendingExecution.schedule(rule: rule, conversation: create(:conversation, account: account, status: :pending))
+
+      rule.update!(conditions: [condition('does_not_contain')])
+
+      expect(rule.reload.conditions.first['filter_operator']).to eq('not_equal_to')
+      expect(rule.pending_executions.pending.count).to eq(1)
+    end
+  end
 end
