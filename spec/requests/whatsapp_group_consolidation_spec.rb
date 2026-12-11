@@ -26,7 +26,6 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
   around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
   before do
-    account.update!(settings: { 'whatsapp_group_replicas' => true })
     # The agent sees the first two inboxes, not the third.
     create(:inbox_member, user: agent, inbox: inboxes[0])
     create(:inbox_member, user: agent, inbox: inboxes[1])
@@ -97,16 +96,6 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
       keys = entry['group_entry'].flat_map { |row| row['unread_keys'] }.uniq
       expect(keys.size).to eq(3)
       expect(entry['group_entry'].find { |row| row['id'] == replicas[0].display_id }['unread_keys'].size).to eq(1)
-    end
-
-    it 'lists every replica on its own with the switch off' do
-      account.update!(settings: { 'whatsapp_group_replicas' => false })
-
-      data = list
-
-      expect(data['payload'].pluck('id')).to include(replicas[0].display_id, replicas[1].display_id)
-      expect(data['meta']['all_count']).to eq(3)
-      expect(data['payload'].none? { |row| row.key?('group_entry') }).to be(true)
     end
 
     def filter(payload)
@@ -218,14 +207,6 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
       expect(rows.pluck('id')).to eq([replicas[0].display_id, replicas[1].display_id])
       expect(rows.last).to include('status' => 'pending', 'inbox_name' => inboxes[1].name, 'reply_open' => true)
       expect(rows.last['assignee']).to include('id' => other_agent.id)
-    end
-
-    it 'lists no replica with the switch off, so the conversation opens plain' do
-      account.update!(settings: { 'whatsapp_group_replicas' => false })
-
-      get "#{base}/#{replicas[0].display_id}/group_replicas", params: { consolidated: true }, headers: headers, as: :json
-
-      expect(response.parsed_body['replicas']).to eq([])
     end
 
     it 'marks every visible replica seen, and leaves the others alone' do

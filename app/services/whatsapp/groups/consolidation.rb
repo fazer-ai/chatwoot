@@ -1,5 +1,5 @@
-# The consolidated view of a WhatsApp group's replicas (#1127, checkpoint 2, #1131), behind the same
-# account switch as the replicas themselves (Whatsapp::Groups::Replicas).
+# The consolidated view of a WhatsApp group's replicas (#1127, checkpoint 2, #1131), on wherever the
+# replicas are (Whatsapp::Groups::Replicas.enabled?).
 #
 # A person who sees two or more of a group's replicas sees the group once: one entry in a conversation
 # list that is not filtered by inbox, one timeline, and a panel with each replica's state. The
@@ -119,8 +119,8 @@ module Whatsapp::Groups::Consolidation
   end
 
   # The replicas the person may open in the consolidated view of `conversation`: itself and its
-  # siblings (Whatsapp::Groups::Replicas.siblings), the oldest inbox first. None while the account
-  # switch is off: a replica still awaiting ReplicasOffJob is shown plain, like the list shows it.
+  # siblings (Whatsapp::Groups::Replicas.siblings), the oldest inbox first. None in an account the
+  # internal rollout flag still keeps on the system inbox (Whatsapp::Groups::Replicas::SETTING).
   def visible_replicas(conversation, user_context)
     return [] unless Whatsapp::Groups::Replicas.enabled?(conversation.account)
     return [] unless Whatsapp::Groups::Replicas.conversation?(conversation)

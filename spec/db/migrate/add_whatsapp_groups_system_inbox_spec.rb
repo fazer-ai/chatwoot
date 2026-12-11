@@ -5,7 +5,8 @@ require Rails.root.join('db/migrate/20261205231847_add_whatsapp_groups_system_in
 # keeps them (#1083): the schema is taken back to before the system inbox, filled the way that
 # release left it, and migrated forward.
 RSpec.describe AddWhatsappGroupsSystemInbox do
-  let(:account) { create(:account) }
+  # The system inbox path this migration built; the move to replicas after it is #1134's own spec.
+  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
   let(:owner_inbox) { baileys_inbox }
   let(:reply_inbox) { baileys_inbox }
   let(:hidden_inbox) { baileys_inbox }

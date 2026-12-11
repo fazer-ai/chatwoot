@@ -2,7 +2,8 @@
 # the inbound handler, for the specs of what decides whether a group's messages are kept
 # (Whatsapp::Groups::Admission). The group starts off in both inboxes, with no system inbox yet.
 RSpec.shared_context 'with a group in two inboxes' do
-  let(:account) { create(:account) }
+  # The system inbox path, kept until the move to replicas (#1134) is rolled out everywhere.
+  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
   let(:first_inbox) { create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox }
   let(:second_inbox) do
     create(:channel_whatsapp, account: account, provider: 'baileys', validate_provider_config: false, sync_templates: false).inbox

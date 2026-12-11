@@ -1,6 +1,6 @@
 require 'rails_helper'
 
-# The account switch for WhatsApp group replicas and the "Also in" links between replicas (#1128).
+# Replicas on for every account (#1134) and the "Also in" links between replicas (#1128).
 RSpec.describe 'WhatsApp group replicas', type: :request do
   let(:account) { create(:account) }
   let(:admin) { create(:user, account: account, role: :administrator) }
@@ -9,23 +9,14 @@ RSpec.describe 'WhatsApp group replicas', type: :request do
   around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
   describe 'the account switch' do
-    it 'is off by default, and an administrator turns it on and off' do
+    it 'is gone: replicas are on for every account and the setting is neither shown nor accepted (#1134)' do
       get "/api/v1/accounts/#{account.id}", headers: admin.create_new_auth_token, as: :json
       expect(response.parsed_body.dig('settings', 'whatsapp_group_replicas')).to be_nil
 
-      patch "/api/v1/accounts/#{account.id}", params: { whatsapp_group_replicas: true }, headers: admin.create_new_auth_token, as: :json
-      expect(response).to have_http_status(:success)
-      expect(account.reload.settings['whatsapp_group_replicas']).to be(true)
-
       patch "/api/v1/accounts/#{account.id}", params: { whatsapp_group_replicas: false }, headers: admin.create_new_auth_token, as: :json
-      expect(account.reload.settings['whatsapp_group_replicas']).to be(false)
-    end
-
-    it 'cannot be changed by an agent' do
-      patch "/api/v1/accounts/#{account.id}", params: { whatsapp_group_replicas: true }, headers: agent.create_new_auth_token, as: :json
-
-      expect(response).to have_http_status(:unauthorized)
-      expect(account.reload.settings['whatsapp_group_replicas']).to be_nil
+      expect(response).to have_http_status(:success)
+      expect(account.reload.settings).not_to have_key('whatsapp_group_replicas')
+      expect(Whatsapp::Groups::Replicas.enabled?(account)).to be(true)
     end
   end
 
@@ -45,7 +36,6 @@ RSpec.describe 'WhatsApp group replicas', type: :request do
     end
 
     before do
-      account.update!(settings: { 'whatsapp_group_replicas' => true })
       create(:inbox_member, user: agent, inbox: inboxes[0])
       create(:inbox_member, user: agent, inbox: inboxes[1])
     end
@@ -86,18 +76,6 @@ RSpec.describe 'WhatsApp group replicas', type: :request do
 
       expect(response.parsed_body['group_replica']).to be(true)
       expect(Conversations::EventDataPresenter.new(replicas[0]).push_data[:group_replica]).to be(true)
-    end
-
-    it 'lists nothing once the switch is off and the groups went back to the system inbox' do
-      account.update!(settings: { 'whatsapp_group_replicas' => false })
-      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
-
-      get "/api/v1/accounts/#{account.id}/conversations/#{replicas[0].display_id}/group_replicas",
-          headers: admin.create_new_auth_token, as: :json
-
-      expect(response.parsed_body['replicas']).to eq([])
-      get "/api/v1/accounts/#{account.id}/conversations/#{replicas[0].display_id}", headers: admin.create_new_auth_token, as: :json
-      expect(response.parsed_body).not_to have_key('group_replica')
     end
   end
 end

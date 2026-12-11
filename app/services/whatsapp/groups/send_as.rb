@@ -20,9 +20,11 @@ class Whatsapp::Groups::SendAs
   GROUP_ID = /\A(?:\d{16,}|\d+-\d+)\z/
 
   # Whether a conversation is a WhatsApp group's, kept in the system inbox, while groups are on.
+  # A group moved to replicas (#1134) is answered in its replicas: its system conversation is kept for a
+  # rollback only.
   def self.group_thread?(conversation)
     conversation.present? && conversation.group_type_group? && Whatsapp::Groups::SystemInbox.system?(conversation.inbox) &&
-      Whatsapp::Session::Registry.groups_enabled?
+      Whatsapp::Session::Registry.groups_enabled? && !Whatsapp::Groups::Replicas.retired_thread?(conversation)
   end
 
   # Whether a WhatsApp group contact's conversation can be answered, nil for any other conversation.

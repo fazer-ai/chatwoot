@@ -70,8 +70,10 @@ module Whatsapp::Groups::SystemInbox
   # the group is on. Nothing to serialize for a group never turned on: it files nothing. Reentrant,
   # since a change of membership can run inside a delivery that already holds it.
   def under_group_lock(group_contact, ttl: Whatsapp::Session::Inbound::Locks::CHAT_LOCK_TTL, &)
+    # A group moved to replicas keeps its row here for a rollback, and files under its replicas' locks.
+    return under_replica_locks(group_contact, ttl: ttl, &) if Whatsapp::Groups::Replicas.group?(group_contact)
+
     row = row_for(group_contact)
-    return under_replica_locks(group_contact, ttl: ttl, &) if row.nil? && Whatsapp::Groups::Replicas.group?(group_contact)
     return yield if row.nil?
 
     key = [row.inbox_id, row.source_id]

@@ -73,6 +73,7 @@ pt_BR:
       group_address_unknown: Não enviada porque esta conversa não registra a qual grupo do WhatsApp ela pertence.
       group_provider_unsupported: Não enviada porque a conexão de WhatsApp desta caixa não envia para grupos.
       send_as_not_allowed: Esta caixa não pode enviar neste grupo. Escolha uma caixa cujo número esteja no grupo e à qual você tenha acesso.
+      group_thread_moved: A conversa deste grupo passou para as conversas das caixas em que ele está ligado. Responda por lá.
       group_replica_read_only: 'Este grupo é só leitura nesta caixa: foi desligado aqui, bloqueado ou este número saiu dele.'
       send_as_no_longer_allowed: Não enviada porque a caixa escolhida para o envio não pode mais responder neste grupo.
       written_in_groups_archive: "Não enviada: escrita na caixa de grupos do WhatsApp enquanto esta instalação usava uma versão em que essa caixa não chega ao WhatsApp."

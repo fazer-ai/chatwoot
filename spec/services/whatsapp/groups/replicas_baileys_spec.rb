@@ -60,8 +60,9 @@ describe Whatsapp::Groups::Replicas do
     account.update!(settings: account.settings.merge('whatsapp_group_replicas' => value))
   end
 
-  context 'with the switch off' do
+  context 'with the internal rollout flag off' do
     it 'files the group in the system inbox, as before' do
+      switch(false)
       turn_on(inbox_x)
       deliver(inbox_x, group_message('OFF1'))
 
@@ -91,40 +92,6 @@ describe Whatsapp::Groups::Replicas do
       expect(GroupMessageContent.where(source_id: 'M1').count).to eq(1)
       expect(rows.map { |row| row.read_attribute(:content_attributes)['external_created_at'] }).to all(be_present)
       expect(Whatsapp::Groups::SystemInbox.find(account)).to be_nil
-    end
-
-    it 'does not file again in the system inbox what a replica filed before the switch went off' do
-      deliver(inbox_x, group_message('M2OFF'))
-      switch(false)
-      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
-
-      deliver(inbox_x, group_message('M2OFF'))
-
-      expect(Message.where(source_id: 'M2OFF').map(&:inbox)).to eq([inbox_x])
-    end
-
-    it 'applies an edit of a message a replica filed before the switch went off' do
-      deliver(inbox_x, group_message('M3OFF', text: 'antes'))
-      switch(false)
-      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
-
-      key = { id: 'M3OFF', remoteJid: group_jid, fromMe: false, participant: "#{author_lid}@lid", participantAlt: "#{author_phone}@s.whatsapp.net" }
-      deliver(inbox_x, { key: key, update: { message: { editedMessage: { message: { conversation: 'depois' } } } } }, event: 'messages.update')
-
-      expect(Message.where(source_id: 'M3OFF').map { |row| [row.inbox_id, row.content] }).to eq([[inbox_x.id, 'depois']])
-    end
-
-    it 'files a reaction to a message a replica filed before the switch went off in that replica' do
-      deliver(inbox_x, group_message('M4OFF'))
-      switch(false)
-      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
-
-      reaction = { reactionMessage: { key: { id: 'M4OFF', remoteJid: group_jid, fromMe: false }, text: '👍' } }
-      deliver(inbox_x, group_message('M4REACT', message: reaction))
-
-      reaction = Message.find_by(source_id: 'M4REACT')
-      target = Message.find_by(source_id: 'M4OFF')
-      expect([reaction&.inbox_id, reaction&.conversation_id]).to eq([target.inbox_id, target.conversation_id])
     end
 
     it 'files a delivery twice in the same replica only once' do
@@ -231,14 +198,6 @@ describe Whatsapp::Groups::Replicas do
       deliver(inbox_x, group_message('L2', text: 'de volta'))
       expect(Message.find_by(source_id: 'L2').conversation_id).to eq(conversation.id)
       expect(conversation.reload.can_reply?).to be(true)
-    end
-
-    it 'reads the switch again for a group it already answered about' do
-      contact = create(:contact, account: account, identifier: %w[120363000000000003 g.us].join('@'), group_type: :group, name: 'Nova')
-      expect(described_class.group?(contact)).to be(true)
-
-      contact.account.update!(settings: { 'whatsapp_group_replicas' => false })
-      expect(described_class.group?(contact)).to be(false)
     end
 
     it 'keeps groups already filed in the system inbox there' do

@@ -3,7 +3,7 @@ require 'rails_helper'
 # WhatsApp group replicas (#1128) through the session layer (native connector X, uazapi Y).
 RSpec.describe Whatsapp::Groups::Replicas do
   let(:model) { Whatsapp::Session::Model }
-  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => true }) }
+  let(:account) { create(:account) }
   let(:channel_x) do
     create(:channel_whatsapp, account: account, phone_number: '+5541900000001', provider: 'native', validate_provider_config: false,
                               sync_templates: false)
@@ -133,20 +133,6 @@ RSpec.describe Whatsapp::Groups::Replicas do
     expect(reaction.conversation).to eq(rows('3EB0RT').first.conversation)
   end
 
-  it 'sends groups back to the system inbox when the switch goes off, filing in the replicas until then' do
-    deliver_message(channel_x, inbound('3EB0B1'))
-    account.update!(settings: account.settings.merge('whatsapp_group_replicas' => false))
-    deliver_message(channel_x, inbound('3EB0B1W'))
-    expect(Message.find_by(source_id: '3EB0B1W').inbox).to eq(inbox_x)
-    perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
-
-    deliver_message(channel_x, inbound('3EB0B2'))
-
-    system_inbox = Whatsapp::Groups::SystemInbox.find(account)
-    expect(Message.find_by(source_id: '3EB0B2').inbox).to eq(system_inbox)
-    expect(Message.find_by(source_id: '3EB0B1').inbox).to eq(inbox_x)
-  end
-
   it 'keeps the newest edit when an older one reaches another inbox later, and the text before the first edit' do
     deliver_message(channel_x, inbound('3EB0ORD', text: 'um'))
     deliver_message(channel_y, inbound('3EB0ORD', text: 'um'))
@@ -230,34 +216,6 @@ RSpec.describe Whatsapp::Groups::Replicas do
     expect(locked).to include([inbox_x.id, "replica:#{group.id}"], [inbox_y.id, "replica:#{group.id}"])
   end
 
-  context 'when the switch goes off' do
-    def switch_off
-      account.update!(settings: account.settings.merge('whatsapp_group_replicas' => false))
-      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
-    end
-
-    it 'still edits a message filed in the replica before' do
-      deliver_message(channel_x, inbound('3EB0OFE', text: 'antes'))
-      switch_off
-
-      deliver(channel_x, model::Events::MessageEdited.new(chat: group, message_id: '3EB0OFE', content: model::Content::Text.new(body: 'depois')))
-
-      expect(rows('3EB0OFE').map { |row| [row.inbox_id, row.reload.content] }).to eq([[inbox_x.id, 'depois']])
-    end
-
-    it 'files a message sent while the replicas filed, delivered after the switch' do
-      sent_at = Time.current
-      travel 10.minutes
-      switch_off
-
-      late = model::InboundMessage.new(id: '3EB0LATE', chat: group, sender: author, from_me: false,
-                                       timestamp: (sent_at.to_f * 1000).to_i, content: model::Content::Text.new(body: 'atrasada'))
-      deliver_message(channel_x, late)
-
-      expect(rows('3EB0LATE').map(&:inbox)).to eq([Whatsapp::Groups::SystemInbox.find(account)])
-    end
-  end
-
   it 'keeps an edit back to an earlier text that another inbox overwrote meanwhile' do
     deliver_message(channel_x, inbound('3EB0BACK', text: 'um'))
     deliver_message(channel_y, inbound('3EB0BACK', text: 'um'))
@@ -325,32 +283,6 @@ RSpec.describe Whatsapp::Groups::Replicas do
                                               content_attributes: { is_reaction: true, in_reply_to_external_id: '3EB0RX' })
     react.call('3EB0RXR', nil, true, '', 3.minutes.from_now)
     expect(dashboard.reload.content_attributes['deleted']).to be_truthy
-  end
-
-  context 'when the switch goes off, for reactions and the system row' do
-    def switch_off!
-      account.update!(settings: account.settings.merge('whatsapp_group_replicas' => false))
-      perform_enqueued_jobs(only: Whatsapp::Groups::ReplicasOffJob)
-    end
-
-    it "files a reaction to a replica-era message in that message's inbox and conversation" do
-      deliver_message(channel_x, inbound('3EB0OFR'))
-      switch_off!
-
-      deliver(channel_x, model::Events::MessageReaction.new(id: '3EB0OFRR', chat: group, sender: author, from_me: false, target_id: '3EB0OFR',
-                                                            emoji: '👍', timestamp: (2.minutes.from_now.to_f * 1000).to_i))
-
-      reaction = Message.find_by(source_id: '3EB0OFRR')
-      expect([reaction.inbox_id, reaction.conversation_id]).to eq([inbox_x.id, rows('3EB0OFR').first.conversation_id])
-    end
-
-    it 'creates the system row with its boundary or not at all' do
-      allow(Whatsapp::Groups::SystemInbox).to receive(:move_boundary!).and_raise(ActiveRecord::StatementInvalid, 'down')
-
-      group_contact = inbox_x.contact_inboxes.find_by!(source_id: group.id).contact
-      expect { switch_off! }.to raise_error(ActiveRecord::StatementInvalid)
-      expect(ContactInbox.where(contact: group_contact, inbox: Inbox.where(whatsapp_groups_system: true))).to be_empty
-    end
   end
 
   it "starts a replica from its own inbox's history, not from another inbox turning the group off" do

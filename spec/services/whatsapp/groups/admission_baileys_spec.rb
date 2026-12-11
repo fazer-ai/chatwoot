@@ -4,7 +4,8 @@ require 'rails_helper'
 # system inbox, fed by every inbox whose number is in the group (Whatsapp::Groups::Admission).
 # Through the real Baileys handler.
 describe Whatsapp::Groups::Admission do
-  let(:account) { create(:account) }
+  # The system inbox path, kept until the move to replicas (#1134) is rolled out everywhere.
+  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
   let(:token) { 'valid_token' }
   let(:channel_x) { baileys_channel('+5511900000001', 'https://x.baileys.test') }
   let(:channel_y) { baileys_channel('+5511900000002', 'https://y.baileys.test') }

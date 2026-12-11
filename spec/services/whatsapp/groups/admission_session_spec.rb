@@ -6,7 +6,8 @@ require 'rails_helper'
 # the native connector (X) and uazapi (Y).
 RSpec.describe Whatsapp::Groups::Admission do
   let(:model) { Whatsapp::Session::Model }
-  let(:account) { create(:account) }
+  # The system inbox path, kept until the move to replicas (#1134) is rolled out everywhere.
+  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
   let(:channel_x) do
     create(:channel_whatsapp, account: account, phone_number: '+5541900000001', provider: 'native', validate_provider_config: false,
                               sync_templates: false)

@@ -33,14 +33,6 @@
           "LOGO_REMOVED": "Logo removed",
           "LOGO_ERROR": "Could not update the logo"
         }
-      },
-      "WHATSAPP_GROUP_REPLICAS": {
-        "TITLE": "WhatsApp groups per inbox",
-        "NOTE": "Each inbox where a group is turned on gets its own conversation of the group, with that inbox's assignment, bot, automations and reports. It applies to groups turned on after you enable it.",
-        "API": {
-          "SUCCESS": "Setting updated successfully",
-          "ERROR": "Failed to update the setting"
-        }
       }
     },
     "UPDATE": {

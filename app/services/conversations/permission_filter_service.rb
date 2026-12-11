@@ -9,7 +9,8 @@ class Conversations::PermissionFilterService
   end
 
   def perform
-    return conversations if user_role == 'administrator'
+    # A group moved to replicas keeps its system conversation for a rollback only (#1134).
+    return conversations.without_retired_group_threads if user_role == 'administrator'
 
     accessible_conversations
   end

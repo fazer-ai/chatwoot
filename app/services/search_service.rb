@@ -133,6 +133,7 @@ class SearchService # rubocop:disable Metrics/ClassLength
   def message_base_query
     query = current_account.messages.where('messages.created_at >= ?', search_window_start)
     query = query.where(inbox_id: accessable_inbox_ids).or(group_messages(query)) unless should_skip_inbox_filtering?
+    query = without_retired_group_threads(query) if should_skip_inbox_filtering?
     query = query.where(conversation_id: accessible_conversations.select(:id)) if restricted_conversation_access?
     query
   end
@@ -153,8 +154,16 @@ class SearchService # rubocop:disable Metrics/ClassLength
                                       current_account
                                     ).perform
                                   else
-                                    current_account.conversations
+                                    current_account.conversations.without_retired_group_threads
                                   end
+  end
+
+  # The system conversation of a group moved to replicas is kept for a rollback only (#1134): its
+  # messages are the replicas' too, and would show twice.
+  def without_retired_group_threads(query)
+    return query unless WhatsappGroupReplicaMigration.ready?
+
+    query.where.not(conversation_id: Conversation.retired_group_threads.where(account_id: current_account.id).select(:id))
   end
 
   def permission_filter_required?

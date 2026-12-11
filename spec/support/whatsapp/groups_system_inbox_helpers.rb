@@ -3,7 +3,9 @@
 # includes it gets `inbox_x`, `inbox_y`, the group's contact and conversation, and helpers to turn
 # the group on and off in either inbox.
 RSpec.shared_context 'with a WhatsApp group in two Baileys inboxes' do
-  let(:account) { create(:account) }
+  # The system inbox path, kept until the move to replicas (#1134) is rolled out everywhere: an account
+  # with the internal rollout flag off still files a newly enabled group there.
+  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
   let(:token) { 'valid_token' }
   let(:channel_x) { groups_baileys_channel('+5511900000001', 'https://x.baileys.test') }
   let(:channel_y) { groups_baileys_channel('+5511900000002', 'https://y.baileys.test') }
