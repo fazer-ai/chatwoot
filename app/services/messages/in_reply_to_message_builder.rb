@@ -15,7 +15,11 @@ class Messages::InReplyToMessageBuilder
   end
 
   def in_reply_to_message
-    return conversation.messages.find_by(id: @in_reply_to) if @in_reply_to.present?
+    # A WhatsApp group replica may be quoting a sibling replica's row of the same group message,
+    # picked in the group's consolidated view (Whatsapp::Groups::Consolidation.own_row).
+    if @in_reply_to.present?
+      return conversation.messages.find_by(id: @in_reply_to) || Whatsapp::Groups::Consolidation.own_row(conversation, @in_reply_to)
+    end
 
     return conversation.messages.find_by(source_id: @in_reply_to_external_id) if @in_reply_to_external_id
 

@@ -1,0 +1,174 @@
+require 'rails_helper'
+
+# Quotes and reactions picked in a WhatsApp group's consolidated view (#1135): the row shown can be
+# another replica's, while what is written goes to one replica, which then points at its own row of
+# the same group message. A private note stays in its replica.
+RSpec.describe 'WhatsApp group consolidated view: quotes and reactions', type: :request do
+  let(:account) { create(:account) }
+  let(:agent) { create(:user, account: account, role: :agent) }
+  let(:group) { create(:contact, account: account, identifier: %w[120363000000000041 g.us].join('@'), group_type: :group, name: 'Obra') }
+  let(:other_group) do
+    create(:contact, account: account, identifier: %w[120363000000000042 g.us].join('@'), group_type: :group, name: 'Outra')
+  end
+  let(:inboxes) do
+    %w[+5511900000041 +5511900000042 +5511900000043].map do |phone|
+      create(:channel_whatsapp, account: account, phone_number: phone, provider: 'baileys', validate_provider_config: false,
+                                received_messages: false).inbox
+    end
+  end
+  let!(:replicas) { inboxes.map { |inbox| replica_of(group, inbox) } }
+  let(:headers) { agent.create_new_auth_token }
+  let(:base) { "/api/v1/accounts/#{account.id}/conversations" }
+
+  around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
+  before do
+    account.update!(settings: { 'whatsapp_group_replicas' => true })
+    # The agent sees the first two inboxes, not the third.
+    create(:inbox_member, user: agent, inbox: inboxes[0])
+    create(:inbox_member, user: agent, inbox: inboxes[1])
+  end
+
+  def replica_of(contact, inbox)
+    row = ContactInbox.create!(inbox: inbox, contact: contact, source_id: contact.identifier.split('@').first, group_enabled: true)
+    create(:conversation, account: account, inbox: inbox, contact: contact, contact_inbox: row, group_type: :group)
+  end
+
+  # One row per replica of the same group message, all pointing at its shared content.
+  def group_message(source_id, replicas_in: replicas, contact: group)
+    replicas_in.map do |replica|
+      create(:message, account: account, inbox: replica.inbox, conversation: replica, message_type: :incoming,
+                       content: "texto #{source_id}", source_id: source_id, sender: contact)
+    end
+  end
+
+  def note(replica, content)
+    create(:message, account: account, inbox: replica.inbox, conversation: replica, message_type: :outgoing, private: true,
+                     content: content, sender: agent)
+  end
+
+  def react(replica, message, emoji = '👍')
+    post "#{base}/#{replica.display_id}/messages/#{message.id}/reactions", params: { emoji: emoji }, headers: headers, as: :json
+  end
+
+  def reactions_in(replica)
+    replica.messages.reload.select(&:reaction?)
+  end
+
+  describe 'a reaction' do
+    it "to a row shown from another replica targets this replica's own row of the same message" do
+      row_a, row_b, = group_message('M1')
+
+      react(replicas[0], row_b)
+
+      expect(response).to have_http_status(:ok)
+      reaction = reactions_in(replicas[0]).sole
+      expect(reaction.content_attributes['in_reply_to']).to eq(row_a.id)
+      expect(reaction.content_attributes['in_reply_to_external_id']).to eq('M1')
+      expect(reactions_in(replicas[1])).to be_empty
+    end
+
+    it 'toggles the same reaction row when it is removed through the sibling row' do
+      _row_a, row_b, = group_message('M1')
+      react(replicas[0], row_b)
+      reaction = reactions_in(replicas[0]).sole
+
+      react(replicas[0], row_b, '')
+
+      expect(response).to have_http_status(:ok)
+      expect(reaction.reload.content).to eq('')
+      expect(reactions_in(replicas[0]).size).to eq(1)
+    end
+
+    it 'goes through the replica it is posted to, the one picked under Send as' do
+      row_a, row_b, = group_message('M1')
+
+      react(replicas[1], row_a)
+
+      expect(response).to have_http_status(:ok)
+      expect(reactions_in(replicas[1]).sole.content_attributes['in_reply_to']).to eq(row_b.id)
+      expect(reactions_in(replicas[0])).to be_empty
+    end
+
+    it "is not found for a sibling's private note, which is reacted to in its own replica" do
+      note_b = note(replicas[1], 'nota B')
+
+      react(replicas[0], note_b)
+      expect(response).to have_http_status(:not_found)
+
+      react(replicas[1], note_b)
+      expect(response).to have_http_status(:ok)
+      reaction = reactions_in(replicas[1]).sole
+      expect(reaction).to be_private
+      expect(reaction.content_attributes['in_reply_to']).to eq(note_b.id)
+    end
+
+    it "is not found for a row of another group, or a message this replica's group never got" do
+      other_row = group_message('X1', replicas_in: [replica_of(other_group, inboxes[1])], contact: other_group).first
+      only_b = group_message('M2', replicas_in: [replicas[1]]).first
+
+      react(replicas[0], other_row)
+      expect(response).to have_http_status(:not_found)
+      react(replicas[0], only_b)
+      expect(response).to have_http_status(:not_found)
+      expect(reactions_in(replicas[0])).to be_empty
+    end
+
+    it 'is not posted to a replica of an inbox the person cannot see' do
+      _row_a, _row_b, row_c = group_message('M1')
+
+      react(replicas[2], row_c)
+
+      expect(response).to have_http_status(:unauthorized)
+      expect(reactions_in(replicas[2])).to be_empty
+    end
+
+    it 'keeps reacting to its own row in an ordinary conversation' do
+      direct = create(:conversation, account: account, inbox: inboxes[0])
+      message = create(:message, account: account, inbox: inboxes[0], conversation: direct, message_type: :incoming, source_id: 'D1')
+
+      react(direct, message)
+
+      expect(response).to have_http_status(:ok)
+      expect(reactions_in(direct).sole.content_attributes['in_reply_to']).to eq(message.id)
+    end
+  end
+
+  describe 'a quote' do
+    def write_note(replica, in_reply_to:)
+      post "#{base}/#{replica.display_id}/messages",
+           params: { content: 'resposta', private: true, content_attributes: { in_reply_to: in_reply_to } },
+           headers: headers, as: :json
+    end
+
+    it "of a row shown from another replica points at this replica's own row of the same message" do
+      row_a, row_b, = group_message('M1')
+
+      write_note(replicas[0], in_reply_to: row_b.id)
+
+      expect(response).to have_http_status(:ok)
+      written = replicas[0].messages.reload.find_by(content: 'resposta')
+      expect(written.content_attributes['in_reply_to']).to eq(row_a.id)
+      expect(written.content_attributes['in_reply_to_external_id']).to eq('M1')
+    end
+
+    it "of a sibling's private note is kept only in the note's own replica" do
+      note_b = note(replicas[1], 'nota B')
+
+      write_note(replicas[0], in_reply_to: note_b.id)
+      expect(replicas[0].messages.reload.find_by(content: 'resposta').content_attributes['in_reply_to']).to be_nil
+
+      write_note(replicas[1], in_reply_to: note_b.id)
+      expect(replicas[1].messages.reload.find_by(content: 'resposta').content_attributes['in_reply_to']).to eq(note_b.id)
+    end
+
+    it 'is not written in the replica of an inbox the person cannot see' do
+      note_c = note(replicas[2], 'nota C')
+
+      write_note(replicas[2], in_reply_to: note_c.id)
+
+      expect(response).to have_http_status(:unauthorized)
+      expect(replicas[2].messages.reload.where(content: 'resposta')).to be_empty
+    end
+  end
+end

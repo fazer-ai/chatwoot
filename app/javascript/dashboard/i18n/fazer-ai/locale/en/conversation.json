@@ -164,7 +164,8 @@
       "OPEN_IN_INBOX": "Open in this inbox",
       "NUMBER_LEFT": "number left the group",
       "NOTE_IN": "Note in {inboxName}",
-      "ACTION_ERROR": "Could not update the conversation in {inboxName}"
+      "ACTION_ERROR": "Could not update the conversation in {inboxName}",
+      "MACRO_TARGET_UNAVAILABLE": "Could not load the conversation in the inbox picked under \"Send as\", so the macro did not run. Try again."
     }
   },
   "CONVERSATION_SIDEBAR": {

@@ -147,8 +147,13 @@ class Api::V1::Accounts::Conversations::Messages::ReactionsController < Api::V1:
     channel.respond_to?(:supports_reactions?) && channel.supports_reactions?
   end
 
+  # In a WhatsApp group's consolidated view the row reacted to can be a sibling replica's, while the
+  # reaction goes out through this replica: it then targets this replica's own row of the same group
+  # message (Whatsapp::Groups::Consolidation.own_row).
   def fetch_target_message
-    @target_message = @conversation.messages.find(params[:message_id])
+    @target_message = @conversation.messages.find_by(id: params[:message_id]) ||
+                      Whatsapp::Groups::Consolidation.own_row(@conversation, params[:message_id])
+    raise ActiveRecord::RecordNotFound, "Couldn't find Message with 'id'=#{params[:message_id]}" if @target_message.nil?
   end
 
   def ensure_target_is_reactable

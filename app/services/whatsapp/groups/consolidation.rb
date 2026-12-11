@@ -88,6 +88,18 @@ module Whatsapp::Groups::Consolidation
     end
   end
 
+  # The row `conversation` keeps for the group message that another replica's row `message_id`
+  # carries. A quote or a reaction picked in the consolidated view names the row shown, which can be
+  # a sibling's, and goes out through `conversation`, so it has to point at that replica's own row of
+  # the same message. Nil for any other row, a private note included: a note carries no group
+  # message (only what a group sends is shared), so it stays in its replica.
+  def own_row(conversation, message_id)
+    return if message_id.blank? || !group_replica?(conversation)
+
+    content_id = Message.where(account_id: conversation.account_id, id: message_id).pick(:group_message_content_id)
+    conversation.messages.find_by(group_message_content_id: content_id) if content_id
+  end
+
   def group_replica?(conversation)
     conversation.additional_attributes.to_h[ConversationGroupReplica::MARKER] == true
   end

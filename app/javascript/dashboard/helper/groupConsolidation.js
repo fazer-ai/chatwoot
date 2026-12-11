@@ -7,7 +7,30 @@
 // hold more of them, loaded by another list or by a cable event, which are fresher than that
 // snapshot and take its place.
 
+import { reactive } from 'vue';
+
 const STATUS_RANK = { open: 0, pending: 1, snoozed: 2, resolved: 3 };
+
+// The replica picked under "Send as" in each consolidated view, by the opened chat's id. The composer
+// (ReplyBox) writes it, and a reaction from the timeline reads it.
+const replicaTargets = reactive({});
+
+export const setGroupReplicaTarget = (chatId, replicaId) => {
+  if (replicaId == null) delete replicaTargets[chatId];
+  else replicaTargets[chatId] = replicaId;
+};
+
+export const groupReplicaTarget = chatId => replicaTargets[chatId] ?? null;
+
+// The conversation a reaction to `message` is posted to. A private note's reaction stays on the
+// note's own replica. Any other reaction goes out through the replica picked under "Send as", and the
+// server points it at that replica's own row of the same group message
+// (Whatsapp::Groups::Consolidation.own_row). Outside a consolidated view, the opened chat.
+export const reactionConversationId = (chat, message) => {
+  if (!chat) return null;
+  if (message?.private) return message.conversation_id ?? chat.id;
+  return groupReplicaTarget(chat.id) ?? chat.id;
+};
 
 export const isGroupReplica = conversation =>
   conversation?.group_replica === true;

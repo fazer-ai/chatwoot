@@ -164,7 +164,8 @@
       "OPEN_IN_INBOX": "Abrir en esta bandeja",
       "NUMBER_LEFT": "el número salió del grupo",
       "NOTE_IN": "Nota en {inboxName}",
-      "ACTION_ERROR": "No se pudo actualizar la conversación en {inboxName}"
+      "ACTION_ERROR": "No se pudo actualizar la conversación en {inboxName}",
+      "MACRO_TARGET_UNAVAILABLE": "No se pudo cargar la conversación de la bandeja elegida en \"Enviar como\", así que la macro no se ejecutó. Inténtalo de nuevo."
     }
   },
   "CONVERSATION_SIDEBAR": {

@@ -164,7 +164,8 @@
       "OPEN_IN_INBOX": "Abrir nesta caixa",
       "NUMBER_LEFT": "número saiu do grupo",
       "NOTE_IN": "Nota em {inboxName}",
-      "ACTION_ERROR": "Não foi possível atualizar a conversa em {inboxName}"
+      "ACTION_ERROR": "Não foi possível atualizar a conversa em {inboxName}",
+      "MACRO_TARGET_UNAVAILABLE": "Não foi possível carregar a conversa da caixa escolhida em \"Enviar como\", então a macro não foi executada. Tente de novo."
     }
   },
   "CONVERSATION_SIDEBAR": {

@@ -40,6 +40,7 @@ import { mapGetters } from 'vuex';
 
 // mixins
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
+import { reactionConversationId } from 'dashboard/helper/groupConsolidation';
 import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
 import { useGroupReplyNotice } from 'dashboard/composables/useGroupReplyNotice';
 import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
@@ -893,7 +894,7 @@ export default {
 
       try {
         await this.$store.dispatch('toggleMessageReaction', {
-          conversationId: this.currentChat.id,
+          conversationId: this.reactionTargetConversationId(messageId),
           messageId,
           emoji,
           echoId: existing.echo_id,
@@ -909,7 +910,7 @@ export default {
 
       try {
         await this.$store.dispatch('toggleMessageReaction', {
-          conversationId: this.currentChat.id,
+          conversationId: this.reactionTargetConversationId(messageId),
           messageId,
           emoji,
           echoId: optimistic.echo_id,
@@ -924,6 +925,14 @@ export default {
         });
         useAlert(this.$t('CONVERSATION.REACTIONS.FAILED'));
       }
+    },
+    // In a WhatsApp group's consolidated view the row reacted to can be another replica's
+    // (reactionConversationId).
+    reactionTargetConversationId(messageId) {
+      const target = (this.currentChat?.messages || []).find(
+        message => message.id === messageId
+      );
+      return reactionConversationId(this.currentChat, target);
     },
     findCurrentUserReaction(messageId, targetSourceId = null) {
       const messages = this.currentChat?.messages || [];
