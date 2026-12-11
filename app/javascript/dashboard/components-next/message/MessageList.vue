@@ -5,7 +5,9 @@ import Message from './Message.vue';
 import CampaignMessage from './CampaignMessage.vue';
 import { MESSAGE_TYPES } from './constants.js';
 import { useCamelCase } from 'dashboard/composables/useTransformKeys';
-import { useMapGetter } from 'dashboard/composables/store.js';
+import { useMapGetter, useStore } from 'dashboard/composables/store.js';
+import { reactionReplicaId } from 'dashboard/helper/groupConsolidation';
+import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import MessageApi from 'dashboard/api/inbox/message.js';
 
 /**
@@ -66,6 +68,19 @@ const allMessages = computed(() => {
   });
 });
 
+const store = useStore();
+const currentChat = useMapGetter('getSelectedChat');
+
+// In a WhatsApp group's consolidated view every replica's number reacts as itself: the agent's own
+// reaction, the one a click toggles, is the one of the replica reactions go through
+// (reactionReplicaId). Null outside such a view.
+const reactingReplicaId = computed(() => {
+  const chat = currentChat.value;
+  if (!isConsolidatedChat(store.state.conversations, chat)) return null;
+  const replicas = chat.consolidatedReplicas || [];
+  return replicas.length > 1 ? reactionReplicaId(chat, replicas) : null;
+});
+
 const reactionsByMessageId = computed(() => {
   // Keep only the latest reaction per (originalMessage, sender) and drop
   // entries flagged as deleted or with empty content.
@@ -99,15 +114,30 @@ const reactionsByMessageId = computed(() => {
   // `inReplyToExternalId` (WhatsApp echo/phone-originated) can still resolve
   // to a visible target when `inReplyTo` wasn't populated at save time.
   const messageIdBySourceId = new Map(
-    allMessages.value.filter(m => !!m.sourceId).map(m => [m.sourceId, m.id])
+    allMessages.value
+      .filter(m => !!m.sourceId && !m.contentAttributes?.isReaction)
+      .map(m => [m.sourceId, m.id])
   );
+  // A reaction another replica's number made points at that replica's own row, which the
+  // consolidated timeline shows as another row of the same WhatsApp message: it is found by its id.
+  const shownIds = new Set(allMessages.value.map(m => m.id));
+  const targetOf = msg => {
+    const inReplyTo = msg.contentAttributes?.inReplyTo;
+    if (inReplyTo != null && shownIds.has(inReplyTo)) return inReplyTo;
+    return (
+      messageIdBySourceId.get(msg.contentAttributes?.inReplyToExternalId) ??
+      inReplyTo
+    );
+  };
+  const replicaOfMine = reactingReplicaId.value;
+  const isMine = msg =>
+    isSelfReaction(msg) &&
+    (replicaOfMine == null || msg.conversationId === replicaOfMine);
 
   const latestPerKey = new Map();
   allMessages.value.forEach(msg => {
     if (!msg.contentAttributes?.isReaction) return;
-    const originalId =
-      msg.contentAttributes?.inReplyTo ??
-      messageIdBySourceId.get(msg.contentAttributes?.inReplyToExternalId);
+    const originalId = targetOf(msg);
     if (!originalId) return;
     const senderId = msg.senderId ?? msg.sender?.id;
     const senderType = senderTypeOf(msg);
@@ -115,9 +145,11 @@ const reactionsByMessageId = computed(() => {
     if (!selfReaction && (senderId == null || !senderType)) return;
     // Each multi-device toggle creates a fresh Message (the backend can't
     // collapse them in place because there is no agent to scope by), so
-    // dedupe them under a single key per target message.
+    // dedupe them under a single key per target message, and per replica
+    // in a consolidated group, where each number has its own reaction.
+    const selfScope = replicaOfMine == null ? 'self' : msg.conversationId;
     const key = selfReaction
-      ? `${originalId}|self|self`
+      ? `${originalId}|self|${selfScope}`
       : `${originalId}|${senderType}|${senderId}`;
     const prev = latestPerKey.get(key);
     // Use <= so a later iteration wins on timestamp ties. Cable payloads carry
@@ -134,9 +166,7 @@ const reactionsByMessageId = computed(() => {
     if (!reaction.content) return;
     // Mirror the first pass: an echoed reaction may carry only
     // inReplyToExternalId, so resolve via the sourceId lookup before giving up.
-    const originalId =
-      reaction.contentAttributes.inReplyTo ??
-      messageIdBySourceId.get(reaction.contentAttributes?.inReplyToExternalId);
+    const originalId = targetOf(reaction);
     if (!originalId) return;
     if (!map.has(originalId)) map.set(originalId, []);
     map.get(originalId).push({
@@ -146,6 +176,7 @@ const reactionsByMessageId = computed(() => {
       senderType: senderTypeOf(reaction),
       sender: reaction.sender,
       messageType: reaction.messageType,
+      isMine: isMine(reaction),
     });
   });
   return map;
@@ -170,8 +201,6 @@ const effectiveFirstUnreadId = computed(() => {
   );
   return fallback?.id ?? null;
 });
-
-const currentChat = useMapGetter('getSelectedChat');
 
 const isGroupConversation = computed(
   () => currentChat.value?.group_type === 'group'
@@ -318,6 +347,18 @@ const getInReplyToMessage = parentMessage => {
   if (!replyMessage && currentChat.value?.messages) {
     replyMessage = currentChat.value.messages.find(
       msg => msg.id === inReplyToMessageId
+    );
+  }
+
+  // A reply written through another replica of a consolidated group quotes that replica's own row,
+  // shown here as another replica's row of the same WhatsApp message.
+  const externalId =
+    parentMessage.contentAttributes?.inReplyToExternalId ??
+    parentMessage.content_attributes?.in_reply_to_external_id;
+  if (!replyMessage && externalId) {
+    replyMessage = props.messages?.find(
+      msg =>
+        msg.source_id === externalId && !msg.content_attributes?.is_reaction
     );
   }
 

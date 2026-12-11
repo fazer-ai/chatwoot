@@ -701,8 +701,9 @@ export default {
       return this.sendingReplica?.id || this.conversationId;
     },
     // A note answering a private note of another replica of a consolidated group is written in the
-    // note's own replica, whatever "Send as" holds: a note never leaves its inbox, and the quote only
-    // resolves inside the note's conversation.
+    // note's own replica, whatever "Send as" holds and whether or not the replicas panel loaded: a
+    // note never leaves its inbox, and the quote only resolves inside the note's conversation. The
+    // server refuses it when the person cannot open that conversation.
     noteReplyConversationId() {
       if (!this.isPrivate || !this.inReplyTo?.private) return null;
       const noteConversationId = this.inReplyTo.conversation_id;
@@ -712,11 +713,7 @@ export default {
       ) {
         return null;
       }
-      return this.consolidatedReplicas.some(
-        replica => replica.id === noteConversationId
-      )
-        ? noteConversationId
-        : null;
+      return noteConversationId;
     },
     sendingInboxId() {
       return this.sendingReplica?.inbox_id || this.inbox?.id;
@@ -850,6 +847,7 @@ export default {
     },
     currentChat(conversation, oldConversation) {
       if (oldConversation && oldConversation.id !== conversation.id) {
+        setGroupReplicaTarget(oldConversation.id, null);
         this.sendAsInboxId = null;
         this.sendAsResolved = false;
         // Only update email fields when switching to a completely different conversation (by ID)

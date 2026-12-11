@@ -629,10 +629,13 @@ const REACTION_COOLDOWN_MS = 500;
 const pendingEmojis = ref(new Set());
 
 const currentUserReactionEmoji = computed(() => {
-  const own = props.reactions.find(
-    r =>
-      (r.senderType === 'user' && r.senderId === props.currentUserId) ||
-      (r.messageType === 1 && r.senderId == null)
+  // MessageList says which reaction is the agent's own (isMine), which in a consolidated WhatsApp
+  // group is the one of the replica reactions go through.
+  const own = props.reactions.find(r =>
+    r.isMine !== undefined
+      ? r.isMine
+      : (r.senderType === 'user' && r.senderId === props.currentUserId) ||
+        (r.messageType === 1 && r.senderId == null)
   );
   return own?.emoji ?? null;
 });

@@ -15,6 +15,11 @@ vi.mock('dashboard/composables', async () => {
 // What it cannot do is move a note out of its replica, or run a macro on a replica it could not load
 // (#1135). These read the component's options with a context of their own, as ReplyBox itself is
 // too wide to mount for it.
+const REPLICAS_VIEW = [
+  { id: 1, inbox_id: 1, reply_open: true },
+  { id: 20, inbox_id: 2, reply_open: true },
+];
+
 const REPLICAS = [
   { id: 10, inbox_id: 1, reply_open: true },
   { id: 20, inbox_id: 2, reply_open: true },
@@ -61,13 +66,14 @@ describe('ReplyBox in a consolidated WhatsApp group', () => {
       ).toBeNull();
     });
 
-    it('never goes to a conversation outside the replicas the person sees', () => {
+    it("goes to the note's replica even when the replicas panel failed to load", () => {
       expect(
         noteReplyConversationId({
           ...base,
+          consolidatedReplicas: [],
           inReplyTo: { id: 5, private: true, conversation_id: 30 },
         })
-      ).toBeNull();
+      ).toBe(30);
     });
 
     it('does not apply to a public reply, nor to a note quoting a public message', () => {
@@ -162,20 +168,93 @@ describe('the Send as pick reaching the timeline', () => {
     expect(groupReplicaTarget(1)).toBeNull();
   });
 
-  it('sends a reaction through it, and a note reaction to the note replica', () => {
+  it('is forgotten for the chat the composer leaves', () => {
     setGroupReplicaTarget(1, 20);
+    const context = { sendingReplica: null, copilot: { reset: vi.fn() } };
+    ReplyBox.watch.currentChat.call(
+      new Proxy(context, {
+        get: (target, key) => (key in target ? target[key] : () => {}),
+        set: (target, key, value) => {
+          target[key] = value;
+          return true;
+        },
+      }),
+      { id: 2 },
+      { id: 1 }
+    );
+
+    expect(groupReplicaTarget(1)).toBeNull();
+  });
+
+  const consolidatedContext = (messages, replicas = REPLICAS_VIEW) => {
     const context = {
       currentChat: {
         id: 1,
-        messages: [
-          { id: 5, conversation_id: 30 },
-          { id: 6, conversation_id: 30, private: true },
-        ],
+        group_replica: true,
+        consolidatedReplicas: replicas,
+        messages,
       },
+      $store: { state: { conversations: { currentInbox: null } } },
+      currentUserId: 7,
     };
+    context.viewReplicas = () =>
+      MessagesView.methods.viewReplicas.call(context);
+    context.reactionTargetConversationId = id =>
+      MessagesView.methods.reactionTargetConversationId.call(context, id);
+    return context;
+  };
+
+  it('sends a reaction through it, and a note reaction to the note replica', () => {
+    setGroupReplicaTarget(1, 20);
+    const context = consolidatedContext([
+      { id: 5, conversation_id: 30 },
+      { id: 6, conversation_id: 30, private: true },
+    ]);
     const target = MessagesView.methods.reactionTargetConversationId;
 
     expect(target.call(context, 5)).toBe(20);
     expect(target.call(context, 6)).toBe(30);
+  });
+
+  it('ignores a pick that is not one of the view replicas, or outside a consolidated view', () => {
+    setGroupReplicaTarget(1, 99);
+    const target = MessagesView.methods.reactionTargetConversationId;
+
+    expect(target.call(consolidatedContext([{ id: 5 }]), 5)).toBe(1);
+
+    setGroupReplicaTarget(1, 20);
+    const plain = consolidatedContext([{ id: 5 }]);
+    plain.$store.state.conversations.currentInbox = 3;
+    expect(target.call(plain, 5)).toBe(1);
+  });
+
+  it("toggles the reaction of the number it goes through, not another replica's", () => {
+    setGroupReplicaTarget(1, 20);
+    const viaA = {
+      id: 50,
+      conversation_id: 1,
+      message_type: 1,
+      sender: { id: 7, type: 'user' },
+      content: '👍',
+      content_attributes: { is_reaction: true, in_reply_to_external_id: 'M1' },
+    };
+    const viaB = { ...viaA, id: 51, conversation_id: 20 };
+    const find = MessagesView.methods.findCurrentUserReaction;
+
+    expect(find.call(consolidatedContext([viaA]), 5, 'M1')).toBeFalsy();
+    expect(find.call(consolidatedContext([viaA, viaB]), 5, 'M1')).toEqual(viaB);
+  });
+
+  it("shows the quote of a reply written through another replica's own row", () => {
+    const shown = { id: 5, source_id: 'M1', content: 'texto' };
+    const reply = {
+      id: 60,
+      content_attributes: { in_reply_to: 9, in_reply_to_external_id: 'M1' },
+    };
+    const context = consolidatedContext([shown, reply]);
+
+    expect(
+      MessagesView.methods.getInReplyToMessage.call(context, reply)
+    ).toEqual(shown);
   });
 });

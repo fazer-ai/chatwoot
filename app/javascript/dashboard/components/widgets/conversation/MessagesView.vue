@@ -40,7 +40,11 @@ import { mapGetters } from 'vuex';
 
 // mixins
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
-import { reactionConversationId } from 'dashboard/helper/groupConsolidation';
+import {
+  reactionConversationId,
+  reactionReplicaId,
+} from 'dashboard/helper/groupConsolidation';
+import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
 import { useGroupReplyNotice } from 'dashboard/composables/useGroupReplyNotice';
 import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
@@ -932,10 +936,28 @@ export default {
       const target = (this.currentChat?.messages || []).find(
         message => message.id === messageId
       );
-      return reactionConversationId(this.currentChat, target);
+      return reactionConversationId(
+        this.currentChat,
+        target,
+        this.viewReplicas()
+      );
+    },
+    // The replicas of the consolidated view open on the current chat, none outside one.
+    viewReplicas() {
+      if (
+        !isConsolidatedChat(this.$store.state.conversations, this.currentChat)
+      ) {
+        return [];
+      }
+      return this.currentChat.consolidatedReplicas || [];
     },
     findCurrentUserReaction(messageId, targetSourceId = null) {
       const messages = this.currentChat?.messages || [];
+      const replicas = this.viewReplicas();
+      const reactingReplica =
+        replicas.length > 1
+          ? reactionReplicaId(this.currentChat, replicas)
+          : null;
       const matches = messages.filter(m => {
         if (!m.content_attributes?.is_reaction) return false;
         // Match both in_reply_to (set by Chatwoot-originated reactions) and
@@ -949,6 +971,11 @@ export default {
           targetSourceId &&
           m.content_attributes?.in_reply_to_external_id === targetSourceId;
         if (!matchesInReplyTo && !matchesExternalId) return false;
+        // In a consolidated group each replica's number has its own reaction: the one to toggle
+        // is the one of the replica the reaction goes through.
+        if (reactingReplica != null && m.conversation_id !== reactingReplica) {
+          return false;
+        }
         // REST jbuilder doesn't surface sender_type; only the nested
         // sender.type. ActionCable push_event_data has the top-level field.
         // Read both so REST-loaded agent reactions match instead of stacking
@@ -994,7 +1021,7 @@ export default {
         id: echoId,
         echo_id: echoId,
         content: emoji,
-        conversation_id: this.currentChat?.id,
+        conversation_id: this.reactionTargetConversationId(messageId),
         message_type: 1,
         content_type: 'text',
         content_attributes: {
@@ -1022,12 +1049,20 @@ export default {
       const inReplyToMessageId = parentMessage.content_attributes?.in_reply_to;
       if (!inReplyToMessageId) return {};
 
-      return this.currentChat?.messages.find(message => {
-        if (message.id === inReplyToMessageId) {
-          return true;
-        }
-        return false;
-      });
+      const messages = this.currentChat?.messages || [];
+      // A reply written through another replica of a consolidated group quotes that replica's own
+      // row, which the timeline shows as another replica's row of the same WhatsApp message.
+      const externalId =
+        parentMessage.content_attributes?.in_reply_to_external_id;
+      return (
+        messages.find(message => message.id === inReplyToMessageId) ||
+        (externalId &&
+          messages.find(
+            message =>
+              message.source_id === externalId &&
+              !message.content_attributes?.is_reaction
+          ))
+      );
     },
     onOpenGroupThread() {
       this.$router.push(

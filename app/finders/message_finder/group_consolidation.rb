@@ -49,15 +49,26 @@ module MessageFinder::GroupConsolidation
   def consolidated_window(ids, cursor_sql)
     window = Message.where("messages.id IN (#{newest_rows_sql(ids, cursor_sql)})").where(single_row_per_group_message(ids))
                     .reorder('messages.created_at desc, messages.id desc').limit(MessageFinder::PAGE_LIMIT)
-                    .pluck(:id, :conversation_id)
+                    .pluck(:id, :conversation_id, :source_id)
     return Message.none if window.empty?
 
-    window_ids = window.map(&:first)
-    json_path = "(messages.content_attributes#>>'{}')::jsonb"
-    reactions = "(#{json_path}->>'is_reaction') = 'true' AND (#{json_path}->>'in_reply_to')::bigint IN (:ids)"
     base = conversation_messages.unscope(:where)
-    base.where(id: window_ids).or(base.where(conversation_id: window.map(&:last).uniq).where(reactions, ids: window_ids))
-        .reorder('messages.created_at asc, messages.id asc')
+    base.where(id: window.map(&:first)).or(window_reactions(base, ids, window)).reorder('messages.created_at asc, messages.id asc')
+  end
+
+  # The reactions to the page's rows, which sit in the conversation of the row they react to, and the
+  # reactions another replica's number made to its own row of the same group message, which name the
+  # message by its WhatsApp id (ReactionsController through Whatsapp::Groups::Consolidation.own_row).
+  def window_reactions(base, replica_ids, window)
+    json_path = "(messages.content_attributes#>>'{}')::jsonb"
+    is_reaction = "(#{json_path}->>'is_reaction') = 'true'"
+    direct = base.where(conversation_id: window.pluck(1).uniq)
+                 .where("#{is_reaction} AND (#{json_path}->>'in_reply_to')::bigint IN (:ids)", ids: window.map(&:first))
+    source_ids = window.filter_map(&:last)
+    return direct if source_ids.empty?
+
+    direct.or(base.where(conversation_id: replica_ids)
+                  .where("#{is_reaction} AND (#{json_path}->>'in_reply_to_external_id') IN (:source_ids)", source_ids: source_ids))
   end
 
   def newest_rows_sql(ids, cursor_sql)

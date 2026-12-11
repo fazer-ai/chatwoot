@@ -134,6 +134,62 @@ RSpec.describe 'WhatsApp group consolidated view: quotes and reactions', type: :
     end
   end
 
+  describe 'a row sent from the dashboard, not linked to the group message yet' do
+    # A reply sent from the dashboard gets its WhatsApp id when the provider confirms it, after the
+    # row was created, so it carries no group message until then. The echo another number heard is
+    # linked as usual.
+    let!(:sent) do
+      row = create(:message, account: account, inbox: inboxes[0], conversation: replicas[0], message_type: :outgoing, content: 'enviada')
+      row.update_column(:source_id, 'OUT9') # rubocop:disable Rails/SkipsModelValidations
+      row
+    end
+    let!(:echo) do
+      create(:message, account: account, inbox: inboxes[1], conversation: replicas[1], message_type: :incoming, content: 'enviada',
+                       source_id: 'OUT9', sender: group, content_attributes: { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => inboxes[0].id })
+    end
+
+    it 'is reacted to through another replica by the WhatsApp id within the group' do
+      expect(sent.reload.group_message_content_id).to be_nil
+
+      react(replicas[1], sent)
+
+      expect(response).to have_http_status(:ok)
+      expect(reactions_in(replicas[1]).sole.content_attributes['in_reply_to']).to eq(echo.id)
+    end
+
+    it "is found from the other replica's linked echo too" do
+      react(replicas[0], echo)
+
+      expect(response).to have_http_status(:ok)
+      expect(reactions_in(replicas[0]).sole.content_attributes['in_reply_to']).to eq(sent.id)
+    end
+
+    it 'never matches the same WhatsApp id in another group' do
+      other = replica_of(other_group, inboxes[1])
+      stray = create(:message, account: account, inbox: inboxes[1], conversation: other, message_type: :incoming, content: 'x',
+                               sender: other_group)
+      stray.update_column(:source_id, 'OUT9') # rubocop:disable Rails/SkipsModelValidations
+
+      react(other, sent)
+
+      expect(response).to have_http_status(:not_found)
+    end
+  end
+
+  describe 'the consolidated timeline' do
+    it "shows a reaction made through another replica's number on the row it shows" do
+      row_a, row_b, = group_message('M1')
+      reaction = create(:message, account: account, inbox: inboxes[1], conversation: replicas[1], message_type: :outgoing, content: '👍',
+                                  sender: agent, content_attributes: { is_reaction: true, in_reply_to: row_b.id })
+
+      get "#{base}/#{replicas[0].display_id}/messages", params: { consolidated: true }, headers: headers, as: :json
+
+      payload = response.parsed_body['payload']
+      expect(payload.pluck('id')).to include(row_a.id, reaction.id)
+      expect(payload.find { |message| message['id'] == reaction.id }['content_attributes']['in_reply_to_external_id']).to eq('M1')
+    end
+  end
+
   describe 'a quote' do
     def write_note(replica, in_reply_to:)
       post "#{base}/#{replica.display_id}/messages",

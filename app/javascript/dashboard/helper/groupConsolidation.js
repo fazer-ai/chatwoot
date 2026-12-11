@@ -22,14 +22,23 @@ export const setGroupReplicaTarget = (chatId, replicaId) => {
 
 export const groupReplicaTarget = chatId => replicaTargets[chatId] ?? null;
 
+// The replica a reaction leaves through in a consolidated view whose replicas are `replicas`: the one
+// picked under "Send as" while it is one of them, the opened chat otherwise. A pick left over from
+// another view, or from this chat opened in an inbox's own list, never applies.
+export const reactionReplicaId = (chat, replicas = []) => {
+  if (!chat) return null;
+  const target = groupReplicaTarget(chat.id);
+  if (target == null || replicas.length < 2) return chat.id;
+  return replicas.some(replica => replica.id === target) ? target : chat.id;
+};
+
 // The conversation a reaction to `message` is posted to. A private note's reaction stays on the
-// note's own replica. Any other reaction goes out through the replica picked under "Send as", and the
-// server points it at that replica's own row of the same group message
-// (Whatsapp::Groups::Consolidation.own_row). Outside a consolidated view, the opened chat.
-export const reactionConversationId = (chat, message) => {
+// note's own replica. Any other reaction goes out through reactionReplicaId, and the server points it
+// at that replica's own row of the same group message (Whatsapp::Groups::Consolidation.own_row).
+export const reactionConversationId = (chat, message, replicas = []) => {
   if (!chat) return null;
   if (message?.private) return message.conversation_id ?? chat.id;
-  return groupReplicaTarget(chat.id) ?? chat.id;
+  return reactionReplicaId(chat, replicas);
 };
 
 export const isGroupReplica = conversation =>
