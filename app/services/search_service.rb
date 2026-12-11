@@ -76,8 +76,10 @@ class SearchService # rubocop:disable Metrics/ClassLength
 
   # Nobody sees the WhatsApp groups system inbox (#1138): the groups moved to replicas, and their
   # messages there are only kept for a rollback, so an index that still has them never shows them.
+  # Whoever searches: an agent's inbox filter in the index can still match the old document of a
+  # message filed there, which listed the inboxes it was seen through.
   def outside_group_system_inbox(results)
-    return results unless should_skip_inbox_filtering? && group_system_inbox_ids.any?
+    return results if group_system_inbox_ids.empty?
 
     results.reject { |message| group_system_inbox_ids.include?(message.inbox_id) }
   end

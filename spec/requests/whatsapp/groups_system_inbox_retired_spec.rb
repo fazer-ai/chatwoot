@@ -89,6 +89,32 @@ describe 'WhatsApp groups system inbox retired', type: :request do
       expect(read("/api/v2/accounts/#{account.id}/reports", admin, range).parsed_body.sum { |point| point['value'].to_i }).to eq(1)
     end
 
+    # Every dimension, not only the account: an agent's report and its drilldown read the agent's own rows.
+    it 'counts none of its reporting events in an agent report or its drilldown' do
+      create(:reporting_event, account: account, inbox: system_inbox, conversation: kept, user: agent_x, name: 'conversation_resolved', value: 60)
+      moved = create(:reporting_event, account: account, inbox: inbox_x, conversation: replica(inbox_x), user: agent_x,
+                                       name: 'conversation_resolved', value: 60)
+      range = { metric: 'resolutions_count', type: 'agent', id: agent_x.id, since: 1.day.ago.to_i.to_s, until: 1.day.from_now.to_i.to_s }
+
+      expect(read("/api/v2/accounts/#{account.id}/reports", admin, range).parsed_body.sum { |point| point['value'].to_i }).to eq(1)
+      drilldown = V2::Reports::DrilldownBuilder.new(account, range.merge(bucket_timestamp: moved.created_at.beginning_of_day.to_i.to_s,
+                                                                         group_by: 'day', timezone_offset: 0))
+      expect(drilldown.send(:reporting_event_scope).map(&:id)).to eq([moved.id])
+    end
+
+    # An index document written before the move lists the inboxes the message was seen through, so an
+    # agent's inbox filter in the advanced search can still match it.
+    it 'drops its messages from advanced search hits, for an agent too' do
+      hidden = kept.messages.where(content: 'segredo antigo').first!
+      shown = replica(inbox_x).messages.first!
+      [admin, agent_x].each do |user|
+        search = SearchService.new(current_user: user, current_account: account, params: { q: 'segredo' }, search_type: 'Message')
+        allow(search).to receive(:advanced_search).and_return(Message.where(id: [hidden.id, shown.id]))
+
+        expect(search.send(:advanced_search_with_fallback).map(&:id)).to eq([shown.id])
+      end
+    end
+
     it 'has no system inbox row in the outgoing messages by inbox' do
       range = { since: 1.day.ago.to_i.to_s, until: 1.day.from_now.to_i.to_s, group_by: 'inbox' }
       rows = read("/api/v2/accounts/#{account.id}/reports/outgoing_messages_count", admin, range).parsed_body

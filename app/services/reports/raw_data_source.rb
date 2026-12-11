@@ -60,17 +60,17 @@ class Reports::RawDataSource < Reports::DataSource
   end
 
   def average_scope
-    scope.reporting_events.where(name: raw_event_name, created_at: range, account_id: account.id)
+    scope.reporting_events.outside_group_system_inbox.where(name: raw_event_name, created_at: range, account_id: account.id)
   end
 
   def count_scope # rubocop:disable Metrics/AbcSize
     case metric.to_s
     when 'conversations_count'
-      scope.conversations.where(account_id: account.id, created_at: range)
+      scope.conversations.outside_group_system_inbox.where(account_id: account.id, created_at: range)
     when 'incoming_messages_count'
-      scope.messages.where(account_id: account.id, created_at: range).incoming.unscope(:order)
+      scope.messages.outside_group_system_inbox.where(account_id: account.id, created_at: range).incoming.unscope(:order)
     when 'outgoing_messages_count'
-      scope.messages.where(account_id: account.id, created_at: range).outgoing.unscope(:order)
+      scope.messages.outside_group_system_inbox.where(account_id: account.id, created_at: range).outgoing.unscope(:order)
     when Reports::HandledConversations::METRIC
       handled_count_scope
     else
@@ -79,11 +79,11 @@ class Reports::RawDataSource < Reports::DataSource
   end
 
   def handled_count_scope
-    Reports::HandledConversations.distinct_conversations(scope.messages.where(account_id: account.id, created_at: range))
+    Reports::HandledConversations.distinct_conversations(scope.messages.outside_group_system_inbox.where(account_id: account.id, created_at: range))
   end
 
   def reporting_event_count_scope
-    events = scope.reporting_events.where(
+    events = scope.reporting_events.outside_group_system_inbox.where(
       name: raw_event_name,
       account_id: account.id,
       created_at: range
@@ -96,7 +96,7 @@ class Reports::RawDataSource < Reports::DataSource
   end
 
   def bot_handoff_conversation_ids_subquery
-    scope.reporting_events.where(
+    scope.reporting_events.outside_group_system_inbox.where(
       name: :conversation_bot_handoff,
       account_id: account.id,
       created_at: range
