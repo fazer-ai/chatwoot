@@ -1,12 +1,17 @@
 import types from '../../mutation-types';
 import getters, { getSelectedChatConversation } from './getters';
 import actions from './actions';
-import { findPendingMessageIndex, isStaleConversation } from './helpers';
+import {
+  findPendingMessageIndex,
+  insertImported,
+  isStaleConversation,
+} from './helpers';
 import { MESSAGE_STATUS } from 'shared/constants/messages';
 import wootConstants from 'dashboard/constants/globals';
 import { BUS_EVENTS } from '../../../../shared/constants/busEvents';
 import { emitter } from 'shared/helpers/mitt';
 import { CONTENT_TYPES } from 'dashboard/components-next/message/constants.js';
+import { groupMutations, routeGroupMessage } from './groupConsolidation';
 
 const state = {
   allConversations: [],
@@ -40,6 +45,12 @@ const preserveConversationMessageState = (
   allMessagesLoaded: existingConversation.allMessagesLoaded,
   messages: existingConversation.messages,
   dataFetched: existingConversation.dataFetched,
+  // A group's consolidated timeline keeps the scope its rows were loaded for, so a later check of
+  // the visible replicas can tell when they changed (fetchGroupReplicas).
+  consolidatedReplicas: existingConversation.consolidatedReplicas,
+  consolidatedReplicaIds: existingConversation.consolidatedReplicaIds,
+  messagesConsolidated: existingConversation.messagesConsolidated,
+  groupTimelineStale: existingConversation.groupTimelineStale,
 });
 
 // Delayed list responses and websocket events can arrive after a newer reply.
@@ -54,35 +65,8 @@ const advanceLastMessageAt = (conversation, timestamp) => {
 };
 
 // mutations
-// MessageFinder's page size: a first page shorter than this is the whole thread.
-const MESSAGE_PAGE_SIZE = 20;
-
-const holdsTheStart = chat =>
-  Boolean(
-    chat.allMessagesLoaded ||
-      (chat.dataFetched && chat.messages.length < MESSAGE_PAGE_SIZE)
-  );
-
-// Imported history is older than what the thread shows, so it goes in by time
-// rather than at the end. Older than the first loaded message, it only goes in
-// when the thread is loaded back to its start: otherwise the older pages are
-// still to be fetched, and the first message is the cursor they are fetched
-// from, so putting history in front of it would skip everything in between.
-// It is on the server either way, and paging back brings it.
-const insertImported = (chat, message) => {
-  const first = chat.messages[0];
-  const before = other =>
-    other.created_at > message.created_at ||
-    (other.created_at === message.created_at && other.id > message.id);
-  if (!first || before(first)) {
-    if (!holdsTheStart(chat)) return;
-    chat.allMessagesLoaded = true;
-  }
-  const at = chat.messages.findIndex(before);
-  chat.messages.splice(at === -1 ? chat.messages.length : at, 0, message);
-};
-
 export const mutations = {
+  ...groupMutations,
   [types.SET_ALL_CONVERSATION](_state, conversationList) {
     const newAllConversations = [..._state.allConversations];
     conversationList.forEach(conversation => {
@@ -301,7 +285,10 @@ export const mutations = {
     });
   },
 
-  [types.ADD_MESSAGE]({ allConversations, selectedChatId }, message) {
+  [types.ADD_MESSAGE](_state, message) {
+    const { allConversations } = _state;
+    // A WhatsApp group's consolidated view (#1131) takes its share first.
+    if (routeGroupMessage(_state, message)) return;
     const { conversation_id: conversationId } = message;
     const [chat] = getSelectedChatConversation({
       allConversations,
@@ -343,7 +330,11 @@ export const mutations = {
       // rows, so jumping the viewport to the bottom on every toggle would
       // yank the user away from whatever older message they reacted to.
       const isReaction = message.content_attributes?.is_reaction === true;
-      if (selectedChatId === conversationId && !isReaction && !isImported) {
+      if (
+        _state.selectedChatId === conversationId &&
+        !isReaction &&
+        !isImported
+      ) {
         emitter.emit(BUS_EVENTS.SCROLL_TO_MESSAGE);
       }
     }

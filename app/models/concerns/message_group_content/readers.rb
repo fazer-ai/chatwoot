@@ -5,9 +5,24 @@ module MessageGroupContent::Readers
     has_attribute?(:group_message_content_id) && self[:group_message_content_id].present?
   end
 
-  # The pointer is storage, not part of the message as clients see it.
+  # The pointer is storage, not part of the message as clients see it. What clients get is the group
+  # message the row carries, which the consolidated timeline shows once whatever the number of
+  # replicas holding it (Whatsapp::Groups::Consolidation).
   def push_event_data
-    super.except(:group_message_content_id)
+    data = super.except(:group_message_content_id)
+    group_shared? ? data.merge(group_content_key: group_content_key) : data
+  end
+
+  def group_content_key
+    "g#{self[:group_message_content_id]}" if group_shared?
+  end
+
+  # A replica's unread rows travel with the message, for the group's consolidated list entry.
+  def conversation_push_event_data
+    data = super
+    return data unless Whatsapp::Groups::Consolidation.group_replica?(conversation)
+
+    data.merge(group_unread_keys: Whatsapp::Groups::Consolidation.unread_keys(conversation))
   end
 
   # Read through the group's record while the row points at it: the record is the message's text for

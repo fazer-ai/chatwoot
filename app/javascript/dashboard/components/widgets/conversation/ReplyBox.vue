@@ -12,6 +12,8 @@ import ReplyToMessage from './ReplyToMessage.vue';
 import AttachmentPreview from 'dashboard/components/widgets/AttachmentsPreview.vue';
 import ReplyTopPanel from 'dashboard/components/widgets/WootWriter/ReplyTopPanel.vue';
 import GroupSendAsPicker from './GroupSendAsPicker.vue';
+import GroupReplicaSendAs from './GroupReplicaSendAs.vue';
+import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import ReplyEmailHead from './ReplyEmailHead.vue';
 import ReplyBottomPanel from 'dashboard/components/widgets/WootWriter/ReplyBottomPanel.vue';
@@ -98,6 +100,7 @@ export default {
     ReplyToMessage,
     ReplyTopPanel,
     GroupSendAsPicker,
+    GroupReplicaSendAs,
     ContentTemplates,
     WhatsappTemplates,
     WootMessageEditor,
@@ -204,6 +207,8 @@ export default {
       // The member inbox a group reply goes out through, or null for the conversation's own number.
       // Picked per conversation: GroupSendAsPicker is keyed on it and resets on mount.
       sendAsInboxId: null,
+      // The replica a reply is written in, in a WhatsApp group's consolidated view (#1131).
+      replicaTargetId: null,
       // Whether GroupSendAsPicker has read the agent's numbers in the group.
       sendAsResolved: false,
       isFocused: false,
@@ -282,6 +287,14 @@ export default {
     isGroupSendAsThread() {
       return this.isGroupConversation && !this.currentChat?.group_replica;
     },
+    // The replicas of a WhatsApp group's consolidated view (#1131), the reply written in the one picked.
+    consolidatedReplicas() {
+      if (
+        !isConsolidatedChat(this.$store.state.conversations, this.currentChat)
+      )
+        return [];
+      return this.currentChat.consolidatedReplicas || [];
+    },
     // The inbox is part of the target, not only the contact. A group contact is
     // account-scoped, so the same group can be open in two inboxes of one account, and
     // what the panel may do there is answered per inbox. Keyed on the contact alone,
@@ -295,7 +308,12 @@ export default {
       // until the server refused the message.
       if (!this.hasInboxCapability(CAPABILITIES.GROUPS)) return null;
 
-      return `${this.groupContactId}:${this.inboxId}`;
+      return `${this.groupContactId}:${this.membersInboxId}`;
+    },
+    // The inbox whose number the group's member list answers for: the replica picked under "Send
+    // as" in a consolidated group, whose `is_inbox_admin` the server resolves by phone and LID.
+    membersInboxId() {
+      return this.sendingReplica?.inbox_id || this.inboxId;
     },
     groupContactId() {
       return this.currentChat?.meta?.sender?.id || null;
@@ -316,7 +334,7 @@ export default {
       return (
         this.$store.getters['groupMembers/getGroupMembersMeta'](
           this.groupContactId,
-          this.inboxId
+          this.membersInboxId
         ) || {}
       );
     },
@@ -389,7 +407,7 @@ export default {
     },
     isWithinMessagingWindow() {
       return !!(
-        this.currentChat?.can_reply ||
+        this.canReplyThroughSendingReplica ||
         this.isAWhatsAppChannel ||
         this.isAPIInbox
       );
@@ -464,6 +482,11 @@ export default {
     // The inbox the reply leaves through decides how it is composed: in a WhatsApp group, the
     // number picked, which may be the only one the agent has.
     inbox() {
+      if (this.sendingReplica) {
+        return this.$store.getters['inboxes/getInbox'](
+          this.sendingReplica.inbox_id
+        );
+      }
       const sendingInboxId = this.isGroupSendAsThread
         ? this.sendAsInboxId
         : this.inboxId;
@@ -643,7 +666,9 @@ export default {
       return !this.isPrivate && this.sendWithSignature;
     },
     messageSignature() {
-      return this.getSignatureForInbox(this.inboxId);
+      return this.getSignatureForInbox(
+        this.sendingReplica?.inbox_id || this.inboxId
+      );
     },
     isSignatureAvailable() {
       return !!this.messageSignature;
@@ -653,6 +678,29 @@ export default {
     },
     conversationId() {
       return this.currentChat.id;
+    },
+    // The replica "Send as" picked in a consolidated group: every composer path that talks to
+    // the server (send, schedule, typing) goes through it, not through the opened replica.
+    sendingReplica() {
+      if (this.consolidatedReplicas.length < 2 || !this.replicaTargetId) {
+        return null;
+      }
+      return (
+        this.consolidatedReplicas.find(r => r.id === this.replicaTargetId) ||
+        null
+      );
+    },
+    // Whether the conversation the reply goes to can be answered: the replica picked under "Send
+    // as" in a consolidated group, the opened conversation otherwise.
+    canReplyThroughSendingReplica() {
+      if (this.sendingReplica) return this.sendingReplica.reply_open === true;
+      return !!this.currentChat?.can_reply;
+    },
+    sendingConversationId() {
+      return this.sendingReplica?.id || this.conversationId;
+    },
+    sendingInboxId() {
+      return this.sendingReplica?.inbox_id || this.inbox?.id;
     },
     conversationIdByRoute() {
       return this.conversationId;
@@ -748,7 +796,7 @@ export default {
       return (
         (this.isAWhatsAppChannel || this.isAPIInbox) &&
         !this.isOnPrivateNote &&
-        !this.currentChat.can_reply
+        !this.canReplyThroughSendingReplica
       );
     },
     // Signature preview for non-rich editor (WhatsApp, etc.)
@@ -836,10 +884,14 @@ export default {
     groupMembersFetchTarget: {
       immediate: true,
       handler(target) {
-        if (target && !this.isGroupMembersLoaded) {
+        // The member list is the group's, but whether the number is an admin is answered per
+        // inbox: a replica picked under "Send as" needs its own answer.
+        const needsAdminAnswer =
+          this.sendingReplica && this.groupMembersMeta.is_inbox_admin == null;
+        if (target && (!this.isGroupMembersLoaded || needsAdminAnswer)) {
           this.$store.dispatch('groupMembers/fetch', {
             contactId: this.groupContactId,
-            inboxId: this.inboxId,
+            inboxId: this.membersInboxId,
           });
         }
       },
@@ -1128,8 +1180,15 @@ export default {
     toggleMacrosMenu(value) {
       this.showMacrosMenu = value;
     },
-    onExecuteMacro(macro) {
-      const pending = this.macroExecution.execute(macro, this.currentChat.id);
+    async onExecuteMacro(macro) {
+      const target = this.sendingConversationId;
+      // A sibling replica picked under "Send as" may not be in the list (the list holds the group's
+      // representative): it is loaded first, so the required-attributes check reads and merges its
+      // own saved attributes.
+      if (!this.$store.getters.getConversationById(target)) {
+        await this.$store.dispatch('getConversation', target);
+      }
+      const pending = this.macroExecution.execute(macro, target);
       if (pending) {
         this.$refs.resolveAttributesModal?.open(
           pending.missing,
@@ -1285,14 +1344,14 @@ export default {
     },
     async onSendWhatsAppReply(messagePayload) {
       this.sendMessage({
-        conversationId: this.currentChat.id,
+        conversationId: this.sendingConversationId,
         ...messagePayload,
       });
       this.hideWhatsappTemplatesModal();
     },
     async onSendContentTemplateReply(messagePayload) {
       this.sendMessage({
-        conversationId: this.currentChat.id,
+        conversationId: this.sendingConversationId,
         ...messagePayload,
       });
       this.hideContentTemplatesModal();
@@ -1412,7 +1471,7 @@ export default {
       useAlert(this.$t('CONVERSATION.REPLYBOX.AUDIO_CONVERSION_FAILED'));
     },
     toggleTyping(status) {
-      const conversationId = this.currentChat.id;
+      const conversationId = this.sendingConversationId;
       const isPrivate = this.isPrivate;
 
       if (!conversationId) {
@@ -1546,7 +1605,10 @@ export default {
     },
     // The member inbox picked in a group (GroupSendAsPicker) goes on every public part of the
     // reply, split or not; the server checks it (Whatsapp::Groups::SendAs).
-    setSendAsInPayload(payload) {
+    setSendAsInPayload(original) {
+      const payload = this.sendingReplica
+        ? { ...original, conversationId: this.sendingReplica.id }
+        : original;
       if (!this.sendAsInboxId || !this.isGroupSendAsThread || payload.private) {
         return payload;
       }
@@ -1824,6 +1886,13 @@ export default {
       @toggle-copilot="copilot.toggleEditor"
       @execute-copilot-action="executeCopilotAction"
     />
+    <GroupReplicaSendAs
+      v-if="consolidatedReplicas.length > 1"
+      :key="`replica-send-as-${currentChat.id}`"
+      v-model="replicaTargetId"
+      :chat-id="currentChat.id"
+      :replicas="consolidatedReplicas"
+    />
     <GroupSendAsPicker
       v-if="isGroupSendAsThread && groupContactId"
       v-show="!isOnPrivateNote"
@@ -2041,8 +2110,8 @@ export default {
 
     <ScheduledMessageModal
       v-model:show="showScheduledMessageModal"
-      :conversation-id="conversationId"
-      :inbox-id="inbox.id"
+      :conversation-id="sendingConversationId"
+      :inbox-id="sendingInboxId"
       :initial-content="message"
       :initial-attachment="attachedFiles[0] || null"
       :send-as-inbox-id="isGroupSendAsThread ? sendAsInboxId : null"

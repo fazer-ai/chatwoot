@@ -94,6 +94,14 @@ json.group_reply_reason Whatsapp::Groups::ReplyNotice.reason_for(conversation) i
 # among those the requester sees (Conversations::AudienceNarrowing).
 # A group's replica (Whatsapp::Groups::Replicas) is answered through its own inbox, with no "Send as".
 json.group_replica true if Whatsapp::Groups::Replicas.conversation?(conversation)
+# The consolidated list's entry for a group (Whatsapp::Groups::Consolidation) carries the state of the
+# replicas it stands for. Any other replica carries its own unread rows, which the dashboard merges
+# into the entry when it updates.
+if conversation.group_entry
+  json.group_entry conversation.group_entry
+elsif Whatsapp::Groups::Consolidation.group_replica?(conversation) && Whatsapp::Groups::Replicas.enabled?(conversation.account)
+  json.group_unread_keys Whatsapp::Groups::Consolidation.unread_keys(conversation)
+end
 if conversation.group_type_group?
   json.audience_inbox_ids Conversations::ShownInbox.audience_ids(conversation, Conversations::AudienceNarrowing.ids_for(conversation, Current.user))
 end

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { getLastMessage } from 'dashboard/helper/conversationHelper';
 import Avatar from 'next/avatar/Avatar.vue';
 import Icon from 'dashboard/components-next/icon/Icon.vue';
@@ -51,8 +52,24 @@ const voiceCallData = computed(() => ({
   direction: props.chat.additional_attributes?.call_direction,
 }));
 
+// A WhatsApp group shown once for several replicas (#1131) states the most active replica's status,
+// which can differ from the replica whose row the entry is.
+const { t } = useI18n();
+const GROUP_STATUS_LABELS = {
+  open: 'CHAT_LIST.CHAT_STATUS_FILTER_ITEMS.open.TEXT',
+  pending: 'CHAT_LIST.CHAT_STATUS_FILTER_ITEMS.pending.TEXT',
+  snoozed: 'CHAT_LIST.CHAT_STATUS_FILTER_ITEMS.snoozed.TEXT',
+  resolved: 'CHAT_LIST.CHAT_STATUS_FILTER_ITEMS.resolved.TEXT',
+};
+const groupEntryStatus = computed(() => {
+  if ((props.chat.group_consolidated_ids?.length || 0) < 2) return null;
+  const key = GROUP_STATUS_LABELS[props.chat.status];
+  return key ? t(key) : null;
+});
+
 const showMetaSection = computed(() => {
   return (
+    groupEntryStatus.value ||
     props.showInboxName ||
     (props.showAssignee && props.assignee.name) ||
     props.chat.priority
@@ -159,6 +176,13 @@ watch(
         }"
       >
         <InboxName v-if="showInboxName" :inbox="inbox" class="flex-1 min-w-0" />
+        <span
+          v-if="groupEntryStatus"
+          class="flex-shrink-0 text-xs text-n-slate-11"
+          data-test-id="group-entry-status"
+        >
+          {{ groupEntryStatus }}
+        </span>
         <div
           class="flex items-baseline gap-2 flex-shrink-0"
           :class="{
