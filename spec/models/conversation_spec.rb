@@ -998,7 +998,6 @@ RSpec.describe Conversation do
           id: conversation.id,
           account_id: conversation.account_id,
           inbox_id: conversation.inbox_id,
-          inbox_ids: [conversation.inbox_id],
           assignee_id: conversation.assignee_id,
           team_id: conversation.team_id,
           cached_label_list: conversation.cached_label_list

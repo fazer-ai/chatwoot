@@ -175,9 +175,7 @@ class Messages::MessageBuilder
     # somebody recorded, and nothing here will send it.
     return true if @message_type == 'incoming' || @params[:source_id].present?
 
-    # A WhatsApp group's conversation is kept in the system inbox, an API channel that sends
-    # nothing: the number the message names is what sends it.
-    channel = Whatsapp::Groups::SendAs.group_thread?(@conversation) ? send_as_channel : @conversation.inbox.channel
+    channel = @conversation.inbox.channel
     return true if channel.is_a?(Channel::Api)
 
     channel.is_a?(Channel::Whatsapp) && channel.provider == 'native'
@@ -414,20 +412,7 @@ class Messages::MessageBuilder
       echo_id: @params[:echo_id],
       source_id: @params[:source_id]
     }.merge(external_created_at).merge(automation_rule_id).merge(campaign_id)
-      .deep_merge(template_params).merge(zapi_args).deep_merge(scheduled_message_metadata).merge(send_as)
-  end
-
-  # The number a message in a WhatsApp group goes out through, which every outgoing message there
-  # names: the one picked, else the sender's only one. Message#group_outbound_allowed checks it.
-  def send_as
-    @send_as ||= Whatsapp::Groups::SendAs.attributes_for(
-      user: @user, conversation: @conversation, inbox_id: @params[:send_as_inbox_id],
-      outgoing: %w[outgoing template].include?(@message_type) && !@private
-    )
-  end
-
-  def send_as_channel
-    @account.inboxes.find_by(id: send_as[:sent_via_inbox_id])&.channel if send_as[:sent_via_inbox_id]
+      .deep_merge(template_params).merge(zapi_args).deep_merge(scheduled_message_metadata)
   end
 
   def email_inbox?

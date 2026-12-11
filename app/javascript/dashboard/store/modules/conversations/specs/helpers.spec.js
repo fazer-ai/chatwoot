@@ -8,19 +8,12 @@ import {
 
 describe('Conversation Helpers', () => {
   describe('#applyPageFilters by inbox', () => {
-    const group = { status: 'open', inbox_id: 2, audience_inbox_ids: [2, 3] };
-
-    it('keeps a group conversation in every inbox it is seen through', () => {
-      expect(applyPageFilters(group, { inboxId: '3', status: 'open' })).toBe(
+    it("keeps a group's replica in its own inbox only", () => {
+      const replica = { status: 'open', inbox_id: 2, group_replica: true };
+      expect(applyPageFilters(replica, { inboxId: 2, status: 'open' })).toBe(
         true
       );
-      expect(applyPageFilters(group, { inboxId: 2, status: 'open' })).toBe(
-        true
-      );
-    });
-
-    it('leaves it out of an inbox the group is off in', () => {
-      expect(applyPageFilters(group, { inboxId: 4, status: 'open' })).toBe(
+      expect(applyPageFilters(replica, { inboxId: 3, status: 'open' })).toBe(
         false
       );
     });

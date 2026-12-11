@@ -264,7 +264,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::GroupUpdated do
     end
 
     # A number leaving only stops counting: the group's conversation is never resolved. With no
-    # other number keeping the group, it stops being kept and is seen by administrators only.
+    # other number keeping the group, it stops being kept.
     it 'marks the group as left, and leaves its conversation open and no longer kept' do
       expect(dispatch).to eq(:handled)
 
@@ -273,7 +273,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::GroupUpdated do
       conversation = group_contact.conversations.group_type_group.sole
       expect(conversation).to be_open
       expect(conversation.inbox).to eq(Whatsapp::Groups::SystemInbox.find(channel.account))
-      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { expect(conversation.group_disabled?).to be(true) }
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { expect(Whatsapp::Groups::Admission.kept?(group_contact)).to be(false) }
     end
   end
 end

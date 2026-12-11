@@ -45,9 +45,7 @@ class Whatsapp::Session::Outbound::MessageSender
   def model = Whatsapp::Session::Model
   def outbound = Whatsapp::Session::Outbound
 
-  # The number the message leaves through: its own inbox, or the group member inbox it was
-  # sent as (Whatsapp::Groups::SendAs).
-  def channel = Whatsapp::Groups::SendAs.sending_inbox(message).channel
+  def channel = message.inbox.channel
   def backend = channel.session_backend
   def conversation = message.conversation
   def reaction? = message.content_attributes['is_reaction'].present?
@@ -109,15 +107,15 @@ class Whatsapp::Session::Outbound::MessageSender
     target = conversation.messages.find_by(source_id: external_id)
     return if target.nil?
 
-    from_me = Whatsapp::Groups::SendAs.written_by?(target, channel.inbox)
+    from_me = target.outgoing?
     model::Commands::Quoted.new(id: target.source_id, from_me: from_me, participant: (target_participant(target) unless from_me))
   end
 
-  # Who wrote a group message this number did not: a participant, or another number of the account
-  # (Whatsapp::Groups::SendAs.author_address).
+  # Who wrote a group message this number did not: a participant, or another number of the account,
+  # whose message is a row of its own in this replica, incoming from its participant contact
+  # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR).
   def target_participant(target)
     return unless recipient.group?
-    return Whatsapp::Groups::SendAs.author_address(target) if target.outgoing?
 
     model::Address.for_contact(target.sender) if target.incoming?
   end
@@ -129,7 +127,7 @@ class Whatsapp::Session::Outbound::MessageSender
     target = Message.find_by(id: message.content_attributes['in_reply_to'])
     return mark_unsupported if target.nil?
 
-    from_me = Whatsapp::Groups::SendAs.written_by?(target, channel.inbox)
+    from_me = target.outgoing?
     result = backend.react_message(
       model::Commands::MessageReact.new(
         message_id: reserved_id, to: recipient, target_id: target.source_id, target_from_me: from_me,
@@ -151,7 +149,7 @@ class Whatsapp::Session::Outbound::MessageSender
     outcome = outbound::SourceIdReservation.assign(message, attributes, reservation: reserved_id)
     return if outcome == :stale
 
-    Whatsapp::Groups::SendAsDeleteJob.for(message).perform_later(message.id) if outcome == :revoke
+    Messages::DeleteOnChannelJob.perform_later(message.id) if outcome == :revoke
     result.message_id
   end
 

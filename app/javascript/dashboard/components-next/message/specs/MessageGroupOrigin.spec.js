@@ -1,7 +1,6 @@
 import { ref } from 'vue';
 import { shallowMount } from '@vue/test-utils';
 import Message from '../Message.vue';
-import { setGroupPerspective } from 'dashboard/helper/groupPerspective';
 
 const INBOXES = {
   1: { id: 1, name: 'Comercial', channel_type: 'Channel::Whatsapp' },
@@ -71,21 +70,16 @@ describe('Message in a WhatsApp group', () => {
     contentAttributes: { externalEcho: true },
   };
 
-  it.each([1, 2, null])(
-    'keeps another number’s message on the right with Send as on %s',
-    perspective => {
-      setGroupPerspective(CONVERSATION_ID, perspective);
-      expect(
-        container(mountGroupMessage(agentFromSupport)).classes()
-      ).toContain('justify-end');
-      expect(container(mountGroupMessage(echoFromSales)).classes()).toContain(
-        'justify-end'
-      );
-    }
-  );
+  it('keeps another number’s message on the right', () => {
+    expect(container(mountGroupMessage(agentFromSupport)).classes()).toContain(
+      'justify-end'
+    );
+    expect(container(mountGroupMessage(echoFromSales)).classes()).toContain(
+      'justify-end'
+    );
+  });
 
   it('names the number and the agent of a message sent from Chatwoot', () => {
-    setGroupPerspective(CONVERSATION_ID, 1);
     const wrapper = mountGroupMessage(agentFromSupport);
     const origin = wrapper.vm.groupOrigin;
 
@@ -93,7 +87,6 @@ describe('Message in a WhatsApp group', () => {
   });
 
   it('names only the number of a message typed on the phone', () => {
-    setGroupPerspective(CONVERSATION_ID, 2);
     const origin = mountGroupMessage(echoFromSales).vm.groupOrigin;
 
     expect(origin).toMatchObject({ inboxName: 'Comercial', agentName: '' });
@@ -172,7 +165,6 @@ describe('Message in a WhatsApp group', () => {
   });
 
   it('keeps a participant from outside the account on the left', () => {
-    setGroupPerspective(CONVERSATION_ID, 1);
     const wrapper = mountGroupMessage({
       messageType: 0,
       sender: { id: 7, type: 'contact', name: 'Carla' },

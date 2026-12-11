@@ -6,6 +6,7 @@ require 'rails_helper'
 # renamed, configured, given members or a bot, and written in, none of which reached WhatsApp.
 RSpec.describe Whatsapp::Groups::UpgradeRestore do
   include_context 'with a group in two inboxes'
+  include_context 'with groups filed as the system inbox release did'
 
   let(:agent) { create(:user, account: account, role: :agent) }
   let(:participant) { create(:contact, account: account, name: 'Participante', phone_number: '+5511988887777') }
@@ -74,13 +75,13 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
 
     # Bug: a conversation opened by hand in the system inbox on .177.1 is not typed as a group's, and
     # became the group's conversation as it was: seen by administrators only, through no inbox.
-    it 'keeps the one left typed as the group conversation, seen through the inboxes it is on in' do
+    it 'keeps the one left typed as the group conversation, seen by nobody (#1138)' do
       by_hand = written_by_interim(:conversation, inbox: system_inbox, contact: group_contact, contact_inbox: system_row, group_type: :individual)
 
       restore
 
       expect(group_threads.sole).to eq(by_hand)
-      expect(Conversations::PermissionFilterService.new(account.conversations, agent, account).perform).to include(by_hand)
+      expect(Conversations::PermissionFilterService.new(account.conversations, agent, account).perform).not_to include(by_hand)
     end
 
     # Bug: an extra system conversation was moved as if a real inbox had held it, naming the system
@@ -354,7 +355,7 @@ RSpec.describe Whatsapp::Groups::UpgradeRestore do
     it 'keeps the assignee while groups are off' do
       thread = system_thread
       thread.update_columns(assignee_id: stranger.id) # rubocop:disable Rails/SkipsModelValidations
-      allow(GroupAudience).to receive(:groups_enabled?).and_return(false)
+      allow(Whatsapp::Session::Registry).to receive(:groups_enabled?).and_return(false)
 
       restore
 

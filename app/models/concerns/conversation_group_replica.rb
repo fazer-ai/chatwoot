@@ -18,6 +18,10 @@ module ConversationGroupReplica
     before_create :mark_group_replica
     after_create :clear_echo_wait, if: :opened_by_account_echo?
     scope :group_replicas, -> { where("conversations.additional_attributes ->> '#{MARKER}' = 'true'") }
+    # Every conversation but those of the WhatsApp groups system inbox (Whatsapp::Groups::SystemInbox),
+    # which since checkpoint 4 (#1138) nobody sees: the groups moved to replicas (#1134) and their old
+    # conversations are only kept for a rollback. Account#conversations reads through it.
+    scope :outside_group_system_inbox, -> { where.not(inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id)) }
   end
 
   # Runs the block with the conversations it opens marked as opened by an account echo.

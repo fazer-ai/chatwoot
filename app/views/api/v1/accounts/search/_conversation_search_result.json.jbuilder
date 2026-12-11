@@ -8,7 +8,9 @@ end
 json.contact do
   json.partial! 'contact', formats: [:json], contact: conversation.contact if conversation.try(:contact).present?
 end
-json.partial! 'conversation_inboxes', formats: [:json], conversation: conversation
+json.inbox do
+  json.partial! 'inbox', formats: [:json], inbox: conversation.inbox if conversation.try(:inbox).present?
+end
 json.agent do
   json.partial! 'agent', formats: [:json], agent: conversation.assignee if conversation.try(:assignee).present?
 end

@@ -1,8 +1,7 @@
-# Turns a WhatsApp group on in one inbox: agents of that inbox see the group's conversation from
-# now on (GroupAudience), and the other inboxes do not change. The conversation stays where it is,
-# in the account's system inbox (Whatsapp::Groups::SystemInbox), created with the first group
-# turned on. When no number kept the group before, what the group sent meanwhile is not kept, and a
-# group never synced is synced once, since a group that is off is never given its roster.
+# Turns a WhatsApp group on in one inbox: the inbox's replica (Whatsapp::Groups::Replicas) files what
+# the group sends from now on, and the other inboxes do not change. A group the upgrade still keeps
+# in the system inbox (Whatsapp::Groups::SystemInbox) moves the boundary of its row there instead.
+# A group never synced is synced once, since a group that is off is never given its roster.
 class Whatsapp::Groups::Enable
   class NotAGroup < StandardError; end
   # The inbox's number is no longer in the group, or its provider does not handle groups.

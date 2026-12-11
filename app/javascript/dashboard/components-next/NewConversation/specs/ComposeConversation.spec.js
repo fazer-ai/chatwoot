@@ -103,23 +103,19 @@ describe('ComposeConversation', () => {
 
     beforeEach(() => useAlert.mockClear());
 
-    it('names the picked number on each one in a group', async () => {
-      await send({ id: 3, account_id: 1, inbox_id: 99 });
-
-      expect(sent()).toHaveLength(2);
-      sent().forEach(message => expect(message.sendAsInboxId).toBe(7));
-    });
-
-    it('names no number outside a group', async () => {
+    it('sends each one in the conversation created, naming no other number', async () => {
       await send({ id: 3, account_id: 1, inbox_id: 7 });
 
       expect(sent()).toHaveLength(2);
-      sent().forEach(message => expect(message.sendAsInboxId).toBeUndefined());
+      sent().forEach(message => {
+        expect(message.conversationId ?? message.conversation_id).toBe(3);
+        expect(message.sendAsInboxId).toBeUndefined();
+      });
     });
 
     it('does not report success when one of them is refused', async () => {
-      const result = await send({ id: 3, account_id: 1, inbox_id: 99 }, () =>
-        Promise.reject(new Error('send_as_not_allowed'))
+      const result = await send({ id: 3, account_id: 1, inbox_id: 7 }, () =>
+        Promise.reject(new Error('refused'))
       );
 
       expect(result).toBe(true);

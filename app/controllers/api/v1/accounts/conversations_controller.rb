@@ -82,7 +82,7 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
   def create
     ActiveRecord::Base.transaction do
       @conversation = ConversationBuilder.new(params: params, contact_inbox: @contact_inbox).perform
-      Messages::MessageBuilder.new(Current.user, @conversation, initial_message_params).perform if params[:message].present?
+      Messages::MessageBuilder.new(Current.user, @conversation, params[:message]).perform if params[:message].present?
     end
   rescue Whatsapp::Groups::SendAs::NotAllowed => e
     render json: { error: e.message }, status: :unprocessable_entity
@@ -306,9 +306,7 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
   # inbox's automatic fetch stops at its window, and an old group is often the one somebody
   # needs. The files arrive as updates of their messages.
   def fetch_history_media
-    # A group's conversation is kept in the system inbox, whose files are fetched through the real
-    # inboxes that delivered them (Whatsapp::Session::HistoryMedia.fetch).
-    unless @conversation.inbox.channel.try(:session_provider?) || Whatsapp::Groups::SystemInbox.system?(@conversation.inbox)
+    unless @conversation.inbox.channel.try(:session_provider?)
       render json: { error: 'Inbox does not support history media' }, status: :unprocessable_entity and return
     end
 
@@ -332,15 +330,6 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
   end
 
   private
-
-  # A WhatsApp group's conversation is kept in the system inbox, so the first message of one started
-  # here goes out through the number of the inbox the request named, unless it names another.
-  def initial_message_params
-    message = params[:message]
-    return message unless Whatsapp::Groups::SendAs.group_thread?(@conversation) && message[:send_as_inbox_id].blank?
-
-    message.merge(send_as_inbox_id: @contact_inbox.inbox_id)
-  end
 
   def permitted_update_params
     # TODO: Move the other conversation attributes to this method and remove specific endpoints for each attribute

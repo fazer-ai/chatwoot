@@ -504,12 +504,12 @@ describe Whatsapp::Groups::ReplicaMigration do
     it 'moves nothing while groups are off in the installation, and the hourly job moves them once back on' do
       member(inbox_x)
       system_thread
-      allow(GroupAudience).to receive(:groups_enabled?).and_return(false)
+      allow(Whatsapp::Session::Registry).to receive(:groups_enabled?).and_return(false)
 
       expect(described_class.new.perform).to eq([])
       expect(WhatsappGroupReplicaMigration.where(group_contact_id: group.id)).to be_empty
 
-      allow(GroupAudience).to receive(:groups_enabled?).and_call_original
+      allow(Whatsapp::Session::Registry).to receive(:groups_enabled?).and_call_original
       expect { Internal::TriggerHourlyScheduledItemsJob.perform_now }.to have_enqueued_job(Whatsapp::Groups::UpgradeRestoreJob)
     end
 

@@ -31,37 +31,24 @@ describe('#ScheduledMessagesAPI', () => {
       expect(formPayload.get('content')).toEqual('Hello');
     });
 
-    it('carries the number picked in a WhatsApp group, in both formats', () => {
+    it('carries no group number, in either format', () => {
       expect(
         buildScheduledMessagePayload({ content: 'Hi', sendAsInboxId: 7 })
           .send_as_inbox_id
-      ).toBe(7);
-      expect(
-        buildScheduledMessagePayload({ content: 'Hi' }).send_as_inbox_id
       ).toBeUndefined();
-
-      const formPayload = buildScheduledMessagePayload({
-        content: 'Hi',
-        sendAsInboxId: 7,
-        attachment: new Blob(['test'], { type: 'text/plain' }),
-      });
-      expect(formPayload.get('send_as_inbox_id')).toBe('7');
-    });
-
-    it('carries the number picked for a recurring series, in both formats', () => {
       expect(
         buildRecurringScheduledMessagePayload({
           content: 'Hi',
           sendAsInboxId: 7,
         }).send_as_inbox_id
-      ).toBe(7);
+      ).toBeUndefined();
 
       const formPayload = buildRecurringScheduledMessagePayload({
         content: 'Hi',
         sendAsInboxId: 7,
         attachment: new Blob(['test'], { type: 'text/plain' }),
       });
-      expect(formPayload.get('send_as_inbox_id')).toBe('7');
+      expect(formPayload.get('send_as_inbox_id')).toBeNull();
     });
   });
 

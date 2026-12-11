@@ -7,8 +7,8 @@
 # account, inbox and conversation instead of an opaque id, and marks it failed, because a
 # reply whose job died is one the agent is still reading as sent.
 class SidekiqDeathHandler
-  # SendReplyJob and its send-as subclass (Whatsapp::Groups::SendAsReplyJob), by name: the
-  # handler reads the wrapped class from the job payload.
+  # SendReplyJob and the name older releases queued a group reply under (Whatsapp::Groups::SendAsReplyJob),
+  # by name: the handler reads the wrapped class from the job payload.
   SEND_JOBS = %w[SendReplyJob Whatsapp::Groups::SendAsReplyJob].freeze
 
   def self.call(job, exception)

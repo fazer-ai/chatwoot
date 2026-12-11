@@ -1,35 +1,10 @@
 class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   include BaileysHelper
 
-  # A message of a group's conversation, kept in the system inbox, whose number is gone (the inbox
-  # was deleted, or groups were switched off) fails here rather than raising: it has nothing to
-  # leave through, and the system inbox's own channel is never one.
-  def perform
-    return fail_send_as if Whatsapp::Groups::SystemInbox.system?(conversation.inbox) && !channel.is_a?(channel_class) && outgoing_message?
-
-    super
-  end
-
   private
 
   def channel_class
     Channel::Whatsapp
-  end
-
-  # The number the message leaves through: its own inbox's or, in a WhatsApp group, the number it
-  # names (Whatsapp::Groups::SendAs), never the system inbox the group's conversation is kept in.
-  def channel
-    @channel ||= Whatsapp::Groups::SendAs.sending_channel(message)
-  end
-
-  # The inbox of the number it leaves through. Base::SendOnChannelService reads the conversation's,
-  # which for a group is the system inbox, an API channel with no number.
-  def inbox
-    channel&.inbox || conversation.inbox
-  end
-
-  def validate_target_channel
-    raise 'Invalid channel service was called' if channel.class != channel_class
   end
 
   def perform_reply
@@ -48,37 +23,24 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.group_address_unknown'))
   end
 
-  # A group message whose number can no longer send in the group: it left the group, the group was
-  # turned off there, or the person who wrote it lost access, while the send was queued. The reason
-  # goes on the message.
+  # A group contact's message that cannot go out. Outside an open replica (Whatsapp::Groups::Replicas)
+  # it would go out to whatever the conversation's contact inbox holds, which is never the group. A
+  # replica's reply is read again right before it goes, since the group may have been blocked, turned
+  # off here or left by this number while the reply waited. The reason goes on the message.
   def group_send_refused?
-    if group_outside_system_inbox?
+    conversation = message.conversation
+    return false unless conversation.contact&.group_type_group?
+
+    unless Whatsapp::Groups::Replicas.conversation?(conversation) && Whatsapp::Groups::Replicas.reply_open?(conversation)
       Whatsapp::Session::Inbound::StatusTransition.fail_send(message, I18n.t('errors.whatsapp.group_provider_unsupported'))
       return true
     end
-    return false if send_as_allowed_now?
+    # Uncached: the same queries ran before the job waited (in the queue, or on the channel lock), and
+    # a change another worker committed meanwhile does not clear this job's query cache.
+    return false if ActiveRecord::Base.uncached { replica_open_now?(conversation) }
 
     fail_send_as
     true
-  end
-
-  # A group contact's conversation in a real inbox (an API-created one, or a provider that takes no
-  # part in groups) would go out to whatever its contact inbox holds, which is never the group. A
-  # group is only ever answered from its conversation in the system inbox.
-  def group_outside_system_inbox?
-    conversation = message.conversation
-    conversation.contact&.group_type_group? && !Whatsapp::Groups::SendAs.group_thread?(conversation) &&
-      !(Whatsapp::Groups::Replicas.conversation?(conversation) && Whatsapp::Groups::Replicas.reply_open?(conversation))
-  end
-
-  # Uncached: the same queries ran before the job waited (in the queue, or on the channel lock), and
-  # a change another worker committed meanwhile does not clear this job's query cache.
-  def send_as_allowed_now?
-    conversation = message.conversation
-    return ActiveRecord::Base.uncached { replica_open_now?(conversation) } if Whatsapp::Groups::Replicas.conversation?(conversation)
-    return true unless Whatsapp::Groups::SendAs.group_thread?(conversation)
-
-    ActiveRecord::Base.uncached { Whatsapp::Groups::SendAs.still_allowed?(message) }
   end
 
   # A group replica's reply, read again right before it goes: the group may have been blocked, turned
@@ -86,6 +48,14 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
   def replica_open_now?(conversation)
     conversation.contact_inbox&.reload
     !Contact.exists?(id: conversation.contact_id, blocked: true) && Whatsapp::Groups::Replicas.reply_open?(conversation)
+  end
+
+  # Re-read under the channel lock, after the wait for it: a reply to anything but a replica goes on.
+  def group_reply_still_open?
+    conversation = message.conversation
+    return true unless Whatsapp::Groups::Replicas.conversation?(conversation)
+
+    ActiveRecord::Base.uncached { replica_open_now?(conversation) }
   end
 
   def send_template_reply
@@ -147,7 +117,7 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
       # Waiting on the channel lock can take minutes when the inbox is busy, so re-check right before
       # hitting the provider: the agent may have deleted the message while this job was queued.
       next if deleted_in_database?
-      next fail_send_as unless send_as_allowed_now?
+      next fail_send_as unless group_reply_still_open?
 
       send_session_message
     end
@@ -239,7 +209,7 @@ class Whatsapp::SendOnWhatsappService < Base::SendOnChannelService
     # share one row lock, which is what makes the answer unambiguous.
     return unless Whatsapp::Session::Outbound::SourceIdReservation.assign(message, { source_id: message_id }) == :revoke
 
-    Whatsapp::Groups::SendAsDeleteJob.for(message).perform_later(message.id)
+    Messages::DeleteOnChannelJob.perform_later(message.id)
   end
 
   # Reads the flag straight from the database: a full `message.reload` would also drop the cached

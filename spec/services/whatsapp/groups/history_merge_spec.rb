@@ -5,6 +5,7 @@ require 'rails_helper'
 # and a merge that stops whole rather than half done.
 RSpec.describe Whatsapp::Groups::HistoryMerge do
   include_context 'with a group in two inboxes'
+  include_context 'with groups filed as the system inbox release did'
 
   let(:agent) { create(:user, account: account, role: :agent) }
   let(:participant) { create(:contact, account: account, phone_number: '+5511988887777') }
@@ -474,7 +475,8 @@ RSpec.describe Whatsapp::Groups::HistoryMerge do
       create(:inbox_member, user: outsider, inbox: second_inbox)
       create(:conversation_participant, conversation: second_thread, user: outsider)
       create(:conversation_participant, conversation: first_thread, user: agent)
-      create(:conversation_participant, conversation: system_thread, user: agent)
+      # Written by the system inbox release, whose participants were checked against the group's audience.
+      build(:conversation_participant, conversation: system_thread, user: agent).save!(validate: false)
       pending_run = create(:automation_rule_pending_execution, account: account, conversation: first_thread)
 
       merge

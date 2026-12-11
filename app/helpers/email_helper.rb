@@ -48,7 +48,7 @@ module EmailHelper
     {
       'contact' => ContactDrop.new(conversation.contact),
       'conversation' => ConversationDrop.new(conversation),
-      'inbox' => InboxDrop.new(Conversations::ShownInbox.for_everyone(conversation)),
+      'inbox' => InboxDrop.new(conversation.inbox),
       'account' => AccountDrop.new(conversation.account)
     }
   end

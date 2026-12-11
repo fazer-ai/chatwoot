@@ -405,9 +405,12 @@ describe SearchService do
   end
 
   describe '#message_base_query' do
-    # The per-user inbox filter on messages. Other subqueries (retired group threads) may name
-    # conversations.inbox_id, which is not this filter.
-    let(:messages_inbox_filter) { /"?messages"?\."?inbox_id"?/ }
+    # Account#messages leaves out the WhatsApp groups system inbox for everyone (#1138), which is not a
+    # filter by the inboxes the user has.
+    def without_group_system_inbox(sql)
+      sql.sub(Message.unscoped.outside_group_system_inbox.to_sql.split(' WHERE ', 2).last, '')
+    end
+
     let(:params) { { q: 'test' } }
     let(:search_type) { 'Message' }
 
@@ -425,7 +428,7 @@ describe SearchService do
 
         # Should only have the time filter, not inbox filter
         expect(base_query.to_sql).to include('created_at >= ')
-        expect(base_query.to_sql).not_to match(messages_inbox_filter)
+        expect(without_group_system_inbox(base_query.to_sql)).not_to include('inbox_id')
       end
     end
 
@@ -458,7 +461,7 @@ describe SearchService do
 
           # Should only have the time filter, not inbox filter
           expect(base_query.to_sql).to include('created_at >= ')
-          expect(base_query.to_sql).not_to match(messages_inbox_filter)
+          expect(without_group_system_inbox(base_query.to_sql)).not_to include('inbox_id')
         end
       end
     end

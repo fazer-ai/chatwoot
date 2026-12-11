@@ -106,10 +106,10 @@ class ActionService
     end
   end
 
-  # Nothing is scheduled in a WhatsApp group's conversation (#1050): a rule or a macro names no
-  # number and is no person who has one, so its message could only fail when due.
+  # Nothing is scheduled in a WhatsApp group's conversation the upgrade still keeps in the system
+  # inbox, which has no number to send it through (Message#group_staging_send?).
   def create_scheduled_message(action_params)
-    return if conversation_a_tweet? || Whatsapp::Groups::SendAs.group_thread?(@conversation)
+    return if conversation_a_tweet? || Whatsapp::Groups::SystemInbox.system?(@conversation.inbox)
 
     params = action_params.first&.with_indifferent_access || {}
     delay_minutes = params[:delay_minutes].to_i.clamp(1, AutomationRule::MAX_SCHEDULED_MESSAGE_DELAY_MINUTES)
@@ -149,7 +149,10 @@ class ActionService
   end
 
   def agent_belongs_to_inbox?(agent_ids)
-    @conversation.assignable_agents.map(&:id).include?(agent_ids[0])
+    member_ids = @conversation.inbox.members.pluck(:user_id)
+    assignable_agent_ids = member_ids + @account.administrators.ids
+
+    assignable_agent_ids.include?(agent_ids[0])
   end
 
   def team_belongs_to_account?(team_ids)

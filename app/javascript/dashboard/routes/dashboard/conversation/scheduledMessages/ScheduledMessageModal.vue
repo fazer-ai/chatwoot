@@ -49,12 +49,6 @@ const props = defineProps({
     type: Object,
     default: null,
   },
-  // In a WhatsApp group, the number picked in the composer's "Send as": the message is scheduled
-  // to leave through it, and fails when due if that number can no longer send in the group.
-  sendAsInboxId: {
-    type: Number,
-    default: null,
-  },
 });
 
 const emit = defineEmits(['update:show', 'close', 'scheduledMessageCreated']);
@@ -75,13 +69,6 @@ const isCreating = computed(() => uiFlags.value.isCreating);
 const isUpdating = computed(() => uiFlags.value.isUpdating);
 const isSubmitting = computed(() => isCreating.value || isUpdating.value);
 const currentInbox = computed(() => inboxGetter.value(props.inboxId));
-// An edit keeps the number the message was scheduled through.
-const sendAsInboxId = computed(
-  () => props.sendAsInboxId ?? props.scheduledMessage?.sent_via_inbox_id ?? null
-);
-const sendAsInboxName = computed(() =>
-  sendAsInboxId.value ? inboxGetter.value(sendAsInboxId.value)?.name : null
-);
 
 const whatsAppTemplates = computed(() => {
   return store.getters['inboxes/getWhatsAppTemplates'](props.inboxId) || [];
@@ -388,7 +375,6 @@ const buildPayload = status => {
     scheduledAt: scheduledAt.value ? scheduledAt.value.toISOString() : null,
     holdOnReply: holdOnReply.value,
     private: false,
-    sendAsInboxId: sendAsInboxId.value,
   };
 
   if (templateParams.value && Object.keys(templateParams.value).length) {
@@ -445,7 +431,6 @@ const submit = async status => {
         templateParams: templateParams.value,
         holdOnReply: holdOnReply.value,
         status: 'active',
-        sendAsInboxId: sendAsInboxId.value,
       };
 
       if (isEditing.value && existingRecurringId) {
@@ -577,12 +562,6 @@ watch(
             : t('SCHEDULED_MESSAGES.MODAL.TITLE_NEW')
         }}
       </h3>
-
-      <p v-if="sendAsInboxName" class="mb-0 -mt-4 text-sm text-n-slate-11">
-        {{
-          t('SCHEDULED_MESSAGES.MODAL.SEND_AS', { inboxName: sendAsInboxName })
-        }}
-      </p>
 
       <FazerAiDocsLink
         :path="FAZER_AI_DOCS_PATHS.SCHEDULED_MESSAGES"

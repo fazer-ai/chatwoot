@@ -86,8 +86,7 @@ class Message < ApplicationRecord
   validates :content_type, presence: true
   validates :content, length: { maximum: 150_000 }
   validates :processed_message_content, length: { maximum: 150_000 }
-  validate :group_outbound_allowed, if: :group_outbound?
-  validate :sent_via_inbox_in_account, if: -> { sent_via_inbox_id.present? && will_save_change_to_sent_via_inbox_id? }
+  validate :group_staging_send_refused, if: :group_staging_send?
 
   # Set by the WhatsApp writers that store what a provider reported (an echo of a message sent from
   # the phone, a history import, a reaction): the number that wrote it is a fact the provider gave,
@@ -164,12 +163,15 @@ class Message < ApplicationRecord
   scope :today, -> { where("date_trunc('day', created_at) = ?", Date.current) }
   scope :not_forwarded, -> { where("(messages.content_attributes #>> '{}')::jsonb -> 'forwarded_message_id' IS NULL") }
   scope :voice_calls, -> { where(content_type: :voice_call) }
+  # Every message but those of the WhatsApp groups system inbox, which nobody sees since #1138
+  # (Whatsapp::Groups::SystemInbox): what Account#messages reads.
+  scope :outside_group_system_inbox, -> { where.not(inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id)) }
   # Imported messages whose file has not come yet (Whatsapp::Session::HistoryMedia).
   # The messages whose history files an inbox's drain fetches: those kept in it, and the group
   # files it delivered into the system inbox (Whatsapp::Session::HistoryMedia.consent_inbox).
   scope :history_media_of, lambda { |inbox|
     delivered = "(messages.content_attributes #>> '{}')::jsonb ->> ?"
-    groups = where(account_id: inbox.account_id, inbox_id: GroupAudience.system_inbox_ids)
+    groups = where(account_id: inbox.account_id, inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id))
              .where("COALESCE(#{delivered}, #{delivered}) = ?", 'pending_media_inbox', Whatsapp::Groups::Admission::DELIVERED_BY, inbox.id.to_s)
     where(inbox_id: inbox.id).or(groups)
   }
@@ -289,7 +291,7 @@ class Message < ApplicationRecord
       conversation: conversation.webhook_data,
       created_at: created_at,
       id: id,
-      inbox: Conversations::ShownInbox.webhook_data(inbox, message: self),
+      inbox: inbox.webhook_data,
       message_type: message_type,
       private: private,
       sender: sender.try(:webhook_data),
@@ -297,12 +299,7 @@ class Message < ApplicationRecord
       status: status
     }
     data[:attachments] = attachments.map(&:push_event_data) if attachments.present?
-    data.merge(group_webhook_data)
-  end
-
-  # A WhatsApp group's outgoing message names the account's number it went through (#1087).
-  def group_webhook_data
-    sent_via_inbox_id.present? ? { sent_via_inbox_id: sent_via_inbox_id } : {}
+    data
   end
 
   # Method to get content with survey URL for outgoing channel delivery
@@ -700,47 +697,23 @@ class Message < ApplicationRecord
   def send_reply
     # FIXME: Giving it few seconds for the attachment to be uploaded to the service
     # active storage attaches the file only after commit
-    # A group reply sent as another member inbox goes through its own job class, which a worker
-    # that ignores the sender cannot take (Whatsapp::Groups::SendAsReplyJob).
-    job = Whatsapp::Groups::SendAsReplyJob.for(self)
-    attachments.blank? ? job.perform_later(id) : job.set(wait: 2.seconds).perform_later(id)
+    attachments.blank? ? ::SendReplyJob.perform_later(id) : ::SendReplyJob.set(wait: 2.seconds).perform_later(id)
   end
 
-  # A WhatsApp group's outgoing message names the account's number it leaves through, and only a
-  # person allowed to act through that number may write or change it (Whatsapp::Groups::SendAs.allowed?):
-  # the one rule every outgoing path in a group is held to, whichever endpoint, job or service
-  # writes the row. Checked when the message is created to be sent (a row a WhatsApp writer stores
-  # as the provider reported it, `provider_ingested`, is not a send) and whenever a person changes it
-  # afterwards: a retry, an edit, a revoke, a reaction swapped or taken back.
-  def group_outbound?
-    return false unless (outgoing? || template?) && !private?
-    return false unless Whatsapp::Groups::SendAs.group_thread?(conversation)
+  # A group's conversation the upgrade still keeps in the system inbox (Whatsapp::Groups::SystemInbox)
+  # has no number and nobody sees it, so nothing is sent from it (#1138): only what a WhatsApp writer
+  # stores as the provider reported it (`provider_ingested`) lands there, until the group moves to its
+  # replicas. A conversation the group already moved out of says so instead (MessageGroupContent).
+  def group_staging_send?
+    return false unless new_record? && sent_by_account? && Whatsapp::Groups::SystemInbox.system?(conversation&.inbox)
 
-    return !provider_ingested if new_record?
-
-    Current.user.present? && group_resend_change?
+    !Whatsapp::Groups::Replicas.retired_thread?(conversation)
   end
 
-  # The number a message names is always one of its own account's, whoever writes it.
-  def sent_via_inbox_in_account
-    return if Inbox.exists?(id: sent_via_inbox_id, account_id: account_id)
+  def sent_by_account? = (outgoing? || template?) && !private? && !provider_ingested
 
-    errors.add(:sent_via_inbox_id, I18n.t('errors.whatsapp.send_as_not_allowed'))
-  end
-
-  # What a person changes to act through the number again: the body (an edit, a revoke, a reaction
-  # swapped or taken back) or the status (a retry). Not a translation, which stays on this side.
-  def group_resend_change?
-    will_save_change_to_content? || will_save_change_to_status? || will_save_change_to_sent_via_inbox_id?
-  end
-
-  def group_outbound_allowed
-    return errors.add(:sent_via_inbox_id, :readonly) if persisted? && will_save_change_to_sent_via_inbox_id?
-
-    actor = Current.user || (sender if sender.is_a?(User))
-    return if Whatsapp::Groups::SendAs.allowed?(actor: actor, conversation: conversation, inbox: sent_via_inbox)
-
-    errors.add(:sent_via_inbox_id, I18n.t('errors.whatsapp.send_as_not_allowed'))
+  def group_staging_send_refused
+    errors.add(:base, I18n.t('errors.whatsapp.send_as_not_allowed'))
   end
 
   def reopen_conversation

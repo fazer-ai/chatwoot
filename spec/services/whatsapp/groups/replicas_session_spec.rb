@@ -193,7 +193,7 @@ RSpec.describe Whatsapp::Groups::Replicas do
     reply = create(:message, account: account, inbox: inbox_y, conversation: conversation, message_type: :outgoing, content: 'ok')
     conversation.contact.update!(blocked: true)
 
-    expect(Whatsapp::SendOnWhatsappService.new(message: reply).send(:send_as_allowed_now?)).to be(false)
+    expect(Whatsapp::SendOnWhatsappService.new(message: reply).send(:group_reply_still_open?)).to be(false)
   end
 
   it 'leaves the replicas out of the legacy group restore' do

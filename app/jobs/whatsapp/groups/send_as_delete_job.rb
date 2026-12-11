@@ -1,9 +1,5 @@
-# Messages::DeleteOnChannelJob for a message that names the number it left through
-# (Whatsapp::Groups::SendAs), for the same reason as SendAsReplyJob: a worker that does not know
-# about it would revoke through the conversation's inbox, which cannot revoke it.
+# Messages::DeleteOnChannelJob under the name the releases that sent a group's messages from the
+# system inbox (#1050) queued a revoke with. Since #1138 nothing queues it, and it stays so that a job
+# queued by one of those releases before the deploy still runs, as a plain Messages::DeleteOnChannelJob.
 class Whatsapp::Groups::SendAsDeleteJob < Messages::DeleteOnChannelJob
-  # The job a message's revoke goes through.
-  def self.for(message)
-    message.sent_via_inbox_id.present? ? self : Messages::DeleteOnChannelJob
-  end
 end

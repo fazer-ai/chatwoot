@@ -2,7 +2,7 @@ class ConversationBuilder
   pattr_initialize [:params!, :contact_inbox!]
 
   def perform
-    return group_conversation if whatsapp_group? && GroupAudience.groups_enabled?
+    return group_conversation if whatsapp_group? && Whatsapp::Session::Registry.groups_enabled?
 
     reusable = conversation_to_continue
     return apply_requested_attributes(reusable) if reusable
@@ -25,15 +25,15 @@ class ConversationBuilder
     @contact_inbox.inbox.conversations.where(contact_id: @contact_inbox.contact_id).last
   end
 
-  # With groups on, a WhatsApp group has one conversation in the account, kept in the system inbox
-  # (Whatsapp::Groups::SystemInbox) whichever number is named: starting one lands in it, as an
-  # inbound message does. Only through a number the group is on in and still has, which is what the
-  # first message is then sent through. Never a second conversation beside it.
+  # With groups on, a WhatsApp group has one conversation per inbox, its replica there
+  # (Whatsapp::Groups::Replicas): starting one lands in it, as an inbound message does. Only through a
+  # number the group is on in and still has, which is what the first message is then sent through.
+  # Never a second conversation beside it. A group the upgrade has not moved to replicas yet takes
+  # nothing: it is filed, unseen, in the system inbox until then (#1138).
   def group_conversation
     raise Whatsapp::Groups::SendAs::NotAllowed, I18n.t('errors.whatsapp.send_as_not_allowed') unless group_open_here?
 
-    # A group filed in replicas starts in this inbox's own replica (Whatsapp::Groups::Replicas).
-    row = Whatsapp::Groups::Replicas.group?(@contact_inbox.contact) ? @contact_inbox : Whatsapp::Groups::SystemInbox.row_for!(@contact_inbox.contact)
+    row = @contact_inbox
     # Looked up and created under the group row's lock, held to the end of the transaction, as a
     # delivery does (Whatsapp::Groups::Admission#group_conversation): neither can open a second one.
     ContactInbox.transaction do
@@ -48,7 +48,8 @@ class ConversationBuilder
 
   def group_open_here?
     row = @contact_inbox
-    row.group_enabled? && !row.group_left? && Whatsapp::Groups::Admission.handles_groups?(row.inbox)
+    row.group_enabled? && !row.group_left? && Whatsapp::Groups::Admission.handles_groups?(row.inbox) &&
+      Whatsapp::Groups::Replicas.group?(row.contact)
   end
 
   def create_conversation_for(row)

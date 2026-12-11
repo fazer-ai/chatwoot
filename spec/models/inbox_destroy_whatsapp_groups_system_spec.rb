@@ -6,7 +6,12 @@ require 'rails_helper'
 describe Inbox, '#destroy' do
   include_context 'with a WhatsApp group in two Baileys inboxes'
 
-  before { group_on_in(inbox_x, inbox_y) }
+  # A group the system inbox still holds, as the upgrade leaves one until it moves (#1138).
+  before do
+    [inbox_x, inbox_y].each_with_index { |inbox, index| deliver(inbox, group_message("SEED#{index}", at: 1.minute.ago)) }
+    Whatsapp::Groups::SystemInbox.row_for!(group_contact)
+    group_on_in(inbox_x, inbox_y)
+  end
 
   it 'reads the system inbox as its account and keeps it valid with an empty stored name' do
     expect(system_inbox.read_attribute(:name)).to eq('')

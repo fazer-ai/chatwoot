@@ -7,15 +7,12 @@
 # Since checkpoint 3 (#1134) this is how every account files its groups. The groups the system inbox
 # (Whatsapp::Groups::SystemInbox) held were moved to replicas by Whatsapp::Groups::ReplicaMigration,
 # which leaves their system conversation untouched for a rollback and records the move
-# (WhatsappGroupReplicaMigration). Two kinds of group still file in the system inbox: one whose move
-# failed, which stays there until a rerun moves it, and a legacy group still waiting for the upgrade's
-# restore (Whatsapp::Groups::UpgradeRestore), which merges the history the real inboxes held into the
-# system inbox first.
+# (WhatsappGroupReplicaMigration). Since checkpoint 4 (#1138) nobody sees that conversation and
+# nothing but the upgrade writes into the system inbox: two kinds of group still file there, unseen,
+# until the upgrade's hourly run moves them (Whatsapp::Groups::UpgradeRestoreJob): one whose move
+# failed, and a legacy group still waiting for the upgrade's restore (Whatsapp::Groups::UpgradeRestore),
+# which merges the history the real inboxes held into the system inbox first.
 module Whatsapp::Groups::Replicas
-  # An internal rollout flag, not an operator setting: no screen or API sets it. An account with it
-  # explicitly false files groups turned on from then on in the system inbox, which only the specs of
-  # that path still use. It goes with the system inbox in checkpoint 4.
-  SETTING = 'whatsapp_group_replicas'.freeze
   # Stamped on a replica's row for a message another of the account's numbers wrote into the group:
   # the inbox of that number. Such a row is shown, and counts as the group's activity, but it is not
   # a customer's message: it wakes no bot and no automation, reopens nothing and leaves the reply
@@ -24,24 +21,19 @@ module Whatsapp::Groups::Replicas
 
   module_function
 
-  def enabled?(account)
-    account.present? && account.settings.to_h[SETTING] != false && Whatsapp::Session::Registry.groups_enabled?
-  end
+  # Groups are filed in replicas wherever groups are on for the installation.
+  def enabled? = Whatsapp::Session::Registry.groups_enabled?
 
   MEMO = :@whatsapp_replica_group
 
-  # Whether this group files in replicas. A group moved by the migration always does. One the system
-  # inbox still holds does not, nor does a legacy group waiting for its restore. Any other does, and
-  # also, with the rollout flag off, one that already has a replica.
+  # Whether this group files in replicas: every group, except one the system inbox still holds and a
+  # legacy group waiting for its restore.
   #
   # Where the group stands is memoized on the contact, since a list asks it per row, and forgotten
   # when its system-inbox row is created (Whatsapp::Groups::SystemInbox.row_for!), when it is moved, or
-  # when the contact is reloaded. The flag is read every time.
+  # when the contact is reloaded.
   def group?(group_contact)
-    return false unless group_contact&.group_type_group? && Whatsapp::Session::Registry.groups_enabled?
-
-    return false unless enabled?(group_contact.account) || Conversation.group_replicas.exists?(contact_id: group_contact.id) ||
-                        moved?(group_contact)
+    return false unless group_contact&.group_type_group? && enabled?
 
     %i[system awaiting_restore].exclude?(standing(group_contact))
   end
@@ -117,8 +109,6 @@ module Whatsapp::Groups::Replicas
 
     ids = Conversation.group_replicas.where(account_id: conversation.account_id, contact_id: conversation.contact_id)
                       .where.not(inbox_id: conversation.inbox_id).group(:inbox_id).maximum(:id).values
-    Conversation.where(id: ids).includes(:inbox).order(:inbox_id).select do |sibling|
-      Whatsapp::Groups::SystemInbox.system?(sibling.inbox) ? false : ConversationPolicy.new(user_context, sibling).show?
-    end
+    Conversation.where(id: ids).includes(:inbox).order(:inbox_id).select { |sibling| ConversationPolicy.new(user_context, sibling).show? }
   end
 end

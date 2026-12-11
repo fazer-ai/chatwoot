@@ -883,22 +883,18 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     }
   end
 
-  # In a group, another number of the account wrote an outgoing message too: it is this number's
-  # own only when it names this inbox (Whatsapp::Groups::SendAs.written_by?), and otherwise its
-  # author is named as a participant like anyone else's.
   def message_key_for(message)
-    from_me = Whatsapp::Groups::SendAs.written_by?(message, whatsapp_channel.inbox)
     {
       id: message.source_id,
       remoteJid: remote_jid,
-      fromMe: from_me,
-      participant: (group_participant_jid(message) unless from_me)
+      fromMe: message.message_type == 'outgoing',
+      participant: group_participant_jid(message)
     }.compact
   end
 
   def group_participant_jid(message)
     return unless remote_jid.ends_with?('@g.us')
-    return Whatsapp::Groups::SendAs.author_address(message)&.to_jid if message.outgoing?
+    return if message.message_type == 'outgoing'
 
     message.sender&.identifier
   end

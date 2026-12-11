@@ -1,5 +1,4 @@
 import { groupActions, isConsolidatedChat } from './groupConsolidation';
-import { groupPerspective } from 'dashboard/helper/groupPerspective';
 import types from '../../mutation-types';
 import { rethrowWithResponse } from 'dashboard/store/utils/api';
 import ConversationApi from '../../../api/inbox/conversation';
@@ -610,9 +609,7 @@ const actions = {
         status: MESSAGE_STATUS.PROGRESS,
       });
       const response = hasMessageFailedWithExternalError(pendingMessage)
-        ? await MessageApi.retry(conversationId, id, {
-            sentViaInboxId: pendingMessage.sent_via_inbox_id,
-          })
+        ? await MessageApi.retry(conversationId, id)
         : await MessageApi.create(pendingMessage);
       commit(types.ADD_MESSAGE, {
         ...response.data,
@@ -699,12 +696,10 @@ const actions = {
 
   deleteMessage: async function deleteLabels(
     { commit },
-    { conversationId, messageId, sentViaInboxId }
+    { conversationId, messageId }
   ) {
     try {
-      const { data } = await MessageApi.delete(conversationId, messageId, {
-        sentViaInboxId,
-      });
+      const { data } = await MessageApi.delete(conversationId, messageId);
       commit(types.ADD_MESSAGE, data);
       commit(types.DELETE_CONVERSATION_ATTACHMENTS, data);
     } catch (error) {
@@ -721,13 +716,7 @@ const actions = {
     // findPendingMessageIndex in the ADD_MESSAGE mutation swaps the fake for
     // the real one. Returning the promise lets callers reconcile if the cable
     // echo is delayed/missing.
-    return MessageApi.toggleReaction(
-      conversationId,
-      messageId,
-      emoji,
-      echoId,
-      groupPerspective(conversationId)
-    );
+    return MessageApi.toggleReaction(conversationId, messageId, emoji, echoId);
   },
 
   editMessage: async function editMessage(

@@ -22,7 +22,7 @@ class TeamNotifications::AutomationNotificationMailer < ApplicationMailer
   def liquid_droppables
     super.merge!({
                    conversation: @conversation,
-                   inbox: Conversations::ShownInbox.for_everyone(@conversation)
+                   inbox: @conversation.inbox
                  })
   end
 

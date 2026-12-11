@@ -33,7 +33,7 @@ class AutomationRules::ActionService < ActionService
   private
 
   def send_attachment(blob_ids)
-    return if conversation_a_tweet? || group_thread?
+    return if conversation_a_tweet? || group_staging?
 
     blobs = @rule.files.blobs.where(id: blob_ids)
 
@@ -43,10 +43,10 @@ class AutomationRules::ActionService < ActionService
     Messages::MessageBuilder.new(nil, @conversation, params).perform
   end
 
-  # A WhatsApp group's message names the number it leaves through and is sent by a person who has
-  # it (Whatsapp::Groups::SendAs). A rule is neither, so it sends nothing in a group.
-  def group_thread?
-    Whatsapp::Groups::SendAs.group_thread?(@conversation)
+  # A WhatsApp group's conversation the upgrade still keeps in the system inbox has no number to send
+  # through (Message#group_staging_send?), so a rule sends nothing there.
+  def group_staging?
+    Whatsapp::Groups::SystemInbox.system?(@conversation.inbox)
   end
 
   def send_webhook_event(webhook_url)
@@ -55,7 +55,7 @@ class AutomationRules::ActionService < ActionService
   end
 
   def send_message(message)
-    return if conversation_a_tweet? || group_thread?
+    return if conversation_a_tweet? || group_staging?
 
     params = { content: message[0], private: false, content_attributes: { automation_rule_id: @rule.id } }
     Messages::MessageBuilder.new(nil, @conversation, params).perform

@@ -27,7 +27,7 @@ module Whatsapp::SplitReplyOrder
 
   # A text reply on WhatsApp still inside the ceiling.
   def self.holdable?(message)
-    whatsapp?(Whatsapp::Groups::SendAs.sending_channel(message)) &&
+    whatsapp?(message.conversation.inbox.channel) &&
       message.outgoing? && !message.private? &&
       message.attachments.none? &&
       message.created_at >= MAX_HOLD.ago

@@ -311,7 +311,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     return if message.id.blank?
     return unless Whatsapp::Session::Outbound::SourceIdReservation.assign(reserved, { source_id: message.id }) == :revoke
 
-    Whatsapp::Groups::SendAsDeleteJob.for(reserved).perform_later(reserved.id)
+    Messages::DeleteOnChannelJob.perform_later(reserved.id)
   end
 
   def write(conversation, sender, relay: nil)

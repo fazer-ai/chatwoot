@@ -4,7 +4,7 @@
 #
 # For each group:
 #
-# - A replica is opened in every real inbox the group is seen through (GroupAudience.visible_rows: on
+# - A replica is opened in every real inbox the group is seen through (Whatsapp::Groups::UpgradeRestore::Audience.visible_rows: on
 #   there, the number still in the group, a provider that handles groups), one per system conversation.
 #   A group with a system conversation that is seen through none gets one resolved replica, in the inbox
 #   of its oldest membership, so its history stays reachable. A group with no real inbox left gets none.
@@ -50,7 +50,7 @@ class Whatsapp::Groups::ReplicaMigration
   # could see then is not the group's, so nothing moves and nothing is recorded until they are back on
   # (Internal::TriggerHourlyScheduledItemsJob runs it again then).
   def perform
-    return [] unless GroupAudience.groups_enabled?
+    return [] unless Whatsapp::Session::Registry.groups_enabled?
 
     moved = []
     failed = []
@@ -113,7 +113,7 @@ class Whatsapp::Groups::ReplicaMigration
 
   # The rows of the inboxes that get a replica, and whether the group is off in all of them.
   def target_rows(group_contact, any_thread)
-    seen_through = GroupAudience.visible_rows.where(contact_id: group_contact.id).includes(:inbox).order(:inbox_id).to_a
+    seen_through = Whatsapp::Groups::UpgradeRestore::Audience.visible_rows.where(contact_id: group_contact.id).includes(:inbox).order(:inbox_id).to_a
     return { rows: seen_through, off: false } if seen_through.any? || !any_thread
 
     oldest = ContactInbox.joins(:inbox).where(contact_id: group_contact.id)
@@ -125,7 +125,8 @@ class Whatsapp::Groups::ReplicaMigration
   # Since when the group is kept (`group_filed_since`) moves from its system row to the rows of the inboxes
   # it now files through, never back: a history import or a queued delivery from before stays out.
   def carry_boundary(group_contact, rows)
-    since = ContactInbox.where(inbox_id: GroupAudience.system_inbox_ids, contact_id: group_contact.id).maximum(:group_filed_since)
+    system_rows = ContactInbox.where(inbox_id: Whatsapp::Groups::UpgradeRestore::Audience.system_inbox_ids, contact_id: group_contact.id)
+    since = system_rows.maximum(:group_filed_since)
     return if since.nil? || rows.empty?
 
     ContactInbox.where(id: rows.map(&:id)).where('group_filed_since IS NULL OR group_filed_since < ?', since)

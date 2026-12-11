@@ -36,7 +36,7 @@ class Whatsapp::Groups::UpgradeRestore
 
   def perform
     Inbox.where(whatsapp_groups_system: true).order(:id).find_each { |inbox| Whatsapp::Groups::UpgradeRestore::SystemInboxReset.new(inbox).perform }
-    return defer unless GroupAudience.groups_enabled?
+    return defer unless Whatsapp::Session::Registry.groups_enabled?
 
     failed = []
     group_ids.each_slice(100) do |ids|
@@ -98,7 +98,7 @@ class Whatsapp::Groups::UpgradeRestore
     conversations = Conversation.group_type_group.where(inbox_id: system_inbox_ids).where.not(assignee_id: nil)
     conversations = conversations.where.not(contact_id: WhatsappGroupReplicaMigration.group_ids)
     conversations.where.not(contact_id: failed).includes(:assignee).find_each do |conversation|
-      next if Whatsapp::Groups::Disable.sees?(conversation.assignee, conversation)
+      next if Whatsapp::Groups::UpgradeRestore::Audience.sees?(conversation.assignee, conversation)
 
       Whatsapp::Groups::Disable.quietly(announce: true) { conversation.update!(assignee_id: nil) }
     end

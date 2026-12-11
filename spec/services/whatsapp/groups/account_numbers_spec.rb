@@ -6,8 +6,10 @@ require 'rails_helper'
 # A return gives access back, so only the number's own add brings its row back. Both entry paths:
 # the Baileys webhook and the session layer.
 RSpec.describe Whatsapp::Groups::AccountNumbers do
-  # The system inbox path (each replica tracks only its own number: AccountNumbers#mark_left).
-  let(:account) { create(:account, settings: { 'whatsapp_group_replicas' => false }) }
+  # The path of a group the system inbox still holds, which the upgrade's hourly run moves (#1138).
+  include_context 'with groups filed as the system inbox release did'
+
+  let(:account) { create(:account) }
 
   around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 

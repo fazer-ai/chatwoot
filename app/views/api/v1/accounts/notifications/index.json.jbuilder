@@ -22,9 +22,7 @@ json.data do
       json.push_message_title notification.push_message_title
       json.push_message_body notification.push_message_body
       # TODO: front end assumes primary actor to be conversation. should fix in future
-      # A group conversation names only the inboxes the requester sees (Conversations::AudienceNarrowing).
-      json.primary_actor Conversations::AudienceNarrowing.payload_for(Current.user, notification.account_id,
-                                                                      notification.primary_actor.push_event_data)
+      json.primary_actor notification.primary_actor.push_event_data
       # Secondary actor could be nil for cases like system assigning conversation
       json.secondary_actor notification.secondary_actor&.push_event_data
       json.user notification.user.push_event_data

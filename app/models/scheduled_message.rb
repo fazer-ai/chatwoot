@@ -43,7 +43,6 @@
 #
 class ScheduledMessage < ApplicationRecord
   include Rails.application.routes.url_helpers
-  include ScheduledGroupSendAs
 
   belongs_to :account
   belongs_to :inbox
@@ -132,8 +131,6 @@ class ScheduledMessage < ApplicationRecord
     changed_attributes.keys == ['status']
   end
 
-  def scheduled_to_send? = pending?
-
   def scheduled_at_must_be_in_future
     return if scheduled_at.blank?
     return if scheduled_at > Time.current
@@ -184,7 +181,7 @@ class ScheduledMessage < ApplicationRecord
     {
       'contact' => ContactDrop.new(conversation.contact),
       'conversation' => ConversationDrop.new(conversation),
-      'inbox' => InboxDrop.new(Conversations::ShownInbox.sending(self)),
+      'inbox' => InboxDrop.new(inbox),
       'account' => AccountDrop.new(account)
     }
   end

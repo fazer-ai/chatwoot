@@ -129,14 +129,14 @@ RSpec.describe Whatsapp::SplitReplyOrder do
         .to have_enqueued_job(SendReplyJob).with(text.id).at(a_value_within(1.second).of(2.seconds.from_now))
     end
 
-    # A send-as job must stay on its own class, which a worker that ignores the sender
-    # cannot take.
-    it 'keeps a send-as job on its own class' do
+    # A send-as job left in a queue by an older release (#1138) now runs as a plain reply: it
+    # names no other number, and requeues as one.
+    it 'requeues a legacy send-as job as a plain reply' do
       audio_part(conversation)
       text = text_part(conversation)
 
       expect { Whatsapp::Groups::SendAsReplyJob.perform_now(text.id) }
-        .to have_enqueued_job(Whatsapp::Groups::SendAsReplyJob).with(text.id)
+        .to have_enqueued_job(SendReplyJob).with(text.id)
     end
   end
 end

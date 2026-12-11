@@ -3,7 +3,7 @@
 # matched: a group's conversation. The system inbox held every group of the account, so
 #
 # - `inbox is the system inbox` becomes `inbox is one of those that show some group
-#   (GroupAudience.visible_rows) AND the conversation is a group`, or only `the conversation is a group`
+#   (Whatsapp::Groups::UpgradeRestore::Audience.visible_rows) AND the conversation is a group`, or only `the conversation is a group`
 #   when no inbox shows one. The pair is joined by AND, which binds tighter than the OR around it, so
 #   the rule's AND/OR chain reads the same.
 # - `inbox is not the system inbox` becomes `the conversation is not a group`.
@@ -97,7 +97,8 @@ class Whatsapp::Groups::ReplicaMigration::Rules
   end
 
   def shown_inbox_ids(account_id)
-    GroupAudience.visible_rows.joins(:inbox).where(inboxes: { account_id: account_id }).distinct.order(:inbox_id).pluck(:inbox_id)
+    Whatsapp::Groups::UpgradeRestore::Audience.visible_rows.joins(:inbox).where(inboxes: { account_id: account_id })
+                                              .distinct.order(:inbox_id).pluck(:inbox_id)
   end
 
   def remember(rule, conditions, active)

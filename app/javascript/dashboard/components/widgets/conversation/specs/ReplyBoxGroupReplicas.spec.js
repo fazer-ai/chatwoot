@@ -51,7 +51,7 @@ describe('ReplyBox in a consolidated WhatsApp group', () => {
       expect(context.noteReplyConversationId).toBe(20);
       expect(
         payloadFor(
-          { ...context, sendingReplica: REPLICAS[0], sendAsInboxId: null },
+          { ...context, sendingReplica: REPLICAS[0] },
           { conversationId: 10, private: true, message: 'oi' }
         )
       ).toEqual({ conversationId: 20, private: true, message: 'oi' });
@@ -98,8 +98,6 @@ describe('ReplyBox in a consolidated WhatsApp group', () => {
           {
             noteReplyConversationId: 20,
             sendingReplica: REPLICAS[0],
-            sendAsInboxId: null,
-            isGroupSendAsThread: false,
           },
           { conversationId: 99, private: false, message: 'oi' }
         )

@@ -78,7 +78,8 @@ class Whatsapp::Groups::HistoryMerge::Dependents
   # rubocop:enable Rails/SkipsModelValidations
 
   def leave_out_unseen_participants
-    ConversationParticipant.where(conversation_id: ids).where.not(user_id: @target.assignable_agents.map(&:id)).delete_all
+    seen_by = Whatsapp::Groups::UpgradeRestore::Audience.assignable_agents(@target).map(&:id)
+    ConversationParticipant.where(conversation_id: ids).where.not(user_id: seen_by).delete_all
   end
 
   def chain_outcomes

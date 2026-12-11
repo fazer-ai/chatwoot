@@ -16,7 +16,6 @@ export const buildCreatePayload = ({
   isVoiceMessage = false,
   emailHtmlContent,
   forwardedAttachmentIds,
-  sendAsInboxId,
 }) => {
   let payload;
   if (files && files.length !== 0) {
@@ -50,9 +49,6 @@ export const buildCreatePayload = ({
     forwardedAttachmentIds?.forEach(id => {
       payload.append('forwarded_attachment_ids[]', id);
     });
-    if (sendAsInboxId) {
-      payload.append('send_as_inbox_id', sendAsInboxId);
-    }
   } else {
     payload = {
       content: message,
@@ -66,7 +62,6 @@ export const buildCreatePayload = ({
       template_params: templateParams,
       email_html_content: emailHtmlContent,
       forwarded_attachment_ids: forwardedAttachmentIds,
-      send_as_inbox_id: sendAsInboxId,
     };
   }
   return payload;
@@ -92,14 +87,10 @@ class MessageApi extends ApiClient {
     isVoiceMessage = false,
     emailHtmlContent,
     forwardedAttachmentIds,
-    sendAsInboxId,
   }) {
-    // A group reply names the number it leaves through and goes to its own path, which a server
-    // that does not know that path refuses rather than sending it through some other number.
-    const path = sendAsInboxId ? 'messages/send_as' : 'messages';
     return axios({
       method: 'post',
-      url: `${this.url}/${conversationId}/${path}`,
+      url: `${this.url}/${conversationId}/messages`,
       data: buildCreatePayload({
         message,
         isPrivate,
@@ -114,14 +105,12 @@ class MessageApi extends ApiClient {
         isVoiceMessage,
         emailHtmlContent,
         forwardedAttachmentIds,
-        sendAsInboxId,
       }),
     });
   }
 
-  delete(conversationID, messageId, { sentViaInboxId } = {}) {
-    const path = sentViaInboxId ? `${messageId}/send_as` : messageId;
-    return axios.delete(`${this.url}/${conversationID}/messages/${path}`);
+  delete(conversationID, messageId) {
+    return axios.delete(`${this.url}/${conversationID}/messages/${messageId}`);
   }
 
   editContent(conversationID, messageId, content) {
@@ -131,12 +120,9 @@ class MessageApi extends ApiClient {
     );
   }
 
-  // A group reply retries and deletes through its own paths, which a server that does not know
-  // them refuses rather than acting through some other number.
-  retry(conversationID, messageId, { sentViaInboxId } = {}) {
-    const action = sentViaInboxId ? 'retry_send_as' : 'retry';
+  retry(conversationID, messageId) {
     return axios.post(
-      `${this.url}/${conversationID}/messages/${messageId}/${action}`
+      `${this.url}/${conversationID}/messages/${messageId}/retry`
     );
   }
 
@@ -167,15 +153,10 @@ class MessageApi extends ApiClient {
     );
   }
 
-  // In a WhatsApp group the reaction goes out through the number the agent sends as.
-  toggleReaction(conversationId, messageId, emoji, echoId, sendAsInboxId) {
+  toggleReaction(conversationId, messageId, emoji, echoId) {
     return axios.post(
       `${this.url}/${conversationId}/messages/${messageId}/reactions`,
-      {
-        emoji,
-        echo_id: echoId,
-        ...(sendAsInboxId ? { send_as_inbox_id: sendAsInboxId } : {}),
-      }
+      { emoji, echo_id: echoId }
     );
   }
 

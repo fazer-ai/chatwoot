@@ -4,6 +4,7 @@ require 'rails_helper'
 # ordinary API inbox, may have handed its identifier to a Client API integration. None is served.
 RSpec.describe 'WhatsApp groups system inbox and the Client API' do
   include_context 'with a group in two inboxes'
+  include_context 'with groups filed as the system inbox release did'
 
   def system_inbox = Whatsapp::Groups::SystemInbox.find(account)
 
