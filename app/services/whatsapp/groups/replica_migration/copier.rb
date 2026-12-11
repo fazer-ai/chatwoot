@@ -29,7 +29,10 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
 
   # `targets` is ReplicaMigration#target_rows: the inbox rows that get a replica and whether the group is
   # off in all of them.
-  def initialize(group_contact, threads, targets)
+  # `reuse_since`: a group moving again (ReplicaCatchUpJob#move_again) takes the replica a newer worker
+  # opened in an inbox after its first move, rather than a second one there.
+  def initialize(group_contact, threads, targets, reuse_since: nil)
+    @reuse_since = reuse_since
     @group_contact = group_contact
     @threads = threads
     @rows = targets[:rows]
@@ -40,10 +43,17 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
 
   def replica_ids = @replicas.values.flatten.map(&:id)
 
-  # Opens the replicas and copies everything the system conversations hold now.
+  # Opens the replicas and copies everything the system conversations hold now. Moving again, the latest
+  # conversation takes the replica opened since in an inbox, rather than a second one there (#1142).
   def copy_history
-    @threads.each do |thread|
-      @replicas[thread.id] = @rows.map { |row| open_replica(thread, row) }
+    live = live_replicas
+    @reused = []
+    @threads.each_with_index do |thread, index|
+      @replicas[thread.id] = @rows.map do |row|
+        reused = live[row.id] if index == @threads.size - 1
+        @reused << reused.id if reused
+        reused || open_replica(thread, row)
+      end
     end
     copy(after: 0, skip_present: false)
   end
@@ -160,7 +170,7 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
       LEFT JOIN (#{authors_sql}) authors ON authors.inbox_id = m.sent_via_inbox_id
       WHERE m.conversation_id = #{Integer(thread.id)} AND m.id > #{Integer(after)} AND m.id <= #{Integer(ceiling)}
         AND (NOT m.private OR m.id IN (#{note_ids_for(thread, replica)}))
-        #{skip_present ? present_filter(replica) : ''}
+        #{skip_present || @reused&.include?(replica.id) ? present_filter(replica) : ''}
         #{boundary_filter(replica)}
       ORDER BY m.created_at, m.id
     SQL
@@ -171,7 +181,8 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
 
   def boundary_filter(replica)
     since = @since&.dig(replica.id)
-    since ? "AND m.created_at >= #{quote(since)}" : ''
+    # By the second, which is all a WhatsApp timestamp carries (Whatsapp::Groups::Admission#admits_history_at?).
+    since ? "AND m.created_at >= #{quote(since.floor)}" : ''
   end
 
   def present_filter(replica)
@@ -267,6 +278,14 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
   def first_inbox_of(user_ids, inbox_ids)
     InboxMember.where(inbox_id: inbox_ids, user_id: user_ids).pluck(:user_id, :inbox_id)
                .group_by(&:first).transform_values { |pairs| pairs.map(&:last).min }
+  end
+
+  # The latest replica opened since `reuse_since` in each of the target rows, by row id.
+  def live_replicas
+    return {} if @reuse_since.nil?
+
+    Conversation.group_replicas.where(contact_id: group_contact.id, contact_inbox_id: @rows.map(&:id))
+                .where('conversations.created_at > ?', @reuse_since).order(:id).index_by(&:contact_inbox_id)
   end
 
   def open_replica(thread, row)

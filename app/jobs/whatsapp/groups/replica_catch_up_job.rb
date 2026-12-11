@@ -21,19 +21,10 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
     threads = system_threads(record, group_contact)
     return unless behind?(record, threads)
 
-    replicas = live_replicas(record, group_contact)
+    replicas = Conversation.includes(:contact_inbox).where(id: record.replica_conversation_ids).to_a
     return move_again(record, group_contact) if replicas.empty?
 
     copy_late(record, threads, replicas)
-  end
-
-  # The replicas the move opened, else, for a group that moved with no conversation, those a newer
-  # worker opened since (#1142): what came after goes there, not to a second replica of the same inbox.
-  def live_replicas(record, group_contact)
-    scope = Conversation.includes(:contact_inbox)
-    return scope.where(id: record.replica_conversation_ids).to_a if record.replica_conversation_ids.present?
-
-    scope.group_replicas.where(contact_id: group_contact.id).to_a
   end
 
   # The conversations the move recorded, and any an older worker opened in the system inbox after it
@@ -55,7 +46,8 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
       end
   end
 
-  # A group that moved with no conversation, so with no replica, and got one since: it moves again, whole.
+  # A group that moved with no conversation, so with no replica, and got one since: it moves again, whole,
+  # into the replica a newer worker opened in an inbox meanwhile and a new one in each other inbox (#1142).
   # Its record is replaced in the move's own transaction, so a move that fails leaves it to the next run.
   def move_again(_record, group_contact)
     Whatsapp::Groups::ReplicaMigration.new(group_ids: [group_contact.id], again: true).perform
@@ -68,7 +60,7 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
     Whatsapp::Groups::SystemInbox.under_group_lock(record.group_contact) do
       Conversation.transaction do
         open = seen_through(record.group_contact, replicas)
-        copier = Whatsapp::Groups::ReplicaMigration::Copier.new(record.group_contact, threads, rows: [], off: false)
+        copier = Whatsapp::Groups::ReplicaMigration::Copier.new(record.group_contact, threads, { rows: [], off: false })
         copier.adopt(open, from_boundary: true)
         copier.catch_up(after: record.copied_through_message_id)
         Whatsapp::Groups::ReplicaMigration::Schedules.new.forward(threads, open)

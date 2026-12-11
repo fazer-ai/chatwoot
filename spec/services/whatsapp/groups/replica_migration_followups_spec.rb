@@ -90,6 +90,22 @@ describe Whatsapp::Groups::ReplicaMigration do
       expect(replica_in(inbox_x).messages.pluck(:source_id)).to eq(['S1'])
       expect(replica_in(inbox_y).messages.order(:id).pluck(:source_id)).to eq(%w[S1 LATE_NEW])
     end
+
+    # A WhatsApp timestamp carries whole seconds, and the filing boundary is a clock reading
+    # (Whatsapp::Groups::Admission#admits_history_at?).
+    it 'takes what was sent in the second its filing boundary falls in' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 2.hours.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      second = 10.minutes.ago.change(usec: 0)
+      ContactInbox.where(inbox: inbox_x, contact: group).update_all(group_filed_since: second + 0.5) # rubocop:disable Rails/SkipsModelValidations
+      system_message(thread, at: second, source_id: 'SAME_SECOND', sender: author)
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(replica_in(inbox_x).messages.order(:id).pluck(:source_id)).to eq(%w[S1 SAME_SECOND])
+    end
   end
 
   describe 'a group that moved with no conversation and got a replica since' do
@@ -106,6 +122,25 @@ describe Whatsapp::Groups::ReplicaMigration do
 
       expect(replicas.where(inbox_id: inbox_x.id).pluck(:id)).to eq([live.id])
       expect(live.messages.order(:id).pluck(:source_id)).to eq(%w[NEW1 OLD1])
+    end
+
+    it 'still opens the replica of another inbox the group is on in, which got none yet' do
+      x_row = member(inbox_x)
+      member(inbox_y)
+      Whatsapp::Groups::SystemInbox.row_for!(group)
+      described_class.new.perform
+      live = Conversation.create!(account: account, inbox: inbox_x, contact: group, contact_inbox: x_row, group_type: :group)
+      replica_message(live, source_id: 'NEW1', sender: author, message_type: :incoming)
+      late = system_thread
+      system_message(late, at: Time.current, source_id: 'OLD1', sender: author)
+
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      expect(replicas.where(inbox_id: inbox_x.id).pluck(:id)).to eq([live.id])
+      expect(live.messages.order(:id).pluck(:source_id)).to eq(%w[NEW1 OLD1])
+      expect(replica_in(inbox_y).messages.pluck(:source_id)).to eq(%w[OLD1])
+      recorded = WhatsappGroupReplicaMigration.find_by(group_contact_id: group.id).replica_conversation_ids
+      expect(recorded).to contain_exactly(live.id, replica_in(inbox_y).id)
     end
   end
 

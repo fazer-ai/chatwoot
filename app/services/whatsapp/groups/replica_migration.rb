@@ -112,7 +112,7 @@ class Whatsapp::Groups::ReplicaMigration
     rows = target_rows(group_contact, threads.any?)
 
     Conversation.transaction do
-      copier = Whatsapp::Groups::ReplicaMigration::Copier.new(group_contact, threads, rows)
+      copier = Whatsapp::Groups::ReplicaMigration::Copier.new(group_contact, threads, rows, reuse_since: moved_at(group_contact))
       copier.copy_history
       Whatsapp::Groups::SystemInbox.under_group_lock(group_contact) do
         raise TargetsChanged unless same_targets?(rows, target_rows(group_contact, threads.any?))
@@ -131,6 +131,11 @@ class Whatsapp::Groups::ReplicaMigration
     self.class.disarm(threads.map(&:id))
     carry_boundary(group_contact, rows)
     record!(group_contact, threads, copier)
+  end
+
+  # When the group moved first, for a move again.
+  def moved_at(group_contact)
+    WhatsappGroupReplicaMigration.where(group_contact_id: group_contact.id).pick(:migrated_at) if @again
   end
 
   def same_targets?(chosen, now)
