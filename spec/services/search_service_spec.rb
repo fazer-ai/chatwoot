@@ -405,6 +405,9 @@ describe SearchService do
   end
 
   describe '#message_base_query' do
+    # The per-user inbox filter on messages. Other subqueries (retired group threads) may name
+    # conversations.inbox_id, which is not this filter.
+    let(:messages_inbox_filter) { /"?messages"?\."?inbox_id"?/ }
     let(:params) { { q: 'test' } }
     let(:search_type) { 'Message' }
 
@@ -422,7 +425,7 @@ describe SearchService do
 
         # Should only have the time filter, not inbox filter
         expect(base_query.to_sql).to include('created_at >= ')
-        expect(base_query.to_sql).not_to include('inbox_id')
+        expect(base_query.to_sql).not_to match(messages_inbox_filter)
       end
     end
 
@@ -440,7 +443,7 @@ describe SearchService do
 
         # Should have both time and inbox filters
         expect(base_query.to_sql).to include('created_at >= ')
-        expect(base_query.to_sql).to include('inbox_id')
+        expect(base_query.to_sql).to match(messages_inbox_filter)
       end
 
       context 'when user has access to all inboxes' do
@@ -455,7 +458,7 @@ describe SearchService do
 
           # Should only have the time filter, not inbox filter
           expect(base_query.to_sql).to include('created_at >= ')
-          expect(base_query.to_sql).not_to include('inbox_id')
+          expect(base_query.to_sql).not_to match(messages_inbox_filter)
         end
       end
     end

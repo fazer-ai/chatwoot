@@ -85,13 +85,15 @@ describe Whatsapp::Groups::ReplicaMigration do
       photo = build(:message, :with_attachment, account: account, inbox: thread.inbox, conversation: thread, created_at: 1.hour.ago,
                                                 source_id: 'S2', content: 'foto', sender: author)
       photo.save!(validate: false)
+      # As stored, before the migration: Postgres keeps microseconds, the in-memory value may carry nanoseconds (Linux)
+      sent_at = [first, photo].map { |message| message.reload.created_at }
 
       described_class.new.perform
 
       [inbox_x, inbox_y].each do |inbox|
         rows = replica_in(inbox).messages.order(:id)
         expect(rows.map(&:source_id)).to eq(%w[S1 S2])
-        expect(rows.map(&:created_at)).to eq([first.created_at, photo.created_at])
+        expect(rows.map(&:created_at)).to eq(sent_at)
         expect(rows.map { |row| row.read_attribute(:content) }).to all(be_nil)
         expect(rows.map(&:content)).to eq(%w[primeira foto])
         expect(rows.last.attachments.map(&:id)).to eq(photo.attachments.map(&:id))
