@@ -18,6 +18,11 @@
 
 </div>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/conversa-en-dark.png">
+  <img alt="Labeled conversations alongside a WhatsApp chat with a voice note, a quoted reply, a heart reaction and read receipts." src="docs/readme/conversa-en-light.png">
+</picture>
+
 ## About
 
 Chatwoot fazer.ai is a fork of official Chatwoot, maintained by fazer.ai (FAZER.AI LTDA). Chatwoot Inc. develops the original product and is a separate company.
@@ -48,6 +53,11 @@ Agents communicate within the support platform, through public or private channe
 
 The Pro edition provides the full internal chat.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/chat-en-dark.png">
+  <img alt="Agents in the public sales channel share reactions, reply in a thread and mention a conversation." src="docs/readme/chat-en-light.png">
+</picture>
+
 ### Conversations and messages
 
 - Scheduled messages, including recurring messages or WhatsApp templates. You can hold a scheduled message if the customer replies first.
@@ -56,6 +66,11 @@ The Pro edition provides the full internal chat.
 - Keep a conversation assigned to the agent who claimed it.
 - Per-inbox signatures.
 - Personal or shared custom filters, including filters for contacts or conversations missing a custom attribute.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/agenda-en-dark.png">
+  <img alt="Message scheduler with preset times, recurrence options and the option to hold the message if the customer replies first turned on." src="docs/readme/agenda-en-light.png" width="560">
+</picture>
 
 ### Automations and integrations
 
