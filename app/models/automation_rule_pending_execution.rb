@@ -195,7 +195,7 @@ class AutomationRulePendingExecution < ApplicationRecord
     else
       # Count only the replies that predate the agent message being chased. A customer reply that
       # landed while this job queued must end the episode at fire time, not be baked into its key.
-      "reply_chase:#{conversation.messages.incoming.where(id: ...message.id).maximum(:id) || 0}"
+      "reply_chase:#{customer_messages(conversation).where(id: ...message.id).maximum(:id) || 0}"
     end
   end
 
@@ -227,8 +227,14 @@ class AutomationRulePendingExecution < ApplicationRecord
       "awaiting_agent:#{microsecond_stamp(conversation.waiting_since)}"
     else
       # A new customer message changes the max incoming id, invalidating this episode.
-      "reply_chase:#{conversation.messages.incoming.maximum(:id) || 0}"
+      "reply_chase:#{customer_messages(conversation).maximum(:id) || 0}"
     end
+  end
+
+  # What the customer wrote: incoming, but not an echo of another of the account's numbers in a WhatsApp
+  # group replica (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR), which answers nothing.
+  def self.customer_messages(conversation)
+    conversation.messages.incoming.without_account_echoes
   end
 
   # A run whose worker died holds its row for good: nothing reclaims an `executing` row, because

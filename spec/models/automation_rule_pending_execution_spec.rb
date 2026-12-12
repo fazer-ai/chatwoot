@@ -52,6 +52,20 @@ RSpec.describe AutomationRulePendingExecution do
       expect(described_class.episode_key_for(conversation.reload, outgoing)).to eq("reply_chase:#{incoming.id}")
     end
 
+    # Another of the account's numbers writing in a WhatsApp group replica is not the customer replying
+    # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR), so it neither ends the chase at fire time nor is baked
+    # into the key when the arm runs after it.
+    it 'leaves the reply_chase episode alone on an echo of another of the account numbers' do
+      create(:message, conversation: conversation, account: account, message_type: :incoming)
+      outgoing = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+      armed_key = described_class.arm_episode_key_for(conversation.reload, outgoing)
+      create(:message, conversation: conversation, account: account, message_type: :incoming,
+                       content_attributes: { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => conversation.inbox_id + 1 })
+
+      expect(described_class.arm_episode_key_for(conversation.reload, outgoing)).to eq(armed_key)
+      expect(described_class.episode_key_for(conversation.reload, outgoing)).to eq(armed_key)
+    end
+
     it 'uses 0 for reply_chase when there is no incoming message' do
       outgoing = create(:message, conversation: conversation, account: account, message_type: :outgoing)
       expect(described_class.episode_key_for(conversation.reload, outgoing)).to eq('reply_chase:0')

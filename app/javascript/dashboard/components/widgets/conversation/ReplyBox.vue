@@ -370,7 +370,7 @@ export default {
       // We support templates for API channels if someone updates templates manually via API
       // That's why we don't explicitly check for channel type here
       const templates = this.$store.getters['inboxes/getWhatsAppTemplates'](
-        this.inboxId
+        this.replyInboxId
       );
       return !!(templates && templates.length) && !this.isPrivate;
     },
@@ -462,7 +462,7 @@ export default {
       // A group contact's conversation left in a real inbox is never answered from
       // here, whatever else is true of the group: no 24-hour window applies, and the
       // notice above says why (Whatsapp::Groups::ReplyNotice on the server).
-      if (this.currentChat?.group_reply_reason && !this.isOnPrivateNote) {
+      if (this.sendingGroupReplyReason && !this.isOnPrivateNote) {
         return this.$t('CONVERSATION.FOOTER.GROUP_REPLY_RESTRICTED');
       }
       if (this.isGroupsDisabled && !this.isOnPrivateNote) {
@@ -625,10 +625,13 @@ export default {
     isSignatureEnabledForInbox() {
       return !this.isPrivate && this.sendWithSignature;
     },
+    // The inbox the reply leaves through, whose signature and templates it carries: the replica picked
+    // under "Send as" in a consolidated group.
+    replyInboxId() {
+      return this.sendingReplica?.inbox_id || this.inboxId;
+    },
     messageSignature() {
-      return this.getSignatureForInbox(
-        this.sendingReplica?.inbox_id || this.inboxId
-      );
+      return this.getSignatureForInbox(this.replyInboxId);
     },
     isSignatureAvailable() {
       return !!this.messageSignature;
@@ -655,6 +658,14 @@ export default {
     canReplyThroughSendingReplica() {
       if (this.sendingReplica) return this.sendingReplica.reply_open === true;
       return !!this.currentChat?.can_reply;
+    },
+    // Why the conversation the reply goes to cannot be answered (Whatsapp::Groups::ReplyNotice), read
+    // the same way.
+    sendingGroupReplyReason() {
+      if (this.sendingReplica) {
+        return this.sendingReplica.group_reply_reason || null;
+      }
+      return this.currentChat?.group_reply_reason || null;
     },
     sendingConversationId() {
       return this.sendingReplica?.id || this.conversationId;
@@ -778,10 +789,10 @@ export default {
       );
     },
     signaturePosition() {
-      return this.getSignatureSettingsForInbox(this.inboxId).position;
+      return this.getSignatureSettingsForInbox(this.replyInboxId).position;
     },
     signatureSeparator() {
-      return this.getSignatureSettingsForInbox(this.inboxId).separator;
+      return this.getSignatureSettingsForInbox(this.replyInboxId).separator;
     },
     formattedSignature() {
       if (!this.messageSignature) return '';

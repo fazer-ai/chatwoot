@@ -209,6 +209,17 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
       expect(rows.last['assignee']).to include('id' => other_agent.id)
     end
 
+    # Picked under "Send as", a replica that cannot be answered shows its own reason (#1156).
+    it 'says why a replica cannot be answered' do
+      replicas[1].contact_inbox.update!(group_left_at: 1.hour.ago)
+
+      get "#{base}/#{replicas[0].display_id}/group_replicas", params: { consolidated: true }, headers: headers, as: :json
+
+      rows = response.parsed_body['replicas'].index_by { |row| row['id'] }
+      expect(rows[replicas[0].display_id]).to include('reply_open' => true, 'group_reply_reason' => nil)
+      expect(rows[replicas[1].display_id]).to include('reply_open' => false, 'group_reply_reason' => 'number_left')
+    end
+
     it 'marks every visible replica seen, and leaves the others alone' do
       group_message('M1', at: 1.minute.ago)
 

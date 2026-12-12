@@ -39,9 +39,17 @@ class Api::V1::Accounts::Contacts::ConversationsController < Api::V1::Accounts::
     comparison = direction == :older ? '<' : '>'
     order = direction == :older ? :desc : :asc
 
-    permitted_conversations
+    history_of(conversation)
       .where("(conversations.created_at, conversations.id) #{comparison} (?, ?)", conversation.created_at, conversation.id)
       .order(created_at: order, id: order)
       .first
+  end
+
+  # A WhatsApp group replica's history is its own inbox's: the group's replicas in the other inboxes are
+  # the same group through another number (Whatsapp::Groups::Replicas), not earlier conversations of it.
+  def history_of(conversation)
+    return permitted_conversations unless Whatsapp::Groups::Replicas.conversation?(conversation)
+
+    permitted_conversations.where(inbox_id: conversation.inbox_id)
   end
 end

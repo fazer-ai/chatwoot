@@ -124,6 +124,21 @@ describe Integrations::Dialogflow::ProcessorService do
       end
     end
 
+    # Another of the account's numbers writing in a WhatsApp group replica (Whatsapp::Groups::Replicas::
+    # ACCOUNT_AUTHOR): two inboxes' Dialogflow agents in one group would otherwise answer each other.
+    context 'when the message is an echo of another of the account numbers' do
+      let(:message) do
+        create(:message, account: account, conversation: conversation, message_type: :incoming,
+                         content_attributes: { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => inbox.id })
+      end
+
+      it 'does not ask dialogflow nor answer' do
+        message
+        expect { processor.perform }.not_to change(conversation.messages, :count)
+        expect(processor).not_to have_received(:get_response)
+      end
+    end
+
     context 'when message updated' do
       let(:message) do
         create(:message, account: account, conversation: conversation, private: true,

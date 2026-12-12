@@ -259,8 +259,14 @@ module Import::HistorySettlement
   # The oldest message the contact sent that nothing of ours came after.
   def first_unanswered(rows)
     answered_at = rows.select(&:outgoing?).filter_map(&:created_at).max
-    pending = rows.select { |row| row.incoming? && (answered_at.blank? || row.created_at > answered_at) }
+    pending = written_by_customer(rows).select { |row| answered_at.blank? || row.created_at > answered_at }
     pending.first&.created_at
+  end
+
+  # Another of the account's numbers writing in a WhatsApp group replica is not the customer
+  # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR): it starts no wait and answers none, as on live traffic.
+  def written_by_customer(rows)
+    rows.select { |row| row.incoming? && !row.account_echo? }
   end
 end
 

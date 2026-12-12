@@ -45,6 +45,8 @@ class HookListener < BaseListener
       # Which means we will execute the same hook multiple times if the below filter isn't there
       next if hook.inbox.present? && hook.inbox != message.inbox
       next unless supported_hook_event?(hook, event.name)
+      # Another of the account's numbers in a group replica: no bot answers it (#1128).
+      next if hook.app_id == 'dialogflow' && message.account_echo?
 
       HookJob.perform_later(hook, event.name, message: message, previous_changes: event.data[:previous_changes])
     end

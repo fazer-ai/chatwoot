@@ -38,7 +38,9 @@ class Api::V1::Accounts::Conversations::GroupReplicasController < Api::V1::Accou
       id: replica.display_id, inbox_id: replica.inbox_id, inbox_name: replica.inbox.name,
       status: replica.status, last_activity_at: replica.last_activity_at.to_i,
       assignee: replica.assignee && { id: replica.assignee.id, name: replica.assignee.available_name },
-      reply_open: Whatsapp::Groups::Replicas.reply_open?(replica)
+      reply_open: Whatsapp::Groups::Replicas.reply_open?(replica),
+      # Why it cannot be answered, for the notice the view shows while it is picked under "Send as".
+      group_reply_reason: Whatsapp::Groups::ReplyNotice.reason_for(replica)
     }
   end
 

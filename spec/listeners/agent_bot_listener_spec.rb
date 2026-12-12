@@ -65,6 +65,41 @@ describe AgentBotListener do
     end
   end
 
+  # Another of the account's numbers writing in a WhatsApp group replica (Whatsapp::Groups::Replicas::
+  # ACCOUNT_AUTHOR): an edit of its message wakes the inbox's bot no more than the message itself did.
+  describe '#message_updated' do
+    let(:echo) do
+      create(:message, message_type: 'incoming', account: account, inbox: inbox, conversation: conversation,
+                       content_attributes: { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => inbox.id + 1 })
+    end
+    let(:participant_message) do
+      create(:message, message_type: 'incoming', account: account, inbox: inbox, conversation: conversation)
+    end
+
+    before { create(:agent_bot_inbox, inbox: inbox, agent_bot: agent_bot) }
+
+    def update_event(message)
+      Events::Base.new('message.updated', Time.zone.now, message: message)
+    end
+
+    it 'does not send the edit of an echo to the inbox agent bot' do
+      event = update_event(echo)
+      expect(AgentBots::WebhookJob).not_to receive(:perform_later)
+
+      listener.message_updated(event)
+    end
+
+    it 'sends the edit of a participant message to the inbox agent bot' do
+      event = update_event(participant_message)
+      expect(AgentBots::WebhookJob).to receive(:perform_later).with(
+        agent_bot.outgoing_url, participant_message.webhook_data.merge(event: 'message_updated'),
+        :agent_bot_webhook, secret: agent_bot.secret, delivery_id: instance_of(String)
+      ).once
+
+      listener.message_updated(event)
+    end
+  end
+
   describe '#conversation_status_changed' do
     let(:event_name) { 'conversation.status_changed' }
     let(:changed_attributes) { { status: %w[open pending] } }
