@@ -24,6 +24,15 @@ module AutomationRules::InboxOperatorAliases
     included { before_validation { self.conditions = conditions } }
 
     def conditions = AutomationRules::InboxOperatorAliases.canonical(super)
+
+    # Whether the last save changed what the conditions say. A rule an older web process stored with an
+    # alias is saved back with the operator it stands for: the same rule, whose armed waits stay (#1142).
+    def conditions_changed_in_meaning?
+      return false unless saved_change_to_conditions?
+
+      before, after = saved_change_to_conditions
+      AutomationRules::InboxOperatorAliases.canonical(before) != AutomationRules::InboxOperatorAliases.canonical(after)
+    end
   end
 
   def self.alias?(condition)

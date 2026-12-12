@@ -58,11 +58,12 @@ class ScheduledMessages::SendScheduledMessageJob < ApplicationJob
 
   # Scheduled by an older release in a WhatsApp group's conversation the upgrade still keeps in the
   # system inbox, which has no number to send it through (#1138): failed with the reason, never sent
-  # through another number.
+  # through another number. A series it belongs to stops there (#1142): nobody opens that conversation
+  # to cancel it, and every occurrence would fail the same way. Its occurrences so far are kept.
   def fail_send_as(scheduled_message)
     scheduled_message.update!(status: :failed, failure_reason: I18n.t('errors.whatsapp.send_as_no_longer_allowed'))
     dispatch_event(scheduled_message)
-    handle_recurrence_on_failure(scheduled_message)
+    scheduled_message.recurring_scheduled_message&.update!(status: :cancelled)
   end
 
   def update_scheduled_message_status(scheduled_message, message)

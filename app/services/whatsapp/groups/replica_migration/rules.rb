@@ -17,6 +17,11 @@ class Whatsapp::Groups::ReplicaMigration::Rules
   KEY = 'inbox_id'.freeze
   GROUP = AutomationRules::GroupTypeCondition::KEY
 
+  # `account_ids`: only those accounts' rules (a run over some groups), every account's when nil.
+  def initialize(account_ids: nil)
+    @account_ids = account_ids
+  end
+
   def perform
     system_inboxes.each do |account_id, system_inbox_id|
       AutomationRule.where(account_id: account_id).find_each { |rule| rewrite(rule, system_inbox_id) }
@@ -29,16 +34,24 @@ class Whatsapp::Groups::ReplicaMigration::Rules
     backup = InstallationConfig.find_by(name: BACKUP)
     return if backup.nil?
 
-    backup.value.to_h.each do |rule_id, saved|
-      rule = AutomationRule.find_by(id: rule_id)
-      restore_rule(rule, saved) if rule
-    end
-    backup.destroy!
+    saved_rules = backup.value.to_h
+    rules = AutomationRule.where(id: saved_rules.keys).index_by { |rule| rule.id.to_s }
+    restored = saved_rules.reject { |rule_id, _| outside_accounts?(rules[rule_id]) }
+    restored.each { |rule_id, saved| restore_rule(rules[rule_id], saved) if rules[rule_id] }
+    left = saved_rules.except(*restored.keys)
+    left.empty? ? backup.destroy! : backup.update!(value: left)
   end
 
   private
 
-  def system_inboxes = Inbox.where(whatsapp_groups_system: true).pluck(:account_id, :id)
+  # A rule of an account this run leaves alone: its record stays for that account's own rollback.
+  def outside_accounts?(rule) = @account_ids.present? && rule.present? && @account_ids.exclude?(rule.account_id)
+
+  def system_inboxes
+    inboxes = Inbox.where(whatsapp_groups_system: true)
+    inboxes = inboxes.where(account_id: @account_ids) if @account_ids
+    inboxes.pluck(:account_id, :id)
+  end
 
   def restore_rule(rule, saved)
     migrated = saved['migrated']
@@ -65,8 +78,11 @@ class Whatsapp::Groups::ReplicaMigration::Rules
     conditions.any? && @exact && AutomationRules::GroupTypeCondition.valid?(conditions, rule.event_name, rule.account)
   end
 
+  # The inbox condition, not a custom attribute that happens to be called inbox_id (#1142), as
+  # Whatsapp::Groups::UpgradeRestore::SystemInboxReset reads it.
   def names?(condition, system_inbox_id)
-    condition['attribute_key'] == KEY && Array(condition['values']).any? { |value| value.to_s == system_inbox_id.to_s }
+    condition['attribute_key'] == KEY && condition['custom_attribute_type'].blank? &&
+      Array(condition['values']).any? { |value| value.to_s == system_inbox_id.to_s }
   end
 
   def replace(condition, system_inbox_id, shown)

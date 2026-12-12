@@ -59,7 +59,10 @@ class Messages::MessageBuilder
   # as proof that a file is waiting to be downloaded from the provider. A client that could
   # set them would have the provider download a URL of its choosing with the connector's
   # token (Whatsapp::Session::HistoryMedia).
-  SERVER_CONTENT_ATTRIBUTES = %w[history_media pending_media pending_chat imported history_archive media_unavailable].freeze
+  # `group_migrated_from` names the system row a moved WhatsApp group message came from, which a rollback
+  # of the move writes back to (Whatsapp::Groups::ReplicaMigration::Rollback).
+  SERVER_CONTENT_ATTRIBUTES = %w[history_media pending_media pending_chat imported history_archive media_unavailable
+                                 group_migrated_from].freeze
 
   def process_attachments
     (Array(@attachments) + forwarded_attachments).each do |uploaded_attachment|

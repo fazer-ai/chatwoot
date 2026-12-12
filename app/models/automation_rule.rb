@@ -224,7 +224,7 @@ class AutomationRule < ApplicationRecord
   # run the actions the admin turned it off to stop.
   def execution_config_changed?
     saved_change_to_active? || saved_change_to_execution_delay? || saved_change_to_event_name? ||
-      saved_change_to_conditions? || saved_change_to_actions? || saved_change_to_execution_delay_trigger?
+      conditions_changed_in_meaning? || saved_change_to_actions? || saved_change_to_execution_delay_trigger?
   end
 
   def discard_stale_pending_executions

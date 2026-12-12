@@ -13,6 +13,9 @@ class HookJob < MutexApplicationJob
 
   def perform(hook, event_name, event_data = {})
     return if hook.disabled?
+    # Queued before the upgrade moved its conversation into the WhatsApp groups system inbox, which no
+    # integration hears of (HookListener): nothing of it goes out when the job runs after (#1142).
+    return if group_system_inbox?(event_data)
 
     processor = INTEGRATION_PROCESSORS[hook.app_id]
     send(processor, hook, event_name, event_data) if processor
@@ -21,6 +24,11 @@ class HookJob < MutexApplicationJob
   end
 
   private
+
+  def group_system_inbox?(event_data)
+    conversation = event_data[:conversation] || event_data[:message]&.conversation
+    Whatsapp::Groups::SystemInbox.system?(conversation&.inbox)
+  end
 
   def process_slack_integration(hook, event_name, event_data)
     message = event_data[:message]

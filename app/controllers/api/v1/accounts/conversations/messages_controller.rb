@@ -159,8 +159,10 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
   # a transcript would strip a quote the agent wrote in the thread's shape.
   # split_reply: a retried audio is still a part of its reply, and the text after it waits for it
   # (Whatsapp::SplitReplyOrder).
-  RETRY_KEPT_CONTENT_ATTRIBUTES = %w[forwarded_message_id to_emails cc_emails bcc_emails email email_quote_appended
-                                     split_reply].freeze
+  # `group_migrated_from`: the system row a WhatsApp group reply moved to a replica came from, which a
+  # rollback of the move gives the send back to (Whatsapp::Groups::ReplicaMigration::Rollback, #1142).
+  RETRY_KEPT_CONTENT_ATTRIBUTES = %W[forwarded_message_id to_emails cc_emails bcc_emails email email_quote_appended
+                                     split_reply #{Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM}].freeze
 
   def retry_content_attributes
     return message.content_attributes if message.content_attributes.dig('whatsapp_contact_info', 'type') == 'request'

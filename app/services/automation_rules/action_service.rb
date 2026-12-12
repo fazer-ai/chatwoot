@@ -7,6 +7,11 @@ class AutomationRules::ActionService < ActionService
   end
 
   def perform
+    # Nothing a rule does reaches a WhatsApp group's conversation the upgrade keeps in the system inbox,
+    # which nobody sees: not only its sends, also a webhook or a transcript of it. A monitor's rule with no
+    # condition runs without the condition filter that refuses it (#1142).
+    return if group_staging?
+
     # The activity messages the actions trigger are rendered as each change commits, in the thread's
     # locale. A rule runs in Sidekiq, where that is the locale of whoever enqueued the event (English
     # for an inbound message) or the process default, so the account's is named here. No
@@ -33,7 +38,7 @@ class AutomationRules::ActionService < ActionService
   private
 
   def send_attachment(blob_ids)
-    return if conversation_a_tweet? || group_staging?
+    return if conversation_a_tweet?
 
     blobs = @rule.files.blobs.where(id: blob_ids)
 
@@ -43,8 +48,7 @@ class AutomationRules::ActionService < ActionService
     Messages::MessageBuilder.new(nil, @conversation, params).perform
   end
 
-  # A WhatsApp group's conversation the upgrade still keeps in the system inbox has no number to send
-  # through (Message#group_staging_send?), so a rule sends nothing there.
+  # A WhatsApp group's conversation the upgrade still keeps in the system inbox (#1138).
   def group_staging?
     Whatsapp::Groups::SystemInbox.system?(@conversation.inbox)
   end
@@ -55,7 +59,7 @@ class AutomationRules::ActionService < ActionService
   end
 
   def send_message(message)
-    return if conversation_a_tweet? || group_staging?
+    return if conversation_a_tweet?
 
     params = { content: message[0], private: false, content_attributes: { automation_rule_id: @rule.id } }
     Messages::MessageBuilder.new(nil, @conversation, params).perform

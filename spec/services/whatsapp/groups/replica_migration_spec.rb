@@ -344,7 +344,8 @@ describe Whatsapp::Groups::ReplicaMigration do
       expect(rows.where(source_id: 'LIVE1').pluck(:content)).to eq(['depois'])
       mine = rows.find_by!(source_id: 'MINE1')
       expect([mine.message_type, mine.sent_via_inbox_id]).to eq(['outgoing', inbox_x.id])
-      expect(rows.where(private: true).pluck(:content)).to eq(['nota depois'])
+      expect(rows.where(private: true)).to be_empty
+      expect(Message.find_by!(content: 'nota depois').conversation.inbox_id).to eq(inbox_x.id)
       expect(rows.where.not(group_message_content_id: nil)).to be_empty
       expect(rows.find_by!(source_id: 'S1').content).to eq('antes')
       expect(replicas).to be_empty
@@ -510,7 +511,7 @@ describe Whatsapp::Groups::ReplicaMigration do
       expect(WhatsappGroupReplicaMigration.where(group_contact_id: group.id)).to be_empty
 
       allow(Whatsapp::Session::Registry).to receive(:groups_enabled?).and_call_original
-      expect { Internal::TriggerHourlyScheduledItemsJob.perform_now }.to have_enqueued_job(Whatsapp::Groups::UpgradeRestoreJob)
+      expect { Internal::TriggerHourlyScheduledItemsJob.perform_now }.to have_enqueued_job(Whatsapp::Groups::ReplicaMigrationJob)
     end
 
     it 'closes the moved system conversation to everyone, administrators included' do
