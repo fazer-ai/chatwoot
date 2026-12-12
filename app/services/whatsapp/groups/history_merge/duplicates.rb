@@ -16,12 +16,17 @@
 # (`in_reply_to`), scheduled messages, calls, survey answers, notifications and any other table with a
 # `message_id`. The dropped copies leave the advanced search index once the merge commits, since the
 # index is not updated by Message callbacks.
-class Whatsapp::Groups::HistoryMerge::Duplicates
+class Whatsapp::Groups::HistoryMerge::Duplicates # rubocop:disable Metrics/ClassLength
   Repoint = Whatsapp::Groups::HistoryMerge::Repoint
   SLICE = 500
 
-  def initialize(conversation)
+  # `source_ids` limits it to those messages, and `keep` names rows that stay whenever they are among the
+  # copies of a message, taking the state of the most complete copy (the rollback of the move to replicas
+  # merges its copies onto the system rows that queued work and links name).
+  def initialize(conversation, source_ids: nil, keep: nil)
     @conversation = conversation
+    @source_ids = source_ids
+    @keep = keep
   end
 
   # Returns { dropped copy id => kept copy id }.
@@ -31,7 +36,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
       copies = messages.where(source_id: source_ids).to_a
       files = Attachment.where(message_id: copies.map(&:id)).group(:message_id).count
       copies_of_each(copies).each do |same|
-        kept = same.max_by { |copy| completeness(copy, files) }
+        kept = survivor(same, files)
         complete(kept, same - [kept], files)
         (same - [kept]).each { |copy| replaced[copy.id] = kept.id }
       end
@@ -46,7 +51,8 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
   def messages = Message.where(conversation_id: @conversation.id).reorder(nil)
 
   def duplicated_source_ids
-    messages.where.not(source_id: [nil, '']).group(:source_id).having('COUNT(*) > 1').pluck(:source_id)
+    scope = @source_ids ? messages.where(source_id: @source_ids) : messages
+    scope.where.not(source_id: [nil, '']).group(:source_id).having('COUNT(*) > 1').pluck(:source_id)
   end
 
   # The copies of each message, apart from the copies of any other message, each with another copy.
@@ -60,14 +66,20 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
   # another inbox's delivery, never another row of the same delivery: two cards of one share can
   # carry the same phone, or one a name the other lacks, and the providers did not format either the
   # same way. A copy holding no card (a placeholder a session could not read) goes with the first
-  # card, as the one it stands for. A share deleted in any copy is one message, kept deleted as a
-  # whole, so no card of it comes back from another inbox.
+  # card, as the one it stands for, and several of one delivery go with the cards in their order. A
+  # share deleted in any copy is one message, kept deleted as a whole, so no card of it comes back from
+  # another inbox.
   def by_card(same)
     return [same] if same.none? { |copy| @cards.key?(copy.id) } || same.any?(&:deleted?)
 
     held, loose = same.partition { |copy| @cards.key?(copy.id) }
-    places = places_of(held)
-    places.first.concat(loose)
+    place_loose(places_of(held), loose)
+  end
+
+  def place_loose(places, loose)
+    loose.group_by { |copy| delivery(copy) }.each_value do |rows|
+      rows.sort_by(&:id).each_with_index { |copy, place| (places[place] || places.first) << copy }
+    end
     places
   end
 
@@ -95,6 +107,36 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
   end
 
   def card_name(copy) = @cards[copy.id]&.meta.to_h['firstName'].presence
+
+  # The row `keep` names among the copies, with the state of the most complete one (`best`): its text,
+  # attributes, status, author and files. Its own quote and a revoke it recorded stay.
+  def survivor(same, files)
+    best = same.max_by { |copy| completeness(copy, files) }
+    row = @keep && same.find { |copy| @keep.include?(copy.id) }
+    return best if row.nil? || row == best
+
+    adopt(row, best, files)
+    row
+  end
+
+  # rubocop:disable Rails/SkipsModelValidations
+  def adopt(row, best, files) # rubocop:disable Metrics/AbcSize
+    attributes = best.content_attributes.to_h
+    quote = row.content_attributes.to_h['in_reply_to']
+    attributes = attributes.merge('in_reply_to' => quote) if quote.present?
+    attributes = attributes.merge('deleted_by_contact' => true) if row.content_attributes.to_h['deleted_by_contact']
+    row.update_columns(content: best.content, processed_message_content: best.processed_message_content, content_attributes: attributes,
+                       status: best.status_before_type_cast, message_type: best.message_type_before_type_cast,
+                       sender_type: best.sender_type, sender_id: best.sender_id, sent_via_inbox_id: best.sent_via_inbox_id)
+    return unless files[best.id].to_i.positive? || best.deleted?
+
+    Attachment.where(message_id: row.id).find_each(&:destroy!)
+    Attachment.where(message_id: best.id).update_all(message_id: row.id)
+    files[row.id] = files[best.id].to_i
+    files[best.id] = 0
+    @cards[row.id] = @cards.delete(best.id) if @cards.key?(best.id)
+  end
+  # rubocop:enable Rails/SkipsModelValidations
 
   REFERENCE = %w[pending_media pending_chat pending_media_inbox].freeze
   FAILED_DOWNLOAD = ['is_unsupported', 'media_unavailable', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].freeze
@@ -170,11 +212,15 @@ class Whatsapp::Groups::HistoryMerge::Duplicates
     edit = later_edit(kept, others)
     if edit
       changes[:content] = edit.content
+      changes[:processed_message_content] = edit.processed_message_content
       return attributes.merge(edit_attributes(edit, kept, attributes))
     end
     # An edit that left it empty removed the caption: only a copy never edited takes another's text.
     texted = others.find { |copy| copy.content.present? } if kept.content.blank? && !edited?(kept)
-    changes[:content] = texted.content if texted
+    if texted
+      changes[:content] = texted.content
+      changes[:processed_message_content] = texted.processed_message_content
+    end
     attributes
   end
 
