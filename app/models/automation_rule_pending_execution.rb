@@ -284,7 +284,7 @@ class AutomationRulePendingExecution < ApplicationRecord
     current = self.class.episode_key_for(conversation, message)
     return current == episode_key unless episode_key.start_with?(REPLY_CHASE)
 
-    customer_episode_key(episode_key) == current && !yields_reply_chase_to_peer?(current)
+    same_reply_chase_episode?(episode_key, current) && !yields_reply_chase_to_peer?(current)
   end
 
   # The latest activity this row knows about. Both sources, because they are written on different

@@ -317,6 +317,27 @@ RSpec.describe AutomationRulePendingExecution do
         expect(legacy.reload.episode_current?).to be(false)
       end
 
+      it 'treats the episode as consumed by an older row that ran or may have started its actions' do
+        earlier = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        older = create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                           message: earlier, episode_key: "reply_chase:#{customer.id}", status: :executed)
+        legacy.update!(message: create(:message, conversation: conversation, account: account, message_type: :outgoing))
+        expect(legacy.reload.episode_current?).to be(false)
+
+        older.update!(status: :skipped)
+        legacy.update!(status: :executing)
+        later = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        described_class.schedule(rule: rule, conversation: conversation, message: later)
+        expect(described_class.find_by!(episode_key: "reply_chase:#{customer.id}").episode_current?).to be(false)
+      end
+
+      it 'is not held back by a row of an episode that already ended' do
+        create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                   message: reply, episode_key: 'reply_chase:0', status: :executed)
+
+        expect(legacy.reload.episode_current?).to be(true)
+      end
+
       it 'is not held back by an older skipped row of the same episode' do
         earlier = create(:message, conversation: conversation, account: account, message_type: :outgoing)
         create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
