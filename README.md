@@ -18,10 +18,12 @@
 
 </div>
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/conversa-pt-dark.png">
   <img alt="Lista de conversas com etiquetas e atendimento pelo WhatsApp com mensagem de voz, resposta com citação e reação de coração." src="docs/readme/conversa-pt-light.png">
 </picture>
+</p>
 
 ## O que é
 
@@ -53,10 +55,12 @@ A equipe conversa dentro do atendimento, em canais públicos ou privados e por m
 
 A edição Pro libera o chat interno completo.
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/chat-pt-dark.png">
   <img alt="Canal público de vendas no chat interno com reações, uma thread com duas respostas e menção a uma conversa." src="docs/readme/chat-pt-light.png">
 </picture>
+</p>
 
 ### Conversas e mensagens
 
@@ -67,10 +71,12 @@ A edição Pro libera o chat interno completo.
 - Assinatura por caixa de entrada.
 - Filtros personalizados pessoais ou globais, inclusive para encontrar contatos ou conversas com atributo personalizado ausente.
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/agenda-pt-dark.png">
   <img alt="Janela de agendamento com atalhos de horário, recorrência e opção ativada para suspender o envio se o cliente responder antes." src="docs/readme/agenda-pt-light.png" width="560">
 </picture>
+</p>
 
 ### Automações e integrações
 
