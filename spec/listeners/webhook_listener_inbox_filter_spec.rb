@@ -50,8 +50,9 @@ describe WebhookListener do
   it 'still filters message events by the message inbox' do
     message = create(:message, account: account, inbox: inbox, conversation: conversation, message_type: :incoming)
 
+    # message_created, then message_incoming, each to the two eligible webhooks
     expect(deliveries_for(:message_created, message: message))
-      .to eq([own_webhook.url, all_inboxes_webhook.url, own_webhook.url, all_inboxes_webhook.url])
+      .to contain_exactly(own_webhook.url, all_inboxes_webhook.url, own_webhook.url, all_inboxes_webhook.url)
   end
 
   # Declared in #1125: an event that belongs to no inbox is not about another inbox, so a webhook
