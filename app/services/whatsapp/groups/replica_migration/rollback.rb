@@ -63,7 +63,7 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
     replicas = @replicas = moved_replicas(record, group_contact)
     threads = Conversation.where(id: record.system_conversation_ids).order(:id).to_a
     @thread = nil
-    @merge = Set.new
+    @merge = {}
     @copied = {}
     @target = -> { @thread ||= threads.last || open_thread(group_contact) }
     kept = @kept = Message.where(conversation_id: threads.map(&:id)).index_by(&:id)
@@ -95,15 +95,19 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
     replicas.pluck(:id)
   end
 
+  # The quotes of what was copied point at the system rows once every row is in: a copy beside a system
+  # row can quote a message the replica alone held.
   def copy_back(record, threads, replicas)
-    copy_duplicates(threads, replicas)
+    staged = copy_duplicates(threads, replicas)
     rows = rows_to_copy(record, threads, replicas)
-    return if rows.empty?
-
-    thread = @target.call
-    copied = rows.to_h { |row| [row.id, copy_row(row, thread)] }
-    @copied.merge!(copied)
-    point_replies(copied, thread)
+    unless rows.empty?
+      thread = @target.call
+      staged << [thread, rows.to_h { |row| [row.id, copy_row(row, thread)] }]
+    end
+    staged.each do |home, copied|
+      @copied.merge!(copied)
+      point_replies(copied, home)
+    end
   end
 
   # A message a newer worker filed in a replica and an older one in the system conversation too, which
@@ -115,19 +119,19 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
   def copy_duplicates(threads, replicas)
     system_rows = Message.where(conversation_id: threads.map(&:id), private: false).where.not(source_id: [nil, '']).reorder(nil)
     rows = live_rows(replicas, system_rows.select(:source_id))
-    return if rows.empty?
+    return [] if rows.empty?
 
-    homes = system_rows.where(source_id: rows.map(&:source_id).uniq).group(:source_id).maximum(:conversation_id)
-    Conversation.where(id: homes.values.uniq).find_each do |thread|
-      copy_beside(rows.select { |row| homes[row.source_id] == thread.id }, thread)
+    homes = homes_of(system_rows, rows)
+    Conversation.where(id: homes.values.uniq).map do |thread|
+      beside = rows.select { |row| homes[row.source_id] == thread.id }
+      @merge[thread] = beside.map(&:source_id).uniq
+      [thread, beside.to_h { |row| [row.id, copy_row(row, thread, delivered: true)] }]
     end
   end
 
-  def copy_beside(rows, thread)
-    copied = rows.to_h { |row| [row.id, copy_row(row, thread)] }
-    @copied.merge!(copied)
-    point_replies(copied, thread)
-    @merge << thread
+  # The system conversation of each message, the latest that holds it.
+  def homes_of(system_rows, rows)
+    system_rows.where(source_id: rows.map(&:source_id).uniq).group(:source_id).maximum(:conversation_id)
   end
 
   def live_rows(replicas, source_ids)
@@ -138,8 +142,11 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
 
   # Runs after everything that points at a replica row points at its copy (#repoint_messages): what
   # pointed at a copy dropped here then points at the one kept.
+  # Only the messages copied beside a system row, and onto that row: a job queued with it (a history file's
+  # download, Whatsapp::Session::HistoryMedia) and a link to it name its id.
   def merge_duplicates
-    @merge.each { |thread| Whatsapp::Groups::HistoryMerge::Duplicates.new(thread).perform }
+    keep = @kept.keys.to_set
+    @merge.each { |thread, source_ids| Whatsapp::Groups::HistoryMerge::Duplicates.new(thread, source_ids: source_ids, keep: keep).perform }
   end
 
   # What the replicas hold that the system conversation does not: each WhatsApp message once (its
@@ -316,10 +323,13 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
     Message.where(conversation_id: @target.call.id, source_id: message.source_id).order(:id).pick(:id) if message.source_id.present?
   end
 
-  def copy_row(row, thread) # rubocop:disable Metrics/AbcSize
+  # `delivered` names the replica's inbox as the one that delivered a received copy, as HistoryMerge does:
+  # it tells two inboxes' deliveries of a share apart (HistoryMerge::Duplicates#delivery).
+  def copy_row(row, thread, delivered: false) # rubocop:disable Metrics/AbcSize, Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
     author = row.content_attributes.to_h[Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR]
     attributes = row.content_attributes.to_h.except(Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR)
     echo = author.present? && row.incoming?
+    attributes[Whatsapp::Groups::Admission::DELIVERED_BY] ||= row.inbox_id if delivered && !echo && row.incoming?
     id = Message.insert!({ # rubocop:disable Rails/SkipsModelValidations
                            account_id: row.account_id, inbox_id: thread.inbox_id, conversation_id: thread.id,
                            message_type: Message.message_types[echo ? :outgoing : row.message_type], private: row.private,
