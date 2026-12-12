@@ -279,7 +279,20 @@ class AutomationRulePendingExecution < ApplicationRecord
     # that is read from the clock (`inactivity_due_at`) rather than from a key that changes.
     return true if automation_rule&.inactivity_trigger?
 
-    self.class.episode_key_for(conversation, message) == episode_key
+    current = self.class.episode_key_for(conversation, message)
+    current == episode_key || armed_on_account_echo_for?(current)
+  end
+
+  # A reply chase armed before echoes stopped counting as the customer keeps the echo's id in its key.
+  # It is the same episode as long as no customer wrote since that echo, which is the key it would get
+  # now. A row armed under the new key for the same episode owns it, so this one never runs beside it.
+  def armed_on_account_echo_for?(current)
+    return false unless episode_key.start_with?('reply_chase:')
+
+    legacy_id = episode_key.delete_prefix('reply_chase:').to_i
+    translated = self.class.customer_messages(conversation).where(id: ..legacy_id).maximum(:id) || 0
+    "reply_chase:#{translated}" == current &&
+      !self.class.exists?(automation_rule_id: automation_rule_id, conversation_id: conversation_id, episode_key: current)
   end
 
   # The latest activity this row knows about. Both sources, because they are written on different

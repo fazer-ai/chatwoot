@@ -270,6 +270,40 @@ RSpec.describe AutomationRulePendingExecution do
       expect(described_class.last.episode_current?).to be(false)
     end
 
+    # Rows armed before echoes stopped counting as the customer keep the echo's id in their key.
+    context 'with a reply chase armed on an account echo' do
+      let(:echo_attributes) { { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => conversation.inbox_id + 1 } }
+      let!(:customer) { create(:message, conversation: conversation, account: account, message_type: :incoming) }
+      let!(:echo) do
+        create(:message, conversation: conversation, account: account, message_type: :incoming, content_attributes: echo_attributes)
+      end
+      let!(:reply) { create(:message, conversation: conversation, account: account, message_type: :outgoing) }
+      let!(:legacy) do
+        create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                   message: reply, episode_key: "reply_chase:#{echo.id}")
+      end
+
+      it 'stays current while nobody but the account writes' do
+        create(:message, conversation: conversation, account: account, message_type: :incoming, content_attributes: echo_attributes)
+
+        expect(legacy.reload.episode_current?).to be(true)
+      end
+
+      it 'ends once the customer writes' do
+        create(:message, conversation: conversation, account: account, message_type: :incoming)
+
+        expect(legacy.reload.episode_current?).to be(false)
+      end
+
+      it 'yields to a row armed for the same episode under the customer key' do
+        later = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        described_class.schedule(rule: rule, conversation: conversation, message: later)
+
+        expect(described_class.find_by!(episode_key: "reply_chase:#{customer.id}").episode_current?).to be(true)
+        expect(legacy.reload.episode_current?).to be(false)
+      end
+    end
+
     it 'is true for a factory-built row anchored on a message' do
       reply = create(:message, conversation: conversation, account: account, message_type: :outgoing)
       row = create(:automation_rule_pending_execution, account: account, conversation: conversation, message: reply)
