@@ -282,18 +282,31 @@ class Whatsapp::Groups::ReplicaMigration::Copier # rubocop:disable Metrics/Class
     ids.empty? ? 'NULL' : ids.map { |id| Integer(id) }.join(', ')
   end
 
-  # Each private note's replica: the first inbox its author is a member of, else the first.
+  # Each private note's replica: the first inbox its author is a member of, else the first. Copying from
+  # filing boundaries, only among the inboxes that were filing when the note was written (#1142).
   def note_targets(thread)
-    inbox_ids = @rows.map(&:inbox_id)
-    notes = Message.where(conversation_id: thread.id, private: true).pluck(:id, :sender_type, :sender_id)
-    members = first_inbox_of(notes.filter_map { |_, type, id| id if type == 'User' }, inbox_ids)
-    notes.to_h { |id, type, user_id| [id, (type == 'User' && members[user_id]) || inbox_ids.first] }
+    notes = Message.where(conversation_id: thread.id, private: true).pluck(:id, :sender_type, :sender_id, Arel.sql(SENT_AT.gsub('m.', 'messages.')))
+    members = inboxes_of(notes.filter_map { |_, type, id| id if type == 'User' })
+    notes.each_with_object({}) do |(id, type, user_id, sent_at), targets|
+      target = note_target(type == 'User' ? members[user_id] : nil, sent_at)
+      targets[id] = target if target
+    end
   end
 
-  # Each user's lowest inbox id among `inbox_ids` they are a member of.
-  def first_inbox_of(user_ids, inbox_ids)
-    InboxMember.where(inbox_id: inbox_ids, user_id: user_ids).pluck(:user_id, :inbox_id)
-               .group_by(&:first).transform_values { |pairs| pairs.map(&:last).min }
+  def note_target(member_of, sent_at)
+    eligible = @rows.select { |row| filing_at?(row, sent_at) }.map(&:inbox_id)
+    (member_of.to_a & eligible).min || eligible.first
+  end
+
+  def filing_at?(row, sent_at)
+    since = @since && @replicas.values.flatten.find { |replica| replica.contact_inbox_id == row.id }&.then { |replica| @since[replica.id] }
+    since.nil? || sent_at.nil? || sent_at >= since.floor
+  end
+
+  # Each user's inboxes among the target rows' they are a member of.
+  def inboxes_of(user_ids)
+    InboxMember.where(inbox_id: @rows.map(&:inbox_id), user_id: user_ids).pluck(:user_id, :inbox_id)
+               .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
   end
 
   # The latest replica of each of the target rows, by row id, when moving again.

@@ -91,14 +91,25 @@ class Whatsapp::Groups::ReplicaCatchUpJob < ApplicationJob
   end
 
   # The rows the group is seen through with no replica, for which an older worker filed something sent
-  # from their filing boundary on.
+  # from their filing boundary on, or scheduled a reply through their number.
   def missing(record, threads, rows, open)
-    sent_at = Whatsapp::Groups::ReplicaMigration::Copier::SENT_AT.gsub('m.', 'messages.')
     rows.reject { |row| open.any? { |replica| replica.contact_inbox_id == row.id } }.select do |row|
-      late = Message.where(conversation_id: threads.map(&:id)).where.not(message_type: :activity)
-                    .where('messages.id > ?', record.copied_through_message_id.to_i)
-      late = late.where("#{sent_at} >= ?", row.group_filed_since.floor) if row.group_filed_since
-      late.exists?
+      late_for?(record, threads, row) || scheduled_through?(threads, row)
+    end
+  end
+
+  def late_for?(record, threads, row)
+    sent_at = Whatsapp::Groups::ReplicaMigration::Copier::SENT_AT.gsub('m.', 'messages.')
+    late = Message.where(conversation_id: threads.map(&:id)).where.not(message_type: :activity)
+                  .where('messages.id > ?', record.copied_through_message_id.to_i)
+    late = late.where("#{sent_at} >= ?", row.group_filed_since.floor) if row.group_filed_since
+    late.exists?
+  end
+
+  def scheduled_through?(threads, row)
+    Whatsapp::Groups::ReplicaMigration::Schedules::OPEN.any? do |model, statuses|
+      model.where(conversation_id: threads.map(&:id), status: statuses)
+           .exists?(['COALESCE(sent_via_inbox_id, inbox_id) = ?', row.inbox_id])
     end
   end
 end

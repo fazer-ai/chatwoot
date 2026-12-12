@@ -35,7 +35,7 @@ describe 'Deliveries of a conversation in the WhatsApp groups system inbox' do #
   end
 
   describe 'an SLA mail' do
-    it 'renders nothing about the hidden conversation' do
+    it 'renders nothing about the hidden conversation', if: defined?(SlaPolicy) do
       sla_policy = create(:sla_policy, account: account)
 
       AgentNotifications::ConversationNotificationsMailer.with(account: account).sla_missed_first_response(hidden, agent, sla_policy).deliver_now

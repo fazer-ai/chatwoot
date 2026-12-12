@@ -60,7 +60,7 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
   def roll_back(record, group_contact) # rubocop:disable Metrics/AbcSize
     replicas = @replicas = moved_replicas(record, group_contact)
     threads = Conversation.where(id: record.system_conversation_ids).order(:id).to_a
-    @thread = nil
+    @thread = @live_pairs = nil
     @copied = {}
     @target = -> { @thread ||= threads.last || open_thread(group_contact) }
     kept = @kept = Message.where(conversation_id: threads.map(&:id)).index_by(&:id)
@@ -143,14 +143,49 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
 
   # A message a newer worker filed in a replica and an older one in the system conversation too, which
   # catch-up did not copy again (Copier#present_filter): the replica's own row is the one edited,
-  # deleted or given its file since, and its state goes to the system row of the same WhatsApp id.
+  # deleted or given its file since. Its state goes to the system row of the same WhatsApp id when it
+  # holds more (HistoryMerge::Duplicates#completeness, in short): a placeholder never replaces readable text.
   def live_duplicates(kept, replicas)
-    by_source = kept.values.select { |row| row.source_id.present? }.group_by(&:source_id).transform_values { |rows| rows.first.id }
-    return {} if by_source.empty?
+    live_pairs(kept, replicas).each_with_object({}) do |(row, live), found|
+      (found[row.id] ||= []) << live if fuller?(live, row)
+    end
+  end
 
-    Message.where(conversation_id: replicas, source_id: by_source.keys, private: false).where.not(message_type: :activity)
+  # [system row, replica row] of each message both workers filed, each card of a share with the card in
+  # the same place of the other delivery (HistoryMerge::Duplicates#places_of).
+  def live_pairs(kept, replicas)
+    @live_pairs ||= begin
+      by_source = shared_rows(kept)
+      live_rows(replicas, by_source.keys).group_by { |row| [row.source_id, row.conversation_id] }.flat_map do |(source_id, _), rows|
+        in_place(by_source[source_id].sort_by(&:id), rows.sort_by(&:id))
+      end
+    end
+  end
+
+  def shared_rows(kept) = kept.values.select { |row| row.source_id.present? && !row.private }.group_by(&:source_id)
+
+  def live_rows(replicas, source_ids)
+    return [] if source_ids.empty?
+
+    Message.where(conversation_id: replicas, source_id: source_ids, private: false).where.not(message_type: :activity)
            .where.not("COALESCE((messages.content_attributes #>> '{}')::jsonb ? :key, false)", key: MIGRATED_FROM)
-           .includes(:group_message_content).group_by { |row| by_source[row.source_id] }
+           .includes(:group_message_content).to_a
+  end
+
+  # Each replica row with the system row in its place, or the only one.
+  def in_place(system_rows, rows)
+    rows.each_with_index.filter_map do |row, place|
+      target = system_rows[place] || (system_rows.first if system_rows.one?)
+      [target, row] if target
+    end
+  end
+
+  def fuller?(live, row) = (rank(live) <=> rank(row)) == 1
+
+  def rank(message)
+    attributes = message.content_attributes.to_h
+    failed = attributes['is_unsupported'] || attributes['media_unavailable']
+    [attributes['deleted'] ? 1 : 0, attributes['is_edited'] ? 1 : 0, failed ? 0 : 1]
   end
 
   def changed_since(record, replicas)
@@ -189,13 +224,8 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
   # system conversation: catch-up did not copy it again (Copier#present_filter), so its file is on the
   # replica's own row, which goes. The system row of the same WhatsApp id takes it.
   def reclaim_live_files(kept, replicas)
-    by_source = kept.values.select { |row| row.source_id.present? }.group_by(&:source_id).transform_values(&:first)
-    return if by_source.empty?
-
-    Message.where(conversation_id: replicas, id: Attachment.select(:message_id), source_id: by_source.keys)
-           .where.not("COALESCE((messages.content_attributes #>> '{}')::jsonb ? :key, false)", key: MIGRATED_FROM).find_each do |holder|
-      row = by_source[holder.source_id]
-      next if row.content_attributes.to_h['deleted'] || Attachment.exists?(message_id: row.id)
+    live_pairs(kept, replicas).each do |row, holder|
+      next if row.content_attributes.to_h['deleted'] || Attachment.exists?(message_id: row.id) || !Attachment.exists?(message_id: holder.id)
 
       Attachment.where(message_id: holder.id).update_all(message_id: row.id) # rubocop:disable Rails/SkipsModelValidations
     end
@@ -246,6 +276,8 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
                                                Arel::Nodes.build_quoted(ConversationGroupReplica::MARKER))
     archived = Arel::Nodes::InfixOperation.new('||', unmarked, Arel::Nodes.build_quoted({ ARCHIVE => true }.to_json))
     Conversation.where(id: archives).update_all(additional_attributes: archived) # rubocop:disable Rails/SkipsModelValidations
+    # Their automation waits belonged to the replica's workflow, which is retired (as Dependents drops them).
+    Whatsapp::Groups::ReplicaMigration.disarm(archives)
     move_message_dependents(archives)
     archives
   end
