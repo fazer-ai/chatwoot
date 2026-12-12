@@ -159,5 +159,17 @@ RSpec.describe '/api/v1/accounts/{account.id}/contacts/:id/conversations', type:
 
       expect(response.parsed_body['payload'].pluck('id')).to eq [current.display_id]
     end
+
+    it 'keeps an existing replica history to its inbox after groups are switched off' do
+      replica(1, 2.days.ago)
+      current = replica(0, 1.day.ago)
+
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
+        get "/api/v1/accounts/#{account.id}/contacts/#{group.id}/conversations",
+            params: { conversation_id: current.display_id }, headers: admin.create_new_auth_token
+      end
+
+      expect(response.parsed_body['payload'].pluck('id')).to eq [current.display_id]
+    end
   end
 end

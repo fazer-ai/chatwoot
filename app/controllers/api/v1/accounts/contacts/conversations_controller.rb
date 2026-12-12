@@ -47,8 +47,10 @@ class Api::V1::Accounts::Contacts::ConversationsController < Api::V1::Accounts::
 
   # A WhatsApp group replica's history is its own inbox's: the group's replicas in the other inboxes are
   # the same group through another number (Whatsapp::Groups::Replicas), not earlier conversations of it.
+  # The stored marker keeps that true for existing replicas after groups are switched off.
   def history_of(conversation)
-    return permitted_conversations unless Whatsapp::Groups::Replicas.conversation?(conversation)
+    return permitted_conversations unless Whatsapp::Groups::Replicas.conversation?(conversation) ||
+                                          Whatsapp::Groups::Consolidation.group_replica?(conversation)
 
     permitted_conversations.where(inbox_id: conversation.inbox_id)
   end
