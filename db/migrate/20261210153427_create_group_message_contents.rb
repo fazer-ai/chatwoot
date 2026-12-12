@@ -4,6 +4,15 @@ class CreateGroupMessageContents < ActiveRecord::Migration[7.2]
   disable_ddl_transaction!
 
   def up
+    create_contents
+    add_index :messages, :group_message_content_id, where: 'group_message_content_id IS NOT NULL', algorithm: :concurrently,
+                                                    if_not_exists: true
+  end
+
+  # The table and the column, without the index on messages. Also run by RestoreWhatsappGroupsAfterUpgrade
+  # (#1146), which comes before this migration and runs today's code, and that code reads the column: an
+  # upgrade from a release before both runs this there first, and here it finds everything in place.
+  def create_contents
     create_table :group_message_contents, if_not_exists: true do |t|
       t.bigint :account_id, null: false
       t.bigint :group_contact_id, null: false
@@ -24,8 +33,6 @@ class CreateGroupMessageContents < ActiveRecord::Migration[7.2]
                                                  name: 'index_group_message_contents_on_content'
 
     add_column :messages, :group_message_content_id, :bigint, if_not_exists: true
-    add_index :messages, :group_message_content_id, where: 'group_message_content_id IS NOT NULL', algorithm: :concurrently,
-                                                    if_not_exists: true
   end
 
   # A replica's row may have no text but the record's, and its file may sit on another replica's row:
