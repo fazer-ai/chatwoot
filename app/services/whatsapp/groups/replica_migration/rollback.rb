@@ -139,6 +139,17 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
       row = kept[origin]
       write_state(row, changed.max_by { |copy| [copy.updated_at, copy.id] }) if row
     end
+    carry_revokes(kept, replicas)
+  end
+
+  # A revoke the contact made, which a newer worker stored on its own row, goes to the system row of the
+  # same WhatsApp id even when that row keeps its own text (HistoryMerge::Duplicates#complete).
+  def carry_revokes(kept, replicas)
+    live_pairs(kept, replicas).each do |row, live|
+      next unless live.content_attributes.to_h['deleted_by_contact'] && !row.reload.content_attributes.to_h['deleted_by_contact']
+
+      row.update_columns(content_attributes: row.content_attributes.to_h.merge('deleted_by_contact' => true)) # rubocop:disable Rails/SkipsModelValidations
+    end
   end
 
   # A message a newer worker filed in a replica and an older one in the system conversation too, which
@@ -185,7 +196,8 @@ class Whatsapp::Groups::ReplicaMigration::Rollback # rubocop:disable Metrics/Cla
   def rank(message)
     attributes = message.content_attributes.to_h
     failed = attributes['is_unsupported'] || attributes['media_unavailable']
-    [attributes['deleted'] ? 1 : 0, attributes['is_edited'] ? 1 : 0, failed ? 0 : 1]
+    # A later edit wins over an earlier one, by the provider's `edited_at` (HistoryMerge::Duplicates#later_edit).
+    [attributes['deleted'] ? 1 : 0, attributes['is_edited'] ? 1 : 0, attributes['edited_at'].to_i, failed ? 0 : 1]
   end
 
   def changed_since(record, replicas)

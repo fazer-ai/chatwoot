@@ -602,6 +602,40 @@ describe Whatsapp::Groups::ReplicaMigration do
       expect(readable.content_attributes['is_unsupported']).to be_nil
     end
 
+    it 'keeps the later edit of a message both workers filed when both copies were edited' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica_message(replica_in(inbox_x), source_id: 'EDIT2', sender: author, message_type: :incoming, content: 'segunda edição',
+                                           content_attributes: { 'is_edited' => true, 'edited_at' => 200 })
+      older = system_message(thread, at: Time.current, source_id: 'EDIT2', sender: author, message_type: :incoming, content: 'primeira edição',
+                                     content_attributes: { 'is_edited' => true, 'edited_at' => 100 })
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      expect(older.reload.content).to eq('segunda edição')
+      expect(older.content_attributes['edited_at']).to eq(200)
+    end
+
+    it 'keeps the revoke a newer worker stored on a message both workers filed, with the text the system row holds' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica_message(replica_in(inbox_x), source_id: 'REVOKE2', sender: author, message_type: :incoming, content: nil,
+                                           content_attributes: { 'is_unsupported' => true, 'deleted_by_contact' => true })
+      kept = system_message(thread, at: Time.current, source_id: 'REVOKE2', sender: author, message_type: :incoming, content: 'legível')
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      expect(kept.reload.content_attributes['deleted_by_contact']).to be(true)
+      expect(kept.content).to eq('legível')
+      expect(kept.content_attributes['is_unsupported']).to be_nil
+    end
+
     it 'gives each card of a share both workers filed its own file back' do
       member(inbox_x)
       thread = system_thread
