@@ -69,7 +69,7 @@ The Pro edition provides the full internal chat.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/agenda-en-dark.png">
-  <img alt="Message scheduler with preset times, recurrence options and the option to hold the message if the customer replies first turned on." src=".github/readme/agenda-en-light.png">
+  <img alt="Message scheduler with preset times, recurrence options and the option to hold the message if the customer replies first turned on." src=".github/readme/agenda-en-light.png" width="560">
 </picture>
 
 ### Automations and integrations

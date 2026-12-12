@@ -69,7 +69,7 @@ A edição Pro libera o chat interno completo.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/agenda-pt-dark.png">
-  <img alt="Janela de agendamento com atalhos de horário, recorrência e opção ativada para suspender o envio se o cliente responder antes." src=".github/readme/agenda-pt-light.png">
+  <img alt="Janela de agendamento com atalhos de horário, recorrência e opção ativada para suspender o envio se o cliente responder antes." src=".github/readme/agenda-pt-light.png" width="560">
 </picture>
 
 ### Automações e integrações
