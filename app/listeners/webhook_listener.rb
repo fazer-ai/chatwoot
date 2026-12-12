@@ -44,7 +44,7 @@ class WebhookListener < BaseListener
     return unless message.incoming?
 
     payload = message.webhook_data.merge(event: __method__.to_s)
-    deliver_account_webhooks(payload, message.account)
+    deliver_account_webhooks(payload, message.account, inbox_id: message.inbox_id)
   end
 
   def message_outgoing(event)
@@ -54,7 +54,7 @@ class WebhookListener < BaseListener
     return unless message.outgoing?
 
     payload = message.webhook_data.merge(event: __method__.to_s)
-    deliver_account_webhooks(payload, message.account)
+    deliver_account_webhooks(payload, message.account, inbox_id: message.inbox_id)
   end
 
   def message_updated(event)
@@ -95,7 +95,7 @@ class WebhookListener < BaseListener
     inbox, account = extract_inbox_and_account(event)
     inbox_webhook_data = Inbox::EventDataPresenter.new(inbox).webhook_data
     payload = inbox_webhook_data.merge(event: __method__.to_s)
-    deliver_account_webhooks(payload, account)
+    deliver_account_webhooks(payload, account, inbox_id: inbox.id)
   end
 
   def inbox_updated(event)
@@ -105,7 +105,7 @@ class WebhookListener < BaseListener
 
     inbox_webhook_data = Inbox::EventDataPresenter.new(inbox).webhook_data
     payload = inbox_webhook_data.merge(event: __method__.to_s, changed_attributes: changed_attributes)
-    deliver_account_webhooks(payload, account)
+    deliver_account_webhooks(payload, account, inbox_id: inbox.id)
   end
 
   def article_created(event)
@@ -154,7 +154,7 @@ class WebhookListener < BaseListener
       provider_event: event.data[:event],
       provider_event_data: event.data[:payload]
     }
-    deliver_account_webhooks(payload, account)
+    deliver_account_webhooks(payload, account, inbox_id: inbox.id)
   end
 
   private
@@ -173,12 +173,15 @@ class WebhookListener < BaseListener
     deliver_webhook_payloads(payload, inbox)
   end
 
-  def deliver_account_webhooks(payload, account)
+  # A webhook set to one inbox gets only that inbox's events. An event that belongs to no inbox
+  # (contact, help center article, internal chat) is not about another inbox either, so it still
+  # reaches every webhook subscribed to it (#1125).
+  def deliver_account_webhooks(payload, account, inbox_id: nil)
     return unless account.api_and_webhooks_enabled?
 
     account.webhooks.account_type.each do |webhook|
       next unless webhook.subscriptions.include?(payload[:event])
-      next if payload[:inbox].present? && webhook.inbox_id.present? && webhook.inbox_id != payload[:inbox][:id]
+      next if inbox_id.present? && webhook.inbox_id.present? && webhook.inbox_id != inbox_id
 
       WebhookJob.perform_later(webhook.url, payload, :account_webhook,
                                secret: webhook.secret,
@@ -199,7 +202,7 @@ class WebhookListener < BaseListener
   def deliver_webhook_payloads(payload, inbox)
     return if Whatsapp::Groups::SystemInbox.system?(inbox)
 
-    deliver_account_webhooks(payload, inbox.account)
+    deliver_account_webhooks(payload, inbox.account, inbox_id: inbox.id)
     deliver_api_inbox_webhooks(payload, inbox)
   end
 end
