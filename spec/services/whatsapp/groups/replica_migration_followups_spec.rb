@@ -867,6 +867,24 @@ describe Whatsapp::Groups::ReplicaMigration do
       expect(Message.where(conversation_id: thread.id, source_id: 'ECHO2').pluck(:content)).to match_array(names)
     end
 
+    it 'keeps a message a replica deleted deleted over the edit the system row holds' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica_message(replica_in(inbox_x), source_id: 'DEL3', sender: author, message_type: :incoming, content: 'This message was deleted',
+                                           content_attributes: { 'deleted' => true })
+      system_row = system_message(thread, at: Time.current, source_id: 'DEL3', sender: author, message_type: :incoming, content: 'texto editado',
+                                          content_attributes: { 'is_edited' => true, 'edited_at' => 300 })
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      expect(system_row.reload.content_attributes['deleted']).to be(true)
+      expect(system_row.content).not_to eq('texto editado')
+      expect(system_row.content_attributes['edited_at']).to be_nil
+    end
+
     it 'gives each card of a share both workers filed its own file back' do
       member(inbox_x)
       thread = system_thread

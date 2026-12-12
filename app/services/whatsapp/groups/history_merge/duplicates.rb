@@ -144,7 +144,8 @@ class Whatsapp::Groups::HistoryMerge::Duplicates # rubocop:disable Metrics/Class
     attributes = best.content_attributes.to_h
     attributes = attributes.merge('in_reply_to' => own['in_reply_to']) if own['in_reply_to'].present?
     attributes = attributes.merge('deleted_by_contact' => true) if own['deleted_by_contact']
-    return [best, attributes] unless later_edit(best, [row])
+    # A deletion is kept as it is (#by_card): no edit brings its text back.
+    return [best, attributes] if best.deleted? || !later_edit(best, [row])
 
     [row.dup, attributes.merge(edit_attributes(row, best, attributes))]
   end
