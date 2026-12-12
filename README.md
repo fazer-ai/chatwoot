@@ -19,8 +19,8 @@
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/conversa-pt-dark.png">
-  <img alt="Lista de conversas com etiquetas e atendimento pelo WhatsApp com mensagem de voz, resposta com citação e reação de coração." src=".github/readme/conversa-pt-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/conversa-pt-dark.png">
+  <img alt="Lista de conversas com etiquetas e atendimento pelo WhatsApp com mensagem de voz, resposta com citação e reação de coração." src="docs/readme/conversa-pt-light.png">
 </picture>
 
 ## O que é
@@ -54,8 +54,8 @@ A equipe conversa dentro do atendimento, em canais públicos ou privados e por m
 A edição Pro libera o chat interno completo.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/chat-pt-dark.png">
-  <img alt="Canal público de vendas no chat interno com reações, uma thread com duas respostas e menção a uma conversa." src=".github/readme/chat-pt-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/chat-pt-dark.png">
+  <img alt="Canal público de vendas no chat interno com reações, uma thread com duas respostas e menção a uma conversa." src="docs/readme/chat-pt-light.png">
 </picture>
 
 ### Conversas e mensagens
@@ -68,8 +68,8 @@ A edição Pro libera o chat interno completo.
 - Filtros personalizados pessoais ou globais, inclusive para encontrar contatos ou conversas com atributo personalizado ausente.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/agenda-pt-dark.png">
-  <img alt="Janela de agendamento com atalhos de horário, recorrência e opção ativada para suspender o envio se o cliente responder antes." src=".github/readme/agenda-pt-light.png" width="560">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/agenda-pt-dark.png">
+  <img alt="Janela de agendamento com atalhos de horário, recorrência e opção ativada para suspender o envio se o cliente responder antes." src="docs/readme/agenda-pt-light.png" width="560">
 </picture>
 
 ### Automações e integrações
