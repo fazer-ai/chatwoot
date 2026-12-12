@@ -302,6 +302,28 @@ RSpec.describe AutomationRulePendingExecution do
         expect(described_class.find_by!(episode_key: "reply_chase:#{customer.id}").episode_current?).to be(true)
         expect(legacy.reload.episode_current?).to be(false)
       end
+
+      it 'runs the episode once when two echoes each armed a row' do
+        second_echo = create(:message, conversation: conversation, account: account, message_type: :incoming,
+                                       content_attributes: echo_attributes)
+        later = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        newer = create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                           message: later, episode_key: "reply_chase:#{second_echo.id}")
+
+        expect(newer.episode_current?).to be(true)
+        expect(legacy.reload.episode_current?).to be(false)
+
+        newer.update!(status: :executed)
+        expect(legacy.reload.episode_current?).to be(false)
+      end
+
+      it 'is not held back by an older skipped row of the same episode' do
+        earlier = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                   message: earlier, episode_key: "reply_chase:#{customer.id}", status: :skipped)
+
+        expect(legacy.reload.episode_current?).to be(true)
+      end
     end
 
     it 'is true for a factory-built row anchored on a message' do

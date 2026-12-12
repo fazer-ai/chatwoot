@@ -25,6 +25,8 @@
 #  uniq_automation_pending_execution_episode                       (automation_rule_id,conversation_id,episode_key) UNIQUE
 #
 class AutomationRulePendingExecution < ApplicationRecord
+  include ReplyChaseEpisode
+
   # Rows older than this never fire (bounds backlog replay after downtime).
   DUE_WINDOW = 3.days
   # A processing row whose lock is older than this is treated as abandoned and reclaimed.
@@ -195,7 +197,7 @@ class AutomationRulePendingExecution < ApplicationRecord
     else
       # Count only the replies that predate the agent message being chased. A customer reply that
       # landed while this job queued must end the episode at fire time, not be baked into its key.
-      "reply_chase:#{customer_messages(conversation).where(id: ...message.id).maximum(:id) || 0}"
+      "#{REPLY_CHASE}#{customer_messages(conversation).where(id: ...message.id).maximum(:id) || 0}"
     end
   end
 
@@ -227,7 +229,7 @@ class AutomationRulePendingExecution < ApplicationRecord
       "awaiting_agent:#{microsecond_stamp(conversation.waiting_since)}"
     else
       # A new customer message changes the max incoming id, invalidating this episode.
-      "reply_chase:#{customer_messages(conversation).maximum(:id) || 0}"
+      "#{REPLY_CHASE}#{customer_messages(conversation).maximum(:id) || 0}"
     end
   end
 
@@ -280,19 +282,9 @@ class AutomationRulePendingExecution < ApplicationRecord
     return true if automation_rule&.inactivity_trigger?
 
     current = self.class.episode_key_for(conversation, message)
-    current == episode_key || armed_on_account_echo_for?(current)
-  end
+    return current == episode_key unless episode_key.start_with?(REPLY_CHASE)
 
-  # A reply chase armed before echoes stopped counting as the customer keeps the echo's id in its key.
-  # It is the same episode as long as no customer wrote since that echo, which is the key it would get
-  # now. A row armed under the new key for the same episode owns it, so this one never runs beside it.
-  def armed_on_account_echo_for?(current)
-    return false unless episode_key.start_with?('reply_chase:')
-
-    legacy_id = episode_key.delete_prefix('reply_chase:').to_i
-    translated = self.class.customer_messages(conversation).where(id: ..legacy_id).maximum(:id) || 0
-    "reply_chase:#{translated}" == current &&
-      !self.class.exists?(automation_rule_id: automation_rule_id, conversation_id: conversation_id, episode_key: current)
+    customer_episode_key(episode_key) == current && !yields_reply_chase_to_peer?(current)
   end
 
   # The latest activity this row knows about. Both sources, because they are written on different
