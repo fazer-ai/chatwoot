@@ -23,10 +23,13 @@ class Whatsapp::Groups::HistoryMerge::Duplicates # rubocop:disable Metrics/Class
   # `source_ids` limits it to those messages, and `keep` names rows that stay whenever they are among the
   # copies of a message, taking the state of the most complete copy (the rollback of the move to replicas
   # merges its copies onto the system rows that queued work and links name).
-  def initialize(conversation, source_ids: nil, keep: nil)
+  # `deliveries` names the delivery of some rows ({ id => key }) where the attributes cannot (copies the
+  # rollback staged from replicas, whose echoes all name the same sending number).
+  def initialize(conversation, source_ids: nil, keep: nil, deliveries: nil)
     @conversation = conversation
     @source_ids = source_ids
     @keep = keep
+    @deliveries = deliveries || {}
   end
 
   # Returns { dropped copy id => kept copy id }.
@@ -92,7 +95,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates # rubocop:disable Metrics/Class
 
   # The inbox that stored the copy: the one that delivered it (HistoryMerge names it on every
   # received message), else the number it was sent through.
-  def delivery(copy) = copy.content_attributes.to_h[Whatsapp::Groups::Admission::DELIVERED_BY] || copy.sent_via_inbox_id
+  def delivery(copy) = @deliveries[copy.id] || copy.content_attributes.to_h[Whatsapp::Groups::Admission::DELIVERED_BY] || copy.sent_via_inbox_id
 
   # The name another copy of a card holds, for a kept card one provider stored without it.
   def carry_card_name(kept, others, changes)
@@ -109,7 +112,7 @@ class Whatsapp::Groups::HistoryMerge::Duplicates # rubocop:disable Metrics/Class
   def card_name(copy) = @cards[copy.id]&.meta.to_h['firstName'].presence
 
   # The row `keep` names among the copies, with the state of the most complete one (`best`): its text,
-  # attributes, status, author and files. Its own quote and a revoke it recorded stay.
+  # attributes, status, author and files. Its own quote, a revoke it recorded and a later edit it holds stay.
   def survivor(same, files)
     best = same.max_by { |copy| completeness(copy, files) }
     row = @keep && same.find { |copy| @keep.include?(copy.id) }
@@ -121,11 +124,8 @@ class Whatsapp::Groups::HistoryMerge::Duplicates # rubocop:disable Metrics/Class
 
   # rubocop:disable Rails/SkipsModelValidations
   def adopt(row, best, files) # rubocop:disable Metrics/AbcSize
-    attributes = best.content_attributes.to_h
-    quote = row.content_attributes.to_h['in_reply_to']
-    attributes = attributes.merge('in_reply_to' => quote) if quote.present?
-    attributes = attributes.merge('deleted_by_contact' => true) if row.content_attributes.to_h['deleted_by_contact']
-    row.update_columns(content: best.content, processed_message_content: best.processed_message_content, content_attributes: attributes,
+    body, attributes = adopted(row, best)
+    row.update_columns(content: body.content, processed_message_content: body.processed_message_content, content_attributes: attributes,
                        status: best.status_before_type_cast, message_type: best.message_type_before_type_cast,
                        sender_type: best.sender_type, sender_id: best.sender_id, sent_via_inbox_id: best.sent_via_inbox_id)
     return unless files[best.id].to_i.positive? || best.deleted?
@@ -137,6 +137,17 @@ class Whatsapp::Groups::HistoryMerge::Duplicates # rubocop:disable Metrics/Class
     @cards[row.id] = @cards.delete(best.id) if @cards.key?(best.id)
   end
   # rubocop:enable Rails/SkipsModelValidations
+
+  # The text and attributes `row` takes from `best`, keeping its own quote, revoke and later edit.
+  def adopted(row, best)
+    own = row.content_attributes.to_h
+    attributes = best.content_attributes.to_h
+    attributes = attributes.merge('in_reply_to' => own['in_reply_to']) if own['in_reply_to'].present?
+    attributes = attributes.merge('deleted_by_contact' => true) if own['deleted_by_contact']
+    return [best, attributes] unless later_edit(best, [row])
+
+    [row.dup, attributes.merge(edit_attributes(row, best, attributes))]
+  end
 
   REFERENCE = %w[pending_media pending_chat pending_media_inbox].freeze
   FAILED_DOWNLOAD = ['is_unsupported', 'media_unavailable', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].freeze
