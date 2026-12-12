@@ -382,12 +382,14 @@ describe Whatsapp::Groups::ReplicaMigration do
       described_class.new.perform
       live = replica_message(replica_in(inbox_x), source_id: 'MEDIA2', sender: author, message_type: :incoming, content: nil)
       file = attach(live)
-      bare = system_message(thread, at: Time.current, source_id: 'MEDIA2', sender: author, content: nil)
+      system_message(thread, at: Time.current, source_id: 'MEDIA2', sender: author, content: nil)
       Whatsapp::Groups::ReplicaCatchUpJob.perform_now
 
       roll_back
 
-      expect(Attachment.where(message_id: bare.id).pluck(:id)).to eq([file.id])
+      rows = Message.where(conversation_id: thread.id, source_id: 'MEDIA2')
+      expect(rows.count).to eq(1)
+      expect(Attachment.where(message_id: rows.select(:id)).pluck(:id)).to eq([file.id])
     end
 
     it 'points what hangs off a replica message at its system row' do
@@ -526,16 +528,18 @@ describe Whatsapp::Groups::ReplicaMigration do
       system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
       described_class.new.perform
       live = replica_message(replica_in(inbox_x), source_id: 'DUP1', sender: author, message_type: :incoming, content: 'original')
-      bare = system_message(thread, at: Time.current, source_id: 'DUP1', sender: author, content: 'original',
-                                    content_attributes: { 'is_unsupported' => true })
+      system_message(thread, at: Time.current, source_id: 'DUP1', sender: author, content: 'original',
+                             content_attributes: { 'is_unsupported' => true })
       Whatsapp::Groups::ReplicaCatchUpJob.perform_now
       live.group_message_content.update_columns(content: 'editada') # rubocop:disable Rails/SkipsModelValidations
       live.update_columns(content_attributes: live.content_attributes.merge('is_edited' => true), updated_at: 1.minute.from_now) # rubocop:disable Rails/SkipsModelValidations
 
       roll_back
 
-      expect(bare.reload.content).to eq('editada')
-      expect(bare.content_attributes['is_unsupported']).to be_nil
+      rows = Message.where(conversation_id: thread.id, source_id: 'DUP1')
+      expect(rows.count).to eq(1)
+      expect(rows.first.content).to eq('editada')
+      expect(rows.first.content_attributes['is_unsupported']).to be_nil
     end
 
     it 'keeps the notes a rollback left in an inbox out of a later restore of the legacy history' do
@@ -636,6 +640,87 @@ describe Whatsapp::Groups::ReplicaMigration do
       expect(kept.content_attributes['is_unsupported']).to be_nil
     end
 
+    it 'keeps every card of a share a newer worker decoded where the older one filed one placeholder' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      files = %w[Ana Bia].map do |name|
+        card = build(:message, account: account, inbox: inbox_x, conversation: replica_in(inbox_x), source_id: 'CARDS1', sender: author,
+                               message_type: :incoming, content: name)
+        file = card.attachments.build(account_id: account.id, file_type: :contact, fallback_title: name)
+        card.save!(validate: false)
+        file
+      end
+      system_message(thread, at: Time.current, source_id: 'CARDS1', sender: author, message_type: :incoming, content: nil,
+                             content_attributes: { 'is_unsupported' => true })
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      rows = Message.where(conversation_id: thread.id, source_id: 'CARDS1')
+      expect(Attachment.where(message_id: rows.select(:id)).pluck(:id)).to match_array(files.map(&:id))
+      expect(rows.count).to eq(2)
+    end
+
+    it 'keeps the deletion of a message both workers filed over a readable copy another replica changed later' do
+      member(inbox_x)
+      member(inbox_y)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica_message(replica_in(inbox_x), source_id: 'DEL2', sender: author, message_type: :incoming, content: 'apagada',
+                                           content_attributes: { 'deleted' => true }, updated_at: 2.minutes.ago)
+      replica_message(replica_in(inbox_y), source_id: 'DEL2', sender: author, message_type: :incoming, content: 'legível', status: :read,
+                                           updated_at: Time.current)
+      system_message(thread, at: Time.current, source_id: 'DEL2', sender: author, message_type: :incoming, content: nil,
+                             content_attributes: { 'is_unsupported' => true })
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      rows = Message.where(conversation_id: thread.id, source_id: 'DEL2')
+      expect(rows.count).to eq(1)
+      expect(rows.first.content_attributes['deleted']).to be(true)
+    end
+
+    it 'keeps the download reference a newer worker still holds for a file the older one gave up on' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      reference = { Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA => true, 'pending_media' => { 'url' => 'ref' },
+                    'pending_chat' => { 'id' => 'chat' }, 'is_unsupported' => true }
+      replica_message(replica_in(inbox_x), source_id: 'MEDIA2', sender: author, message_type: :incoming, content: nil, content_attributes: reference)
+      system_message(thread, at: Time.current, source_id: 'MEDIA2', sender: author, message_type: :incoming, content: nil,
+                             content_attributes: { 'is_unsupported' => true, 'media_unavailable' => true })
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      rows = Message.where(conversation_id: thread.id, source_id: 'MEDIA2')
+      expect(rows.count).to eq(1)
+      expect(rows.first.content_attributes['pending_media']).to eq('url' => 'ref')
+    end
+
+    it 'keeps a revoke the older worker recorded when the newer one holds the readable text' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica_message(replica_in(inbox_x), source_id: 'REVOKE3', sender: author, message_type: :incoming, content: 'legível')
+      system_message(thread, at: Time.current, source_id: 'REVOKE3', sender: author, message_type: :incoming, content: nil,
+                             content_attributes: { 'is_unsupported' => true, 'deleted_by_contact' => true })
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      rows = Message.where(conversation_id: thread.id, source_id: 'REVOKE3')
+      expect(rows.count).to eq(1)
+      expect(rows.first.content).to eq('legível')
+      expect(rows.first.content_attributes['deleted_by_contact']).to be(true)
+    end
+
     it 'gives each card of a share both workers filed its own file back' do
       member(inbox_x)
       thread = system_thread
@@ -648,12 +733,14 @@ describe Whatsapp::Groups::ReplicaMigration do
         card.save!(validate: false)
         file
       end
-      cards = %w[Ana Bia].map { |name| system_message(thread, at: Time.current, source_id: 'CARDS', sender: author, content: name) }
+      %w[Ana Bia].each { |name| system_message(thread, at: Time.current, source_id: 'CARDS', sender: author, content: name) }
       Whatsapp::Groups::ReplicaCatchUpJob.perform_now
 
       roll_back
 
-      expect(cards.map { |card| Attachment.where(message_id: card.id).pluck(:id) }).to eq(files.map { |file| [file.id] })
+      cards = Message.where(conversation_id: thread.id, source_id: 'CARDS').order(:id)
+      expect(cards.map { |card| [card.content, Attachment.where(message_id: card.id).pluck(:id)] })
+        .to eq([['Ana', [files.first.id]], ['Bia', [files.last.id]]])
     end
 
     it 'opens the replica of an inbox turned on since the move for a reply an older worker scheduled through it' do
