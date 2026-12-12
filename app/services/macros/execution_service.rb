@@ -1,4 +1,6 @@
 class Macros::ExecutionService < ActionService
+  include Macros::SplitReplyParts
+
   def initialize(macro, conversation, user)
     super(conversation)
     @macro = macro
@@ -8,6 +10,7 @@ class Macros::ExecutionService < ActionService
   end
 
   def perform
+    start_split_reply(@macro.actions)
     @macro.actions.each do |action|
       action = action.with_indifferent_access
       begin
@@ -48,9 +51,7 @@ class Macros::ExecutionService < ActionService
 
     params = { content: message[0], private: false }
 
-    # Added reload here to ensure conversation us persistent with the latest updates
-    mb = Messages::MessageBuilder.new(@user, @conversation.reload, params)
-    mb.perform
+    send_reply_part(params)
   end
 
   def send_attachment(blob_ids)
@@ -62,9 +63,7 @@ class Macros::ExecutionService < ActionService
 
     params = { content: nil, private: false, attachments: blobs }
 
-    # Added reload here to ensure conversation us persistent with the latest updates
-    mb = Messages::MessageBuilder.new(@user, @conversation.reload, params)
-    mb.perform
+    send_reply_part(params)
   end
 
   def send_webhook_event(webhook_url)
