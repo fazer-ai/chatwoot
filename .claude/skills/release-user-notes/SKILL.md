@@ -39,45 +39,57 @@ The three versions must be **equivalent in content**, written naturally in each 
 
 ## Mirroring upstream releases
 
-Downstream forks (e.g. `fazer-ai/chatwoot-pro`) that mirror a CE release must declare it with a blockquote at the top of each user-notes block, inside the markers. List all mirrored CE versions when there's more than one. CE releases never carry this marker.
+Downstream forks (e.g. `fazer-ai/chatwoot-pro`) that mirror a CE release must declare it with a blockquote at the top of each user-notes block, inside the markers. The CE version is written as a markdown link to its release on `fazer-ai/chatwoot`, so the version number itself is what the reader clicks. CE releases never carry this marker.
 
 ```markdown
 <!-- user-notes:en:start -->
-> Includes changes from Chatwoot fazer.ai v4.12.0-fazer-ai.47.
+> Includes changes from Chatwoot fazer.ai [v4.20.3-fazer-ai.162](https://github.com/fazer-ai/chatwoot/releases/tag/v4.20.3-fazer-ai.162).
 ...
 <!-- user-notes:en:end -->
 
 <!-- user-notes:pt-BR:start -->
-> Inclui mudanças do Chatwoot fazer.ai v4.12.0-fazer-ai.47.
+> Inclui mudanças do Chatwoot fazer.ai [v4.20.3-fazer-ai.162](https://github.com/fazer-ai/chatwoot/releases/tag/v4.20.3-fazer-ai.162).
 ...
 <!-- user-notes:pt-BR:end -->
 
 <!-- user-notes:es:start -->
-> Incluye cambios de Chatwoot fazer.ai v4.12.0-fazer-ai.47.
+> Incluye cambios de Chatwoot fazer.ai [v4.20.3-fazer-ai.162](https://github.com/fazer-ai/chatwoot/releases/tag/v4.20.3-fazer-ai.162).
 ...
 <!-- user-notes:es:end -->
 ```
+
+When the release mirrors more than one CE version, list all of them, each version with its own link:
+
+```markdown
+> Includes changes from Chatwoot fazer.ai [v4.20.3-fazer-ai.161](https://github.com/fazer-ai/chatwoot/releases/tag/v4.20.3-fazer-ai.161) and [v4.20.3-fazer-ai.162](https://github.com/fazer-ai/chatwoot/releases/tag/v4.20.3-fazer-ai.162).
+> Inclui mudanças do Chatwoot fazer.ai [v4.20.3-fazer-ai.161](https://github.com/fazer-ai/chatwoot/releases/tag/v4.20.3-fazer-ai.161) e [v4.20.3-fazer-ai.162](https://github.com/fazer-ai/chatwoot/releases/tag/v4.20.3-fazer-ai.162).
+> Incluye cambios de Chatwoot fazer.ai [v4.20.3-fazer-ai.161](https://github.com/fazer-ai/chatwoot/releases/tag/v4.20.3-fazer-ai.161) y [v4.20.3-fazer-ai.162](https://github.com/fazer-ai/chatwoot/releases/tag/v4.20.3-fazer-ai.162).
+```
+
+Never write the mirror line with a bare URL after a colon (`... v4.20.3-fazer-ai.162: https://...`) or a bare URL anywhere in it. The link lives on the version number.
 
 ## Upstream sync releases (CE)
 
-When a CE release contains a merge with official Chatwoot (`chore/merge-upstream-X.Y.Z`), do **not** enumerate upstream features in the user-notes blocks. Only declare the sync with a blockquote at the top of each block, linking to the official upstream release notes (list every upstream version covered by the merge):
+When a CE release contains a merge with official Chatwoot (`chore/merge-upstream-X.Y.Z`), do **not** enumerate upstream features in the user-notes blocks. Only declare the sync with a blockquote at the top of each block. Every upstream version covered by the merge is listed, and each version number is a markdown link to its official release on `chatwoot/chatwoot`:
 
 ```markdown
 <!-- user-notes:en:start -->
-> This release includes the merge with official Chatwoot 4.14.1 and 4.14.2. See the official release notes for the full list of upstream changes: https://github.com/chatwoot/chatwoot/releases/tag/v4.14.1 and https://github.com/chatwoot/chatwoot/releases/tag/v4.14.2
+> This release includes the merge with official Chatwoot [4.14.1](https://github.com/chatwoot/chatwoot/releases/tag/v4.14.1) and [4.14.2](https://github.com/chatwoot/chatwoot/releases/tag/v4.14.2).
 ...
 <!-- user-notes:en:end -->
 
 <!-- user-notes:pt-BR:start -->
-> Esta release inclui o merge com o Chatwoot oficial 4.14.1 e 4.14.2. Para a lista completa de mudanças do upstream, consulte as notas oficiais: https://github.com/chatwoot/chatwoot/releases/tag/v4.14.1 e https://github.com/chatwoot/chatwoot/releases/tag/v4.14.2
+> Esta release inclui o merge com o Chatwoot oficial [4.14.1](https://github.com/chatwoot/chatwoot/releases/tag/v4.14.1) e [4.14.2](https://github.com/chatwoot/chatwoot/releases/tag/v4.14.2).
 ...
 <!-- user-notes:pt-BR:end -->
 
 <!-- user-notes:es:start -->
-> Esta versión incluye la fusión con Chatwoot oficial 4.14.1 y 4.14.2. Para ver la lista completa de cambios del upstream, consulta las notas oficiales: https://github.com/chatwoot/chatwoot/releases/tag/v4.14.1 y https://github.com/chatwoot/chatwoot/releases/tag/v4.14.2
+> Esta versión incluye la fusión con Chatwoot oficial [4.14.1](https://github.com/chatwoot/chatwoot/releases/tag/v4.14.1) y [4.14.2](https://github.com/chatwoot/chatwoot/releases/tag/v4.14.2).
 ...
 <!-- user-notes:es:end -->
 ```
+
+The linked version numbers replace the old "See the official release notes...: <url> and <url>" sentence, which is no longer written. Never put a bare URL after a colon (`: https://...`) or anywhere else in this line.
 
 After the blockquote, list only:
 
