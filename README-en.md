@@ -18,10 +18,12 @@
 
 </div>
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/conversa-en-dark.png">
   <img alt="Labeled conversations alongside a WhatsApp chat with a voice note, a quoted reply, a heart reaction and read receipts." src="docs/readme/conversa-en-light.png">
 </picture>
+</p>
 
 ## About
 
@@ -53,10 +55,12 @@ Agents communicate within the support platform, through public or private channe
 
 The Pro edition provides the full internal chat.
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/chat-en-dark.png">
   <img alt="Agents in the public sales channel share reactions, reply in a thread and mention a conversation." src="docs/readme/chat-en-light.png">
 </picture>
+</p>
 
 ### Conversations and messages
 
@@ -67,10 +71,12 @@ The Pro edition provides the full internal chat.
 - Per-inbox signatures.
 - Personal or shared custom filters, including filters for contacts or conversations missing a custom attribute.
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/agenda-en-dark.png">
   <img alt="Message scheduler with preset times, recurrence options and the option to hold the message if the customer replies first turned on." src="docs/readme/agenda-en-light.png" width="560">
 </picture>
+</p>
 
 ### Automations and integrations
 
