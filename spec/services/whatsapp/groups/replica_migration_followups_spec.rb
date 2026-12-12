@@ -881,8 +881,25 @@ describe Whatsapp::Groups::ReplicaMigration do
       roll_back
 
       expect(system_row.reload.content_attributes['deleted']).to be(true)
-      expect(system_row.content).not_to eq('texto editado')
+      expect(system_row.content).to eq('This message was deleted')
+      expect(system_row.processed_message_content).to eq('This message was deleted')
       expect(system_row.content_attributes['edited_at']).to be_nil
+    end
+
+    it 'keeps the inbox that delivered the replica copy a system placeholder takes' do
+      member(inbox_x)
+      thread = system_thread
+      system_message(thread, at: 1.hour.ago, source_id: 'S1', sender: author)
+      described_class.new.perform
+      replica_message(replica_in(inbox_x), source_id: 'DELIV2', sender: author, message_type: :incoming, content: 'legível')
+      system_row = system_message(thread, at: Time.current, source_id: 'DELIV2', sender: author, message_type: :incoming, content: nil,
+                                          content_attributes: { 'is_unsupported' => true })
+      Whatsapp::Groups::ReplicaCatchUpJob.perform_now
+
+      roll_back
+
+      expect(system_row.reload.content).to eq('legível')
+      expect(system_row.content_attributes[Whatsapp::Groups::Admission::DELIVERED_BY]).to eq(inbox_x.id)
     end
 
     it 'gives each card of a share both workers filed its own file back' do
