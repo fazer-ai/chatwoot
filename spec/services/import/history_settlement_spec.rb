@@ -59,6 +59,36 @@ describe Import::HistorySettlement do
     end
   end
 
+  # In a WhatsApp group replica, another of the account's numbers is filed as an incoming row stamped
+  # with its inbox (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR). It is not the customer: it starts no
+  # wait and answers none, the way live traffic treats it.
+  describe 'the waiting clock in a group replica with echoes of the account numbers' do
+    let(:ana) { create(:contact, account: account, name: 'Ana') }
+    let(:colleague) { create(:contact, account: account, name: 'Outro numero') }
+
+    def echo(at)
+      Import::SilentWrite.wrap do
+        create(:message, account: account, inbox: inbox, conversation: conversation,
+                         message_type: :incoming, sender: colleague, created_at: at,
+                         content_attributes: { 'imported' => true, Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => inbox.id + 1 })
+      end
+    end
+
+    before { conversation.update_columns(waiting_since: nil) } # rubocop:disable Rails/SkipsModelValidations
+
+    it 'leaves the replica not waiting for a gap made only of echoes' do
+      settler.new.run([echo(Time.zone.parse('2026-12-01 10:01')), echo(Time.zone.parse('2026-12-01 10:03'))])
+
+      expect(conversation.reload.waiting_since).to be_nil
+    end
+
+    it 'keeps the participant waiting from their message when an echo follows it' do
+      settler.new.run([incoming(ana, Time.zone.parse('2026-12-01 10:01')), echo(Time.zone.parse('2026-12-01 10:03'))])
+
+      expect(conversation.reload.waiting_since).to eq(Time.zone.parse('2026-12-01 10:01'))
+    end
+  end
+
   it 'never drags a contact backwards, whoever wrote the row' do
     ana = create(:contact, account: account, last_activity_at: Time.zone.parse('2026-01-01 09:00'))
     settler.new.run([incoming(ana, Time.zone.parse('2023-05-01 10:00'))])

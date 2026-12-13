@@ -111,6 +111,17 @@ RSpec.describe ScheduledMessageHandler do
       expect(pending_with_flag.reload.status).to eq('pending')
     end
 
+    # Another of the account's numbers writing in a WhatsApp group replica is not the customer replying
+    # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR).
+    it 'does not hold messages on an echo of another of the account numbers' do
+      pending_with_flag
+
+      create(:message, account: account, inbox: inbox, conversation: conversation, message_type: :incoming,
+                       content_attributes: { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => inbox.id + 1 })
+
+      expect(pending_with_flag.reload.status).to eq('pending')
+    end
+
     it 'does not hold messages when an outgoing message is sent by the agent' do
       pending_with_flag
 

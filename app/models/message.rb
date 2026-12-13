@@ -163,6 +163,11 @@ class Message < ApplicationRecord
   scope :today, -> { where("date_trunc('day', created_at) = ?", Date.current) }
   scope :not_forwarded, -> { where("(messages.content_attributes #>> '{}')::jsonb -> 'forwarded_message_id' IS NULL") }
   scope :voice_calls, -> { where(content_type: :voice_call) }
+  # Leaves out what another of the account's numbers wrote into a WhatsApp group replica
+  # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR), which is not the customer.
+  scope :without_account_echoes, lambda {
+    where("(messages.content_attributes #>> '{}')::jsonb ->> ? IS NULL", Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR)
+  }
   # Every message but those of the WhatsApp groups system inbox, which nobody sees since #1138
   # (Whatsapp::Groups::SystemInbox): what Account#messages reads.
   scope :outside_group_system_inbox, -> { where.not(inbox_id: Inbox.where(whatsapp_groups_system: true).select(:id)) }

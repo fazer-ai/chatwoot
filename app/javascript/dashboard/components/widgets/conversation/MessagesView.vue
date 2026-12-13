@@ -40,10 +40,17 @@ import { mapGetters } from 'vuex';
 
 // mixins
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
-import { reactionConversationId } from 'dashboard/helper/groupConsolidation';
+import {
+  reactionConversationId,
+  sendAsReplica,
+} from 'dashboard/helper/groupConsolidation';
 import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
 import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
-import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
+import {
+  CAPABILITIES,
+  hasCapability,
+  isSessionProvider,
+} from 'dashboard/helper/whatsappSession';
 
 // utils
 import { emitter } from 'shared/helpers/mitt';
@@ -357,7 +364,42 @@ export default {
     // (Whatsapp::Groups::ReplyNotice on the server). A phone-paired inbox has no
     // 24-hour window, so it takes the place of the reply window's notice.
     groupReplyReason() {
+      if (this.sendingReplica) {
+        return this.sendingReplica.group_reply_reason || null;
+      }
       return this.currentChat?.group_reply_reason || null;
+    },
+    // The replica picked under "Send as" in a WhatsApp group's consolidated view (#1131), when it is
+    // not the opened one: what the view says about replying (the reply notice, the announcement-only
+    // and groups-disabled notices, the reactions offered) is that replica's, since the reply leaves
+    // through its number.
+    sendingReplica() {
+      if (
+        !isConsolidatedChat(this.$store.state.conversations, this.currentChat)
+      ) {
+        return null;
+      }
+      return sendAsReplica(
+        this.currentChat,
+        this.currentChat.consolidatedReplicas || []
+      );
+    },
+    sendingInboxId() {
+      return this.sendingReplica?.inbox_id || this.inboxId;
+    },
+    sendingInbox() {
+      if (!this.sendingReplica) return this.inbox;
+      return this.$store.getters['inboxes/getInbox'](this.sendingInboxId);
+    },
+    canReplyThroughSendingReplica() {
+      if (this.sendingReplica) return this.sendingReplica.reply_open === true;
+      return !!this.currentChat?.can_reply;
+    },
+    isSendingInboxSessionWhatsApp() {
+      return (
+        this.sendingInbox?.channel_type === INBOX_TYPES.WHATSAPP &&
+        isSessionProvider(this.sendingInbox?.provider || '')
+      );
     },
     replyWindowBannerMessage() {
       if (this.groupReplyReason) {
@@ -448,8 +490,9 @@ export default {
     inboxSupportsEdit() {
       return this.hasInboxCapability(CAPABILITIES.EDIT);
     },
+    // A reaction leaves through the replica picked under "Send as" (reactionConversationId).
     inboxSupportsReactions() {
-      return this.hasInboxCapability(CAPABILITIES.REACTIONS);
+      return hasCapability(this.sendingInbox, CAPABILITIES.REACTIONS);
     },
     currentContact() {
       const senderId = this.currentChat?.meta?.sender?.id;
@@ -490,14 +533,15 @@ export default {
       return (
         this.$store.getters['groupMembers/getGroupMembersMeta'](
           this.groupContactId,
-          this.inboxId
+          this.sendingInboxId
         ) || {}
       );
     },
     isInboxAdminInCurrentGroup() {
       const meta = this.groupMembersMeta;
       if (meta.is_inbox_admin != null) return meta.is_inbox_admin;
-      const inboxPhone = meta.inbox_phone_number || this.inbox?.phone_number;
+      const inboxPhone =
+        meta.inbox_phone_number || this.sendingInbox?.phone_number;
       return isInboxAdminInGroup(inboxPhone, this.groupMembers);
     },
     isGroupMembersLoaded() {
@@ -506,7 +550,7 @@ export default {
     },
     isAnnouncementModeRestricted() {
       return (
-        this.isASessionWhatsAppChannel &&
+        this.isSendingInboxSessionWhatsApp &&
         this.isGroupConversation &&
         this.currentContact?.additional_attributes?.announce === true &&
         this.isGroupMembersLoaded &&
@@ -517,9 +561,9 @@ export default {
       // The server already strips the group capabilities when the kill switch is off, so
       // the absence of `groups` is what "disabled" means here — for every provider.
       return (
-        this.isASessionWhatsAppChannel &&
+        this.isSendingInboxSessionWhatsApp &&
         this.isGroupConversation &&
-        !this.hasInboxCapability(CAPABILITIES.GROUPS)
+        !hasCapability(this.sendingInbox, CAPABILITIES.GROUPS)
       );
     },
     isSuperAdmin() {
@@ -1113,7 +1157,7 @@ export default {
         :banner-message="$t('CONVERSATION.ANONYMOUS_CALLER_CANNOT_REPLY')"
       />
       <Banner
-        v-else-if="!currentChat.can_reply"
+        v-else-if="!canReplyThroughSendingReplica"
         color-scheme="alert"
         class="mx-2 mt-2 overflow-hidden rounded-lg"
         :banner-message="replyWindowBannerMessage"

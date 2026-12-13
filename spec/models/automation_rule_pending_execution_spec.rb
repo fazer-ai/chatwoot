@@ -52,6 +52,20 @@ RSpec.describe AutomationRulePendingExecution do
       expect(described_class.episode_key_for(conversation.reload, outgoing)).to eq("reply_chase:#{incoming.id}")
     end
 
+    # Another of the account's numbers writing in a WhatsApp group replica is not the customer replying
+    # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR), so it neither ends the chase at fire time nor is baked
+    # into the key when the arm runs after it.
+    it 'leaves the reply_chase episode alone on an echo of another of the account numbers' do
+      create(:message, conversation: conversation, account: account, message_type: :incoming)
+      outgoing = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+      armed_key = described_class.arm_episode_key_for(conversation.reload, outgoing)
+      create(:message, conversation: conversation, account: account, message_type: :incoming,
+                       content_attributes: { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => conversation.inbox_id + 1 })
+
+      expect(described_class.arm_episode_key_for(conversation.reload, outgoing)).to eq(armed_key)
+      expect(described_class.episode_key_for(conversation.reload, outgoing)).to eq(armed_key)
+    end
+
     it 'uses 0 for reply_chase when there is no incoming message' do
       outgoing = create(:message, conversation: conversation, account: account, message_type: :outgoing)
       expect(described_class.episode_key_for(conversation.reload, outgoing)).to eq('reply_chase:0')
@@ -254,6 +268,83 @@ RSpec.describe AutomationRulePendingExecution do
 
       create(:message, conversation: conversation, account: account, message_type: :incoming)
       expect(described_class.last.episode_current?).to be(false)
+    end
+
+    # Rows armed before echoes stopped counting as the customer keep the echo's id in their key.
+    context 'with a reply chase armed on an account echo' do
+      let(:echo_attributes) { { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => conversation.inbox_id + 1 } }
+      let!(:customer) { create(:message, conversation: conversation, account: account, message_type: :incoming) }
+      let!(:echo) do
+        create(:message, conversation: conversation, account: account, message_type: :incoming, content_attributes: echo_attributes)
+      end
+      let!(:reply) { create(:message, conversation: conversation, account: account, message_type: :outgoing) }
+      let!(:legacy) do
+        create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                   message: reply, episode_key: "reply_chase:#{echo.id}")
+      end
+
+      it 'stays current while nobody but the account writes' do
+        create(:message, conversation: conversation, account: account, message_type: :incoming, content_attributes: echo_attributes)
+
+        expect(legacy.reload.episode_current?).to be(true)
+      end
+
+      it 'ends once the customer writes' do
+        create(:message, conversation: conversation, account: account, message_type: :incoming)
+
+        expect(legacy.reload.episode_current?).to be(false)
+      end
+
+      it 'yields to a row armed for the same episode under the customer key' do
+        later = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        described_class.schedule(rule: rule, conversation: conversation, message: later)
+
+        expect(described_class.find_by!(episode_key: "reply_chase:#{customer.id}").episode_current?).to be(true)
+        expect(legacy.reload.episode_current?).to be(false)
+      end
+
+      it 'runs the episode once when two echoes each armed a row' do
+        second_echo = create(:message, conversation: conversation, account: account, message_type: :incoming,
+                                       content_attributes: echo_attributes)
+        later = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        newer = create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                           message: later, episode_key: "reply_chase:#{second_echo.id}")
+
+        expect(newer.episode_current?).to be(true)
+        expect(legacy.reload.episode_current?).to be(false)
+
+        newer.update!(status: :executed)
+        expect(legacy.reload.episode_current?).to be(false)
+      end
+
+      it 'treats the episode as consumed by an older row that ran or may have started its actions' do
+        earlier = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        older = create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                           message: earlier, episode_key: "reply_chase:#{customer.id}", status: :executed)
+        legacy.update!(message: create(:message, conversation: conversation, account: account, message_type: :outgoing))
+        expect(legacy.reload.episode_current?).to be(false)
+
+        older.update!(status: :skipped)
+        legacy.update!(status: :executing)
+        later = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        described_class.schedule(rule: rule, conversation: conversation, message: later)
+        expect(described_class.find_by!(episode_key: "reply_chase:#{customer.id}").episode_current?).to be(false)
+      end
+
+      it 'is not held back by a row of an episode that already ended' do
+        create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                   message: reply, episode_key: 'reply_chase:0', status: :executed)
+
+        expect(legacy.reload.episode_current?).to be(true)
+      end
+
+      it 'is not held back by an older skipped row of the same episode' do
+        earlier = create(:message, conversation: conversation, account: account, message_type: :outgoing)
+        create(:automation_rule_pending_execution, account: account, conversation: conversation, automation_rule: rule,
+                                                   message: earlier, episode_key: "reply_chase:#{customer.id}", status: :skipped)
+
+        expect(legacy.reload.episode_current?).to be(true)
+      end
     end
 
     it 'is true for a factory-built row anchored on a message' do

@@ -37,8 +37,10 @@ module ScheduledMessageHandler
     end
   end
 
+  # Another of the account's numbers writing in a WhatsApp group replica is not the customer replying
+  # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR).
   def should_hold_scheduled_messages?
-    incoming? && !private? && !reaction?
+    incoming? && !private? && !reaction? && !account_echo?
   end
 
   def hold_pending_scheduled_messages

@@ -51,6 +51,31 @@ describe HookListener do
     end
   end
 
+  # Another of the account's numbers writing in a WhatsApp group replica (Whatsapp::Groups::Replicas::
+  # ACCOUNT_AUTHOR) is no customer for a bot to answer, and the other integrations still mirror it.
+  describe 'an echo of another of the account numbers' do
+    let(:event_name) { 'message.created' }
+    let!(:message) do
+      create(:message, message_type: 'incoming', account: account, inbox: inbox, conversation: conversation,
+                       content_attributes: { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => inbox.id + 1 })
+    end
+
+    it 'does not reach the inbox dialogflow hook, on creation or update' do
+      create(:integrations_hook, :dialogflow, account: account, inbox: inbox)
+      expect(HookJob).not_to receive(:perform_later)
+
+      listener.message_created(event)
+      listener.message_updated(Events::Base.new('message.updated', Time.zone.now, message: message, previous_changes: nil))
+    end
+
+    it 'still reaches the other integrations' do
+      hook = create(:integrations_hook, account: account)
+      expect(HookJob).to receive(:perform_later).with(hook, event_name, message: message, previous_changes: nil).once
+
+      listener.message_created(event)
+    end
+  end
+
   describe 'hook job enqueuing behavior' do
     let(:event_name) { 'message.created' }
 

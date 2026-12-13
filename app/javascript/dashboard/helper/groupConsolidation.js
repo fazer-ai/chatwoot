@@ -32,6 +32,16 @@ export const sendAsReplicaId = (chat, replicas = []) => {
   return replicas.some(replica => replica.id === target) ? target : chat.id;
 };
 
+// The replica picked under "Send as" in a consolidated view whose replicas are `replicas`, with the
+// state the replicas panel loaded for it (`reply_open`, `group_reply_reason`, `inbox_id`). Null when
+// nothing else than the opened chat is picked: what the view shows about replying is then the opened
+// chat's own.
+export const sendAsReplica = (chat, replicas = []) => {
+  const id = sendAsReplicaId(chat, replicas);
+  if (id == null || id === chat.id) return null;
+  return replicas.find(replica => replica.id === id) || null;
+};
+
 // The conversation a reaction to `message` is posted to. A private note's reaction stays on the
 // note's own replica. Any other reaction goes out through sendAsReplicaId, and the server points it
 // at that replica's own row of the same group message (Whatsapp::Groups::Consolidation.own_row).

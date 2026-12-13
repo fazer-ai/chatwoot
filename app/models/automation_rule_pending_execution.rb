@@ -25,6 +25,8 @@
 #  uniq_automation_pending_execution_episode                       (automation_rule_id,conversation_id,episode_key) UNIQUE
 #
 class AutomationRulePendingExecution < ApplicationRecord
+  include ReplyChaseEpisode
+
   # Rows older than this never fire (bounds backlog replay after downtime).
   DUE_WINDOW = 3.days
   # A processing row whose lock is older than this is treated as abandoned and reclaimed.
@@ -195,7 +197,7 @@ class AutomationRulePendingExecution < ApplicationRecord
     else
       # Count only the replies that predate the agent message being chased. A customer reply that
       # landed while this job queued must end the episode at fire time, not be baked into its key.
-      "reply_chase:#{conversation.messages.incoming.where(id: ...message.id).maximum(:id) || 0}"
+      "#{REPLY_CHASE}#{customer_messages(conversation).where(id: ...message.id).maximum(:id) || 0}"
     end
   end
 
@@ -227,8 +229,14 @@ class AutomationRulePendingExecution < ApplicationRecord
       "awaiting_agent:#{microsecond_stamp(conversation.waiting_since)}"
     else
       # A new customer message changes the max incoming id, invalidating this episode.
-      "reply_chase:#{conversation.messages.incoming.maximum(:id) || 0}"
+      "#{REPLY_CHASE}#{customer_messages(conversation).maximum(:id) || 0}"
     end
+  end
+
+  # What the customer wrote: incoming, but not an echo of another of the account's numbers in a WhatsApp
+  # group replica (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR), which answers nothing.
+  def self.customer_messages(conversation)
+    conversation.messages.incoming.without_account_echoes
   end
 
   # A run whose worker died holds its row for good: nothing reclaims an `executing` row, because
@@ -273,7 +281,10 @@ class AutomationRulePendingExecution < ApplicationRecord
     # that is read from the clock (`inactivity_due_at`) rather than from a key that changes.
     return true if automation_rule&.inactivity_trigger?
 
-    self.class.episode_key_for(conversation, message) == episode_key
+    current = self.class.episode_key_for(conversation, message)
+    return current == episode_key unless episode_key.start_with?(REPLY_CHASE)
+
+    same_reply_chase_episode?(episode_key, current) && !yields_reply_chase_to_peer?(current)
   end
 
   # The latest activity this row knows about. Both sources, because they are written on different

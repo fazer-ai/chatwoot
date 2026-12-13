@@ -14,6 +14,9 @@ class Integrations::BotProcessorService
 
   def should_run_processor?(message)
     return false if message.private?
+    # Another of the account's numbers in a WhatsApp group replica: two inboxes' bots in one group
+    # would otherwise answer each other (#1128).
+    return false if message.account_echo?
     return false unless processable_message?(message)
     return false unless conversation.pending?
 

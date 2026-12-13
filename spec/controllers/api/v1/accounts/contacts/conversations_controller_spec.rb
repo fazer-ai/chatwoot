@@ -114,4 +114,62 @@ RSpec.describe '/api/v1/accounts/{account.id}/contacts/:id/conversations', type:
       expect(response.parsed_body['payload'].pluck('id')).to eq [older.display_id, current.display_id, newer.display_id]
     end
   end
+
+  # A WhatsApp group is filed in one replica per inbox (Whatsapp::Groups::Replicas): the other inboxes'
+  # replicas are the same group seen through another number, not earlier conversations of it.
+  describe 'GET /api/v1/accounts/{account.id}/contacts/:id/conversations with a group replica id' do
+    let(:group) { create(:contact, account: account, identifier: %w[120363000000000077 g.us].join('@'), group_type: :group) }
+    let(:whatsapp_inboxes) do
+      %w[+5511900000071 +5511900000072].map do |phone|
+        create(:channel_whatsapp, account: account, phone_number: phone, provider: 'baileys', validate_provider_config: false,
+                                  received_messages: false).inbox
+      end
+    end
+    let(:rows) do
+      whatsapp_inboxes.map { |inbox| ContactInbox.create!(inbox: inbox, contact: group, source_id: '120363000000000077', group_enabled: true) }
+    end
+
+    around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
+    def replica(index, created_at)
+      create(:conversation, account: account, inbox: whatsapp_inboxes[index], contact: group, contact_inbox: rows[index],
+                            group_type: :group, created_at: created_at)
+    end
+
+    it "walks only the replica inbox's own conversations with the group" do
+      own_older = replica(0, 5.days.ago)
+      replica(1, 4.days.ago)
+      current = replica(0, 3.days.ago)
+      replica(1, 2.days.ago)
+      own_newer = replica(0, 1.day.ago)
+
+      get "/api/v1/accounts/#{account.id}/contacts/#{group.id}/conversations",
+          params: { conversation_id: current.display_id }, headers: admin.create_new_auth_token
+
+      expect(response.parsed_body['payload'].pluck('id')).to eq [own_older.display_id, current.display_id, own_newer.display_id]
+    end
+
+    it 'has no neighbour when the other replicas are the only other conversations of the group' do
+      replica(1, 2.days.ago)
+      current = replica(0, 1.day.ago)
+      replica(1, 1.hour.ago)
+
+      get "/api/v1/accounts/#{account.id}/contacts/#{group.id}/conversations",
+          params: { conversation_id: current.display_id }, headers: admin.create_new_auth_token
+
+      expect(response.parsed_body['payload'].pluck('id')).to eq [current.display_id]
+    end
+
+    it 'keeps an existing replica history to its inbox after groups are switched off' do
+      replica(1, 2.days.ago)
+      current = replica(0, 1.day.ago)
+
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') do
+        get "/api/v1/accounts/#{account.id}/contacts/#{group.id}/conversations",
+            params: { conversation_id: current.display_id }, headers: admin.create_new_auth_token
+      end
+
+      expect(response.parsed_body['payload'].pluck('id')).to eq [current.display_id]
+    end
+  end
 end
