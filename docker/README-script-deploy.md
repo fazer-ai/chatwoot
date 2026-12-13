@@ -64,7 +64,7 @@ bash chatwoot.sh update                                 # release mais nova da m
 bash chatwoot.sh update --version v4.20.3-fazer-ai.162  # uma release específica
 ```
 
-O update baixa a imagem nova, para o `rails` e o `sidekiq` e só então faz o backup (`--no-backup` pula), então o backup é um ponto de volta exato: nada escreve no banco entre ele e a troca. O Chatwoot fica fora do ar do backup até a versão nova responder. As migrações rodam na subida do `rails`. Se a versão nova não fica saudável, o script volta sozinho e sai com erro: quando o banco não foi migrado, só troca a tag de volta, e quando foi, restaura o backup que acabou de tirar, que também devolve a versão anterior. Com `--no-backup` e o banco já migrado, ele deixa o `rails` e o `sidekiq` parados e diz o que fazer. Voltar para uma versão mais antiga exige `--yes`, porque o banco pode ter migrações que ela não conhece.
+O update baixa a imagem nova, para o Caddy, o `rails` e o `sidekiq` e só então faz o backup (`--no-backup` pula), então o backup é um ponto de volta exato: nada escreve no banco nem nas filas entre ele e a troca. O Chatwoot fica fora do ar do backup até a versão nova passar em todas as conferências, e só então o Caddy volta. As migrações rodam na subida do `rails`. Se a versão nova não fica saudável, o script volta sozinho e sai com erro: quando o banco não foi migrado, só troca a tag de volta, e quando foi e o `sidekiq` novo ainda não tinha subido, restaura o backup que acabou de tirar, o que também devolve a versão anterior. Quando o `sidekiq` novo chegou a rodar, ele pode ter mandado mensagens que um restore repetiria, então o script deixa tudo parado e diz as duas saídas (corrigir e repetir o update, ou o `restore`). Com `--no-backup` e o banco já migrado, ele também deixa tudo parado. Voltar para uma versão mais antiga exige `--yes`, porque o banco pode ter migrações que ela não conhece.
 
 ## Backup e restore
 
@@ -73,9 +73,9 @@ bash chatwoot.sh backup                 # grava ~/chatwoot-backups/chatwoot-<dat
 bash chatwoot.sh restore <arquivo.tar>  # pede confirmação; --yes pula
 ```
 
-O arquivo tem o banco (`pg_dump` no formato custom), o volume `storage` (anexos e uploads), a versão que rodava e os checksums dos dois. O `backup` avulso roda com o app no ar, então uma escrita no meio pode cair numa metade e não na outra. `--backup-dir` troca a pasta, e uma pasta criada pelo script nasce com modo 700. O backup não leva o `.env`: guarde uma cópia protegida dele fora do servidor, porque sem o `SECRET_KEY_BASE` original os dados cifrados do banco não abrem.
+O arquivo tem o banco (`pg_dump` no formato custom), o volume `storage` (anexos e uploads), um snapshot do Redis (as filas do Sidekiq), a versão que rodava e os checksums de tudo. O `backup` avulso roda com o app no ar, então uma escrita no meio pode cair numa parte e não nas outras. `--backup-dir` troca a pasta, e uma pasta criada pelo script nasce com modo 700. O backup não leva o `.env`: guarde uma cópia protegida dele fora do servidor, porque sem o `SECRET_KEY_BASE` original os dados cifrados do banco não abrem.
 
-O restore confere o arquivo inteiro antes de mexer em qualquer coisa (checksums, o gzip dos uploads e o índice do dump). Depois para o app, restaura o banco num nome novo e os uploads numa pasta nova, e só troca os dados vivos quando os dois deram certo. Ele esvazia o Redis, porque as filas e o cache dele são de depois do backup, e sobe a versão que gravou aquele banco, mesmo que a instalação esteja em outra.
+O restore confere o arquivo inteiro antes de mexer em qualquer coisa (checksums, o gzip dos uploads e o índice do dump), e funciona com a instalação parada. Depois para o app, restaura o banco num nome novo e os uploads numa pasta nova, e só troca os dados vivos quando os dois deram certo. O Redis volta ao snapshot do mesmo momento, para que as filas batam com o banco, e sobe a versão que gravou aquele banco, mesmo que a instalação esteja em outra.
 
 ## Chamadas de WhatsApp
 
