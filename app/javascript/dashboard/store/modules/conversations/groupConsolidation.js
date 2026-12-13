@@ -1,7 +1,11 @@
 // The store's side of a WhatsApp group's consolidated view (dashboard/helper/groupConsolidation and
 // Whatsapp::Groups::Consolidation on the server, #1131).
 import ConversationApi from 'dashboard/api/inbox/conversation';
-import { findPendingMessageIndex, insertImported } from './helpers';
+import {
+  findPendingMessageIndex,
+  insertImported,
+  isStaleConversation,
+} from './helpers';
 import {
   betterGroupRow,
   dedupeGroupMessages,
@@ -114,14 +118,19 @@ export const routeGroupMessage = (state, message) => {
 
 // A replica's state as the replicas panel loaded it, brought up to date by an event about that
 // replica's conversation: who holds it and its status decide the bot lock and the take-over banner
-// while it is picked under "Send as" (#1158), and the panel is otherwise read only when it opens.
+// while it is picked under "Send as" (#1158), and the panel is otherwise read only when it opens. An
+// event older than what the snapshot already holds (the panel's load or a later event) is out of order
+// and changes nothing.
 export const refreshReplicaSnapshots = (state, conversation) => {
   if (!conversation?.id) return;
   state.allConversations.forEach(chat => {
     const replica = (chat.consolidatedReplicas || []).find(
       row => row.id === conversation.id
     );
-    if (!replica) return;
+    if (!replica || isStaleConversation(conversation, replica)) return;
+    if (conversation.updated_at !== undefined) {
+      replica.updated_at = conversation.updated_at;
+    }
     if (conversation.status !== undefined) replica.status = conversation.status;
     const meta = conversation.meta;
     if (!meta || !('assignee_type' in meta)) return;

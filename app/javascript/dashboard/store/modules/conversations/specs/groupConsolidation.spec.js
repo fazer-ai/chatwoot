@@ -240,6 +240,7 @@ describe('a replica changing hands while the consolidated view is open', () => {
     mutations[types.UPDATE_CONVERSATION](state, {
       id: 20,
       status: 'open',
+      updated_at: 200,
       meta: { assignee_type: 'User', assignee: { id: 9, name: 'Outra' } },
     });
 
@@ -257,11 +258,13 @@ describe('a replica changing hands while the consolidated view is open', () => {
       status: 'open',
       assignee_type: 'User',
       assignee: { id: 9, name: 'Outra' },
+      updated_at: 200,
     };
 
     mutations[types.UPDATE_CONVERSATION](state, {
       id: 20,
       status: 'pending',
+      updated_at: 300,
       meta: { assignee_type: 'AgentBot', assignee: { id: 3, name: 'Robô' } },
     });
 
@@ -269,6 +272,29 @@ describe('a replica changing hands while the consolidated view is open', () => {
       status: 'pending',
       assignee_type: 'AgentBot',
       assignee: null,
+    });
+  });
+
+  it('ignores an event older than what it holds, as the conversation itself does', () => {
+    const state = { allConversations: [opened()], selectedChatId: 1 };
+    mutations[types.UPDATE_CONVERSATION](state, {
+      id: 20,
+      status: 'open',
+      updated_at: 300,
+      meta: { assignee_type: 'User', assignee: { id: 9, name: 'Outra' } },
+    });
+
+    mutations[types.UPDATE_CONVERSATION](state, {
+      id: 20,
+      status: 'pending',
+      updated_at: 250,
+      meta: { assignee_type: 'AgentBot', assignee: { id: 3, name: 'Robô' } },
+    });
+
+    expect(state.allConversations[0].consolidatedReplicas[1]).toMatchObject({
+      status: 'open',
+      assignee_type: 'User',
+      updated_at: 300,
     });
   });
 });

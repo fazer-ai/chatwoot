@@ -229,7 +229,8 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
       get "#{base}/#{replicas[0].display_id}/group_replicas", params: { consolidated: true }, headers: headers, as: :json
 
       rows = response.parsed_body['replicas'].index_by { |row| row['id'] }
-      expect(rows[replicas[1].display_id]).to include('status' => 'pending', 'assignee_type' => 'AgentBot')
+      expect(rows[replicas[1].display_id]).to include('status' => 'pending', 'assignee_type' => 'AgentBot',
+                                                      'updated_at' => replicas[1].reload.updated_at.floor(6).to_f)
       expect(rows[replicas[0].display_id]).to include('assignee_type' => 'User')
     end
 
