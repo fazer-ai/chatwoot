@@ -28,6 +28,21 @@ describe Whatsapp::Groups::SystemInbox do
     end
   end
 
+  # Another process creating the row between the read and the insert aborts only the insert: the caller's
+  # transaction (the upgrade restore's) goes on and reads the row that process created.
+  it 'reads the row another process created first without aborting the open transaction' do
+    created = group_row
+    reads = 0
+    allow(described_class).to receive(:group_row).and_wrap_original do |original, *args|
+      (reads += 1) == 1 ? nil : original.call(*args)
+    end
+
+    ActiveRecord::Base.transaction(requires_new: true) do
+      expect(described_class.row_for!(group_contact)).to eq(created)
+      expect(ContactInbox.where(inbox: system_inbox).count).to eq(1)
+    end
+  end
+
   it 'gives the group id to a generated row when it is the group only row there' do
     row = stray_row
 

@@ -38,12 +38,16 @@ module Whatsapp::Groups::SystemInbox
   def row_for!(group_contact)
     Whatsapp::Groups::Replicas.forget(group_contact)
     inbox = for!(group_contact.account)
-    row = begin
-      group_row(group_contact, inbox) || ContactInbox.create!(contact: group_contact, inbox: inbox, source_id: group_source_id(group_contact))
-    rescue ActiveRecord::RecordNotUnique
-      group_row(group_contact, inbox) || raise
+    readdress(group_row(group_contact, inbox) || create_row(group_contact, inbox), group_contact)
+  end
+
+  # In a savepoint, as find_or_create_by! took it: a row another process created first aborts only the insert.
+  def create_row(group_contact, inbox)
+    ContactInbox.transaction(requires_new: true) do
+      ContactInbox.create!(contact: group_contact, inbox: inbox, source_id: group_source_id(group_contact))
     end
-    readdress(row, group_contact)
+  rescue ActiveRecord::RecordNotUnique
+    group_row(group_contact, inbox) || raise
   end
 
   def readdress(row, group_contact)
@@ -55,10 +59,7 @@ module Whatsapp::Groups::SystemInbox
   end
 
   # Nil for a group that was never turned on anywhere.
-  def row_for(group_contact)
-    inbox = find(group_contact.account)
-    group_row(group_contact, inbox) if inbox
-  end
+  def row_for(group_contact) = (inbox = find(group_contact.account)) && group_row(group_contact, inbox)
 
   # An install back from .177.1 or .156.1 can hold a second row of the group here, with a generated
   # source id (#1097). The row that addresses the group is the group's, else the oldest: never
