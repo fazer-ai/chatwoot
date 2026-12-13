@@ -42,6 +42,9 @@ mkdir -p "$tmp/api/repos/fazer-ai/chatwoot/releases"
 printf '{\n  "url": "x",\n  "tag_name": "v4.20.3-fazer-ai.162",\n  "name": "v4.20.3-fazer-ai.162"\n}\n' >"$tmp/api/repos/fazer-ai/chatwoot/releases/latest"
 expect_eq "the newest Free release comes from the public fork's releases" \
   "$(CHATWOOT_SH_GITHUB_API="file://$tmp/api" lib latest_free)" "v4.20.3-fazer-ai.162"
+printf '{"url":"x","tag_name":"v4.20.3-fazer-ai.158.2","name":"y"}' >"$tmp/api/repos/fazer-ai/chatwoot/releases/latest"
+expect_eq "the newest Free release reads compact JSON too" \
+  "$(CHATWOOT_SH_GITHUB_API="file://$tmp/api" lib latest_free)" "v4.20.3-fazer-ai.158.2"
 
 out=$(run install --edition free --version v4.20.3-fazer-ai-pro.182 --domain chat.example.com --dir "$tmp/x")
 case $out in *"is a pro version and --edition is free"*) ok "a Pro tag with --edition free is refused" ;; *) ko "a Pro tag with --edition free is refused: $out" ;; esac
