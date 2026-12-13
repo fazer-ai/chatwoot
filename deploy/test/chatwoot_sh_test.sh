@@ -29,6 +29,9 @@ if lib check_tag latest free >/dev/null; then ko "latest is refused"; else ok "l
 if lib check_tag v4.20.3-fazer-ai.162 pro >/dev/null; then ko "a Free tag is refused for Pro"; else ok "a Free tag is refused for Pro"; fi
 if lib check_tag v4.20.3-fazer-ai-pro.182 pro >/dev/null; then ok "a Pro tag is accepted"; else ko "a Pro tag is accepted"; fi
 if lib check_domain https://chat.example.com >/dev/null; then ko "a URL is refused as domain"; else ok "a URL is refused as domain"; fi
+if lib check_domain chat.example.com/x >/dev/null; then ko "a path is refused in the domain"; else ok "a path is refused in the domain"; fi
+if lib check_domain chat.example.com >/dev/null; then ok "a host is accepted as domain"; else ko "a host is accepted as domain"; fi
+if lib check_tag v4.20.3-fazer-ai.162-x free >/dev/null; then ko "a tag with a suffix is refused"; else ok "a tag with a suffix is refused"; fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
