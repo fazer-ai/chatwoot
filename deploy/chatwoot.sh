@@ -27,6 +27,7 @@ PRO_IMAGE="harbor.fazer.ai/chatwoot/fazer-ai/chatwoot-pro"
 PRO_REGISTRY="harbor.fazer.ai"
 PRO_REPOSITORY="chatwoot/fazer-ai/chatwoot-pro"
 GITHUB_API="${CHATWOOT_SH_GITHUB_API:-https://api.github.com}"
+GITHUB_WEB="${CHATWOOT_SH_GITHUB_WEB:-https://github.com}"
 SECRETS="POSTGRES_PASSWORD REDIS_PASSWORD SECRET_KEY_BASE"
 
 die() {
@@ -131,7 +132,12 @@ latest_free() {
   need curl
   local tag
   tag=$(curl -fsSL --retry 3 "$GITHUB_API/repos/fazer-ai/chatwoot/releases/latest" |
-    sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1) || true
+    grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/') || true
+  # NOTE: the API is rate limited per IP; the release page's redirect is not, and names the same tag.
+  if test -z "$tag"; then
+    tag=$(curl -fsS --retry 3 -o /dev/null -w '%{redirect_url}' "$GITHUB_WEB/fazer-ai/chatwoot/releases/latest" |
+      sed -n 's|.*/releases/tag/||p') || true
+  fi
   test -n "$tag" || die "could not read the newest Free release from GitHub: pass --version"
   check_tag "$tag" free
   say "$tag"
