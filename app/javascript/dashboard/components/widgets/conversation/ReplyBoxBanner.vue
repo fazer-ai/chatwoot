@@ -31,7 +31,16 @@ const { t } = useI18n();
 const currentChat = useMapGetter('getSelectedChat');
 const currentUser = useMapGetter('getCurrentUser');
 
-const assignedAgent = computed(() => currentChat.value?.meta?.assignee);
+// The human holding the conversation the reply goes to: the replica picked under "Send as", if any.
+const assignedAgent = computed(() =>
+  props.sendingReplica
+    ? props.sendingReplica.assignee
+    : currentChat.value?.meta?.assignee
+);
+// Where the assignment prompts act: the replica picked under "Send as", the opened chat otherwise.
+const replyConversationId = computed(
+  () => props.sendingReplica?.id ?? currentChat.value?.id
+);
 
 // The store action owns the optimistic write and its rollback, and a rejected
 // claim (an inbox with `prevent_assignment_takeover` answers 409) rolls back.
@@ -63,20 +72,28 @@ const botAssigneeName = computed(
     t('CONVERSATION.BOT_HANDOFF_FALLBACK_ASSIGNEE')
 );
 
+// A replica picked under "Send as" is read again with its siblings after it changes hands, since the
+// banners and the lock read the panel's state of it. A failed reload leaves them as they were until the
+// panel loads again. The assignment itself went through.
+const refreshPickedReplica = () => {
+  if (props.sendingReplica) {
+    store.dispatch('fetchGroupReplicas', currentChat.value.id).catch(() => {});
+  }
+};
+
 const onClickSelfAssign = async () => {
   try {
-    await selfAssignConversation(currentChat.value.id);
+    await selfAssignConversation(replyConversationId.value);
     useAlert(t('CONVERSATION.CHANGE_AGENT'));
+    refreshPickedReplica();
   } catch (error) {
     useAssignmentError(error, t('CONVERSATION.CHANGE_AGENT_FAILED'));
   }
 };
 
-// Takes over the conversation the reply goes to. A replica picked under "Send as" is read again
-// with its siblings afterwards, since the lock reads the panel's state of it.
+// Takes over the conversation the reply goes to.
 const onClickBotHandoff = async () => {
-  const openedId = currentChat.value.id;
-  const conversationId = props.sendingReplica?.id ?? openedId;
+  const conversationId = replyConversationId.value;
   try {
     await selfAssignConversation(conversationId);
     store.commit('CHANGE_CONVERSATION_STATUS', {
@@ -85,11 +102,7 @@ const onClickBotHandoff = async () => {
       snoozedUntil: null,
     });
     useAlert(t('CONVERSATION.BOT_HANDOFF_SUCCESS'));
-    // A failed reload leaves the lock as it was until the panel loads again. The take-over itself
-    // went through.
-    if (props.sendingReplica) {
-      store.dispatch('fetchGroupReplicas', openedId).catch(() => {});
-    }
+    refreshPickedReplica();
   } catch (error) {
     useAssignmentError(error, t('CONVERSATION.BOT_HANDOFF_ERROR'));
   }

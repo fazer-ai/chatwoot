@@ -78,6 +78,8 @@ RSpec.describe 'WhatsApp group replica: messages written through the account API
 
       patch "#{base}/#{replicas[0].display_id}/messages/#{row.id}/edit_content", params: { content: 'reescrito' }, headers: headers, as: :json
 
+      expect(response).to have_http_status(:ok)
+      expect(row.reload.content).to eq('reescrito')
       expect(other_row.reload.content).to eq('só a caixa B viu isto')
       expect(shared_text('WAID-HELD')).to eq('só a caixa B viu isto')
     end

@@ -112,6 +112,27 @@ export const routeGroupMessage = (state, message) => {
   return false;
 };
 
+// A replica's state as the replicas panel loaded it, brought up to date by an event about that
+// replica's conversation: who holds it and its status decide the bot lock and the take-over banner
+// while it is picked under "Send as" (#1158), and the panel is otherwise read only when it opens.
+export const refreshReplicaSnapshots = (state, conversation) => {
+  if (!conversation?.id) return;
+  state.allConversations.forEach(chat => {
+    const replica = (chat.consolidatedReplicas || []).find(
+      row => row.id === conversation.id
+    );
+    if (!replica) return;
+    if (conversation.status !== undefined) replica.status = conversation.status;
+    const meta = conversation.meta;
+    if (!meta || !('assignee_type' in meta)) return;
+    replica.assignee_type = meta.assignee_type ?? null;
+    replica.assignee =
+      meta.assignee_type === 'User' && meta.assignee
+        ? { id: meta.assignee.id, name: meta.assignee.name }
+        : null;
+  });
+};
+
 const sameIds = (a, b) =>
   a.length === b.length && a.every(id => b.includes(id));
 

@@ -81,7 +81,7 @@ describe('ReplyBoxBanner', () => {
 // In a WhatsApp group's consolidated view the reply goes through the replica picked under "Send as",
 // and so does the take-over a bot holding it asks for (#1158).
 describe('ReplyBoxBanner with a replica picked under Send as', () => {
-  const mountWith = ({ chat, sendingReplica, actions = {} }) => {
+  const mountWith = ({ chat, sendingReplica, actions = {}, message = '' }) => {
     const store = createStore({
       state: { chat },
       getters: {
@@ -96,7 +96,7 @@ describe('ReplyBoxBanner with a replica picked under Send as', () => {
       mutations: { CHANGE_CONVERSATION_STATUS: vi.fn() },
     });
     return shallowMount(ReplyBoxBanner, {
-      props: { sendingReplica },
+      props: { sendingReplica, message },
       global: { plugins: [store], mocks: { $t: key => key } },
     });
   };
@@ -139,5 +139,37 @@ describe('ReplyBoxBanner with a replica picked under Send as', () => {
       expect.objectContaining({ conversationId: 20 })
     );
     expect(fetchGroupReplicas).toHaveBeenCalledWith(expect.anything(), 1);
+  });
+
+  it('asks to assign the picked replica, not the opened one a bot holds, once the agent types', async () => {
+    const assignAgent = vi.fn().mockResolvedValue();
+    const wrapper = mountWith({
+      chat: openedHeld,
+      sendingReplica: { ...pickedFree, assignee: null },
+      actions: { assignAgent },
+      message: 'oi',
+    });
+
+    const banner = wrapper.findComponent(Banner);
+    expect(banner.props('bannerMessage')).toBe(
+      'CONVERSATION.NOT_ASSIGNED_TO_YOU'
+    );
+    banner.vm.$emit('primaryAction');
+    await flushPromises();
+
+    expect(assignAgent).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ conversationId: 20 })
+    );
+  });
+
+  it('asks nothing when the picked replica is already the agent own', () => {
+    const wrapper = mountWith({
+      chat: openedHeld,
+      sendingReplica: { ...pickedFree, assignee: { id: 7, name: 'Eu' } },
+      message: 'oi',
+    });
+
+    expect(wrapper.findComponent(Banner).exists()).toBe(false);
   });
 });
