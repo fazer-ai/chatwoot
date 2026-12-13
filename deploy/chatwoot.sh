@@ -467,26 +467,37 @@ sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
 
-# NOTE: one file with the database (pg_dump custom format), the storage volume (uploads), the version
-# it ran and the checksums of both. `chatwoot.sh backup` takes it with the app running, so a write
-# in the middle can land in one half and not the other; the update stops Rails and Sidekiq first,
-# which makes its backup an exact recovery point.
+BACKUP_FILES="database.dump storage.tar.gz redis.rdb version"
+
+# NOTE: one file with the database (pg_dump custom format), the storage volume (uploads), a snapshot
+# of Redis (Sidekiq's queues), the version it ran and the checksums of all four. `chatwoot.sh
+# backup` takes it with the app running, so a write in the middle can land in one part and not the
+# others; the update stops Rails and Sidekiq first, which makes its backup an exact recovery point.
+# NOTE: every step checks its own status: the update calls this inside $(...), where errexit is off.
 do_backup() {
   local dir work final
   dir=$(backup_dir)
   if test ! -d "$dir"; then
-    (umask 077 && mkdir -p "$dir")
+    (umask 077 && mkdir -p "$dir") || die "cannot create $dir"
   fi
-  work=$(mktemp -d "$dir/.backup.XXXXXX")
-  dc exec -T postgres pg_dump -Fc -U postgres chatwoot_production >"$work/database.dump" ||
-    { rm -rf "$work"; die "pg_dump failed (is the postgres service running? docker compose ps)"; }
-  test -s "$work/database.dump" || { rm -rf "$work"; die "pg_dump wrote nothing"; }
+  work=$(mktemp -d "$dir/.backup.XXXXXX") || die "cannot write in $dir"
+  dc exec -T postgres pg_dump -Fc -U postgres chatwoot_production >"$work/database.dump" &&
+    test -s "$work/database.dump" ||
+    { rm -rf "$work"; die "could not dump the database into $dir (is the postgres service running, is the disk full?)"; }
   dc run --rm --no-deps -T --entrypoint tar rails czf - -C /app/storage . >"$work/storage.tar.gz" ||
     { rm -rf "$work"; die "could not copy the storage volume"; }
-  env_get CHATWOOT_VERSION >"$work/version"
-  (cd "$work" && sha256 database.dump storage.tar.gz >SHA256SUMS)
+  dc exec -T redis sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning SAVE >/dev/null && cat /data/dump.rdb' >"$work/redis.rdb" &&
+    test -s "$work/redis.rdb" ||
+    { rm -rf "$work"; die "could not copy Redis (is the redis service running? docker compose ps)"; }
+  env_get CHATWOOT_VERSION >"$work/version" && test -s "$work/version" ||
+    { rm -rf "$work"; die "could not record the version"; }
+  # shellcheck disable=SC2086 # NOTE: BACKUP_FILES is a list of plain names.
+  (cd "$work" && sha256 $BACKUP_FILES >SHA256SUMS) || { rm -rf "$work"; die "could not checksum the backup"; }
   final="$dir/chatwoot-$(date +%Y-%m-%d-%H%M%S).tar"
-  (umask 077 && tar cf "$final" -C "$work" database.dump storage.tar.gz version SHA256SUMS)
+  # shellcheck disable=SC2086
+  (umask 077 && tar cf "$final" -C "$work" $BACKUP_FILES SHA256SUMS) &&
+    tar tf "$final" >/dev/null ||
+    { rm -rf "$work" "$final"; die "could not write $final (is the disk full?)"; }
   rm -rf "$work"
   say "backup: $final"
   say "copy it, and a protected copy of $DIR/.env, off this server"
@@ -496,34 +507,36 @@ do_backup() {
 cmd_backup() {
   in_dir
   check_docker
-  step "backing up the database and the uploads"
+  step "backing up the database, the uploads and the queues"
   do_backup
 }
 
 # NOTE: unpacks FILE into WORK and checks it whole (checksums, gzip, the dump's table of contents)
-# before anything of the installation is touched.
+# before anything of the installation is touched. The dump is read by a throwaway container, so the
+# check works with the installation stopped.
 open_backup() {
   local file=$1 work=$2
-  tar xf "$file" -C "$work" database.dump storage.tar.gz version SHA256SUMS 2>/dev/null ||
-    die "$file is not a backup of this script"
+  # shellcheck disable=SC2086
+  tar xf "$file" -C "$work" $BACKUP_FILES SHA256SUMS 2>/dev/null || die "$file is not a backup of this script"
   (cd "$work" && sha256 -c SHA256SUMS >/dev/null 2>&1) || die "$file is damaged (checksums do not match): nothing was changed"
   gzip -t "$work/storage.tar.gz" 2>/dev/null || die "the uploads in $file are damaged: nothing was changed"
   # NOTE: docker compose directly, since dc() feeds stdin from /dev/null.
-  docker compose exec -T postgres pg_restore -l >/dev/null 2>&1 <"$work/database.dump" ||
+  docker compose run --rm --no-deps -T --entrypoint pg_restore postgres -l >/dev/null 2>&1 <"$work/database.dump" ||
     die "the database in $file is damaged: nothing was changed"
   check_tag "$(cat "$work/version")" "$(edition_of_tag "$(env_get CHATWOOT_VERSION)")"
 }
 
 # NOTE: puts the backup unpacked in WORK in place and starts the version it was taken from. The
 # database goes to a new name and the uploads to a new folder first, and only when both are whole
-# do they replace the live ones, so a failure on the way leaves the installation as it was. Redis is
-# emptied: its queues and caches belong to a later moment than the backup, and a job queued after it
-# (deleting an inbox, say) would act on the restored data.
+# do they replace the live ones, so a failure on the way leaves the installation as it was. Redis
+# goes back to the snapshot of the same moment: its queues and caches must match the database, so a
+# job queued later (deleting an inbox, say) does not act on the restored data, and a job queued
+# before (a reply waiting to be sent) is not lost.
 restore_from() {
   local work=$1 from
   from=$(cat "$work/version")
   ( CHATWOOT_VERSION=$from && export CHATWOOT_VERSION && pull_images ) || exit 1
-  dc stop rails sidekiq caddy
+  dc stop caddy rails sidekiq
   dc up -d --wait postgres redis
   step "restoring the database"
   dc exec -T postgres dropdb -U postgres --if-exists chatwoot_restore
@@ -549,7 +562,10 @@ restore_from() {
     find . -mindepth 1 -maxdepth 1 ! -name .restore-new ! -name .restore-old -exec mv {} .restore-old/ \;
     find .restore-new -mindepth 1 -maxdepth 1 -exec mv {} . \;
     rm -rf .restore-new .restore-old'
-  dc exec -T redis sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning FLUSHALL' >/dev/null
+  # NOTE: Redis is stopped first, or it writes its own state over the snapshot when it shuts down.
+  dc stop redis
+  docker compose run --rm --no-deps -T --entrypoint sh redis -c 'cat >/data/dump.rdb.new && mv /data/dump.rdb.new /data/dump.rdb' \
+    <"$work/redis.rdb" || die "could not restore Redis: the database and the uploads are restored; run the restore again"
   env_set CHATWOOT_VERSION "$from"
   step "starting $from"
   start && health && check_running "$(env_get CHATWOOT_IMAGE):$from" ||
@@ -572,7 +588,7 @@ cmd_restore() {
     say "the backup is of $from and this installation runs $(env_get CHATWOOT_VERSION): the restore brings it back to $from, the version that wrote that database"
   if test -z "$YES"; then
     local answer
-    answer=$(ask "This replaces the database and the uploads of $DIR with $FILE. Type restore to continue: " --yes)
+    answer=$(ask "This replaces the database, the uploads and the queues of $DIR with $FILE. Type restore to continue: " --yes)
     test "$answer" = restore || die "nothing was changed"
   fi
   step "stopping Chatwoot"
@@ -583,6 +599,11 @@ cmd_restore() {
 schema_state() {
   dc exec -T postgres psql -U postgres -d chatwoot_production -Atc \
     'SELECT count(*) || max(version) FROM schema_migrations' 2>/dev/null
+}
+
+# NOTE: brings SERVICE up and waits for its healthcheck, without touching the others.
+up_one() {
+  dc up -d --wait --wait-timeout "${CHATWOOT_SH_WAIT:-900}" "$1"
 }
 
 cmd_update() {
@@ -615,8 +636,10 @@ cmd_update() {
   step "pulling $image:$VERSION"
   ( CHATWOOT_VERSION=$VERSION && export CHATWOOT_VERSION && pull_images ) || exit 1
 
-  step "stopping Rails and Sidekiq (Chatwoot is offline until $VERSION answers)"
-  dc stop rails sidekiq
+  # NOTE: Caddy stops with them and comes back only when the new version passed every check, so no
+  # request reaches a version that may still be rolled back.
+  step "stopping Chatwoot (offline until $VERSION answers)"
+  dc stop caddy rails sidekiq
   LAST_BACKUP=""
   if test -z "$NO_BACKUP"; then
     step "backing up before the update"
@@ -624,6 +647,8 @@ cmd_update() {
     out=$(do_backup) || { start || true; die "the backup failed, so nothing was updated; $current is running again"; }
     printf '%s\n' "$out"
     LAST_BACKUP=$(printf '%s\n' "$out" | sed -n 's/^backup: //p')
+    test -n "$LAST_BACKUP" && test -s "$LAST_BACKUP" ||
+      { start || true; die "the backup left no file, so nothing was updated; $current is running again"; }
   fi
   local before
   before=$(schema_state)
@@ -632,23 +657,35 @@ cmd_update() {
   write_compose compose.yaml
   env_set COMPOSE_SUM "$(file_sum compose.yaml)"
   env_set CHATWOOT_VERSION "$VERSION"
-  if start && health && check_running "$image:$VERSION"; then
-    say "updated from $current to $VERSION"
-    return 0
+  local worker_started=""
+  if up_one rails && health && test "$(running_ref rails)" = "$image:$VERSION"; then
+    worker_started=1
+    if up_one sidekiq && check_running "$image:$VERSION"; then
+      start || true
+      if health && check_running "$image:$VERSION"; then
+        say "updated from $current to $VERSION"
+        return 0
+      fi
+    fi
   fi
 
   step "$VERSION did not come up"
-  dc stop rails sidekiq
+  dc stop caddy rails sidekiq
   if test -n "$before" && test "$(schema_state)" = "$before"; then
     say "the database was not migrated: going back to $current"
     env_set CHATWOOT_VERSION "$current"
     start && health && check_running "$image:$current" ||
       die "neither $VERSION nor $current came up (docker compose logs rails)"
-    say "back on $current. Logs of the failed start: docker compose logs rails"
+    say "back on $current. Logs of the failed start: docker compose logs rails sidekiq"
     exit 1
   fi
+  # NOTE: once the new worker ran, it may have sent messages or called webhooks that a restore would
+  # replay from the restored queues, so that choice is left to a person.
+  if test -n "$worker_started"; then
+    die "$VERSION migrated the database and its worker started before the update failed: Chatwoot stays stopped. Read docker compose logs sidekiq, then either fix the cause and run the update to $VERSION again, or restore ${LAST_BACKUP:-your last backup} with chatwoot.sh restore (jobs the new worker already ran would run again)"
+  fi
   test -n "$LAST_BACKUP" ||
-    die "$VERSION migrated the database and failed, and there is no backup of before (--no-backup): Rails and Sidekiq stay stopped. Restore your last backup with chatwoot.sh restore, or fix the cause and run the update to $VERSION again"
+    die "$VERSION migrated the database and failed, and there is no backup of before (--no-backup): Chatwoot stays stopped. Restore your last backup with chatwoot.sh restore, or fix the cause and run the update to $VERSION again"
   say "$VERSION migrated the database before failing: restoring $LAST_BACKUP, taken with Chatwoot stopped, to go back to $current"
   local work
   work=$(mktemp -d)
