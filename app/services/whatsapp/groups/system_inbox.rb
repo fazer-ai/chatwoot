@@ -38,18 +38,20 @@ module Whatsapp::Groups::SystemInbox
   def row_for!(group_contact)
     Whatsapp::Groups::Replicas.forget(group_contact)
     inbox = for!(group_contact.account)
-    row = begin
-      ContactInbox.find_or_create_by!(contact_id: group_contact.id, inbox_id: inbox.id) do |created|
-        created.source_id = group_source_id(group_contact)
-      end
-    rescue ActiveRecord::RecordNotUnique
-      ContactInbox.find_by!(contact_id: group_contact.id, inbox_id: inbox.id)
+    readdress(group_row(group_contact, inbox) || create_row(group_contact, inbox), group_contact)
+  end
+
+  # In a savepoint, as find_or_create_by! took it: a row another process created first aborts only the insert.
+  def create_row(group_contact, inbox)
+    ContactInbox.transaction(requires_new: true) do
+      ContactInbox.create!(contact: group_contact, inbox: inbox, source_id: group_source_id(group_contact))
     end
-    readdress(row, group_contact)
+  rescue ActiveRecord::RecordNotUnique
+    group_row(group_contact, inbox) || raise
   end
 
   def readdress(row, group_contact)
-    return row if row.source_id.to_s.split('@').first&.match?(Whatsapp::Groups::SendAs::GROUP_ID)
+    return row if addresses_a_group?(row)
 
     source_id = group_source_id(group_contact)
     row.update!(source_id: source_id) if Whatsapp::Groups::SendAs.addresses_group?(group_contact, source_id)
@@ -57,12 +59,16 @@ module Whatsapp::Groups::SystemInbox
   end
 
   # Nil for a group that was never turned on anywhere.
-  def row_for(group_contact)
-    inbox = find(group_contact.account)
-    return if inbox.nil?
+  def row_for(group_contact) = (inbox = find(group_contact.account)) && group_row(group_contact, inbox)
 
-    ContactInbox.find_by(contact_id: group_contact.id, inbox_id: inbox.id)
+  # An install back from .177.1 or .156.1 can hold a second row of the group here, with a generated
+  # source id (#1097). The row that addresses the group is the group's, else the oldest: never
+  # whichever the database hands back first, which once readdressed collided with the group's own (#1160).
+  def group_row(group_contact, inbox)
+    ContactInbox.where(contact_id: group_contact.id, inbox_id: inbox.id).min_by { |row| [addresses_a_group?(row) ? 0 : 1, row.id] }
   end
+
+  def addresses_a_group?(row) = row.source_id.to_s.split('@').first&.match?(Whatsapp::Groups::SendAs::GROUP_ID)
 
   def system?(inbox) = inbox.present? && inbox.whatsapp_groups_system?
 
