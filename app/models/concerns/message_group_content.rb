@@ -56,6 +56,12 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     after_update_commit :spread_group_revoke, if: -> { @group_revoke }
   end
 
+  # Set by Messages::MessageBuilder, which writes every message a dashboard or API client creates. A
+  # `source_id` given there is the caller's word, not the provider's, so the row keeps its own text and
+  # never reads, fills or rewrites the group's shared content another inbox shows (#1158). A row joins it
+  # only when the provider delivers it.
+  attr_accessor :written_by_client
+
   # Written into a group replica by another of the account's numbers (Whatsapp::Groups::Replicas).
   def account_echo?
     incoming? && Whatsapp::Groups::Replicas.account_echo?(self)
@@ -74,9 +80,10 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   # A group message arriving in a replica, with the WhatsApp id it is shared by. Never a reaction,
   # which stays a row of its own, nor an activity line or a private note. Nor a placeholder for a
   # message the phone could not read, whose text is not the message's, nor a contact card: a share of
-  # several contacts is one row per card under the same WhatsApp id.
-  def group_content_shareable? # rubocop:disable Metrics/CyclomaticComplexity
-    return false if group_shared? || source_id.blank? || private? || activity?
+  # several contacts is one row per card under the same WhatsApp id. Nor a row a client wrote
+  # (`written_by_client`).
+  def group_content_shareable? # rubocop:disable Metrics/CyclomaticComplexity,Metrics/PerceivedComplexity
+    return false if written_by_client || group_shared? || source_id.blank? || private? || activity?
     return false if own_attribute?('is_reaction') || own_attribute?('is_unsupported') || contact_card?
 
     Whatsapp::Groups::Replicas.conversation?(conversation)

@@ -4,8 +4,7 @@ import { useStore } from 'vuex';
 import { useMapGetter } from 'dashboard/composables/store';
 import { useAlert, useAssignmentError } from 'dashboard/composables';
 import { useI18n } from 'vue-i18n';
-import { isAIAssigneeType } from 'dashboard/helper/agentHelper';
-import wootConstants from 'dashboard/constants/globals';
+import { isAIOwnedPending } from 'dashboard/helper/groupConsolidation';
 
 import Banner from 'dashboard/components/ui/Banner.vue';
 
@@ -17,6 +16,12 @@ const props = defineProps({
   isOnPrivateNote: {
     type: Boolean,
     default: false,
+  },
+  // The replica picked under "Send as" in a WhatsApp group's consolidated view, with the state the
+  // replicas panel loaded for it: the bot that holds it is the one to take over (#1158).
+  sendingReplica: {
+    type: Object,
+    default: null,
   },
 });
 
@@ -46,15 +51,16 @@ const showSelfAssignBanner = computed(
     (!assignedAgent.value || assignedAgent.value.id !== currentUser.value?.id)
 );
 
-const showBotHandoffBanner = computed(
-  () =>
-    currentChat.value?.status === wootConstants.STATUS_TYPE.PENDING &&
-    isAIAssigneeType(currentChat.value?.meta?.assignee_type)
+const showBotHandoffBanner = computed(() =>
+  isAIOwnedPending(props.sendingReplica, currentChat.value)
 );
 
+// The panel's state names a replica's human assignee only, so a picked replica's bot goes by the
+// fallback name.
 const botAssigneeName = computed(
   () =>
-    assignedAgent.value?.name || t('CONVERSATION.BOT_HANDOFF_FALLBACK_ASSIGNEE')
+    (!props.sendingReplica && assignedAgent.value?.name) ||
+    t('CONVERSATION.BOT_HANDOFF_FALLBACK_ASSIGNEE')
 );
 
 const onClickSelfAssign = async () => {
@@ -66,8 +72,11 @@ const onClickSelfAssign = async () => {
   }
 };
 
+// Takes over the conversation the reply goes to. A replica picked under "Send as" is read again
+// with its siblings afterwards, since the lock reads the panel's state of it.
 const onClickBotHandoff = async () => {
-  const conversationId = currentChat.value.id;
+  const openedId = currentChat.value.id;
+  const conversationId = props.sendingReplica?.id ?? openedId;
   try {
     await selfAssignConversation(conversationId);
     store.commit('CHANGE_CONVERSATION_STATUS', {
@@ -76,6 +85,11 @@ const onClickBotHandoff = async () => {
       snoozedUntil: null,
     });
     useAlert(t('CONVERSATION.BOT_HANDOFF_SUCCESS'));
+    // A failed reload leaves the lock as it was until the panel loads again. The take-over itself
+    // went through.
+    if (props.sendingReplica) {
+      store.dispatch('fetchGroupReplicas', openedId).catch(() => {});
+    }
   } catch (error) {
     useAssignmentError(error, t('CONVERSATION.BOT_HANDOFF_ERROR'));
   }

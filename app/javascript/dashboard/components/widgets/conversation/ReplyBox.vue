@@ -13,7 +13,10 @@ import AttachmentPreview from 'dashboard/components/widgets/AttachmentsPreview.v
 import ReplyTopPanel from 'dashboard/components/widgets/WootWriter/ReplyTopPanel.vue';
 import GroupReplicaSendAs from './GroupReplicaSendAs.vue';
 import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
-import { setGroupReplicaTarget } from 'dashboard/helper/groupConsolidation';
+import {
+  isAIOwnedPending,
+  setGroupReplicaTarget,
+} from 'dashboard/helper/groupConsolidation';
 import { chatInboxId } from 'dashboard/helper/groupPerspective';
 import ReplyEmailHead from './ReplyEmailHead.vue';
 import ReplyBottomPanel from 'dashboard/components/widgets/WootWriter/ReplyBottomPanel.vue';
@@ -74,7 +77,6 @@ import {
 } from 'shared/helpers/FileHelper';
 import getUuid from 'widget/helpers/uuid';
 import { isInboxAdminInGroup } from 'dashboard/helper/phoneHelper';
-import { isAIAssigneeType } from 'dashboard/helper/agentHelper';
 import { getLastMessage } from 'dashboard/helper/conversationHelper';
 import { CONTENT_TYPES } from 'dashboard/components-next/message/constants';
 
@@ -425,11 +427,10 @@ export default {
       // so the raw body is enough to know whether the agent typed anything.
       return !!(this.message || '').trim();
     },
+    // Held by an agent bot or an assistant while pending, which leaves the editor on private notes: the
+    // conversation the reply goes to, the replica picked under "Send as" in a consolidated group (#1158).
     isAIOwnedPendingConversation() {
-      return (
-        this.currentChat?.status === wootConstants.STATUS_TYPE.PENDING &&
-        isAIAssigneeType(this.currentChat?.meta?.assignee_type)
-      );
+      return isAIOwnedPending(this.sendingReplica, this.currentChat);
     },
     inboxId() {
       return chatInboxId(this.currentChat);
@@ -1852,7 +1853,11 @@ export default {
 </script>
 
 <template>
-  <ReplyBoxBanner :message="message" :is-on-private-note="isOnPrivateNote" />
+  <ReplyBoxBanner
+    :message="message"
+    :is-on-private-note="isOnPrivateNote"
+    :sending-replica="sendingReplica"
+  />
   <div class="reply-box" :class="replyBoxClass">
     <ReplyTopPanel
       :mode="replyType"

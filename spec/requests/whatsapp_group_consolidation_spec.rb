@@ -220,6 +220,19 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
       expect(rows[replicas[1].display_id]).to include('reply_open' => false, 'group_reply_reason' => 'number_left')
     end
 
+    # Picked under "Send as", a replica pending with a bot locks the reply as it does when opened (#1158).
+    it 'says which replica a bot holds' do
+      bot = create(:agent_bot, account: account)
+      replicas[1].update_columns(status: Conversation.statuses[:pending], ai_assignee_type: 'AgentBot', assignee_agent_bot_id: bot.id) # rubocop:disable Rails/SkipsModelValidations
+      replicas[0].update!(assignee: agent)
+
+      get "#{base}/#{replicas[0].display_id}/group_replicas", params: { consolidated: true }, headers: headers, as: :json
+
+      rows = response.parsed_body['replicas'].index_by { |row| row['id'] }
+      expect(rows[replicas[1].display_id]).to include('status' => 'pending', 'assignee_type' => 'AgentBot')
+      expect(rows[replicas[0].display_id]).to include('assignee_type' => 'User')
+    end
+
     it 'marks every visible replica seen, and leaves the others alone' do
       group_message('M1', at: 1.minute.ago)
 
