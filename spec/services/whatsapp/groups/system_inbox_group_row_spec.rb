@@ -43,6 +43,27 @@ describe Whatsapp::Groups::SystemInbox do
     end
   end
 
+  # With no row addressing the group the oldest is read, whatever order the database hands them back in:
+  # here it hands back the newest first.
+  it 'reads the oldest of two rows that address no group' do
+    older = stray_row
+    stray_row
+    allow(ContactInbox).to receive(:where).and_wrap_original do |original, *args, **kwargs|
+      original.call(*args, **kwargs).reorder(id: :desc)
+    end
+
+    expect(described_class.row_for(group_contact)).to eq(older)
+  end
+
+  # A row that already addresses the group, server included, is the group's as it is: not rewritten.
+  it 'keeps a group row whose source id carries the server' do
+    with_server = ['120363000000000009', 'g.us'].join('@')
+    row = create(:contact_inbox, contact: group_contact, inbox: system_inbox, source_id: with_server)
+
+    expect(described_class.row_for!(group_contact)).to eq(row)
+    expect(row.reload.source_id).to eq(with_server)
+  end
+
   it 'gives the group id to a generated row when it is the group only row there' do
     row = stray_row
 
