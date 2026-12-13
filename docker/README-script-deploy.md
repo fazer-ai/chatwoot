@@ -64,7 +64,7 @@ bash chatwoot.sh update                                 # release mais nova da m
 bash chatwoot.sh update --version v4.20.3-fazer-ai.162  # uma release específica
 ```
 
-Antes de trocar a versão, o update baixa a imagem e faz um backup (`--no-backup` pula). As migrações rodam na subida do `rails`. Se a versão nova não fica saudável, o script volta sozinho para a anterior e sai com erro. Se a versão nova chegou a migrar o banco antes de falhar, o caminho seguro é o `restore` do backup que o próprio update acabou de tirar. Voltar para uma versão mais antiga exige `--yes`, porque o banco pode ter migrações que ela não conhece.
+O update baixa a imagem nova, para o `rails` e o `sidekiq` e só então faz o backup (`--no-backup` pula), então o backup é um ponto de volta exato: nada escreve no banco entre ele e a troca. O Chatwoot fica fora do ar do backup até a versão nova responder. As migrações rodam na subida do `rails`. Se a versão nova não fica saudável, o script volta sozinho e sai com erro: quando o banco não foi migrado, só troca a tag de volta, e quando foi, restaura o backup que acabou de tirar, que também devolve a versão anterior. Com `--no-backup` e o banco já migrado, ele deixa o `rails` e o `sidekiq` parados e diz o que fazer. Voltar para uma versão mais antiga exige `--yes`, porque o banco pode ter migrações que ela não conhece.
 
 ## Backup e restore
 
@@ -73,7 +73,9 @@ bash chatwoot.sh backup                 # grava ~/chatwoot-backups/chatwoot-<dat
 bash chatwoot.sh restore <arquivo.tar>  # pede confirmação; --yes pula
 ```
 
-O arquivo tem o banco (`pg_dump` no formato custom) e o volume `storage` (anexos e uploads), tirados com o app rodando. `--backup-dir` troca a pasta. O backup não leva o `.env`: guarde uma cópia protegida dele fora do servidor, porque sem o `SECRET_KEY_BASE` original os dados cifrados do banco não abrem. O restore para o app, recria o banco, troca o conteúdo do volume e sobe tudo de novo.
+O arquivo tem o banco (`pg_dump` no formato custom), o volume `storage` (anexos e uploads), a versão que rodava e os checksums dos dois. O `backup` avulso roda com o app no ar, então uma escrita no meio pode cair numa metade e não na outra. `--backup-dir` troca a pasta, e uma pasta criada pelo script nasce com modo 700. O backup não leva o `.env`: guarde uma cópia protegida dele fora do servidor, porque sem o `SECRET_KEY_BASE` original os dados cifrados do banco não abrem.
+
+O restore confere o arquivo inteiro antes de mexer em qualquer coisa (checksums, o gzip dos uploads e o índice do dump). Depois para o app, restaura o banco num nome novo e os uploads numa pasta nova, e só troca os dados vivos quando os dois deram certo. Ele esvazia o Redis, porque as filas e o cache dele são de depois do backup, e sobe a versão que gravou aquele banco, mesmo que a instalação esteja em outra.
 
 ## Chamadas de WhatsApp
 
@@ -92,7 +94,7 @@ Libere a mesma porta no firewall. Atrás de NAT, defina também `WAC_CALLS_PUBLI
 
 ## E-mail
 
-`MAILER_SENDER_EMAIL` e `RESEND_API_KEY`, ou as variáveis `SMTP_*`, vão no `.env` e chegam ao `rails` e ao `sidekiq`. Depois de editar o `.env`, rode `docker compose up -d` na pasta da instalação.
+`MAILER_SENDER_EMAIL` e `RESEND_API_KEY`, ou as variáveis `SMTP_*`, vão no `.env`. O `.env` inteiro chega ao `rails` e ao `sidekiq`, então vale o mesmo para qualquer outra variável do Chatwoot, e o que não estiver lá fica com o padrão do Chatwoot. Depois de editar o `.env`, rode `docker compose up -d` na pasta da instalação.
 
 ## Testes
 
