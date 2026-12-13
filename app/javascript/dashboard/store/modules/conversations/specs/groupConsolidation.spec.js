@@ -4,6 +4,8 @@ import {
   groupMutations,
   routeGroupMessage,
 } from '../groupConsolidation';
+import { mutations } from '..';
+import types from '../../../mutation-types';
 
 vi.mock('dashboard/api/inbox/conversation', () => ({
   default: { getConsolidatedGroupReplicas: vi.fn() },
@@ -213,5 +215,86 @@ describe('routeGroupMessage when the replicas panel did not load', () => {
     routeGroupMessage(state, { id: 9, conversation_id: 12, created_at: 3 });
 
     expect(open.messages.map(message => message.id)).toEqual([1, 2]);
+  });
+});
+
+// The replicas panel is read when it opens. An event about a picked replica's conversation keeps who
+// holds it and its status current, which the bot lock and the take-over banner read (#1158).
+describe('a replica changing hands while the consolidated view is open', () => {
+  const opened = () =>
+    chat(1, {
+      consolidatedReplicas: [
+        { id: 1, status: 'open', assignee_type: null, assignee: null },
+        {
+          id: 20,
+          status: 'pending',
+          assignee_type: 'AgentBot',
+          assignee: null,
+        },
+      ],
+    });
+
+  it('takes the new holder and status of the replica from the conversation event', () => {
+    const state = { allConversations: [opened()], selectedChatId: 1 };
+
+    mutations[types.UPDATE_CONVERSATION](state, {
+      id: 20,
+      status: 'open',
+      updated_at: 200,
+      meta: { assignee_type: 'User', assignee: { id: 9, name: 'Outra' } },
+    });
+
+    expect(state.allConversations[0].consolidatedReplicas[1]).toMatchObject({
+      status: 'open',
+      assignee_type: 'User',
+      assignee: { id: 9, name: 'Outra' },
+    });
+  });
+
+  it('locks again when a bot takes the replica back', () => {
+    const state = { allConversations: [opened()], selectedChatId: 1 };
+    state.allConversations[0].consolidatedReplicas[1] = {
+      id: 20,
+      status: 'open',
+      assignee_type: 'User',
+      assignee: { id: 9, name: 'Outra' },
+      updated_at: 200,
+    };
+
+    mutations[types.UPDATE_CONVERSATION](state, {
+      id: 20,
+      status: 'pending',
+      updated_at: 300,
+      meta: { assignee_type: 'AgentBot', assignee: { id: 3, name: 'Robô' } },
+    });
+
+    expect(state.allConversations[0].consolidatedReplicas[1]).toMatchObject({
+      status: 'pending',
+      assignee_type: 'AgentBot',
+      assignee: null,
+    });
+  });
+
+  it('ignores an event older than what it holds, as the conversation itself does', () => {
+    const state = { allConversations: [opened()], selectedChatId: 1 };
+    mutations[types.UPDATE_CONVERSATION](state, {
+      id: 20,
+      status: 'open',
+      updated_at: 300,
+      meta: { assignee_type: 'User', assignee: { id: 9, name: 'Outra' } },
+    });
+
+    mutations[types.UPDATE_CONVERSATION](state, {
+      id: 20,
+      status: 'pending',
+      updated_at: 250,
+      meta: { assignee_type: 'AgentBot', assignee: { id: 3, name: 'Robô' } },
+    });
+
+    expect(state.allConversations[0].consolidatedReplicas[1]).toMatchObject({
+      status: 'open',
+      assignee_type: 'User',
+      updated_at: 300,
+    });
   });
 });

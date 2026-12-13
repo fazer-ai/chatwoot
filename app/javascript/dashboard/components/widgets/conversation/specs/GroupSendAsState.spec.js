@@ -219,3 +219,73 @@ describe('the composer with a replica picked under Send as', () => {
     );
   });
 });
+
+// A replica held by an agent bot or an assistant while pending leaves the editor on private notes. In
+// the consolidated view that is the replica picked under "Send as", not the opened one (#1158).
+describe('the bot lock with a replica picked under Send as', () => {
+  const OPENED_FREE = {
+    id: 1,
+    status: 'open',
+    meta: { assignee_type: 'User' },
+  };
+  const OPENED_HELD = {
+    id: 1,
+    status: 'pending',
+    meta: { assignee_type: 'AgentBot' },
+  };
+  const PICKED_HELD = { id: 20, status: 'pending', assignee_type: 'AgentBot' };
+  const PICKED_ASSISTANT = {
+    id: 20,
+    status: 'pending',
+    assignee_type: 'Captain::Assistant',
+  };
+  const PICKED_FREE = { id: 20, status: 'pending', assignee_type: 'User' };
+
+  const composerFor = (currentChat, sendingReplica) =>
+    withComputed(
+      ReplyBox,
+      {
+        currentChat,
+        sendingReplica,
+        canReplyThroughSendingReplica: true,
+        isAWhatsAppChannel: true,
+        isAPIInbox: false,
+        isMetaMessageSendingDisabled: false,
+        isAnInstagramChannel: false,
+        replyType: 'reply',
+      },
+      [
+        'isAIOwnedPendingConversation',
+        'isWithinMessagingWindow',
+        'isInstagramReplyRestricted',
+        'canSendPublicReply',
+        'isPrivate',
+        'isOnPrivateNote',
+      ]
+    );
+
+  it('locks the reply when the picked replica is pending with a bot or an assistant, the opened one free', () => {
+    [PICKED_HELD, PICKED_ASSISTANT].forEach(picked => {
+      const composer = composerFor(OPENED_FREE, picked);
+      expect(composer.isAIOwnedPendingConversation).toBe(true);
+      expect(composer.canSendPublicReply).toBe(false);
+      expect(composer.isOnPrivateNote).toBe(true);
+    });
+  });
+
+  it('frees the reply when the picked replica has no bot, the opened one held', () => {
+    const composer = composerFor(OPENED_HELD, PICKED_FREE);
+    expect(composer.isAIOwnedPendingConversation).toBe(false);
+    expect(composer.canSendPublicReply).toBe(true);
+    expect(composer.isOnPrivateNote).toBe(false);
+  });
+
+  it('reads the opened conversation when nothing else is picked', () => {
+    expect(composerFor(OPENED_HELD, null).isAIOwnedPendingConversation).toBe(
+      true
+    );
+    expect(composerFor(OPENED_FREE, null).isAIOwnedPendingConversation).toBe(
+      false
+    );
+  });
+});

@@ -31,6 +31,8 @@ class Messages::MessageBuilder
 
   def perform
     @message = @conversation.messages.build(message_params)
+    # Its `source_id`, when the caller gave one, says nothing the provider confirmed (MessageGroupContent).
+    @message.written_by_client = true
     process_attachments
     process_emails
     # When the message has no quoted content, it will just be rendered as a regular message

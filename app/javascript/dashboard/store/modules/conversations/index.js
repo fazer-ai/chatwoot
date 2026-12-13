@@ -11,7 +11,11 @@ import wootConstants from 'dashboard/constants/globals';
 import { BUS_EVENTS } from '../../../../shared/constants/busEvents';
 import { emitter } from 'shared/helpers/mitt';
 import { CONTENT_TYPES } from 'dashboard/components-next/message/constants.js';
-import { groupMutations, routeGroupMessage } from './groupConsolidation';
+import {
+  groupMutations,
+  refreshReplicaSnapshots,
+  routeGroupMessage,
+} from './groupConsolidation';
 
 const state = {
   allConversations: [],
@@ -371,6 +375,7 @@ export const mutations = {
   },
 
   [types.UPDATE_CONVERSATION](_state, conversation) {
+    refreshReplicaSnapshots(_state, conversation);
     const { allConversations } = _state;
     const index = allConversations.findIndex(c => c.id === conversation.id);
 

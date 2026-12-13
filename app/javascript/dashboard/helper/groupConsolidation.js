@@ -8,6 +8,8 @@
 // snapshot and take its place.
 
 import { reactive } from 'vue';
+import wootConstants from 'dashboard/constants/globals';
+import { isAIAssigneeType } from 'dashboard/helper/agentHelper';
 
 const STATUS_RANK = { open: 0, pending: 1, snoozed: 2, resolved: 3 };
 
@@ -40,6 +42,21 @@ export const sendAsReplica = (chat, replicas = []) => {
   const id = sendAsReplicaId(chat, replicas);
   if (id == null || id === chat.id) return null;
   return replicas.find(replica => replica.id === id) || null;
+};
+
+// Whether the conversation a reply goes to is held, while pending, by an agent bot or an assistant,
+// which keeps the editor on private notes and offers to take it over (#1158): `replica`, the one
+// picked under "Send as" with the state the replicas panel loaded for it, when there is one, the
+// opened `chat` otherwise.
+export const isAIOwnedPending = (replica, chat) => {
+  const status = replica ? replica.status : chat?.status;
+  const assigneeType = replica
+    ? replica.assignee_type
+    : chat?.meta?.assignee_type;
+  return (
+    status === wootConstants.STATUS_TYPE.PENDING &&
+    isAIAssigneeType(assigneeType)
+  );
 };
 
 // The conversation a reaction to `message` is posted to. A private note's reaction stays on the
