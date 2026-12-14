@@ -65,7 +65,8 @@ module AutoAssignmentHandler
     return true if conversation_status_changed_to_resolved_or_snoozed?
     return false if assignee_agent_bot_id.present?
 
-    # run only if assignee is blank or doesn't have access to inbox
-    assignee.blank? || inbox.members.exclude?(assignee)
+    # run only if assignee is blank or doesn't have access to inbox. An administrator has access without being a
+    # member, so a conversation an administrator starts or takes keeps them.
+    assignee.blank? || !inbox.assignable_agent?(assignee)
   end
 end

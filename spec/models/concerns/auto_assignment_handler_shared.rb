@@ -26,6 +26,22 @@ shared_examples_for 'auto_assignment_handler' do
       expect(conversation.reload.assignee).to eq(agent)
     end
 
+    it 'keeps an administrator who is not an inbox member as the assignee of a conversation they start' do
+      administrator = create(:user, account: account, role: :administrator)
+      conversation = create(:conversation, account: account, contact: create(:contact, account: account), inbox: inbox,
+                                           assignee: administrator)
+
+      expect(conversation.reload.assignee).to eq(administrator)
+    end
+
+    it 'replaces an assignee who is neither an inbox member nor an administrator' do
+      outsider = create(:user, account: account, role: :agent)
+      conversation = create(:conversation, account: account, contact: create(:contact, account: account), inbox: inbox,
+                                           assignee: outsider)
+
+      expect(conversation.reload.assignee).to eq(agent)
+    end
+
     it 'will not auto assign agent if enable_auto_assignment is false' do
       inbox.update!(enable_auto_assignment: false)
 
