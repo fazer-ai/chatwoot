@@ -900,6 +900,13 @@ RSpec.describe Conversation do
       expect(conversation.ai_assignee).to be_nil
     end
 
+    it 'starts open, not pending, when created with a human assignee' do
+      agent = create(:user, account: bot_inbox.inbox.account)
+      conversation = create(:conversation, inbox: bot_inbox.inbox, assignee: agent)
+
+      expect(conversation.status).to eq('open')
+    end
+
     context 'with campaigns' do
       let(:user) { create(:user, account: bot_inbox.inbox.account) }
 
@@ -968,6 +975,13 @@ RSpec.describe Conversation do
 
     it 'does not set agent bot ownership' do
       expect(conversation.ai_assignee).to be_nil
+    end
+
+    it 'starts open when created with a human assignee' do
+      agent = create(:user, account: inbox.account)
+      conversation = create(:conversation, inbox: hook.inbox, assignee: agent)
+
+      expect(conversation.status).to eq('open')
     end
   end
 

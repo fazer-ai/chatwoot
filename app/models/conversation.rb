@@ -417,10 +417,15 @@ class Conversation < ApplicationRecord
     set_active_bot_conversation if campaign.sender_id.nil? && inbox.active_bot?
   end
 
+  # A conversation created with a person as its assignee (an agent starting it from the dashboard or the API) is
+  # that person's from the start: it stays open, the status a person works in, instead of pending, the bot's queue.
+  # Pending with a person assigned would be a state no one answers, since the bot does not reply over a person.
   def set_active_bot_conversation
+    return if assignee_id.present?
+
     # TODO: make this an inbox config instead of assuming bot conversations should start as pending
     self.status = :pending
-    return unless inbox.agent_bot_inbox&.active? && assignee_id.blank?
+    return unless inbox.agent_bot_inbox&.active?
 
     self.ai_assignee = inbox.agent_bot
   end
