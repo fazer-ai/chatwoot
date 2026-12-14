@@ -55,7 +55,7 @@ class AutoAssignment::AgentAssignmentService
     return false if bot_source.assignee_agent_bot_id.present?
 
     assignee = conversation.will_save_change_to_assignee_id? ? conversation.assignee : locked_conversation.assignee
-    assignee.blank? || locked_conversation.inbox.members.exclude?(assignee)
+    assignee.blank? || !locked_conversation.inbox.assignable_agent?(assignee)
   end
 
   def online_agent_ids

@@ -219,6 +219,12 @@ class Inbox < ApplicationRecord
     (account.users.where(id: members.select(:user_id)) + account.administrators).uniq
   end
 
+  # Whether one user is among #assignable_agents (the inbox's members and the account's administrators), without
+  # loading either list.
+  def assignable_agent?(user)
+    members.exists?(user.id) || account.administrators.exists?(user.id)
+  end
+
   def inbox_type
     channel.name
   end
