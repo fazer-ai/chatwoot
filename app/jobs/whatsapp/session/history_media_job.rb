@@ -81,6 +81,10 @@ class Whatsapp::Session::HistoryMediaJob < ApplicationJob
   # downloading the same head. A run that finds it taken leaves: the one working queues
   # its own continuation.
   RUN_TTL = BATCH_TIME + 5.minutes
+  # The two keys that say an inbox has files waiting: its queue and a rescan request. The
+  # other HISTORY_MEDIA_* keys (scheduled, running, rescan cursor, rescanned) match the same
+  # scan and are left out here.
+  STRANDED_KEY = /\AWHATSAPP::HISTORY_MEDIA(?:_REQUEUE)?::(\d+)\z/
 
   # Run by the minute sweep. A queue or a rescan request with no drain behind it is left by
   # a drain that could not be queued: the importer that tracked those files has finished,
@@ -89,12 +93,18 @@ class Whatsapp::Session::HistoryMediaJob < ApplicationJob
   #
   # The keys of an inbox that was deleted go here too: its jobs are discarded, so nothing
   # else would ever empty them.
+  #
+  # One pass over the keyspace, a thousand keys per call. With the default count of ten, two
+  # passes took about 12 thousand round trips on an instance of 60 thousand keys: close to two
+  # minutes from a worker on another host, holding a pooled connection the whole time, so the
+  # runs of one minute piled onto those of the next.
   def self.resume_stranded
-    ids = Redis::Alfred.with do |conn|
-      %w[HISTORY_MEDIA HISTORY_MEDIA_REQUEUE].flat_map do |name|
-        conn.scan_each(match: "WHATSAPP::#{name}::*").map { |key| key.split('::').last.to_i }
-      end
-    end.uniq
+    ids = []
+    Redis::Alfred.scan_each(match: 'WHATSAPP::HISTORY_MEDIA*', count: 1000) do |key|
+      id = key[STRANDED_KEY, 1]
+      ids << id.to_i if id
+    end
+    ids.uniq!
     inboxes = Inbox.where(id: ids).includes(:channel).to_a
     # An inbox with the fetch off keeps its queue for when it is turned back on, which
     # resumes it from the settings callback; waking it here would only spin a run a minute.
