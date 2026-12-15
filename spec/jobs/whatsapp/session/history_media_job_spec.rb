@@ -356,4 +356,49 @@ RSpec.describe Whatsapp::Session::HistoryMediaJob do
 
     expect(described_class).to have_been_enqueued.with(inbox).exactly(:twice)
   end
+
+  describe '.resume_stranded' do
+    let(:gone_id) { Inbox.maximum(:id).to_i + 1000 }
+
+    after do
+      Redis::Alfred.delete("WHATSAPP::HISTORY_MEDIA::#{gone_id}")
+      Redis::Alfred.delete("WHATSAPP::HISTORY_MEDIA_SCHEDULED::#{gone_id}")
+    end
+
+    it 'queues the drain of an inbox whose files wait with nothing behind them' do
+      queue_up(pending('WAIT1', 1.day.ago))
+
+      described_class.resume_stranded
+
+      expect(described_class).to have_been_enqueued.with(inbox).exactly(:once)
+    end
+
+    it 'queues the drain of an inbox that only has a rescan request' do
+      Redis::Alfred.set(described_class.requeue_key(inbox), '1')
+
+      described_class.resume_stranded
+
+      expect(described_class).to have_been_enqueued.with(inbox).exactly(:once)
+    end
+
+    # The bookkeeping keys share the prefix of the queue and must not read as files waiting.
+    it 'leaves alone an inbox that has only the bookkeeping keys' do
+      Redis::Alfred.set("WHATSAPP::HISTORY_MEDIA_REQUEUE_CURSOR::#{inbox.id}", '0')
+      Redis::Alfred.set(described_class.run_key(inbox), 'run')
+
+      described_class.resume_stranded
+
+      expect(described_class).not_to have_been_enqueued
+    end
+
+    it 'empties the keys of an inbox that no longer exists' do
+      Redis::Alfred.set("WHATSAPP::HISTORY_MEDIA::#{gone_id}", '1')
+      Redis::Alfred.set("WHATSAPP::HISTORY_MEDIA_SCHEDULED::#{gone_id}", '1')
+
+      described_class.resume_stranded
+
+      expect(Redis::Alfred.exists?("WHATSAPP::HISTORY_MEDIA::#{gone_id}")).to be(false)
+      expect(Redis::Alfred.exists?("WHATSAPP::HISTORY_MEDIA_SCHEDULED::#{gone_id}")).to be(false)
+    end
+  end
 end
