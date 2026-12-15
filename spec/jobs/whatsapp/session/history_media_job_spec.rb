@@ -356,4 +356,82 @@ RSpec.describe Whatsapp::Session::HistoryMediaJob do
 
     expect(described_class).to have_been_enqueued.with(inbox).exactly(:twice)
   end
+
+  describe '.resume_stranded' do
+    let(:gone_id) { Inbox.maximum(:id).to_i + 1000 }
+
+    after do
+      Redis::Alfred.delete("WHATSAPP::HISTORY_MEDIA::#{gone_id}")
+      Redis::Alfred.delete("WHATSAPP::HISTORY_MEDIA_SCHEDULED::#{gone_id}")
+    end
+
+    it 'queues the drain of an inbox whose files wait with nothing behind them' do
+      queue_up(pending('WAIT1', 1.day.ago))
+
+      described_class.resume_stranded
+
+      expect(described_class).to have_been_enqueued.with(inbox).exactly(:once)
+    end
+
+    it 'queues the drain of an inbox that only has a rescan request' do
+      Redis::Alfred.set(described_class.requeue_key(inbox), '1')
+
+      described_class.resume_stranded
+
+      expect(described_class).to have_been_enqueued.with(inbox).exactly(:once)
+    end
+
+    # The bookkeeping keys share the prefix of the queue and must not read as files waiting.
+    it 'leaves alone an inbox that has only the bookkeeping keys' do
+      Redis::Alfred.set("WHATSAPP::HISTORY_MEDIA_REQUEUE_CURSOR::#{inbox.id}", '0')
+      Redis::Alfred.set(described_class.run_key(inbox), 'run')
+
+      described_class.resume_stranded
+
+      expect(described_class).not_to have_been_enqueued
+    end
+
+    it 'empties the keys of an inbox that no longer exists' do
+      Redis::Alfred.set("WHATSAPP::HISTORY_MEDIA::#{gone_id}", '1')
+      Redis::Alfred.set("WHATSAPP::HISTORY_MEDIA_SCHEDULED::#{gone_id}", '1')
+
+      described_class.resume_stranded
+
+      expect(Redis::Alfred.exists?("WHATSAPP::HISTORY_MEDIA::#{gone_id}")).to be(false)
+      expect(Redis::Alfred.exists?("WHATSAPP::HISTORY_MEDIA_SCHEDULED::#{gone_id}")).to be(false)
+    end
+
+    # The sweep runs every minute from a worker that may sit on another host, so its cost is the
+    # number of round trips to Redis. With the default page of ten keys, an instance of 60
+    # thousand keys paid about 12 thousand of them per run, close to two minutes.
+    context 'when Redis holds thousands of unrelated keys' do
+      let(:unrelated) { Array.new(3000) { |index| "SPEC::SWEEP_UNRELATED::#{index}" } }
+
+      before do
+        Redis::Alfred.with { |conn| conn.mset(*unrelated.flat_map { |key| [key, '1'] }) }
+      end
+
+      after do
+        Redis::Alfred.with { |conn| conn.del(*unrelated) }
+      end
+
+      it 'finds the waiting inbox in a handful of round trips' do
+        queue_up(pending('WAIT2', 1.day.ago))
+        pages = 0
+        # $alfred is a MockRedis in test, and each page of a scan is one call to the #scan of
+        # its database, an object the pool builds and never hands out.
+        # rubocop:disable RSpec/AnyInstance
+        allow_any_instance_of(MockRedis::Database).to receive(:scan).and_wrap_original do |original, *args|
+          pages += 1
+          original.call(*args)
+        end
+        # rubocop:enable RSpec/AnyInstance
+
+        described_class.resume_stranded
+
+        expect(described_class).to have_been_enqueued.with(inbox).exactly(:once)
+        expect(pages).to be <= 10
+      end
+    end
+  end
 end
