@@ -380,16 +380,35 @@ class Whatsapp::IncomingMessageBaseService # rubocop:disable Metrics/ClassLength
     referral = normalize_cloud_referral(message)
     content_attrs[:referral] = referral if referral.present?
 
-    flow_response = message.dig(:interactive, :nfm_reply)
-    if flow_response.present?
-      content_attrs[:whatsapp_flow_response] = {
-        name: flow_response[:name],
-        body: flow_response[:body],
-        response_json: parse_flow_response_json(flow_response[:response_json])
-      }.compact
-    end
+    content_attrs[:button_reply] = button_reply_attributes(message)
+    content_attrs[:whatsapp_flow_response] = flow_response_attributes(message)
+    content_attrs.compact
+  end
 
-    content_attrs
+  def flow_response_attributes(message)
+    flow_response = message.dig(:interactive, :nfm_reply)
+    return if flow_response.blank?
+
+    {
+      name: flow_response[:name],
+      body: flow_response[:body],
+      response_json: parse_flow_response_json(flow_response[:response_json])
+    }.compact
+  end
+
+  # A tap on a button arrives with the title, which becomes the text, and an id the title alone
+  # cannot recover: the template quick reply's payload (the title itself when the template defines
+  # none), or the id of an interactive button or list row. A bot needs the id to tell a tap from
+  # a customer typing the same word.
+  def button_reply_attributes(message)
+    button = message[:button]
+    return { type: 'template_button', id: button[:payload], title: button[:text] }.compact if button.present?
+
+    reply = message.dig(:interactive, :button_reply)
+    return { type: 'interactive_button', id: reply[:id], title: reply[:title] }.compact if reply.present?
+
+    row = message.dig(:interactive, :list_reply)
+    { type: 'list_row', id: row[:id], title: row[:title] }.compact if row.present?
   end
 
   def update_contact_with_profile_name(contact_params)
