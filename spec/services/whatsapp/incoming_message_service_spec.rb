@@ -730,6 +730,83 @@ describe Whatsapp::IncomingMessageService do
       end
     end
 
+    context 'when a contact taps a button on a Cloud inbox' do
+      let!(:cloud_channel) do
+        create(:channel_whatsapp, provider: 'whatsapp_cloud', validate_provider_config: false, sync_templates: false)
+      end
+
+      def tap_params(message)
+        {
+          'contacts' => [{ 'profile' => { 'name' => 'Contato Teste' }, 'wa_id' => '2423423243' }],
+          'messages' => [{ 'from' => '2423423243', 'id' => "wamid.#{SecureRandom.hex(4)}", 'timestamp' => '1633034394' }.merge(message)]
+        }.with_indifferent_access
+      end
+
+      def last_message
+        cloud_channel.inbox.messages.last
+      end
+
+      it 'records a template quick reply with its payload, keeping the title as the text' do
+        described_class.new(inbox: cloud_channel.inbox,
+                            params: tap_params('type' => 'button',
+                                               'button' => { 'payload' => 'confirm-appointment', 'text' => 'Confirmo' })).perform
+
+        expect(last_message.content).to eq('Confirmo')
+        expect(last_message.content_attributes['button_reply'])
+          .to eq('type' => 'template_button', 'id' => 'confirm-appointment', 'title' => 'Confirmo')
+      end
+
+      it 'records an interactive button with its id' do
+        described_class.new(inbox: cloud_channel.inbox,
+                            params: tap_params('type' => 'interactive',
+                                               'interactive' => { 'type' => 'button_reply',
+                                                                  'button_reply' => { 'id' => 'btn-2', 'title' => 'Remarcar' } })).perform
+
+        expect(last_message.content_attributes['button_reply'])
+          .to eq('type' => 'interactive_button', 'id' => 'btn-2', 'title' => 'Remarcar')
+      end
+
+      it 'records a list row with its id and title, not its description' do
+        described_class.new(inbox: cloud_channel.inbox,
+                            params: tap_params('type' => 'interactive',
+                                               'interactive' => { 'type' => 'list_reply',
+                                                                  'list_reply' => { 'id' => 'row-9', 'title' => 'Nota 9',
+                                                                                    'description' => 'Muito bom' } })).perform
+
+        expect(last_message.content).to eq('Nota 9')
+        expect(last_message.content_attributes['button_reply'])
+          .to eq('type' => 'list_row', 'id' => 'row-9', 'title' => 'Nota 9')
+      end
+
+      it 'keeps the tap and the quoted message together' do
+        described_class.new(inbox: cloud_channel.inbox, params: tap_params('type' => 'text', 'text' => { 'body' => 'Oi' })).perform
+        quoted = create(:message, conversation: last_message.conversation, inbox: cloud_channel.inbox,
+                                  message_type: :outgoing, source_id: 'wamid.reminder')
+        described_class.new(inbox: cloud_channel.inbox,
+                            params: tap_params('type' => 'button', 'context' => { 'id' => 'wamid.reminder' },
+                                               'button' => { 'payload' => 'Confirmo', 'text' => 'Confirmo' })).perform
+
+        expect(last_message.content_attributes['button_reply']['id']).to eq('Confirmo')
+        expect(last_message.content_attributes['in_reply_to_external_id']).to eq('wamid.reminder')
+        expect(last_message.content_attributes['in_reply_to']).to eq(quoted.id)
+      end
+
+      it 'does not mark typed text as a tap' do
+        described_class.new(inbox: cloud_channel.inbox,
+                            params: tap_params('type' => 'text', 'text' => { 'body' => 'Confirmo' })).perform
+
+        expect(last_message.content_attributes).not_to have_key('button_reply')
+      end
+
+      it 'sends the tap to webhooks and agent bots in the message payload' do
+        described_class.new(inbox: cloud_channel.inbox,
+                            params: tap_params('type' => 'button',
+                                               'button' => { 'payload' => 'confirm-appointment', 'text' => 'Confirmo' })).perform
+
+        expect(last_message.webhook_data[:content_attributes]['button_reply']['id']).to eq('confirm-appointment')
+      end
+    end
+
     context 'when valid attachment message params' do
       it 'creates appropriate conversations, message and contacts' do
         stub_request(:get, whatsapp_channel.media_url('b1c68f38-8734-4ad3-b4a1-ef0c10d683')).to_return(
