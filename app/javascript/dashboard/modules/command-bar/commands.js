@@ -5,12 +5,14 @@ import { emitter } from 'shared/helpers/mitt';
 import {
   CMD_BULK_ACTION_SNOOZE_CONVERSATION,
   CMD_MUTE_CONVERSATION,
+  CMD_PIN_CONVERSATION,
   CMD_REOPEN_CONVERSATION,
   CMD_RESOLVE_CONVERSATION,
   CMD_SEND_TRANSCRIPT,
   CMD_SNOOZE_CONVERSATION,
   CMD_SNOOZE_NOTIFICATION,
   CMD_UNMUTE_CONVERSATION,
+  CMD_UNPIN_CONVERSATION,
 } from 'dashboard/helper/commandbar/events';
 
 const SNOOZE_OPTIONS = wootConstants.SNOOZE_OPTIONS;
@@ -141,4 +143,20 @@ export const MUTE_ACTION = {
   section: SECTION_CONVERSATION,
   icon: 'i-lucide-volume-x',
   run: () => emitter.emit(CMD_MUTE_CONVERSATION),
+};
+
+export const PIN_ACTION = {
+  id: 'pin_conversation',
+  title: 'COMMAND_BAR.COMMANDS.PIN_CONVERSATION',
+  section: SECTION_CONVERSATION,
+  icon: 'i-lucide-pin',
+  run: () => emitter.emit(CMD_PIN_CONVERSATION),
+};
+
+export const UNPIN_ACTION = {
+  id: 'unpin_conversation',
+  title: 'COMMAND_BAR.COMMANDS.UNPIN_CONVERSATION',
+  section: SECTION_CONVERSATION,
+  icon: 'i-lucide-pin-off',
+  run: () => emitter.emit(CMD_UNPIN_CONVERSATION),
 };

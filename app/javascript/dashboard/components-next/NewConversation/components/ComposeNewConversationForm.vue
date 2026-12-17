@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, provide } from 'vue';
 import { useVuelidate } from '@vuelidate/core';
 import { required, requiredIf } from '@vuelidate/validators';
 import { INBOX_TYPES, isVoiceCallEnabled } from 'dashboard/helper/inbox';
@@ -8,6 +8,7 @@ import {
   getEffectiveChannelType,
   stripUnsupportedMarkdown,
 } from 'dashboard/helper/editorHelper';
+import { adaptCannedResponse } from 'dashboard/helper/cannedResponseHelper';
 import {
   buildContactableInboxesList,
   prepareNewMessagePayload,
@@ -102,6 +103,13 @@ const whatsappMessageTemplates = computed(() =>
 );
 
 const inboxChannelType = computed(() => props.targetInbox?.channelType || '');
+
+const attachmentChannel = computed(() =>
+  inboxTypes.value.isEmailOrWebWidget
+    ? { channelType: inboxChannelType.value }
+    : null
+);
+provide('attachmentChannel', attachmentChannel);
 
 const voiceCallEnabled = computed(() => isVoiceCallEnabled(props.targetInbox));
 
@@ -271,6 +279,23 @@ const handleAttachFile = files => {
   state.attachedFiles = files;
 };
 
+const attachCannedFiles = response => {
+  if (!attachmentChannel.value) return;
+
+  const { attachments } = adaptCannedResponse(
+    response,
+    attachmentChannel.value
+  );
+  state.attachedFiles = [
+    ...state.attachedFiles,
+    ...attachments.map(file => ({
+      resource: { ...file, id: file.signed_id },
+      thumb: file.file_url,
+      blobSignedId: file.signed_id,
+    })),
+  ];
+};
+
 const clearForm = () => {
   copilot.reset(false);
   Object.assign(state, {
@@ -420,6 +445,7 @@ useKeyboardEvents({
         :channel-type="inboxChannelType"
         :medium="targetInbox?.medium || ''"
         :copilot="copilot"
+        @attach-canned-files="attachCannedFiles"
       />
 
       <AttachmentPreviews
@@ -434,7 +460,7 @@ useKeyboardEvents({
       :is-generating-content="copilot.isButtonDisabled.value"
       class="h-[3.25rem] !px-4 !py-2"
       @submit="onSubmitCopilotReply"
-      @cancel="copilot.reset"
+      @cancel="() => copilot.reset()"
     />
     <ActionButtons
       v-else

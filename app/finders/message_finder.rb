@@ -14,10 +14,24 @@ class MessageFinder
   end
 
   def perform
-    current_messages
+    page = current_messages.to_a
+    Message.preload_payload(page, available_records: conversation_records(page)) if page.any?
+    page
   end
 
   private
+
+  # The preloader reuses these records instead of querying them. A contact's payload reads its account.
+  # A record can be missing while its async deletion still runs.
+  def conversation_records(page)
+    records = [@conversation.inbox]
+    records.push(@conversation.contact, @conversation.account) if page.any? { |message| sent_by_conversation_contact?(message) }
+    records.compact
+  end
+
+  def sent_by_conversation_contact?(message)
+    message.sender_type == 'Contact' && message.sender_id == @conversation.contact_id
+  end
 
   def conversation_messages
     @conversation.messages.includes(:attachments, :sent_via_inbox, :sender, sender: { avatar_attachment: [:blob] },
@@ -152,4 +166,3 @@ class MessageFinder
 end
 
 MessageFinder.prepend(MessageFinder::GroupConsolidation)
-MessageFinder.prepend_mod_with('MessageFinder')

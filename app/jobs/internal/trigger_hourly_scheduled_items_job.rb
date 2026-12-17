@@ -3,6 +3,7 @@ class Internal::TriggerHourlyScheduledItemsJob < ApplicationJob
 
   def perform
     Channels::Whatsapp::HealthSyncSchedulerJob.perform_later
+    Internal::RecoverDataExportsJob.perform_later
     enqueue_group_upgrade if Whatsapp::Session::Registry.groups_enabled?
     # What a system conversation of a group moved to replicas received after the move.
     Whatsapp::Groups::ReplicaCatchUpJob.perform_later

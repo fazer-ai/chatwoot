@@ -14,6 +14,7 @@ describe Whatsapp::GraphRequestOptions do
       app/services/whatsapp/incoming_message_whatsapp_cloud_service.rb
       app/services/whatsapp/business_profile_service.rb
       app/services/whatsapp/providers/whatsapp_cloud_contact_info_request_service.rb
+      app/services/whatsapp/cloud_template_sync_service.rb
     ]
   end
 
@@ -35,6 +36,9 @@ describe Whatsapp::GraphRequestOptions do
       # three. It is also the one file a scan for `HTTParty.<verb>(` cannot see, because it dispatches
       # the verb -- which is why this check looks for the string and not for the call shape.
       'app/services/whatsapp/session/backends/uazapi/client.rb' => 'uazapi session client, ceilings already set per axis',
+      # Upstream's (4.21.0), and already bounded: its own 5s REQUEST_TIMEOUT_SECONDS, chosen because
+      # it runs inside the webhook job. Left as upstream wrote it rather than swapped for ours.
+      'app/services/whatsapp/messaging_account_access_service.rb' => 'upstream Graph check with its own 5s ceiling',
       # Upstream's Enterprise code, which the fork neither modifies nor patches: its Graph calls
       # carry whatever options upstream gives them.
       'enterprise/app/services/enterprise/whatsapp/providers/whatsapp_cloud_service.rb' => 'upstream Enterprise, not ours to change',
@@ -109,11 +113,13 @@ describe Whatsapp::GraphRequestOptions do
       # on the way in.
       'app/services/whatsapp/facebook_api_client.rb' => 17,
       'app/services/whatsapp/health_service.rb' => 1,
-      # Six rather than ten: the five sends now go through `post_outgoing`, which is the single
+      # Five rather than ten: the five sends now go through `post_outgoing`, which is the single
       # HTTParty call on the outgoing path and carries the ceiling for all of them. That
       # indirection is what fazer-ai/chatwoot#605 needed, and collapsing five inspected calls into
-      # one is the count moving for a reason, not a call losing its ceiling.
-      'app/services/whatsapp/providers/whatsapp_cloud_service.rb' => 6,
+      # one is the count moving for a reason, not a call losing its ceiling. The template read
+      # moved out to Whatsapp::CloudTemplateSyncService in upstream 4.21.0, and is counted there.
+      'app/services/whatsapp/providers/whatsapp_cloud_service.rb' => 5,
+      'app/services/whatsapp/cloud_template_sync_service.rb' => 1,
       'app/services/whatsapp/business_management_token_validation_service.rb' => 2,
       'app/services/whatsapp/csat_template_service.rb' => 3,
       'app/services/whatsapp/incoming_message_whatsapp_cloud_service.rb' => 1,

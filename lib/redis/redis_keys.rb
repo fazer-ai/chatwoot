@@ -103,6 +103,8 @@ module Redis::RedisKeys
   # The arrival of a placeholder whose rules were evaluated with those claims written, which is what says
   # a later recovery of that row may evaluate them again.
   AUTOMATION_MESSAGE_ARRIVAL_TRACKED = 'AUTOMATION_MESSAGE_ARRIVAL_TRACKED::%<message_id>d'.freeze
+  # Holds back re-checking a token that cannot send through a Messaging account.
+  WHATSAPP_MESSAGING_ACCOUNT_DENIED = 'WHATSAPP_MESSAGING_ACCOUNT_DENIED::%<channel_id>s::%<access_digest>s'.freeze
 
   ## Sempahores / Locks
   # We don't want to process messages from the same sender concurrently to prevent creating double conversations

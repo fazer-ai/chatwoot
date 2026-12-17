@@ -42,23 +42,22 @@ class AutomationRule < ApplicationRecord
   has_many_attached :files
 
   include AutomationRules::InboxOperatorAliases::Stored
+  include AutomationRuleForkValidations
 
   validate :json_conditions_format
-  validate :group_type_condition_values
   validate :captain_conditions_feature
   validate :captain_conditions_operator
   validate :captain_conditions_description
   validate :json_actions_format
+  # Only on action changes, so a rule whose WhatsApp inbox was deleted can still be deactivated or edited.
+  validate :whatsapp_template_actions_format, if: :actions_changed?
   validate :query_operator_presence
   validate :query_operator_value
-  validate :scheduled_message_params
-  validate :interactive_list_params
   validates :account_id, presence: true
   validates :execution_delay, numericality: { only_integer: true, in: EXECUTION_DELAY_RANGE }, allow_nil: true
   validates :execution_delay_trigger, inclusion: { in: EXECUTION_DELAY_TRIGGERS }, allow_nil: true
   validate :execution_delay_supported_conditions
   validate :execution_delay_supported_event
-  validate :execution_delay_trigger_supported_event
 
   after_update_commit :reauthorized!, if: -> { saved_change_to_conditions? }
   # Discard rows armed under the old definition; they re-arm on the next matching event.
@@ -75,7 +74,7 @@ class AutomationRule < ApplicationRecord
     %w[send_message add_label remove_label send_email_to_team assign_team assign_agent remove_assigned_agent
        remove_assigned_team send_webhook_event mute_conversation send_attachment change_status resolve_conversation
        open_conversation pending_conversation snooze_conversation change_priority send_email_transcript
-       add_private_note create_scheduled_message remove_custom_attribute send_interactive_list].freeze
+       add_private_note create_scheduled_message remove_custom_attribute send_interactive_list send_whatsapp_template].freeze
   end
 
   # The wait is measured from the conversation's last activity instead of from a status change.
@@ -158,10 +157,54 @@ class AutomationRule < ApplicationRecord
     errors.add(:actions, "Automation actions #{actions.join(',')} not supported.") if actions.any?
   end
 
-  def group_type_condition_values
-    return if AutomationRules::GroupTypeCondition.valid?(conditions, event_name, account)
+  def whatsapp_template_actions_format
+    template_actions = actions.select { |obj| obj['action_name'] == 'send_whatsapp_template' }
+    return if template_actions.all? { |obj| whatsapp_template_params?(obj['action_params']) }
 
-    errors.add(:conditions, AutomationRules::GroupTypeCondition::ERROR)
+    errors.add(:actions, 'WhatsApp template actions need a WhatsApp inbox, a template and its message.')
+  end
+
+  def whatsapp_template_params?(action_params)
+    params = action_params.is_a?(Array) && action_params.first
+    return false unless params.is_a?(Hash) && params['content'].present? && params['inbox_id'].is_a?(Integer)
+
+    channel = account.inboxes.find_by(id: params['inbox_id'], channel_type: 'Channel::Whatsapp')&.channel
+    channel.present? && whatsapp_template_complete?(channel, params['template_params'])
+  end
+
+  def whatsapp_template_complete?(channel, template)
+    return false unless template.is_a?(Hash)
+
+    processed_params = template['processed_params'] || {}
+    approved = approved_whatsapp_template(channel, template)
+    processed_params.is_a?(Hash) && approved.present? && whatsapp_template_values_filled?(approved['components'] || [], processed_params)
+  end
+
+  # Matches the send path's lookup, so a rule saves only when its template can actually be sent.
+  def approved_whatsapp_template(channel, template)
+    channel.message_templates.find do |candidate|
+      candidate['name'] == template['name'] && candidate['status'].to_s.casecmp?('approved') &&
+        candidate['language'].to_s.casecmp?(template['language'].to_s)
+    end
+  end
+
+  def whatsapp_template_values_filled?(components, processed_params)
+    body = components.find { |component| component['type'] == 'BODY' }
+    header = components.find { |component| component['type'] == 'HEADER' }
+    header_keys = %w[IMAGE VIDEO DOCUMENT].include?(header&.dig('format')) ? %w[media_url media_type] : whatsapp_variables(header)
+
+    whatsapp_values_present?(processed_params['body'], whatsapp_variables(body)) &&
+      whatsapp_values_present?(processed_params['header'], header_keys)
+  end
+
+  def whatsapp_variables(component)
+    component&.dig('text').to_s.scan(/{{([^}]+)}}/).flatten.map(&:strip).uniq
+  end
+
+  def whatsapp_values_present?(values, keys)
+    return true if keys.empty?
+
+    values.is_a?(Hash) && keys.all? { |key| values[key].present? }
   end
 
   def query_operator_presence
@@ -211,15 +254,6 @@ class AutomationRule < ApplicationRecord
     errors.add(:execution_delay, 'only supports status and inbox conditions for conversation-level events.')
   end
 
-  # The trigger describes how a wait is anchored, so it means nothing without a wait, and inactivity
-  # is about the conversation rather than about a message.
-  def execution_delay_trigger_supported_event
-    return if execution_delay_trigger.blank?
-
-    errors.add(:execution_delay_trigger, 'requires an execution delay.') if execution_delay.blank?
-    errors.add(:execution_delay_trigger, 'is only supported for conversation_updated rules.') if event_name != 'conversation_updated'
-  end
-
   # Deactivating counts: without it a rule turned off and back on before its due time would still
   # run the actions the admin turned it off to stop.
   def execution_config_changed?
@@ -241,47 +275,6 @@ class AutomationRule < ApplicationRecord
 
     operator = query_operator.upcase
     errors.add(:conditions, 'Query operator must be either "AND" or "OR"') unless %w[AND OR].include?(operator)
-  end
-
-  def scheduled_message_params
-    return if actions.blank?
-
-    actions.each do |action|
-      next unless action['action_name'] == 'create_scheduled_message'
-
-      validate_scheduled_message_action(action)
-    end
-  end
-
-  def validate_scheduled_message_action(action)
-    params = action['action_params']&.first || {}
-    delay_minutes = params['delay_minutes'].to_i
-
-    unless delay_minutes.between?(1, MAX_SCHEDULED_MESSAGE_DELAY_MINUTES)
-      errors.add(:actions, I18n.t('errors.automation.scheduled_message.delay_out_of_range'))
-    end
-
-    has_content = params['content'].present?
-    has_attachment = params['blob_id'].present?
-    has_template = params['template_params'].present?
-    return if has_content || has_attachment || has_template
-
-    errors.add(:actions, I18n.t('errors.automation.scheduled_message.content_attachment_or_template_required'))
-  end
-
-  # A list saved before a check existed stays as it is until the admin edits it, so the rule can still
-  # be turned off or have its other fields changed.
-  def interactive_list_params
-    return if actions.blank?
-
-    saved = new_record? ? [] : Array(actions_was)
-    actions.each do |action|
-      next unless action['action_name'] == 'send_interactive_list'
-      next if saved.include?(action)
-
-      error = AutomationRules::InteractiveListParams.new(action['action_params']).error
-      errors.add(:actions, I18n.t("errors.automation.interactive_list.#{error}")) if error
-    end
   end
 end
 

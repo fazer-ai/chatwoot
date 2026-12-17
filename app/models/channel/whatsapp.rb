@@ -31,6 +31,7 @@
 class Channel::Whatsapp < ApplicationRecord # rubocop:disable Metrics/ClassLength
   include Channelable
   include Reauthorizable
+  include WhatsappMessagingAccount
   # Session providers (native, uazapi) answer through this module; every override falls
   # back to `super` for the cloud and legacy providers.
   prepend Whatsapp::Session::ChannelExtension

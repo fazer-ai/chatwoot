@@ -401,4 +401,5 @@ Rails/SaveBang:
     - Stripe::InvoiceItem
     - Shopify::PendingInstallation
     - Instagram::PendingConnection
+    - ActionDispatch::TestRequest
     - FactoryBot

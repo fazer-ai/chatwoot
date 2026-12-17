@@ -8,6 +8,7 @@ import InboxName from '../InboxName.vue';
 import GroupReplicaLinks from './GroupReplicaLinks.vue';
 import GroupReplicasPanel from './GroupReplicasPanel.vue';
 import { isConsolidatedChat } from 'dashboard/store/modules/conversations/groupConsolidation';
+import UnverifiedVisitorBadge from 'dashboard/components-next/Conversation/UnverifiedVisitorBadge.vue';
 import MoreActions from './MoreActions.vue';
 import Avatar from 'next/avatar/Avatar.vue';
 import SLACardLabel from './components/SLACardLabel.vue';
@@ -16,6 +17,7 @@ import wootConstants from 'dashboard/constants/globals';
 import { conversationListPageURL } from 'dashboard/helper/URLHelper';
 import { snoozedReopenTime } from 'dashboard/helper/snoozeHelpers';
 import { useInbox } from 'dashboard/composables/useInbox';
+import { useSessionVerification } from 'dashboard/composables/useSessionVerification';
 import { useAlert } from 'dashboard/composables';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from 'shared/helpers/clipboard';
@@ -37,12 +39,10 @@ const store = useStore();
 const route = useRoute();
 const conversationHeader = ref(null);
 const { width } = useElementSize(conversationHeader);
-const { isAWebWidgetInbox, isAnEmailChannel } = useInbox();
+const { isAnEmailChannel } = useInbox();
 
 const currentChat = computed(() => store.getters.getSelectedChat);
 const accountId = computed(() => store.getters.getCurrentAccountId);
-
-const chatMetadata = computed(() => props.chat.meta);
 
 const backButtonUrl = computed(() => {
   const {
@@ -65,12 +65,7 @@ const backButtonUrl = computed(() => {
   });
 });
 
-const isHMACVerified = computed(() => {
-  if (!isAWebWidgetInbox.value) {
-    return true;
-  }
-  return chatMetadata.value.hmac_verified;
-});
+const { isUnverifiedSession } = useSessionVerification(() => props.chat);
 
 const mailSubject = computed(() => {
   if (!isAnEmailChannel.value) return '';
@@ -159,13 +154,7 @@ const copyConversationId = async () => {
           >
             {{ currentContact.name }}
           </span>
-          <fluent-icon
-            v-if="!isHMACVerified"
-            v-tooltip="$t('CONVERSATION.UNVERIFIED_SESSION')"
-            size="14"
-            class="text-n-amber-10 my-0 mx-0 min-w-[14px] flex-shrink-0"
-            icon="warning"
-          />
+          <UnverifiedVisitorBadge v-if="isUnverifiedSession" />
         </div>
 
         <div

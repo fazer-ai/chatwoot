@@ -1,8 +1,6 @@
 <script setup>
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useToggle } from '@vueuse/core';
-import { vOnClickOutside } from '@vueuse/components';
 import { useUISettings } from 'dashboard/composables/useUISettings';
 import { useEmitter } from 'dashboard/composables/emitter';
 import {
@@ -13,12 +11,17 @@ import { useMapGetter, useStore } from 'dashboard/composables/store.js';
 import wootConstants from 'dashboard/constants/globals';
 import SelectMenu from 'dashboard/components-next/selectmenu/SelectMenu.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
+import Icon from 'dashboard/components-next/icon/Icon.vue';
+import {
+  DropdownBody,
+  DropdownContainer,
+  DropdownItem,
+  DropdownSection,
+  DropdownSeparator,
+} from 'dashboard/components-next/dropdown-menu/base';
+import { provideDropdownTeleport } from 'dashboard/components-next/dropdown-menu/base/provider';
 
-const props = defineProps({
-  isOnExpandedLayout: {
-    type: Boolean,
-    required: true,
-  },
+defineProps({
   // Inside a folder or an applied filter, status and group type are already decided by
   // the query itself, so offering them here would let the agent contradict the folder
   // they are standing in. Order is the one choice that stays theirs.
@@ -32,6 +35,9 @@ const emit = defineEmits(['changeFilter']);
 
 const store = useStore();
 const { t } = useI18n();
+const { SORT_BY_TYPE } = wootConstants;
+
+provideDropdownTeleport();
 
 const { updateUISettings } = useUISettings();
 
@@ -39,23 +45,12 @@ const chatStatusFilter = useMapGetter('getChatStatusFilter');
 const chatSortFilter = useMapGetter('getChatSortFilter');
 const chatGroupTypeFilter = useMapGetter('getChatGroupTypeFilter');
 
-const [showActionsDropdown, toggleDropdown] = useToggle();
-
-// Wider, not narrower. Narrowing it for the single-row case was the wrong instinct: with
-// only the sort row left, the label sits next to the longest value in the whole menu
-// ("Atividade mais recente primeiro"), and at w-72 the label truncated to "Orden...".
-const dropdownWidth = computed(() =>
-  props.showStatusFilter ? 'w-72' : 'w-[22rem]'
-);
-
 const currentStatusFilter = computed(() => {
   return chatStatusFilter.value || wootConstants.STATUS_TYPE.OPEN;
 });
 
 const currentSortBy = computed(() => {
-  return (
-    chatSortFilter.value || wootConstants.SORT_BY_TYPE.LAST_ACTIVITY_AT_DESC
-  );
+  return chatSortFilter.value || SORT_BY_TYPE.LAST_ACTIVITY_AT_DESC;
 });
 
 const currentGroupType = computed(() => chatGroupTypeFilter.value || '');
@@ -84,61 +79,92 @@ const chatStatusOptions = computed(() => [
 ]);
 
 const sortOptions = useMapGetter('getConversationSortOptions');
-const chatSortOptions = computed(() => [
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.last_activity_at_asc.TEXT'),
-    value: 'last_activity_at_asc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.last_activity_at_desc.TEXT'),
-    value: 'last_activity_at_desc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.last_message_at_desc.TEXT'),
-    value: 'last_message_at_desc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.last_message_at_asc.TEXT'),
-    value: 'last_message_at_asc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.created_at_desc.TEXT'),
-    value: 'created_at_desc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.created_at_asc.TEXT'),
-    value: 'created_at_asc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.unread.TEXT'),
-    value: 'unread',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.priority_desc.TEXT'),
-    value: 'priority_desc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.priority_asc.TEXT'),
-    value: 'priority_asc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.priority_desc_created_at_asc.TEXT'),
-    value: 'priority_desc_created_at_asc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.waiting_since_asc.TEXT'),
-    value: 'waiting_since_asc',
-  },
-  {
-    label: t('CHAT_LIST.SORT_ORDER_ITEMS.waiting_since_desc.TEXT'),
-    value: 'waiting_since_desc',
-  },
-]);
-const availableChatSortOptions = computed(() =>
-  chatSortOptions.value.filter(option =>
-    sortOptions.value.includes(option.value)
-  )
-);
+const chatSortSections = computed(() => {
+  const mostRecent = t('CHAT_LIST.SORT_MENU.ORDERS.MOST_RECENT');
+  const leastRecent = t('CHAT_LIST.SORT_MENU.ORDERS.LEAST_RECENT');
+
+  return [
+    {
+      title: t('CHAT_LIST.SORT_MENU.GROUPS.LAST_ACTIVITY'),
+      icon: 'i-lucide-activity',
+      options: [
+        { label: mostRecent, value: SORT_BY_TYPE.LAST_ACTIVITY_AT_DESC },
+        { label: leastRecent, value: SORT_BY_TYPE.LAST_ACTIVITY_AT_ASC },
+      ],
+    },
+    {
+      title: t('CHAT_LIST.SORT_MENU.GROUPS.LAST_MESSAGE'),
+      icon: 'i-lucide-message-square',
+      options: [
+        { label: mostRecent, value: SORT_BY_TYPE.LAST_MESSAGE_AT_DESC },
+        { label: leastRecent, value: SORT_BY_TYPE.LAST_MESSAGE_AT_ASC },
+      ],
+    },
+    {
+      title: t('CHAT_LIST.SORT_MENU.GROUPS.DATE_CREATED'),
+      icon: 'i-lucide-calendar',
+      options: [
+        {
+          label: t('CHAT_LIST.SORT_MENU.ORDERS.NEWEST_CONVERSATION'),
+          value: SORT_BY_TYPE.CREATED_AT_DESC,
+        },
+        {
+          label: t('CHAT_LIST.SORT_MENU.ORDERS.OLDEST_CONVERSATION'),
+          value: SORT_BY_TYPE.CREATED_AT_ASC,
+        },
+      ],
+    },
+    {
+      title: t('CHAT_LIST.SORT_MENU.GROUPS.PRIORITY'),
+      icon: 'i-lucide-signal-high',
+      options: [
+        {
+          label: t('CHAT_LIST.SORT_MENU.ORDERS.HIGHEST_PRIORITY'),
+          value: SORT_BY_TYPE.PRIORITY_DESC,
+        },
+        {
+          label: t('CHAT_LIST.SORT_MENU.ORDERS.LOWEST_PRIORITY'),
+          value: SORT_BY_TYPE.PRIORITY_ASC,
+        },
+        {
+          label: t('CHAT_LIST.SORT_MENU.ORDERS.PRIORITY_THEN_AGE'),
+          value: SORT_BY_TYPE.PRIORITY_DESC_CREATED_AT_ASC,
+        },
+      ],
+    },
+    {
+      title: t('CHAT_LIST.SORT_MENU.GROUPS.UNREAD_COUNT'),
+      icon: 'i-lucide-message-square-dot',
+      options: [
+        {
+          label: t('CHAT_LIST.SORT_MENU.ORDERS.HIGHEST_UNREAD'),
+          value: SORT_BY_TYPE.UNREAD,
+        },
+      ],
+    },
+    {
+      title: t('CHAT_LIST.SORT_MENU.GROUPS.PENDING_RESPONSE'),
+      icon: 'i-lucide-hourglass',
+      options: [
+        {
+          label: t('CHAT_LIST.SORT_MENU.ORDERS.LONGEST_WAITING'),
+          value: SORT_BY_TYPE.WAITING_SINCE_ASC,
+        },
+        {
+          label: t('CHAT_LIST.SORT_MENU.ORDERS.SHORTEST_WAITING'),
+          value: SORT_BY_TYPE.WAITING_SINCE_DESC,
+        },
+      ],
+    },
+  ]
+    .map(section => ({
+      ...section,
+      options: section.options.filter(option =>
+        sortOptions.value.includes(option.value)
+      ),
+    }))
+    .filter(section => section.options.length);
+});
 
 const chatGroupTypeOptions = computed(() => [
   { label: t('GROUP.FILTER.ALL'), value: '' },
@@ -146,22 +172,16 @@ const chatGroupTypeOptions = computed(() => [
   { label: t('GROUP.FILTER.GROUP'), value: 'group' },
 ]);
 
-const activeChatStatusLabel = computed(
-  () =>
-    chatStatusOptions.value.find(m => m.value === chatStatusFilter.value)
-      ?.label || ''
-);
-
-const activeChatSortLabel = computed(
-  () =>
-    chatSortOptions.value.find(m => m.value === chatSortFilter.value)?.label ||
-    ''
-);
-
 const activeGroupTypeLabel = computed(
   () =>
-    chatGroupTypeOptions.value.find(m => m.value === chatGroupTypeFilter.value)
+    chatGroupTypeOptions.value.find(m => m.value === currentGroupType.value)
       ?.label || t('GROUP.FILTER.ALL')
+);
+
+const activeChatStatusLabel = computed(
+  () =>
+    chatStatusOptions.value.find(m => m.value === currentStatusFilter.value)
+      ?.label || ''
 );
 
 const saveSelectedFilter = (type, value) => {
@@ -191,75 +211,94 @@ const handleGroupTypeChange = value => {
   store.dispatch('setChatGroupTypeFilter', value);
   saveSelectedFilter('group_type', value);
 };
+
 useEmitter(CMD_SWITCH_STATUS, handleStatusChange);
 useEmitter(CMD_SWITCH_SORT, handleSortChange);
 </script>
 
 <template>
-  <div class="relative flex">
-    <NextButton
-      v-tooltip.right="$t('CHAT_LIST.SORT_TOOLTIP_LABEL')"
-      icon="i-lucide-arrow-up-down"
-      slate
-      faded
-      xs
-      @click="toggleDropdown()"
-    />
-    <div
-      v-if="showActionsDropdown"
-      v-on-click-outside="() => toggleDropdown()"
-      class="mt-1 bg-n-alpha-3 backdrop-blur-[100px] border border-n-weak rounded-xl p-4 absolute z-40 top-full flex flex-col gap-4"
-      :class="{
-        [dropdownWidth]: true,
-        'ltr:left-0 rtl:right-0': !isOnExpandedLayout,
-        'ltr:right-0 rtl:left-0': isOnExpandedLayout,
-      }"
-    >
-      <div
+  <DropdownContainer class="shrink-0">
+    <template #trigger="{ isOpen, toggle }">
+      <NextButton
+        v-tooltip.right="t('CHAT_LIST.SORT_TOOLTIP_LABEL')"
+        :aria-label="t('CHAT_LIST.SORT_TOOLTIP_LABEL')"
+        :aria-expanded="isOpen"
+        icon="i-lucide-arrow-up-down"
+        slate
+        faded
+        xs
+        @click="toggle"
+      />
+    </template>
+    <DropdownBody class="w-72 [&>ul]:gap-0">
+      <li
         v-if="showStatusFilter"
-        class="flex items-center justify-between gap-2"
+        class="relative z-10 flex items-center justify-between gap-2 px-2 pb-1"
       >
-        <span class="text-sm truncate text-n-slate-12">
-          {{ $t('CHAT_LIST.CHAT_SORT.STATUS') }}
+        <span
+          class="flex items-center min-w-0 gap-1.5 text-xs font-medium leading-4 tracking-[0.2px] uppercase text-n-slate-10"
+        >
+          <Icon icon="i-lucide-circle-dot" class="size-3.5 shrink-0" />
+          <span class="truncate">{{ t('CHAT_LIST.CHAT_SORT.STATUS') }}</span>
         </span>
         <SelectMenu
-          :model-value="chatStatusFilter"
+          :model-value="currentStatusFilter"
           :options="chatStatusOptions"
           :label="activeChatStatusLabel"
-          :sub-menu-position="isOnExpandedLayout ? 'left' : 'right'"
+          sub-menu-position="bottom"
           @update:model-value="handleStatusChange"
         />
-      </div>
-      <div class="flex items-center justify-between gap-2">
-        <span
-          class="text-sm truncate text-n-slate-12"
-          :class="{ 'shrink-0': !showStatusFilter }"
-        >
-          {{ $t('CHAT_LIST.CHAT_SORT.ORDER_BY') }}
-        </span>
-        <SelectMenu
-          :model-value="chatSortFilter"
-          :options="availableChatSortOptions"
-          :label="activeChatSortLabel"
-          :sub-menu-position="isOnExpandedLayout ? 'left' : 'right'"
-          @update:model-value="handleSortChange"
-        />
-      </div>
-      <div
+      </li>
+      <li
         v-if="showStatusFilter"
-        class="flex items-center justify-between gap-2"
+        class="relative flex items-center justify-between gap-2 px-2 pt-1 pb-1"
       >
-        <span class="text-sm truncate text-n-slate-12">
-          {{ $t('GROUP.FILTER.TYPE_LABEL') }}
+        <span
+          class="flex items-center min-w-0 gap-1.5 text-xs font-medium leading-4 tracking-[0.2px] uppercase text-n-slate-10"
+        >
+          <Icon icon="i-lucide-users" class="size-3.5 shrink-0" />
+          <span class="truncate">{{ t('GROUP.FILTER.TYPE_LABEL') }}</span>
         </span>
         <SelectMenu
-          :model-value="chatGroupTypeFilter"
+          :model-value="currentGroupType"
           :options="chatGroupTypeOptions"
           :label="activeGroupTypeLabel"
-          :sub-menu-position="isOnExpandedLayout ? 'left' : 'right'"
+          sub-menu-position="bottom"
           @update:model-value="handleGroupTypeChange"
         />
-      </div>
-    </div>
-  </div>
+      </li>
+      <template
+        v-for="(section, index) in chatSortSections"
+        :key="section.title"
+      >
+        <li v-if="index || showStatusFilter" role="presentation" class="py-1">
+          <DropdownSeparator class="!border-n-weak dark:!border-n-strong" />
+        </li>
+        <li>
+          <DropdownSection
+            :title="section.title"
+            :icon="section.icon"
+            class="[&>div]:my-1 [&>div]:uppercase [&>ul]:gap-0"
+          >
+            <DropdownItem
+              v-for="option in section.options"
+              :key="option.value"
+              :click="() => handleSortChange(option.value)"
+              :aria-label="`${section.title} · ${option.label}`"
+              :aria-pressed="currentSortBy === option.value"
+              class="justify-between gap-2 py-1.5 rounded-lg hover:bg-n-alpha-2"
+              :class="{ 'bg-n-alpha-2': currentSortBy === option.value }"
+            >
+              <span>{{ option.label }}</span>
+              <span
+                v-if="currentSortBy === option.value"
+                aria-hidden="true"
+                class="i-lucide-check size-4 shrink-0 text-n-blue-11"
+              />
+            </DropdownItem>
+          </DropdownSection>
+        </li>
+      </template>
+    </DropdownBody>
+  </DropdownContainer>
 </template>

@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n';
 import { useStore, useMapGetter } from 'dashboard/composables/store';
 import { useRoute, useRouter } from 'vue-router';
 import { emitter } from 'shared/helpers/mitt';
-import { useAlert } from 'dashboard/composables';
+import { useAlert, useAssignmentError } from 'dashboard/composables';
 import { useConversationLabels } from 'dashboard/composables/useConversationLabels';
 import { useCaptain } from 'dashboard/composables/useCaptain';
 import { useAgentsList } from 'dashboard/composables/useAgentsList';
@@ -26,6 +26,8 @@ import {
   SEND_TRANSCRIPT_ACTION,
   UNMUTE_ACTION,
   MUTE_ACTION,
+  PIN_ACTION,
+  UNPIN_ACTION,
   commandPage,
   localizeActions,
 } from 'dashboard/modules/command-bar/commands';
@@ -134,6 +136,7 @@ export function useConversationCommands() {
   const currentAccountId = useMapGetter('getCurrentAccountId');
   const replyMode = useMapGetter('draftMessages/getReplyEditorMode');
   const contextMenuChatId = useMapGetter('getContextMenuChatId');
+  const isPinned = useMapGetter('conversationPins/isPinned');
   const teams = useMapGetter('teams/getTeams');
   const getDraftMessage = useMapGetter('draftMessages/get');
 
@@ -186,11 +189,16 @@ export function useConversationCommands() {
               },
             }
           : { icon: 'i-lucide-circle-slash' }),
-        run: () =>
-          store.dispatch('assignAgent', {
-            conversationId: conversationId.value,
-            agentId: agent.id,
-          }),
+        run: async () => {
+          try {
+            await store.dispatch('assignAgent', {
+              conversationId: conversationId.value,
+              assignee: agent.id ? agent : null,
+            });
+          } catch (error) {
+            useAssignmentError(error, t('CONVERSATION.CHANGE_AGENT_FAILED'));
+          }
+        },
       }))
     )
   );
@@ -208,11 +216,16 @@ export function useConversationCommands() {
         title: team.name,
         section: section('CHANGE_TEAM'),
         icon: team.id ? 'i-lucide-users' : 'i-lucide-circle-slash',
-        run: () =>
-          store.dispatch('assignTeam', {
-            conversationId: conversationId.value,
-            teamId: team.id,
-          }),
+        run: async () => {
+          try {
+            await store.dispatch('assignTeam', {
+              conversationId: conversationId.value,
+              team: team.id ? team : null,
+            });
+          } catch (error) {
+            useAssignmentError(error, t('CONVERSATION.CHANGE_TEAM_FAILED'));
+          }
+        },
       }))
     );
   });
@@ -382,11 +395,23 @@ export function useConversationCommands() {
     return commands;
   });
 
+  // Resolving drops the pins, so pinning a resolved conversation would only burn one of the five slots.
+  const pinCommands = computed(() => {
+    const chatId = currentChat.value?.id;
+    if (!chatId) return [];
+    if (isPinned.value(chatId)) return [UNPIN_ACTION];
+    if (currentChat.value.status === wootConstants.STATUS_TYPE.RESOLVED) {
+      return [];
+    }
+    return [PIN_ACTION];
+  });
+
   const defaultCommands = computed(() => [
     ...localizeActions(
       [
         ...statusCommands.value,
         currentChat.value?.muted ? UNMUTE_ACTION : MUTE_ACTION,
+        ...pinCommands.value,
         SEND_TRANSCRIPT_ACTION,
       ],
       t
