@@ -631,6 +631,19 @@ describe Whatsapp::Providers::WhatsappCloudService do
       expect(service.send_message(bsuid, message)).to eq 'message_id'
     end
 
+    it 'sends a reaction via the recipient field instead of to' do
+      reaction = create(:message, message_type: :outgoing, content: '👍', conversation: conversation, inbox: whatsapp_channel.inbox,
+                                  content_attributes: { is_reaction: true, in_reply_to: message.id })
+      addressed_to_bsuid = { 'recipient_type' => 'individual', 'recipient' => bsuid }
+      reaction_send = stub_request(:post, 'https://graph.facebook.com/v23.0/123456789/messages')
+                      .with { |request| JSON.parse(request.body).slice('recipient_type', 'recipient', 'to') == addressed_to_bsuid }
+                      .to_return(status: 200, body: whatsapp_response.to_json, headers: response_headers)
+
+      service.send_message(bsuid, reaction)
+
+      expect(reaction_send).to have_been_requested
+    end
+
     it 'sends a text message to a parent BSUID via the recipient field instead of to' do
       stub_request(:post, 'https://graph.facebook.com/v13.0/123456789/messages')
         .with(
