@@ -177,7 +177,9 @@ RSpec.describe 'Unproven contact merge on public channels', type: :request do
 
   describe 'PUT /api/v1/widget/messages/:id (email collect card)' do
     let!(:conversation) { create(:conversation, account: account, inbox: web_widget.inbox, contact: visitor, contact_inbox: visitor_session) }
-    let!(:email_card) { create(:message, account: account, inbox: web_widget.inbox, conversation: conversation, content_type: 'input_email') }
+    let!(:email_card) do
+      create(:message, account: account, inbox: web_widget.inbox, conversation: conversation, message_type: :template, content_type: 'input_email')
+    end
 
     before do
       put api_v1_widget_message_url(email_card.id), params: { website_token: web_widget.website_token, contact: { email: customer.email } },

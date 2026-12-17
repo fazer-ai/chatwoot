@@ -172,28 +172,32 @@ RSpec.describe Inboxes::FetchImapEmailsJob do
         allow(Net::IMAP).to receive(:new).and_return(imap)
         allow(imap).to receive(:authenticate)
         allow(imap).to receive(:select).with('INBOX')
-        allow(imap).to receive(:search).and_return([1, 2])
-        allow(imap).to receive(:fetch).with([1, 2], 'BODY.PEEK[HEADER]').and_return(
-          [Net::IMAP::FetchData.new(1, 'BODY[HEADER]' => first_eml), Net::IMAP::FetchData.new(2, 'BODY[HEADER]' => second_eml)]
+        # The fork syncs by UID (Imap::BaseFetchEmailService#sync_plan). Without a UIDVALIDITY it
+        # sweeps by date, which is the path upstream's sequence-number version of this spec took.
+        allow(imap).to receive(:responses).with('UIDVALIDITY').and_yield(nil)
+        allow(imap).to receive(:uid_search).and_return([1, 2])
+        allow(imap).to receive(:uid_fetch).with([1, 2], %w[UID BODY.PEEK[HEADER]]).and_return(
+          [Net::IMAP::FetchData.new(1, 'UID' => 1, 'BODY[HEADER]' => first_eml),
+           Net::IMAP::FetchData.new(2, 'UID' => 2, 'BODY[HEADER]' => second_eml)]
         )
-        allow(imap).to receive(:fetch).with(1, 'BODY.PEEK[]').and_return([Net::IMAP::FetchData.new(1, 'BODY[]' => first_eml)])
+        allow(imap).to receive(:uid_fetch).with(1, 'BODY.PEEK[]').and_return([Net::IMAP::FetchData.new(1, 'BODY[]' => first_eml)])
         allow(imap).to receive(:logout)
         allow(imap).to receive(:disconnect)
       end
 
       it 'keeps the emails saved before the failure, closes the connection, and saves the rest on the next run' do
-        allow(imap).to receive(:fetch).with(2, 'BODY.PEEK[]').and_raise(fetch_error)
+        allow(imap).to receive(:uid_fetch).with(2, 'BODY.PEEK[]').and_raise(fetch_error)
 
         described_class.perform_now(imap_email_channel)
 
         expect(imap_email_channel.inbox.messages.incoming.pluck(:source_id)).to eq([first_message_id])
         expect(imap).to have_received(:disconnect).once
 
-        allow(imap).to receive(:fetch).with(2, 'BODY.PEEK[]').and_return([Net::IMAP::FetchData.new(2, 'BODY[]' => second_eml)])
+        allow(imap).to receive(:uid_fetch).with(2, 'BODY.PEEK[]').and_return([Net::IMAP::FetchData.new(2, 'BODY[]' => second_eml)])
 
         described_class.perform_now(imap_email_channel)
 
-        expect(imap).to have_received(:fetch).with(1, 'BODY.PEEK[]').once
+        expect(imap).to have_received(:uid_fetch).with(1, 'BODY.PEEK[]').once
         expect(imap_email_channel.inbox.messages.incoming.pluck(:source_id)).to contain_exactly(first_message_id, 'second-message@example.com')
       end
     end

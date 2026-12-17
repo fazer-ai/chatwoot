@@ -48,7 +48,9 @@ class Whatsapp::MessagingAccountAccessService
     version = GlobalConfigService.load('WHATSAPP_API_VERSION', 'v22.0')
     response = HTTParty.get(
       "https://graph.facebook.com/#{version}/#{path}",
-      headers: { 'Authorization' => "Bearer #{access_token}" }, query: query, timeout: REQUEST_TIMEOUT_SECONDS
+      headers: { 'Authorization' => "Bearer #{access_token}" }, query: query, timeout: REQUEST_TIMEOUT_SECONDS,
+      # Net::HTTP retries a GET once, which would double the ceiling (Whatsapp::GraphRequestOptions).
+      max_retries: 0
     )
     raise "GET #{path} failed with status #{response.code}" unless response.success?
 

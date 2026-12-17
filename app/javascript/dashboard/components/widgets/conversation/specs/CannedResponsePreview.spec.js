@@ -31,7 +31,8 @@ const mountPicker = ({ searchKey = '', contactName = 'Jane Doe' } = {}) => {
   });
 };
 
-const listItem = wrapper => wrapper.find('li');
+// The picker opens each section with a header row (upstream #16985), so the response is the option.
+const listItem = wrapper => wrapper.find('li[role="option"]');
 
 describe('CannedResponse', () => {
   it('does not match the contact name filled into a variable', () => {

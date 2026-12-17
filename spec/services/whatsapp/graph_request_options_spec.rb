@@ -36,8 +36,8 @@ describe Whatsapp::GraphRequestOptions do
       # three. It is also the one file a scan for `HTTParty.<verb>(` cannot see, because it dispatches
       # the verb -- which is why this check looks for the string and not for the call shape.
       'app/services/whatsapp/session/backends/uazapi/client.rb' => 'uazapi session client, ceilings already set per axis',
-      # Upstream's (4.21.0), and already bounded: its own 5s REQUEST_TIMEOUT_SECONDS, chosen because
-      # it runs inside the webhook job. Left as upstream wrote it rather than swapped for ours.
+      # Upstream's (4.21.0), with its own 5s REQUEST_TIMEOUT_SECONDS, chosen because it runs inside
+      # the webhook job. It keeps that ceiling, and the fork closes its retry (spec/lib/request_ceilings_spec.rb).
       'app/services/whatsapp/messaging_account_access_service.rb' => 'upstream Graph check with its own 5s ceiling',
       # Upstream's Enterprise code, which the fork neither modifies nor patches: its Graph calls
       # carry whatever options upstream gives them.
