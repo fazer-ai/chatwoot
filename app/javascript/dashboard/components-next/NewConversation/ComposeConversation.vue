@@ -268,8 +268,11 @@ const sendFollowUpFiles = async (conversation, followUpFiles) => {
         'sendMessageWithData',
         createPendingMessage({
           conversationId: conversation.id,
+          // A canned response's file is already a blob and has no local file to upload.
           files: [
-            directUploadsEnabled.value ? file.blobSignedId : file.resource.file,
+            directUploadsEnabled.value && file.blobSignedId
+              ? file.blobSignedId
+              : (file.resource.file ?? file.blobSignedId),
           ],
           message: '',
           private: false,

@@ -104,8 +104,10 @@ const whatsappMessageTemplates = computed(() =>
 
 const inboxChannelType = computed(() => props.targetInbox?.channelType || '');
 
+// The same inboxes that may start a conversation with an attachment (ActionButtons): email, web
+// widget and the WhatsApp session providers.
 const attachmentChannel = computed(() =>
-  inboxTypes.value.isEmailOrWebWidget
+  inboxTypes.value.isEmailOrWebWidget || inboxTypes.value.isWhatsappSession
     ? { channelType: inboxChannelType.value }
     : null
 );

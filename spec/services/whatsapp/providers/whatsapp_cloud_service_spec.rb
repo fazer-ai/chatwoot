@@ -569,6 +569,20 @@ describe Whatsapp::Providers::WhatsappCloudService do
       expect(text_send).to have_been_requested
     end
 
+    # Reactions are built apart from the other sends, so they are checked on their own.
+    it 'names the Messaging account on a reaction once a webhook confirmed it' do
+      whatsapp_channel.confirm_messaging_account('123456789')
+      reaction = create(:message, message_type: :outgoing, content: '👍', conversation: conversation, inbox: whatsapp_channel.inbox,
+                                  content_attributes: { is_reaction: true, in_reply_to: message.id })
+      reaction_send = stub_request(:post, 'https://graph.facebook.com/v23.0/123456789/messages')
+                      .with(body: hash_including(type: 'reaction', messaging_account_id: '123456789'))
+                      .to_return(status: 200, body: whatsapp_response.to_json, headers: response_headers)
+
+      service.send_message('+123456789', reaction)
+
+      expect(reaction_send).to have_been_requested
+    end
+
     it 'leaves Meta to pick the Messaging account until a webhook confirms one' do
       unconfirmed_send = stub_request(:post, messages_url)
                          .with { |request| JSON.parse(request.body).exclude?('messaging_account_id') }

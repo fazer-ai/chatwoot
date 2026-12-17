@@ -76,7 +76,11 @@ describe('ComposeConversation', () => {
     ];
     const payload = { inboxId: 7, contactId: 5, message: { content: 'oi' } };
 
-    const send = (conversation, sendResult = () => Promise.resolve()) => {
+    const send = (
+      conversation,
+      sendResult = () => Promise.resolve(),
+      followUpFiles = files
+    ) => {
       dispatch.mockImplementation(action => {
         if (action === 'contactConversations/create')
           return Promise.resolve(conversation);
@@ -91,7 +95,7 @@ describe('ComposeConversation', () => {
       });
       return wrapper.vm.$.setupState.createConversation({
         payload,
-        followUpFiles: files,
+        followUpFiles,
         isFromWhatsApp: false,
       });
     };
@@ -111,6 +115,17 @@ describe('ComposeConversation', () => {
         expect(message.conversationId ?? message.conversation_id).toBe(3);
         expect(message.sendAsInboxId).toBeUndefined();
       });
+    });
+
+    // A canned response's file is already uploaded: it has a blob and no local file, so without
+    // direct uploads the blob is what goes out rather than nothing.
+    it('sends a canned file by its blob when direct uploads are off', async () => {
+      await send({ id: 3, account_id: 1, inbox_id: 7 }, undefined, [
+        { resource: { id: 'canned' }, blobSignedId: 'canned' },
+      ]);
+
+      expect(sent()).toHaveLength(1);
+      expect(sent()[0].files).toEqual(['canned']);
     });
 
     it('does not report success when one of them is refused', async () => {

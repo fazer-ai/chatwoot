@@ -44,6 +44,17 @@ RSpec.describe 'Webhooks::Whatsapp::ZapiController', type: :request do
     end
   end
 
+  # The number comes from the channel, not from the route, so the inherited check has to be handed it.
+  it 'refuses an event for a number turned inactive' do
+    allow(GlobalConfig).to receive(:get_value).and_call_original
+    allow(GlobalConfig).to receive(:get_value).with('INACTIVE_WHATSAPP_NUMBERS').and_return(channel.phone_number)
+
+    post "/webhooks/whatsapp/zapi/#{channel.id}/zapi-token", params: { type: 'ReceivedCallback', instanceId: 'inst-1' }, as: :json
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(Webhooks::WhatsappEventsJob).not_to have_received(:perform_later)
+  end
+
   it 'answers 401 to a wrong token, an unknown channel and an inbox of another provider alike' do
     baileys = create(:channel_whatsapp, provider: 'baileys', sync_templates: false, validate_provider_config: false)
 

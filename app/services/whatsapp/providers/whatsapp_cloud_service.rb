@@ -373,7 +373,7 @@ class Whatsapp::Providers::WhatsappCloudService < Whatsapp::Providers::BaseServi
       body: {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
-        to: phone_number,
+        **recipient_params(phone_number), **messaging_account_params,
         type: 'reaction',
         reaction: {
           message_id: message.content_attributes[:in_reply_to_external_id],

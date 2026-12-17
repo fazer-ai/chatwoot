@@ -14,6 +14,8 @@ class Webhooks::Whatsapp::ZapiController < Webhooks::WhatsappController
   def authenticate_webhook_token!
     return head :unauthorized unless whatsapp_channel && accepted_webhook_token?(params[:webhook_token])
 
+    # Read by the inherited inactive-number check, which runs before the job's arguments are built.
+    params[:phone_number] = whatsapp_channel.phone_number
     zapi_service.confirm_webhook_url(params[:instanceId])
   end
 
