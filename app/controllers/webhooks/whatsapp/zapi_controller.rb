@@ -14,14 +14,17 @@ class Webhooks::Whatsapp::ZapiController < Webhooks::WhatsappController
   def authenticate_webhook_token!
     return head :unauthorized unless whatsapp_channel && accepted_webhook_token?(params[:webhook_token])
 
-    # The token has done its job, and left in it would ride along into the job's arguments.
-    # `object` goes too: the job reads it as a Cloud payload and picks the inbox from the
-    # body, which would let this inbox's token speak for another one.
-    params.delete(:webhook_token)
-    params.delete(:channel_id)
-    params.delete(:object)
+    # Read by the inherited inactive-number check, which runs before the job's arguments are built.
     params[:phone_number] = whatsapp_channel.phone_number
     zapi_service.confirm_webhook_url(params[:instanceId])
+  end
+
+  # The job reads the body (Webhooks::WhatsappController#webhook_params), so this is where the
+  # body is held to this inbox. `object` goes: the job reads it as a Cloud payload and picks the
+  # inbox from the body, which would let this inbox's token speak for another one. The phone
+  # number is the channel's, never one the body names.
+  def webhook_params
+    meta_payload.except(:object, :webhook_token, :channel_id).merge(phone_number: whatsapp_channel.phone_number)
   end
 
   # The current token, or the one a rotation replaced, which stays open until Z-API is known to

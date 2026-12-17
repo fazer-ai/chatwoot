@@ -2,6 +2,8 @@
 import { computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useMapGetter, useStore } from 'dashboard/composables/store.js';
+import { useEmitter } from 'dashboard/composables/emitter';
+import { BUS_EVENTS } from 'shared/constants/busEvents';
 import allLocales from 'shared/constants/locales.js';
 import { getArticleStatus } from 'dashboard/helper/portalHelper.js';
 import { useArticleListSort } from 'dashboard/composables/useArticleListSort';
@@ -71,16 +73,20 @@ const articles = computed(() =>
   isCategoryArticles.value ? articlesSortedByPosition.value : allArticles.value
 );
 
+const articleFilters = computed(() => ({
+  locale: activeLocale.value,
+  status: status.value,
+  authorId: author.value || undefined,
+  categorySlug: selectedCategorySlug.value,
+  sort: sortApplies.value ? sort.value : undefined,
+  query: searchQuery.value || undefined,
+}));
+
 const fetchArticles = (pageNumber = 1) =>
   store.dispatch('articles/index', {
     pageNumber,
     portalSlug: selectedPortalSlug.value,
-    locale: activeLocale.value,
-    status: status.value,
-    authorId: author.value || undefined,
-    categorySlug: selectedCategorySlug.value,
-    sort: sortApplies.value ? sort.value : undefined,
-    query: searchQuery.value || undefined,
+    ...articleFilters.value,
   });
 
 const onSearch = query => {
@@ -107,6 +113,7 @@ watch([() => route.params, author, searchQuery], () => fetchArticles(), {
 watch(sort, () => {
   if (sortApplies.value) fetchArticles();
 });
+useEmitter(BUS_EVENTS.ARTICLE_BULK_ACTION_COMPLETED, () => fetchArticles());
 </script>
 
 <template>
@@ -119,6 +126,7 @@ watch(sort, () => {
       :allowed-locales="allowedLocales"
       :meta="meta"
       :author-id="author"
+      :filters="articleFilters"
       :portal-meta="portalMeta"
       :is-category-articles="isCategoryArticles"
       @page-change="fetchArticles"

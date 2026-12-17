@@ -21,6 +21,10 @@ vi.mock('dashboard/composables/store', () => ({
   },
 }));
 
+vi.mock('dashboard/composables/useUISettings', () => ({
+  useUISettings: () => ({ uiSettings: { value: {} } }),
+}));
+
 const passThrough = name =>
   defineComponent({ name, template: '<div><slot /></div>' });
 

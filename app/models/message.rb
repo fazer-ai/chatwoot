@@ -160,6 +160,9 @@ class Message < ApplicationRecord
   scope :created_since, ->(datetime) { where('created_at > ?', datetime) }
   scope :chat, -> { where.not(message_type: :activity).where(private: false) }
   scope :non_activity_messages, -> { where.not(message_type: :activity).reorder('created_at desc') }
+  # Messages can share a created_at. Without the id, such a group could come back in any order,
+  # and a caller that pages backward by id from one of them would never load those with a higher id.
+  scope :latest_first, -> { reorder(created_at: :desc, id: :desc) }
   scope :today, -> { where("date_trunc('day', created_at) = ?", Date.current) }
   scope :not_forwarded, -> { where("(messages.content_attributes #>> '{}')::jsonb -> 'forwarded_message_id' IS NULL") }
   scope :voice_calls, -> { where(content_type: :voice_call) }
@@ -196,6 +199,10 @@ class Message < ApplicationRecord
     )
   }
 
+  scope :awaiting_contact_input, lambda {
+    where(private: false, message_type: %i[outgoing template],
+          content_type: %i[input_text input_textarea input_email input_select form input_csat])
+  }
   scope :without_missed_call_messages, lambda {
     where(Arel::Nodes::InfixOperation.new('->>', arel_table[:additional_attributes], Arel::Nodes.build_quoted('missed_call_message')).eq(nil))
   }
@@ -223,6 +230,20 @@ class Message < ApplicationRecord
   # One registration: Rails keeps only the last of two commit callbacks naming the same method.
   after_commit :clear_whatsapp_missing_flag, on: [:create, :update], if: :proves_whatsapp_presence?
   after_commit :reindex_for_search, if: :should_index?, on: [:create, :update]
+
+  def self.preload_payload(messages, available_records: [])
+    ActiveRecord::Associations::Preloader.new(records: messages, associations: payload_preloads, available_records: available_records).call
+  end
+
+  # What push_event_data reads from each message, except the conversation, which the caller supplies.
+  # A user sender reads its account user only for the current account.
+  def self.payload_preloads
+    sender_preloads = [:account, (:account_users if Current.account), { avatar_attachment: :blob }].compact
+    files = { attachments: { file_attachment: :blob } }
+    # A WhatsApp group replica's row reads its text and file from the group's record (MessageGroupContent).
+    [:inbox, :sent_via_inbox, files.merge(group_message_content: { attachments_message: files }, sender: sender_preloads)]
+  end
+  private_class_method :payload_preloads
 
   def channel_token
     @token ||= inbox.channel.try(:page_access_token)

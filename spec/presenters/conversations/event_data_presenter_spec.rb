@@ -15,7 +15,8 @@ RSpec.describe Conversations::EventDataPresenter do
           assignee: conversation.assigned_entity&.push_event_data,
           assignee_type: conversation.assignee_type,
           team: conversation.team&.push_event_data,
-          hmac_verified: conversation.contact_inbox.hmac_verified
+          hmac_verified: conversation.contact_inbox.hmac_verified,
+          participant_ids: []
         },
         id: conversation.display_id,
         messages: [],
@@ -53,6 +54,14 @@ RSpec.describe Conversations::EventDataPresenter do
       stored = Conversation.find(conversation.id).updated_at.to_f
       expect(stored).to eq(Time.zone.at(1_791_823_361, 121_236, :usec).to_f)
       expect(presenter.push_data[:updated_at]).to eq(stored)
+    end
+
+    it 'lists the users participating in the conversation' do
+      agent = create(:user, account: conversation.account, role: :agent)
+      create(:inbox_member, user: agent, inbox: conversation.inbox)
+      create(:conversation_participant, conversation: conversation, account: conversation.account, user: agent)
+
+      expect(presenter.push_data[:meta][:participant_ids]).to eq([agent.id])
     end
   end
 

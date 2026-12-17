@@ -21,6 +21,7 @@ RSpec.describe Imap::MicrosoftFetchEmailService do
       )
       allow(imap).to receive(:select).with('INBOX')
       allow(imap).to receive(:responses).with('UIDVALIDITY').and_yield([987_654])
+      allow(imap).to receive(:disconnect)
 
       allow(Microsoft::RefreshOauthTokenService).to receive(:new).and_return(refresh_token_service)
       allow(refresh_token_service).to receive(:access_token).and_return(microsoft_channel.provider_config['access_token'])
@@ -38,7 +39,8 @@ RSpec.describe Imap::MicrosoftFetchEmailService do
           allow(imap).to receive(:uid_fetch).with(1, 'BODY.PEEK[]').and_return([imap_fetch_mail])
           allow(imap).to receive(:logout)
 
-          result = described_class.new(channel: microsoft_channel).perform
+          result = []
+          described_class.new(channel: microsoft_channel).perform { |mail| result << mail }
 
           expect(refresh_token_service).to have_received(:access_token)
 
@@ -65,7 +67,8 @@ RSpec.describe Imap::MicrosoftFetchEmailService do
           allow(imap).to receive(:uid_fetch).with(1, 'BODY.PEEK[]').and_return([imap_fetch_mail])
           allow(imap).to receive(:logout)
 
-          result = described_class.new(channel: microsoft_channel, interval: 8).perform
+          result = []
+          described_class.new(channel: microsoft_channel, interval: 8).perform { |mail| result << mail }
 
           expect(refresh_token_service).to have_received(:access_token)
 

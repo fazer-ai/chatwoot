@@ -10,6 +10,7 @@ import { useInbox } from 'dashboard/composables/useInbox';
 import { CAPABILITIES } from 'dashboard/helper/whatsappSession';
 import { useUISettings } from 'dashboard/composables/useUISettings';
 import { FEATURE_FLAGS } from 'dashboard/featureFlags';
+import { useSessionVerification } from 'dashboard/composables/useSessionVerification';
 
 import AccordionItem from 'dashboard/components/Accordion/AccordionItem.vue';
 import ContactConversations from './ContactConversations.vue';
@@ -17,6 +18,7 @@ import ConversationAction from './ConversationAction.vue';
 import ConversationParticipant from './ConversationParticipant.vue';
 import ContactInfo from './contact/ContactInfo.vue';
 import GroupContactInfo from './contact/GroupContactInfo.vue';
+import UnverifiedVisitorBadge from 'dashboard/components-next/Conversation/UnverifiedVisitorBadge.vue';
 import ContactNotes from './contact/ContactNotes.vue';
 import ScheduledMessages from './scheduledMessages/ScheduledMessages.vue';
 import ConversationInfo from './ConversationInfo.vue';
@@ -86,6 +88,7 @@ const stripeIntegration = useFunctionGetter(
   'stripe'
 );
 const currentChat = useMapGetter('getSelectedChat');
+const { isUnverifiedSession } = useSessionVerification(currentChat);
 const conversationId = computed(() => props.conversationId);
 const conversationMetadataGetter = useMapGetter(
   'conversationMetadata/getConversationMetadata'
@@ -196,7 +199,11 @@ onMounted(() => {
       @close="closeContactPanel"
     />
     <GroupContactInfo v-if="showGroupInfo" :contact="contact" />
-    <ContactInfo v-else :contact="contact" :channel-type="channelType" />
+    <ContactInfo v-else :contact="contact" :channel-type="channelType">
+      <template v-if="isUnverifiedSession" #verification>
+        <UnverifiedVisitorBadge align="end" />
+      </template>
+    </ContactInfo>
     <div class="px-2 pb-8 list-group">
       <Draggable
         :list="conversationSidebarItems"

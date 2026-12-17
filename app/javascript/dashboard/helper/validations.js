@@ -1,4 +1,5 @@
 import { INTERACTIVE_LIST_LIMITS } from 'dashboard/routes/dashboard/settings/automation/constants';
+import { isValidTemplateMediaUrl } from 'dashboard/helper/templateHelper';
 
 export const ATTRIBUTE_KEY_REQUIRED = 'ATTRIBUTE_KEY_REQUIRED';
 export const FILTER_OPERATOR_REQUIRED = 'FILTER_OPERATOR_REQUIRED';
@@ -14,6 +15,7 @@ export const INTERACTIVE_LIST_DUPLICATE_TITLES =
   'INTERACTIVE_LIST_DUPLICATE_TITLES';
 export const INTERACTIVE_LIST_BUTTON_TEXT_FORMAT =
   'INTERACTIVE_LIST_BUTTON_TEXT_FORMAT';
+export const WHATSAPP_TEMPLATE_INCOMPLETE = 'WHATSAPP_TEMPLATE_INCOMPLETE';
 
 // WhatsApp refuses a list whose button label carries an emoji or Markdown, the same rule the API
 // enforces. Keycaps and flags are emoji made of characters that are not pictographs on their own.
@@ -152,6 +154,24 @@ export const validateConditions = conditions => {
   return errors;
 };
 
+// Media headers need only a valid URL; every other template value must be filled in.
+const isWhatsAppTemplateComplete = params => {
+  const {
+    header = {},
+    body = {},
+    buttons = [],
+  } = params?.template_params?.processed_params ?? {};
+  const headerValues =
+    'media_url' in header ? [header.media_url] : Object.values(header);
+
+  return (
+    Boolean(params?.content) &&
+    [...headerValues, ...Object.values(body)].every(Boolean) &&
+    isValidTemplateMediaUrl(header.media_url) &&
+    buttons.every(button => !button || button.parameter)
+  );
+};
+
 /**
  * Validates the params of a send_interactive_list action against WhatsApp's limits, the same ones
  * the backend enforces.
@@ -263,6 +283,13 @@ const validateSingleAction = action => {
     if (!hasDelay) {
       return ACTION_PARAMETERS_REQUIRED;
     }
+  }
+
+  if (
+    action.action_name === 'send_whatsapp_template' &&
+    !isWhatsAppTemplateComplete(action.action_params)
+  ) {
+    return WHATSAPP_TEMPLATE_INCOMPLETE;
   }
 
   return null;

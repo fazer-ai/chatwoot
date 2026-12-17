@@ -118,6 +118,10 @@ const englishByDir = new Map(
 const allEnglishValues = new Set(
   [...englishByDir.values()].flatMap(catalog => [...catalog.values()])
 );
+// A sentinel is searched as a substring of the built JS, so it must not be a substring of an
+// English string either: a translation that kept an older English text without its final period
+// would otherwise be "found" inside the English catalog, which ships with the entry on purpose.
+const englishText = [...allEnglishValues].join('\n');
 
 // Up to three long ASCII strings that only this locale has, picked separately from each tree
 // (upstream and fork), so a catalog from either tree in the entry graph is caught. Strings with
@@ -132,7 +136,7 @@ const sentinelsOf = (locale, dir) => {
         value.length >= 16 &&
         /^[\x20-\x7e]+$/.test(value) &&
         !/["'\\{}@|<>`$]/.test(value) &&
-        !allEnglishValues.has(value)
+        !englishText.includes(value)
     )
     .sort((a, b) => b.length - a.length);
   return candidates.slice(0, 3);

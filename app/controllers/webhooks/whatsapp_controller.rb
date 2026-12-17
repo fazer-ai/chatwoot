@@ -34,9 +34,11 @@ class Webhooks::WhatsappController < ActionController::API
     head :not_found
   end
 
-  # The 360dialog token travels in the query string and is only the door's key.
+  # The job reads the body the signature was checked against, never `params`, whose query string values
+  # would win over body fields of the same name. The 360dialog token travels in the query string and is
+  # only the door's key, so it stays out; the route's phone_number is passed explicitly.
   def webhook_params
-    params.to_unsafe_hash.except(:webhook_token)
+    meta_payload.merge(phone_number: params[:phone_number])
   end
 
   # Providers Meta does not sign authenticate with a token of their own, and it has to be
@@ -85,9 +87,9 @@ class Webhooks::WhatsappController < ActionController::API
   end
 
   def tracking_events_only?
-    return false unless params[:object] == 'whatsapp_business_account'
+    return false unless meta_payload[:object] == 'whatsapp_business_account'
 
-    changes = params.fetch(:entry, []).flat_map { |entry| entry.fetch(:changes, []) }
+    changes = meta_payload.fetch(:entry, []).flat_map { |entry| entry.fetch(:changes, []) }
     changes.present? && changes.all? { |change| change[:field] == 'tracking_events' }
   end
 
@@ -121,9 +123,9 @@ class Webhooks::WhatsappController < ActionController::API
   end
 
   def whatsapp_business_payload_channel
-    return unless params[:object] == 'whatsapp_business_account'
+    return unless meta_payload[:object] == 'whatsapp_business_account'
 
-    metadata = params.dig(:entry, 0, :changes, 0, :value, :metadata)
+    metadata = meta_payload.dig(:entry, 0, :changes, 0, :value, :metadata)
     return if metadata.blank?
 
     Whatsapp::WebhookChannelFinderService.new(

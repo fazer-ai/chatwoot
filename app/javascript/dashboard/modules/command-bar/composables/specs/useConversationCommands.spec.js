@@ -18,7 +18,7 @@ import {
   mockTeamsList,
   mockActiveLabels,
   mockInactiveLabels,
-} from 'dashboard/composables/commands/spec/fixtures';
+} from './fixtures';
 
 vi.mock('dashboard/composables/store');
 vi.mock('vue-i18n');
@@ -45,6 +45,7 @@ describe('useConversationCommands', () => {
         getCurrentAccountId: 1,
         'teams/getTeams': mockTeamsList,
         'draftMessages/get': vi.fn(),
+        'conversationPins/isPinned': () => false,
       },
     };
 
@@ -112,7 +113,7 @@ describe('useConversationCommands', () => {
     agentOption.run();
     expect(store.dispatch).toHaveBeenCalledWith('assignAgent', {
       conversationId: mockCurrentChat.id,
-      agentId: mockAssignableAgents[0].id,
+      assignee: mockAssignableAgents[0],
     });
   });
 
@@ -352,5 +353,46 @@ describe('useConversationCommands', () => {
     const { conversationCommands } = useConversationCommands();
 
     expect(conversationCommands.value.length).toBe(0);
+  });
+
+  // The fork's assign actions take the record, not its id: an id alone reads as "nobody" and
+  // unassigns the conversation.
+  it('assigns the picked team as a record', () => {
+    const { conversationCommands } = useConversationCommands();
+    const teamOption = conversationCommands.value.find(
+      action => action.id === `assign-team-${mockTeamsList[0].id}`
+    );
+
+    teamOption.run();
+    expect(store.dispatch).toHaveBeenCalledWith('assignTeam', {
+      conversationId: mockCurrentChat.id,
+      team: mockTeamsList[0],
+    });
+  });
+
+  it('offers to pin an open conversation that is not pinned', () => {
+    const { conversationCommands } = useConversationCommands();
+    const ids = conversationCommands.value.map(action => action.id);
+
+    expect(ids).toContain('pin_conversation');
+    expect(ids).not.toContain('unpin_conversation');
+  });
+
+  it('offers to unpin a pinned conversation', () => {
+    store.getters['conversationPins/isPinned'] = id =>
+      id === mockCurrentChat.id;
+    const { conversationCommands } = useConversationCommands();
+    const ids = conversationCommands.value.map(action => action.id);
+
+    expect(ids).toContain('unpin_conversation');
+    expect(ids).not.toContain('pin_conversation');
+  });
+
+  it('does not offer to pin a resolved conversation', () => {
+    store.getters.getSelectedChat = { ...mockCurrentChat, status: 'resolved' };
+    const { conversationCommands } = useConversationCommands();
+    const ids = conversationCommands.value.map(action => action.id);
+
+    expect(ids).not.toContain('pin_conversation');
   });
 });

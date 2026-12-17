@@ -109,6 +109,10 @@ RSpec.describe ActionCableBroadcastJob do
     end
   end
 
+  it 'does not log job arguments' do
+    expect(described_class.log_arguments?).to be(false)
+  end
+
   describe 'widget sessions' do
     let(:stale_data) { { id: conversation.display_id, account_id: account.id, status: 'open' } }
     # Agents are handed the whole conversation, and the refresh keeps the keys it was handed.

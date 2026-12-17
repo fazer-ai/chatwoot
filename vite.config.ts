@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import ruby from 'vite-plugin-ruby';
 import vue from '@vitejs/plugin-vue';
-import { aliases, vueOptions } from './vite.shared';
+import { aliases } from './vite.shared';
 import yaml from '@rollup/plugin-yaml';
 
 // The dashboard downloads one language at a time (app/javascript/dashboard/i18n/loader.js).
@@ -16,7 +16,7 @@ export const localeChunkName = (id: string) => {
 };
 
 export default defineConfig({
-  plugins: [ruby(), vue(vueOptions), yaml()],
+  plugins: [ruby(), vue(), yaml()],
   css: {
     preprocessorOptions: {
       scss: {

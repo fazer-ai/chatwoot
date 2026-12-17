@@ -1,8 +1,9 @@
 <script setup>
-import { computed, reactive, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { groupNumberOrder } from './helpers/groupNumberOrder';
 import Message from './Message.vue';
 import CampaignMessage from './CampaignMessage.vue';
+import UnverifiedLinkPrompt from 'dashboard/components-next/Conversation/UnverifiedLinkPrompt.vue';
 import { MESSAGE_TYPES } from './constants.js';
 import { useCamelCase } from 'dashboard/composables/useTransformKeys';
 import { useMapGetter, useStore } from 'dashboard/composables/store.js';
@@ -258,6 +259,8 @@ watch(groupNumberIds, order => {
 
 // Reactions stay out of the timeline: they render as chips on the message they
 // point at, not as bubbles of their own.
+const unverifiedLinkPrompt = ref(null);
+
 const timeline = computed(() => {
   const messages = visibleMessages.value.map(message => ({
     key: `message-${message.id}`,
@@ -408,10 +411,28 @@ const getInReplyToMessage = parentMessage => {
 
   return replyMessage ? useCamelCase(replyMessage) : null;
 };
+
+// Only links in messages the visitor sent need a check before they open.
+// A reply shows a quote of the message it answers, so a link in the quote belongs to that message.
+const onMessageClick = event => {
+  const messageId = Number(
+    event.target.closest?.('[data-message-id]')?.dataset.messageId
+  );
+  const message = allMessages.value.find(({ id }) => id === messageId);
+  const isInQuote = Boolean(event.target.closest?.('[data-reply-quote]'));
+  const linkMessage = isInQuote ? getInReplyToMessage(message) : message;
+  if (linkMessage?.messageType !== MESSAGE_TYPES.INCOMING) return;
+
+  unverifiedLinkPrompt.value.interceptClick(event);
+};
 </script>
 
 <template>
-  <ul class="px-4 bg-n-surface-1">
+  <ul
+    class="px-4 bg-n-surface-1"
+    @click="onMessageClick"
+    @auxclick="onMessageClick"
+  >
     <slot name="beforeAll" />
     <template v-for="(entry, index) in timeline" :key="entry.key">
       <slot
@@ -447,5 +468,6 @@ const getInReplyToMessage = parentMessage => {
       />
     </template>
     <slot name="after" />
+    <UnverifiedLinkPrompt ref="unverifiedLinkPrompt" />
   </ul>
 </template>

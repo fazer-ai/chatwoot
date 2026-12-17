@@ -28,6 +28,10 @@ defineProps({
     type: Boolean,
     default: false,
   },
+  needsCard: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 const { t } = useI18n();
@@ -64,11 +68,17 @@ const { t } = useI18n();
           compact
         />
         <Label
-          v-if="isLegacy && !isComingSoon"
+          v-if="isLegacy"
           v-tooltip.top="
             t('INBOX_MGMT.ADD.WHATSAPP.LEGACY_PROVIDER.BADGE_DESCRIPTION')
           "
           :label="t('INBOX_MGMT.ADD.WHATSAPP.LEGACY_PROVIDER.BADGE')"
+          color="amber"
+          compact
+        />
+        <Label
+          v-if="needsCard"
+          :label="t('CHANNEL_SELECTOR.NEEDS_CARD')"
           color="amber"
           compact
         />

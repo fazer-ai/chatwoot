@@ -106,11 +106,7 @@ const runSDK = ({ baseUrl, websiteToken }) => {
     },
 
     popoutChatWindow() {
-      IFrameHelper.events.popoutChatWindow({
-        baseUrl: window.$chatwoot.baseUrl,
-        websiteToken: window.$chatwoot.websiteToken,
-        locale,
-      });
+      IFrameHelper.events.popoutChatWindow({ locale });
     },
 
     setUser(identifier, user) {

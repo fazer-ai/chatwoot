@@ -13,6 +13,7 @@
 #  homepage_link         :string
 #  name                  :string           not null
 #  page_title            :string
+#  password_digest       :string
 #  slug                  :string           not null
 #  ssl_settings          :jsonb            not null
 #  created_at            :datetime         not null
@@ -29,6 +30,7 @@
 class Portal < ApplicationRecord # rubocop:disable Metrics/ClassLength
   include Rails.application.routes.url_helpers
   include PortalConfigSchema
+  include PortalPasswordProtection
 
   DEFAULT_COLOR = '#1f93ff'.freeze
 
@@ -72,7 +74,8 @@ class Portal < ApplicationRecord # rubocop:disable Metrics/ClassLength
 
   # TODO: 'website_token' is an unused reserved key; remove with a migration that scrubs it from existing portals' config
   CONFIG_JSON_KEYS = %w[allowed_locales default_locale draft_locales website_token social_profiles layout
-                        locale_translations show_author popular_content analytics disable_search_indexing].freeze
+                        locale_translations show_author popular_content analytics visibility disable_search_indexing
+                        footer_text footer_columns].freeze
 
   def analytics
     value = config_value('analytics')

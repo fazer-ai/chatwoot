@@ -5,7 +5,11 @@
 #
 # So the error carries what it takes to tell the two apart, and the question is asked in exactly one
 # place: two classes each deciding what `190` means is how the two answers drift apart.
-class Whatsapp::ApiError < StandardError
+#
+# A RuntimeError because that is what upstream's FacebookApiClient raised before the fork gave the
+# refusal a class of its own, and upstream code still rescues it under that name
+# (Whatsapp::CloudTemplateSyncService#phone_number_listed_for_token?).
+class Whatsapp::ApiError < RuntimeError
   AUTHORIZATION_ERROR_CODE = 190
 
   attr_reader :http_status, :code, :subcode
