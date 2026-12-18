@@ -28,6 +28,23 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageEdited do
     expect(message.previous_content).to eq('oi')
   end
 
+  # An agent's edit leaves as WhatsApp formatting (Channel::Whatsapp#edit_message), and a
+  # provider that echoes API edits sends that rendered text back. Applying it would replace
+  # the stored markdown with its own rendering and announce the edit a second time.
+  it 'keeps the stored markdown when the echo is the rendering of the agent edit' do
+    message.update!(message_type: :outgoing, content: "**Olá**\\\nsegunda", is_edited: true, previous_content: 'oi')
+    echo = model::Event.build(
+      model::Events::MessageEdited.new(
+        chat: model::Address.phone('5541999990000'), message_id: message.source_id,
+        content: model::Content::Text.new(body: "*Olá*\nsegunda")
+      )
+    )
+
+    expect(described_class.new(channel: channel, event: echo).perform).to eq(:ignored)
+    expect(message.reload.content).to eq("**Olá**\\\nsegunda")
+    expect(message.previous_content).to eq('oi')
+  end
+
   # Two edits of one message, delivered the wrong way round. The provider's own clock is
   # what orders them, since arrival is the thing that is out of order.
   it 'refuses an edit older than the one already applied' do
