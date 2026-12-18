@@ -1153,6 +1153,25 @@ RSpec.describe Channel::Whatsapp do
     end
   end
 
+  describe '#edit_message' do
+    let(:channel) { create(:channel_whatsapp, provider: 'baileys', validate_provider_config: false, sync_templates: false) }
+    let(:contact) { create(:contact, identifier: '+551187654321') }
+    let(:contact_inbox) { create(:contact_inbox, inbox: channel.inbox, contact: contact) }
+    let(:conversation) { create(:conversation, inbox: channel.inbox, contact: contact, contact_inbox: contact_inbox) }
+    let(:message) { create(:message, conversation: conversation, inbox: channel.inbox, source_id: 'msg_123', message_type: :outgoing) }
+    let(:provider_double) { instance_double(Whatsapp::Providers::WhatsappBaileysService, edit_message: true) }
+
+    before do
+      allow(Whatsapp::Providers::WhatsappBaileysService).to receive(:new).with(whatsapp_channel: channel).and_return(provider_double)
+    end
+
+    it 'sends the edited text as WhatsApp formatting, not as the editor markdown' do
+      channel.edit_message(message, "**Olá**\\\nsegunda linha\\\n\\\nterceira", conversation: conversation)
+
+      expect(provider_double).to have_received(:edit_message).with(contact.identifier, message, "*Olá*\nsegunda linha\n\nterceira")
+    end
+  end
+
   describe 'callbacks' do
     describe '#disconnect_channel_provider' do
       context 'when provider implements the method' do

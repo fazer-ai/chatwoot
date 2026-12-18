@@ -418,11 +418,14 @@ class Channel::Whatsapp < ApplicationRecord # rubocop:disable Metrics/ClassLengt
     provider_service.delete_message(recipient_id, message)
   end
 
+  # The edit arrives as the dashboard editor's markdown (`\` before a Shift+Enter line break,
+  # `**bold**`), so it goes through the same WhatsApp rendering a new message gets on send.
   def edit_message(message, new_content, conversation:)
     return unless provider_service.respond_to?(:edit_message)
 
     recipient_id = group_recipient_id(conversation) || conversation.contact.identifier || conversation.contact.phone_number
-    provider_service.edit_message(recipient_id, message, new_content)
+    rendered_content = Messages::MarkdownRendererService.new(new_content, 'Channel::Whatsapp', self).render
+    provider_service.edit_message(recipient_id, message, rendered_content)
   end
 
   # A group is addressed by the JID its membership names (Whatsapp::Groups::SendAs.group_id),
