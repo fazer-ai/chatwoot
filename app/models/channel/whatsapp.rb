@@ -419,13 +419,21 @@ class Channel::Whatsapp < ApplicationRecord # rubocop:disable Metrics/ClassLengt
   end
 
   # The edit arrives as the dashboard editor's markdown (`\` before a Shift+Enter line break,
-  # `**bold**`), so it goes through the same WhatsApp rendering a new message gets on send.
+  # `**bold**`), so it goes through the same WhatsApp rendering a new message gets on send. The
+  # rendered text is written down first, so the provider's echo of it is recognized as ours
+  # (Whatsapp::OwnEditEcho) and does not replace the stored markdown.
   def edit_message(message, new_content, conversation:)
     return unless provider_service.respond_to?(:edit_message)
 
     recipient_id = group_recipient_id(conversation) || conversation.contact.identifier || conversation.contact.phone_number
-    rendered_content = Messages::MarkdownRendererService.new(new_content, 'Channel::Whatsapp', self).render
-    provider_service.edit_message(recipient_id, message, rendered_content)
+    rendered_content = Messages::MarkdownRendererService.new(new_content, 'Channel::Whatsapp').render
+    Whatsapp::OwnEditEcho.record(message, rendered_content)
+    begin
+      provider_service.edit_message(recipient_id, message, rendered_content)
+    rescue StandardError
+      Whatsapp::OwnEditEcho.forget(message, rendered_content)
+      raise
+    end
   end
 
   # A group is addressed by the JID its membership names (Whatsapp::Groups::SendAs.group_id),

@@ -40,7 +40,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageEdited < Whatsapp::Session::I
   def apply(target, content)
     target.with_lock do
       next false if stale?(target)
-      next false if Whatsapp::OwnEditEcho.match?(target, content)
+      next false if Whatsapp::OwnEditEcho.consume(target, content, payload.timestamp)
 
       # The first edit is what the reader wants to compare against, so a second edit
       # does not overwrite the original.

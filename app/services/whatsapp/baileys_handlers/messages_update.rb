@@ -139,7 +139,7 @@ module Whatsapp::BaileysHandlers::MessagesUpdate
     # older one land last.
     @message.with_lock do
       next if stale_edit?(edited_at)
-      next if Whatsapp::OwnEditEcho.match?(@message, content)
+      next if Whatsapp::OwnEditEcho.consume(@message, content, edited_at)
 
       # Preserve original previous_content if message was already edited
       previous_content_to_save = @message.is_edited ? @message.previous_content : @message.content

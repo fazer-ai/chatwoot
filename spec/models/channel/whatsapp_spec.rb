@@ -1169,6 +1169,14 @@ RSpec.describe Channel::Whatsapp do
       channel.edit_message(message, "**Olá**\\\nsegunda linha\\\n\\\nterceira", conversation: conversation)
 
       expect(provider_double).to have_received(:edit_message).with(contact.identifier, message, "*Olá*\nsegunda linha\n\nterceira")
+      expect(message.reload.content_attributes[Whatsapp::OwnEditEcho::KEY]).to eq(["*Olá*\nsegunda linha\n\nterceira"])
+    end
+
+    it 'drops the written-down text when the provider refuses the edit' do
+      allow(provider_double).to receive(:edit_message).and_raise(StandardError, 'refused')
+
+      expect { channel.edit_message(message, '**Olá**', conversation: conversation) }.to raise_error(StandardError, 'refused')
+      expect(message.reload.content_attributes[Whatsapp::OwnEditEcho::KEY]).to eq([])
     end
   end
 
