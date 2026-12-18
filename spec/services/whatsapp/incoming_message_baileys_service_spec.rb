@@ -1593,29 +1593,15 @@ describe Whatsapp::IncomingMessageBaileysService do
           expect(message.previous_content).to eq(original_content)
         end
 
-        # The agent's edit left as WhatsApp formatting and was written down (Whatsapp::OwnEditEcho);
-        # its echo must not replace the stored markdown.
-        it 'keeps the stored markdown when the update echoes an agent edit' do
+        # The agent's edit left as WhatsApp formatting; its echo must not replace the stored markdown.
+        it 'keeps the stored markdown when the update echoes the rendering of an agent edit' do
           message.update!(message_type: :outgoing, content: "**Olá**\\\nsegunda", is_edited: true, previous_content: 'oi')
-          Whatsapp::OwnEditEcho.record(message, "*Olá*\nsegunda")
-          update_payload[:update] = {
-            message: { editedMessage: { message: { conversation: "*Olá*\nsegunda" } } }, messageTimestamp: 1_700_000_060
-          }
+          update_payload[:update] = { message: { editedMessage: { message: { conversation: "*Olá*\nsegunda" } } } }
 
           described_class.new(inbox: inbox, params: params).perform
 
           expect(message.reload.content).to eq("**Olá**\\\nsegunda")
           expect(message.previous_content).to eq('oi')
-          expect(message.edited_at).to eq(1_700_000_060_000)
-        end
-
-        it 'applies an edit made on the phone that renders like the stored body' do
-          message.update!(message_type: :outgoing, content: '+ 50', is_edited: true, previous_content: 'oi')
-          update_payload[:update] = { message: { editedMessage: { message: { conversation: '- 50' } } } }
-
-          described_class.new(inbox: inbox, params: params).perform
-
-          expect(message.reload.content).to eq('- 50')
         end
 
         it 'records the edit timestamp in milliseconds so a later update can be ordered against it' do

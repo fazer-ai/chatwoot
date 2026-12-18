@@ -28,74 +28,38 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageEdited do
     expect(message.previous_content).to eq('oi')
   end
 
-  # An agent's edit leaves as WhatsApp formatting and Channel::Whatsapp#edit_message writes that
-  # text down (Whatsapp::OwnEditEcho). A provider that echoes API edits sends it back, and applying it
-  # would replace the stored markdown with its own rendering and announce the edit a second time.
-  context 'when the provider echoes an agent edit' do
-    let(:edit_event) do
-      lambda do |body, timestamp = nil|
-        model::Event.build(
-          model::Events::MessageEdited.new(
-            chat: model::Address.phone('5541999990000'), message_id: message.source_id,
-            content: model::Content::Text.new(body: body), timestamp: timestamp
-          )
-        )
-      end
-    end
+  # An agent's edit leaves as WhatsApp formatting (Channel::Whatsapp#edit_message), and a
+  # provider that echoes API edits sends that rendered text back. Applying it would replace
+  # the stored markdown with its own rendering and announce the edit a second time.
+  it 'keeps the stored markdown when the echo is the rendering of the agent edit' do
+    message.update!(message_type: :outgoing, content: "**Olá**\\\nsegunda", is_edited: true, previous_content: 'oi')
+    echo = model::Event.build(
+      model::Events::MessageEdited.new(
+        chat: model::Address.phone('5541999990000'), message_id: message.source_id,
+        content: model::Content::Text.new(body: "*Olá*\nsegunda")
+      )
+    )
 
-    before { message.update!(message_type: :outgoing, content: 'oi') }
+    expect(described_class.new(channel: channel, event: echo).perform).to eq(:ignored)
+    # A redelivery of the same echo is still ours.
+    expect(described_class.new(channel: channel, event: echo).perform).to eq(:ignored)
+    expect(message.reload.content).to eq("**Olá**\\\nsegunda")
+    expect(message.previous_content).to eq('oi')
+  end
 
-    def agent_edit(markdown)
-      message.update!(content: markdown, is_edited: true, previous_content: 'oi')
-      Whatsapp::OwnEditEcho.record(message, Messages::MarkdownRendererService.new(markdown, 'Channel::Whatsapp').render)
-    end
+  # A group message shared by several inboxes is edited through one of them; the echo reaches the
+  # others too, on rows whose own `is_edited` was never set.
+  it 'keeps the stored markdown on a row that was not the one edited' do
+    message.update!(message_type: :outgoing, content: '**Olá**')
+    echo = model::Event.build(
+      model::Events::MessageEdited.new(
+        chat: model::Address.phone('5541999990000'), message_id: message.source_id,
+        content: model::Content::Text.new(body: '*Olá*')
+      )
+    )
 
-    it 'keeps the stored markdown' do
-      agent_edit("**Olá**\\\nsegunda")
-
-      expect(described_class.new(channel: channel, event: edit_event.call("*Olá*\nsegunda")).perform).to eq(:ignored)
-      expect(message.reload.content).to eq("**Olá**\\\nsegunda")
-      expect(message.previous_content).to eq('oi')
-      expect(message.content_attributes[Whatsapp::OwnEditEcho::KEY]).to eq([])
-    end
-
-    it 'keeps the latest markdown when two edits are echoed after both were saved' do
-      agent_edit('**First**')
-      agent_edit('**Second**')
-
-      expect(described_class.new(channel: channel, event: edit_event.call('*First*')).perform).to eq(:ignored)
-      expect(described_class.new(channel: channel, event: edit_event.call('*Second*')).perform).to eq(:ignored)
-      expect(message.reload.content).to eq('**Second**')
-    end
-
-    it 'still refuses an older echo after the newer one was skipped' do
-      agent_edit('**First**')
-      agent_edit('**Second**')
-
-      described_class.new(channel: channel, event: edit_event.call('*Second*', 1_755_440_002_000)).perform
-      expect(message.reload.edited_at).to eq(1_755_440_002_000)
-      message.update!(content_attributes: message.content_attributes.merge(Whatsapp::OwnEditEcho::KEY => ['*Elsewhere*']))
-
-      expect(described_class.new(channel: channel, event: edit_event.call('*First*', 1_755_440_001_000)).perform).to eq(:ignored)
-      expect(message.reload.content).to eq('**Second**')
-    end
-
-    # An edit made on the phone is not one we sent, even when its text renders the same as the
-    # body stored for it.
-    it 'applies an edit made on the phone' do
-      message.update!(content: '+ 50', is_edited: true, previous_content: 'oi')
-
-      expect(described_class.new(channel: channel, event: edit_event.call('- 50')).perform).to eq(:handled)
-      expect(message.reload.content).to eq('- 50')
-    end
-
-    it 'applies a phone edit while the echo of an agent edit is still pending' do
-      agent_edit('**First**')
-
-      expect(described_class.new(channel: channel, event: edit_event.call('do celular')).perform).to eq(:handled)
-      expect(message.reload.content).to eq('do celular')
-      expect(message.content_attributes[Whatsapp::OwnEditEcho::KEY]).to eq(['*First*'])
-    end
+    expect(described_class.new(channel: channel, event: echo).perform).to eq(:ignored)
+    expect(message.reload.content).to eq('**Olá**')
   end
 
   # Two edits of one message, delivered the wrong way round. The provider's own clock is
