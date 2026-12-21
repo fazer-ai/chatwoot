@@ -1,19 +1,19 @@
 <script setup>
 import { computed } from 'vue';
-import { messageTimestamp } from 'shared/helpers/timeHelper';
+import { useExactTimestamp } from 'shared/composables/useExactTimestamp';
 import BaseBubble from './Base.vue';
 import { useMessageContext } from '../provider.js';
 
 const { content, createdAt } = useMessageContext();
 
-const readableTime = computed(() =>
-  messageTimestamp(createdAt.value, 'LLL d, h:mm a')
-);
+const exactTimestamp = useExactTimestamp({ showSeconds: true });
+
+const exactTime = computed(() => exactTimestamp(createdAt.value));
 </script>
 
 <template>
   <BaseBubble
-    v-tooltip.top="readableTime"
+    v-tooltip.top="exactTime"
     class="px-3 py-1 !rounded-xl flex min-w-0 items-center gap-2"
     data-bubble-name="activity"
   >
