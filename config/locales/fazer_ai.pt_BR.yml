@@ -133,6 +133,12 @@ pt_BR:
       moved_to_owner: "Este grupo agora é atendido na caixa %{inbox_name}, conversa #%{conversation_id}. Esta conversa foi encerrada para que o grupo tenha uma única conversa."
       owner_changed: "Este grupo agora é atendido em outra caixa, onde a próxima mensagem abre uma nova conversa. Esta conversa foi encerrada e guarda o histórico."
     activity:
+      custom_attribute:
+        added: "%{user_name} definiu %{attribute_name} como %{new_value}"
+        updated: "%{user_name} alterou %{attribute_name} de %{old_value} para %{new_value}"
+        removed: "%{user_name} removeu %{attribute_name} (era %{old_value})"
+        "yes": "Sim"
+        "no": "Não"
       group_participants:
         add:
           single: "%{author_name} adicionou %{contact_name} ao grupo"
@@ -278,3 +284,6 @@ pt_BR:
         DISPLAY_MANIFEST:
           title: 'Metadados do Chatwoot'
           description: 'Mostra os favicons padrão do Chatwoot e os avisos de atualização.'
+  date:
+    formats:
+      custom_attribute: "%d/%m/%Y"

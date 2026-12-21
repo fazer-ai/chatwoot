@@ -74,6 +74,7 @@ class Conversation < ApplicationRecord
   include AssignmentHandler
   include AutoAssignmentHandler
   include ActivityMessageHandler
+  include CustomAttributeActivityMessageHandler
   include UrlHelper
   include SortHandler
   include PushDataHelper
