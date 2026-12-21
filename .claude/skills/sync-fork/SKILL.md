@@ -36,7 +36,7 @@ Switch to the local `chatwoot-pro-main` branch, pull it even with `chatwoot-pro/
 When triggered on a merge, don't just read the file and wing it — walk the full flow:
 
 1. Run the **Pre-flight** block.
-2. For every conflicted file: apply the **Per-file decision framework**, cross-referencing the **Recurring patterns** subsection for that file when one exists.
+2. For every conflicted file: apply the **Per-file decision framework**, cross-referencing the **Recurring patterns** subsection for that file when one exists. On an upstream merge, also run **Upstream ships a feature the fork already has**: that case leaves no conflict to find.
 3. Resolve and `git add` each file. Keep a running list of the KC/AI/CO/DEL decision per file (useful for the commit message and PR body).
 4. Run the **Validation flow** end-to-end (it is mandatory, not optional). Do not commit if any step fails.
 5. Run the **Mandatory subagent review** (see section below) — it is a required gate, not optional. Address every FAIL before merging.
@@ -326,6 +326,26 @@ Upstream adding an `en.yml` key without the `pt_BR.yml` counterpart is still ups
 
 Controllers (`inboxes_controller`, `conversations_controller`), policies, routes, store modules, automation_rule action whitelist, spec describe-blocks — when both sides added net-new methods/endpoints/actions, the resolution is always **CO**. Keep both additions ordered sensibly.
 
+### Upstream ships a feature the fork already has
+
+This one produces no conflict where it matters, so nothing in the per-file framework catches it: upstream adds its own version of something the fork already does, in a file or a spot the fork never touched. The result is the feature twice on the same screen, or a component reading field names the fork does not write.
+
+**On every upstream merge**, list what upstream added and read both lists whole (4.17.0 had 45 features and 93 new files):
+
+```bash
+BASE=$(git merge-base <fork-side> vX.Y.Z)      # <fork-side> is main before the merge, or <merge>^1 after it
+git log --no-merges --format='%h %s' $BASE..vX.Y.Z | grep -E '^[0-9a-f]+ feat'
+git diff --diff-filter=A --name-only $BASE vX.Y.Z -- app lib | grep -vE 'spec|\.story\.|/locale/'
+```
+
+For each item the fork already covers (search the fork by what the feature does, not by upstream's name for it):
+
+1. Choose the one that stays, and stop rendering or calling the other. Say which in the PR body.
+2. Compare the field names each side writes with the ones each side reads. A Vue component with a missing field renders nothing and raises nothing.
+3. Open the screen with data that went through the real inbound service, once per provider that has the feature, and look at it.
+
+> Real example (4.17.0): the fork had shown the Click-to-WhatsApp ad inside the message (`ReferralCard.vue`) since June 2026. Upstream shipped two cards of its own. `WhatsappReferral.vue` met the fork's card in the message bubble and was left out. `ReferralBubble.vue` came in through `MessagesView.vue`, where the fork had no ad card, and reads `headline`/`image_url` while the fork stores `title`/`thumbnail_url`. From August to December 2026 every ad conversation showed two cards, the top one without title or image, and Twilio ads, stored under upstream's names, had no title or image in the fork's card (#1180). CI stayed green the whole time.
+
 ## Validation flow
 
 **This flow is mandatory — do not commit the merge without running it.** Reading the skill is not enough; past merges have reached commit/push with silently broken state (class autoload issues, missing f_unaccent function, stray tables in schema.rb, rubocop offenses in upstream-only files) because validation steps were skipped.
@@ -389,6 +409,8 @@ Minimum panel (scale up for big merges):
 4. **Auto-merge semantic-breakage sweep** — THE class of bug the per-file review misses, because the break is in a file that auto-merged cleanly. Upstream renames/moves/removes a symbol, file, or component on its side; a fork file that auto-merged still references the old name → green textual merge, broken build. Have this agent hunt for: imports that no longer resolve (Vue/JS `import ... from` and Ruby `require`/constant refs), components/helpers/i18n keys referenced but renamed upstream, and method calls whose definition moved. Grep the merge diff for files upstream renamed/deleted, then grep the fork tree for stale references to them.
 
 > Real example (4.15.0): upstream #14741 renamed `shared/components/emoji/EmojiInput.vue` → `EmojiPicker.vue` and swapped its `:on-click` prop for a `select` event. The fork's `EmojiReactionPicker.vue` auto-merged with the stale import + prop. Zero conflict markers, clean rubocop/eslint-on-changed-files, all backend specs green — but the Vite transform broke every frontend spec that transitively imported it. Neither manual review nor a per-resolved-file subagent caught it; **only the frontend CI job did.** This is exactly why lenses #4 and the CI gate are both mandatory.
+
+5. **Feature overlap**: run the two lists of **Upstream ships a feature the fork already has** and report every upstream addition that does what the fork already does, with both file paths, which one is rendered or called, and any field name one side writes and the other does not read.
 
 The subagent panel COMPLEMENTS but never REPLACES the CI gate below — agents reason over source, CI actually builds and runs everything. Treat any agent FAIL as blocking, and never merge on a green panel with a red CI.
 
