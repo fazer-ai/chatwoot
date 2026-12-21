@@ -9,6 +9,7 @@ module Whatsapp::ZapiHandlers::ReceivedCallback # rubocop:disable Metrics/Module
     @contact_inbox = nil
     @contact = nil
     @lock_acquired = false
+    @referral = normalize_external_ad_reply(@raw_message[:externalAdReply])
 
     return unless should_process_message?
     return if find_message_by_source_id(raw_message_id)
@@ -64,7 +65,7 @@ module Whatsapp::ZapiHandlers::ReceivedCallback # rubocop:disable Metrics/Module
   def message_content
     case message_type
     when 'text'
-      @raw_message.dig(:text, :message)
+      text_content
     when 'image'
       @raw_message.dig(:image, :caption)
     when 'video'
@@ -76,6 +77,14 @@ module Whatsapp::ZapiHandlers::ReceivedCallback # rubocop:disable Metrics/Module
     when 'contact'
       @raw_message.dig(:contact, :displayName)
     end
+  end
+
+  # An ad click can arrive without words of its own, so the ad's stand in for them.
+  def text_content
+    text = @raw_message.dig(:text, :message)
+    return text if text.present? || @referral.blank?
+
+    @referral[:title].presence || @referral[:body].presence
   end
 
   def contact_name
@@ -240,6 +249,7 @@ module Whatsapp::ZapiHandlers::ReceivedCallback # rubocop:disable Metrics/Module
       content_attributes[:is_unsupported] = true
     end
 
+    content_attributes[:referral] = @referral if @referral.present?
     content_attributes[:in_reply_to_external_id] = @raw_message[:referenceMessageId] if @raw_message[:referenceMessageId].present?
 
     content_attributes

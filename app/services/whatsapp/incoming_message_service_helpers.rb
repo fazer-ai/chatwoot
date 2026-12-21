@@ -89,28 +89,32 @@ module Whatsapp::IncomingMessageServiceHelpers # rubocop:disable Metrics/ModuleL
     }.compact.presence
   end
 
-  # Normalizes the Baileys `contextInfo.externalAdReply` to the same shape as
-  # `normalize_cloud_referral` so the frontend reads a single referral payload.
   def normalize_baileys_referral(context_info)
-    ad = context_info&.dig(:externalAdReply)
-    return if ad.blank?
+    normalize_external_ad_reply(context_info&.dig(:externalAdReply))
+  end
+
+  # Normalizes WhatsApp's `externalAdReply` to the same shape as
+  # `normalize_cloud_referral` so the frontend reads a single referral payload.
+  # Baileys carries it in `contextInfo`, Z-API at the top level of the webhook.
+  def normalize_external_ad_reply(ad_reply)
+    return if ad_reply.blank?
 
     {
-      source_type: ad[:sourceType],
-      source_id: ad[:sourceId],
-      source_url: ad[:sourceUrl],
-      ctwa_clid: ad[:ctwaClid],
-      title: ad[:title],
-      body: ad[:body],
-      media_type: baileys_media_type(ad[:mediaType]),
-      thumbnail_url: ad[:thumbnailUrl]
+      source_type: ad_reply[:sourceType],
+      source_id: ad_reply[:sourceId],
+      source_url: ad_reply[:sourceUrl],
+      ctwa_clid: ad_reply[:ctwaClid],
+      title: ad_reply[:title],
+      body: ad_reply[:body],
+      media_type: external_ad_media_type(ad_reply[:mediaType]),
+      thumbnail_url: ad_reply[:thumbnailUrl]
     }.compact.presence
   end
 
   # Baileys serializes the externalAdReply MediaType proto enum as a number
-  # (0=none, 1=image, 2=video), but some layers emit the string name instead.
+  # (0=none, 1=image, 2=video), Z-API and some other layers emit its name.
   # Handle both so the frontend always gets a lowercase string.
-  def baileys_media_type(value)
+  def external_ad_media_type(value)
     return if value.nil?
     return { 0 => 'none', 1 => 'image', 2 => 'video' }[value] if value.is_a?(Integer)
 
