@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { useStore, useMapGetter } from 'dashboard/composables/store';
 import { messageTimestamp } from 'shared/helpers/timeHelper';
+import { useExactTimestamp } from 'shared/composables/useExactTimestamp';
 import MessageFormatter from 'shared/helpers/MessageFormatter';
 import { copyTextToClipboard } from 'shared/helpers/clipboard';
 import { frontendURL, conversationUrl } from 'dashboard/helper/URLHelper';
@@ -82,15 +83,21 @@ const senderAvailability = computed(() => {
   return agent?.availability_status || null;
 });
 
-const timestamp = computed(() => {
+const exactTimestamp = useExactTimestamp({ showSeconds: true });
+
+const createdAtUnix = computed(() => {
   const createdAt = props.message.created_at;
-  if (!createdAt) return '';
-  const unixTime =
-    typeof createdAt === 'number'
-      ? createdAt
-      : Math.floor(new Date(createdAt).getTime() / 1000);
-  return messageTimestamp(unixTime, 'h:mm a');
+  if (!createdAt) return null;
+  if (typeof createdAt === 'number') return createdAt;
+  return Math.floor(new Date(createdAt).getTime() / 1000);
 });
+
+const timestamp = computed(() => {
+  if (!createdAtUnix.value) return '';
+  return messageTimestamp(createdAtUnix.value, 'h:mm a');
+});
+
+const exactTime = computed(() => exactTimestamp(createdAtUnix.value));
 
 const isOwnMessage = computed(() => {
   return props.message.sender?.id === props.currentUserId;
@@ -277,7 +284,15 @@ function handleUnvote(payload) {
         <span class="text-sm font-medium text-n-slate-12">
           {{ senderName }}
         </span>
-        <time class="text-xs text-n-slate-10">{{ timestamp }}</time>
+        <time
+          v-tooltip.top="{
+            content: exactTime,
+            delay: { show: 500, hide: 0 },
+          }"
+          class="text-xs text-n-slate-10"
+        >
+          {{ timestamp }}
+        </time>
         <span v-if="isEdited" class="text-xs text-n-slate-10">
           {{ t('INTERNAL_CHAT.MESSAGE.EDITED') }}
         </span>

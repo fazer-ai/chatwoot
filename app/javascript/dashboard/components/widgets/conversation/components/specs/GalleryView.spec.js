@@ -61,6 +61,17 @@ describe('GalleryView', () => {
     expect(header).toMatch(/2023/);
   });
 
+  it('shows the full time of the attachment with the seconds', async () => {
+    const wrapper = mountGallery({
+      attachment: fromBubble(12, 502),
+      allAttachments,
+    });
+
+    await nextTick();
+    // Nov 15 2023, 23:13:20 UTC.
+    expect(wrapper.find('header').text()).toMatch(/Nov 15, 2023, 11:13:20\sPM/);
+  });
+
   it('starts the counter on the opened attachment, not on the first one of its message', () => {
     const wrapper = mountGallery({
       attachment: fromBubble(13, 502),

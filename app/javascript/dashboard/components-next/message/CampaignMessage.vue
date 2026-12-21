@@ -16,7 +16,7 @@ const { t } = useI18n();
 const { isAdmin } = useAdmin();
 const { canViewAnalytics } = useCampaignAnalytics();
 const { accountScopedRoute } = useAccount();
-const exactTimestamp = useExactTimestamp();
+const exactTimestamp = useExactTimestamp({ showSeconds: true });
 const sentAt = computed(() =>
   messageTimestamp(props.recipient.sent_at, 'LLL d, h:mm a')
 );
