@@ -133,6 +133,12 @@ en:
       moved_to_owner: "This group is now answered in the %{inbox_name} inbox, conversation #%{conversation_id}. This conversation was closed so the group has a single thread."
       owner_changed: "This group is now answered in another inbox, where its next message opens a new conversation. This conversation was closed and keeps the history."
     activity:
+      custom_attribute:
+        added: "%{user_name} set %{attribute_name} to %{new_value}"
+        updated: "%{user_name} changed %{attribute_name} from %{old_value} to %{new_value}"
+        removed: "%{user_name} removed %{attribute_name} (was %{old_value})"
+        "yes": "Yes"
+        "no": "No"
       group_participants:
         add:
           single: "%{author_name} added %{contact_name} to the group"
@@ -278,3 +284,6 @@ en:
         DISPLAY_MANIFEST:
           title: 'Chatwoot metadata'
           description: 'Show the default Chatwoot favicons and upgrade warnings.'
+  date:
+    formats:
+      custom_attribute: "%-m/%-d/%Y"
