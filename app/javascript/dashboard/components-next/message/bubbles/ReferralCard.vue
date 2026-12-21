@@ -12,9 +12,14 @@ const props = defineProps({
     validator: value =>
       value != null &&
       typeof value === 'object' &&
-      ['title', 'body', 'sourceUrl', 'thumbnailUrl'].every(
-        key => value[key] == null || typeof value[key] === 'string'
-      ),
+      [
+        'title',
+        'headline',
+        'body',
+        'sourceUrl',
+        'thumbnailUrl',
+        'mediaUrl',
+      ].every(key => value[key] == null || typeof value[key] === 'string'),
   },
 });
 
@@ -37,7 +42,13 @@ const toHttpUrl = url => {
 };
 
 const adUrl = computed(() => toHttpUrl(props.referral.sourceUrl));
-const imageUrl = computed(() => toHttpUrl(props.referral.thumbnailUrl));
+// Twilio names the same fields differently: headline, and mediaUrl with its content type.
+const title = computed(() => props.referral.title || props.referral.headline);
+const imageUrl = computed(() => {
+  const { thumbnailUrl, mediaUrl, mediaContentType } = props.referral;
+  const twilioImage = mediaContentType?.startsWith('image/') ? mediaUrl : null;
+  return toHttpUrl(thumbnailUrl || twilioImage);
+});
 
 const hasImageError = ref(false);
 const showImage = computed(
@@ -61,13 +72,13 @@ const showImage = computed(
     <img
       v-if="showImage"
       :src="imageUrl || undefined"
-      :alt="referral.title || ''"
+      :alt="title || ''"
       class="object-cover w-full rounded max-h-44 skip-context-menu"
       @error="hasImageError = true"
     />
     <div class="min-w-0">
-      <p v-if="referral.title" class="mb-0 text-sm font-medium line-clamp-2">
-        {{ referral.title }}
+      <p v-if="title" class="mb-0 text-sm font-medium line-clamp-2">
+        {{ title }}
       </p>
       <p v-if="referral.body" class="mb-0 text-xs text-n-slate-11 line-clamp-2">
         {{ referral.body }}

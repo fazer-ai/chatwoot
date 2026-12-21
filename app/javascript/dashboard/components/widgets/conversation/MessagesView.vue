@@ -32,7 +32,6 @@ import Spinner from 'dashboard/components-next/spinner/Spinner.vue';
 import NextButton from 'dashboard/components-next/button/Button.vue';
 import CollapsedReplyBar from './CollapsedReplyBar.vue';
 import ResizableEditorWrapper from './ResizableEditorWrapper.vue';
-import ReferralBubble from 'dashboard/components-next/Conversation/ReferralBubble.vue';
 import ConversationHistorySync from './ConversationHistorySync.vue';
 
 // stores and apis
@@ -112,7 +111,6 @@ export default {
     CollapsedReplyBar,
     ResizableEditorWrapper,
     WhatsappLinkDeviceModal,
-    ReferralBubble,
     ConversationHistorySync,
   },
   mixins: [inboxMixin],
@@ -285,9 +283,6 @@ export default {
         return filterDuplicateSourceMessages(messages);
       }
       return messages;
-    },
-    referralData() {
-      return this.currentChat?.additional_attributes?.referral || null;
     },
     readMessages() {
       return getReadMessages(
@@ -1235,7 +1230,6 @@ export default {
           "
           @navigate="openConversation(olderConversation)"
         />
-        <ReferralBubble v-if="referralData" :referral="referralData" />
         <li v-if="hasMoreCampaignHistory" class="flex justify-center py-3">
           <NextButton
             :label="$t('CAMPAIGN.HISTORY.LOAD_MORE')"
