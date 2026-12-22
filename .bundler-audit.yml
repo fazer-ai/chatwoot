@@ -22,3 +22,30 @@ ignore:
   # reassess if the supported Ruby runtime changes.
   - CVE-2026-67987
   - CVE-2026-67989
+  # The nine entries below were assessed in #1183.
+  # crass 1.0.8 (CSS sanitizer bypasses). Only Loofah uses it, without preserve_hacks, and only for
+  # style and SVG paint attributes, which no sanitizer call here allows.
+  # Reassess if one starts to allow them. Remove when the upstream sync brings crass >= 1.0.10.
+  - GHSA-cpc4-vxpc-8mf7
+  - GHSA-r354-rvfx-wqvc
+  # jwt 2.10.3 (a non-numeric nbf skips the Not Before check). ContactIdentity::Strategies::JwtStrategy
+  # rejects a non-numeric nbf itself, and the other tokens are signed by the app, without nbf, or
+  # issued by Google. Remove when the upstream sync brings jwt >= 3.3.1.
+  - GHSA-gp6v-qjfx-hrxc
+  # oj 3.17.3 (deadlock on a non-ASCII class name in object mode). The app does not call Oj, MultiJson
+  # and the AWS SDK load in strict and compat mode, and ShopifyAPI::Auth::Session.deserialize, which
+  # uses object mode, is never called. Remove when the upstream sync brings oj >= 3.17.7.
+  - GHSA-7cgx-8vc6-8c3w
+  # omniauth 2.4.1 (quadratic time on nested info keys). The Google and SAML strategies build a flat
+  # info hash from fixed keys, and the Microsoft one only reads displayName.
+  # Remove when the upstream sync brings omniauth >= 2.4.3.
+  - GHSA-hrv3-7rwv-g99h
+  # rack-mini-profiler 4.0.1 (XSS in the profiler pages). It is in the development group, which the
+  # production image does not install. Remove when the upstream sync brings rack-mini-profiler >= 5.0.2.
+  - GHSA-vpwq-mhp7-6mvh
+  # rubyzip 3.7.0 (memory exhaustion and skipped AES authentication when reading a zip). The app only
+  # writes zips (conversation export) and never opens an uploaded one.
+  # Remove when the upstream sync brings rubyzip >= 3.9.0.
+  - GHSA-52ff-mjh2-chm5
+  - GHSA-8r6w-687c-6m4x
+  - GHSA-fmhr-2h97-2qjq
