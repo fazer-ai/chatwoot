@@ -46,7 +46,7 @@ class Whatsapp::Session::Inbound::Dispatcher
   # reading these. What they would buy is telling an agent that a backlog is on its way
   # instead of watching the thread fill on its own, which is #407's to spend.
   IGNORED = %w[
-    pairing.passkey_request pairing.passkey_confirmation contact.identity_changed
+    pairing.passkey_request pairing.passkey_confirmation contact.identity_changed contact.updated
     session.offline_sync_preview session.offline_sync_completed
     call.answered call.terminate
   ].freeze

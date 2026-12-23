@@ -1,7 +1,7 @@
 # The human or business behind an address. WhatsApp addresses the same person by phone
 # number and by LID depending on the chat, so both travel together and the resolver
 # decides which one identifies the contact.
-class Whatsapp::Session::Model::Party < Data.define(:phone, :lid, :push_name, :verified_name)
+class Whatsapp::Session::Model::Party < Data.define(:phone, :lid, :push_name, :verified_name, :saved_name)
   include Whatsapp::Session::Model::Serializable
 
   def self.from_address(address, push_name: nil)
@@ -18,7 +18,8 @@ class Whatsapp::Session::Model::Party < Data.define(:phone, :lid, :push_name, :v
       phone: attributes[:phone]&.to_s&.delete('+').presence,
       lid: attributes[:lid]&.to_s&.delete_suffix('@lid').presence,
       push_name: attributes[:push_name].presence,
-      verified_name: attributes[:verified_name].presence
+      verified_name: attributes[:verified_name].presence,
+      saved_name: attributes[:saved_name].presence
     )
   end
 
