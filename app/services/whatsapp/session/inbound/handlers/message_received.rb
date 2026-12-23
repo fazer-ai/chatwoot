@@ -30,6 +30,12 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
 
   def message = payload.message
 
+  # Under its own id only: the other copy of a photo sent in HD is not a redelivery of this one,
+  # and Whatsapp::Session::Inbound::HdPair decides what becomes of it.
+  def own_messages(source_id)
+    inbox.messages.where(source_id: source_id).order(:id)
+  end
+
   # A message that is already stored is normally nothing to do again. Two things are
   # not.
   #
@@ -220,6 +226,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
 
     contact = contact_inbox.contact
     return :ignored if Whatsapp::BlockedSender.silenced?(contact, from_me: !message.incoming?)
+    return :handled if joined_hd_pair?(contact)
 
     conversation = inbound::ConversationFinder.new(
       inbox: inbox, contact: contact, contact_inbox: contact_inbox, attribution: attribution
@@ -228,6 +235,16 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     write(conversation, contact)
     dispatch_typing_off(conversation, contact)
     :handled
+  end
+
+  # Before a conversation is looked for: the message is in one already, and its second copy is no
+  # reason to reopen it or to open another.
+  def joined_hd_pair?(contact)
+    kept = inbound::HdPair.new(inbox: inbox, message: message, contact: contact).join
+    return false if kept.nil?
+
+    record_first_touch(kept)
+    true
   end
 
   # Filed in the group's one conversation in the account's system inbox, whichever member number
