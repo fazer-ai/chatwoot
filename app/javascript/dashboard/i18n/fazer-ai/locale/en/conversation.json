@@ -157,6 +157,9 @@
       "REOPEN": "Reopen",
       "OPEN_IN_INBOX": "Open in this inbox",
       "NUMBER_LEFT": "number left the group",
+      "GROUP_OFF": "group turned off in this inbox",
+      "UNSUPPORTED": "this inbox does not take part in WhatsApp groups",
+      "REPLY_CLOSED": "cannot be answered in this inbox",
       "NOTE_IN": "Note in {inboxName}",
       "ACTION_ERROR": "Could not update the conversation in {inboxName}",
       "MACRO_TARGET_UNAVAILABLE": "Could not load the conversation in the inbox picked under \"Send as\", so the macro did not run. Try again."

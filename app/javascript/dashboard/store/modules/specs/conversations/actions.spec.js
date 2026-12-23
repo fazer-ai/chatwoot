@@ -1724,6 +1724,77 @@ describe('#addMentions', () => {
       });
     });
 
+    describe('in a WhatsApp group shown from several inboxes', () => {
+      const row = (id, conversationId) => ({
+        ...messages[0],
+        id,
+        conversation_id: conversationId,
+      });
+      const groupGetters = {
+        ...getters,
+        getSelectedChat: {
+          id: 7,
+          consolidatedReplicaIds: [7, 8, 9],
+          messages: [row(11, 7), row(21, 8), row(12, 7), row(31, 9)],
+        },
+      };
+      const requests = () =>
+        axios.post.mock.calls.map(([url, { message_ids }]) => [
+          Number(url.match(/conversations\/(\d+)\//)[1]),
+          message_ids,
+        ]);
+
+      it.each([
+        ['the opened conversation', 7],
+        ['a sibling one that just received a message', 8],
+      ])(
+        'asks each conversation for its own messages, from %s',
+        async (_, id) => {
+          axios.post.mockResolvedValue({});
+
+          await actions.autoTranslateMessages(
+            { state, commit: vi.fn(), getters: groupGetters },
+            id
+          );
+
+          expect(requests()).toEqual([
+            [7, [11, 12]],
+            [8, [21]],
+            [9, [31]],
+          ]);
+        }
+      );
+
+      it('leaves retryable only the messages of the conversations that failed, with one alert for the same error', async () => {
+        const localCommit = vi.fn();
+        const emit = vi.spyOn(emitter, 'emit');
+        emit.mockClear();
+        axios.post.mockImplementation(url =>
+          url.includes('/conversations/7/')
+            ? Promise.resolve({})
+            : Promise.reject(
+                Object.assign(new Error(), {
+                  response: { status: 422, data: { error: 'No credits.' } },
+                })
+              )
+        );
+
+        await actions.autoTranslateMessages(
+          { state, commit: localCommit, getters: groupGetters },
+          7
+        );
+
+        const reverted = localCommit.mock.calls
+          .map(([, payload]) => payload)
+          .filter(({ translating }) => translating === undefined)
+          .map(({ messageIds }) => messageIds);
+        expect(reverted).toEqual([[21], [31]]);
+        expect(
+          emit.mock.calls.filter(([event]) => event === 'newToastMessage')
+        ).toHaveLength(1);
+      });
+    });
+
     it('stays quiet when the feature is off for the account', async () => {
       const emit = vi.spyOn(emitter, 'emit');
       axios.post.mockRejectedValue({

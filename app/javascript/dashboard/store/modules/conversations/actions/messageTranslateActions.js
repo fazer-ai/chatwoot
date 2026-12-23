@@ -21,6 +21,20 @@ const loadIntegrations = (dispatch, rootGetters) => {
   return integrationsRequest;
 };
 
+// Each translation arrives later through the message updated event, which ends the pending state.
+// Resolves to the alert a failure deserves, if any.
+const requestTranslations = async (commit, conversationId, payload) => {
+  commit(types.SET_AUTO_TRANSLATING, { ...payload, translating: true });
+  try {
+    await MessageApi.autoTranslate(conversationId, payload.messageIds);
+    return null;
+  } catch (error) {
+    // Left retryable for the next change; a 403 only means the feature was switched off since this tab loaded.
+    commit(types.SET_AUTO_TRANSLATING, { ...payload, translating: undefined });
+    return error.response?.status === 403 ? null : parseAPIErrorResponse(error);
+  }
+};
+
 export default {
   async translateMessage(_, { conversationId, messageId, targetLanguage }) {
     await MessageApi.translateMessage(
@@ -46,43 +60,40 @@ export default {
 
     const { enabled, locale, disabledInConversation } =
       getters.getAutoTranslate;
+    const chat = getters.getSelectedChat;
     if (
       !enabled ||
       disabledInConversation ||
-      conversationId !== state.selectedChatId
+      (conversationId !== state.selectedChatId &&
+        !chat.consolidatedReplicaIds?.includes(conversationId))
     ) {
       return;
     }
 
     const attempted = state.autoTranslating[locale] ?? {};
-    const messageIds = (getters.getSelectedChat.messages ?? [])
+    // A WhatsApp group's consolidated timeline holds rows of several conversations, and the server
+    // takes only messages of the one asked: one request each, so one failing leaves the others.
+    const idsByConversation = new Map();
+    (chat.messages ?? [])
       .filter(
         message =>
           isTranslatable(message) &&
           !message.content_attributes?.translations?.[locale] &&
           attempted[message.id] === undefined
       )
-      .map(message => message.id);
-    if (!messageIds.length) return;
-
-    commit(types.SET_AUTO_TRANSLATING, {
-      locale,
-      messageIds,
-      translating: true,
-    });
-    try {
-      // Each translation arrives later through the message updated event, which ends the pending state.
-      await MessageApi.autoTranslate(conversationId, messageIds);
-    } catch (error) {
-      // Left retryable for the next change; a 403 only means the feature was switched off since this tab loaded.
-      commit(types.SET_AUTO_TRANSLATING, {
-        locale,
-        messageIds,
-        translating: undefined,
+      .forEach(message => {
+        const id = message.conversation_id ?? state.selectedChatId;
+        idsByConversation.set(id, [
+          ...(idsByConversation.get(id) ?? []),
+          message.id,
+        ]);
       });
-      if (error.response?.status !== 403) {
-        useAlert(parseAPIErrorResponse(error));
-      }
-    }
+
+    const alerts = await Promise.all(
+      [...idsByConversation].map(([id, messageIds]) =>
+        requestTranslations(commit, id, { locale, messageIds })
+      )
+    );
+    new Set(alerts.filter(Boolean)).forEach(alert => useAlert(alert));
   },
 };

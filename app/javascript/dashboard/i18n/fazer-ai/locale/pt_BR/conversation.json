@@ -157,6 +157,9 @@
       "REOPEN": "Reabrir",
       "OPEN_IN_INBOX": "Abrir nesta caixa",
       "NUMBER_LEFT": "número saiu do grupo",
+      "GROUP_OFF": "grupo desligado nesta caixa",
+      "UNSUPPORTED": "esta caixa não participa de grupos do WhatsApp",
+      "REPLY_CLOSED": "não pode ser respondida nesta caixa",
       "NOTE_IN": "Nota em {inboxName}",
       "ACTION_ERROR": "Não foi possível atualizar a conversa em {inboxName}",
       "MACRO_TARGET_UNAVAILABLE": "Não foi possível carregar a conversa da caixa escolhida em \"Enviar como\", então a macro não foi executada. Tente de novo."

@@ -11,6 +11,7 @@ import {
   dedupeGroupMessages,
   sendAsReplicaId,
 } from 'dashboard/helper/groupConsolidation';
+import { isAIAssigneeType } from 'dashboard/helper/agentHelper';
 
 // A group replica opened outside an inbox's own list is shown consolidated. The server answers with
 // the replica's plain timeline when the person sees no other replica of the group.
@@ -137,6 +138,10 @@ export const refreshReplicaSnapshots = (state, conversation) => {
     replica.assignee_type = meta.assignee_type ?? null;
     replica.assignee =
       meta.assignee_type === 'User' && meta.assignee
+        ? { id: meta.assignee.id, name: meta.assignee.name }
+        : null;
+    replica.ai_assignee =
+      isAIAssigneeType(meta.assignee_type) && meta.assignee
         ? { id: meta.assignee.id, name: meta.assignee.name }
         : null;
   });
