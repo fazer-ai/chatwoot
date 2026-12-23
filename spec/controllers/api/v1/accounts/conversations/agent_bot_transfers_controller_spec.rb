@@ -129,6 +129,19 @@ RSpec.describe 'Conversation Agent Bot Transfer API', type: :request do
     expect(conversation.reload.assignee).to eq(person)
   end
 
+  it 'does not answer as transferred when the bot is deleted while the request waits for the lock' do
+    allow_any_instance_of(Conversation).to receive(:with_lock).and_wrap_original do |original, *args, &block| # rubocop:disable RSpec/AnyInstance
+      AgentBot.where(id: specialist_bot.id).delete_all
+      original.call(*args, &block)
+    end
+
+    transfer
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body.keys).to eq(['error'])
+    expect(state).to eq('current_status' => 'pending', 'current_assignee_type' => 'AgentBot', 'current_assignee_id' => entry_bot.id)
+  end
+
   [
     { expected_status: nil }, { expected_status: 'closed' }, { expected_status: 'resolved' },
     { expected_assignee_id: nil }, { expected_assignee_type: nil }, { expected_assignee_type: 'Team' },

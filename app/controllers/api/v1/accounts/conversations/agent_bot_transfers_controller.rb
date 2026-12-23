@@ -15,19 +15,13 @@ class Api::V1::Accounts::Conversations::AgentBotTransfersController < Api::V1::A
 
   def create
     # The lock re-reads the row and orders the check and the write against any other write to it.
-    transferred = @conversation.with_lock do
-      next false unless as_expected?
+    outcome = @conversation.with_lock { as_expected? ? assign_agent_bot : :changed }
 
-      Conversations::AssignmentService.new(
-        conversation: @conversation,
-        assignee_id: params[:agent_bot_id],
-        assignee_type: 'AgentBot'
-      ).perform
-      true
+    case outcome
+    when :transferred then render json: current_state
+    when :changed then render json: { error: 'conversation changed', **current_state }, status: :conflict
+    else render_unknown_agent_bot
     end
-    return render json: current_state if transferred
-
-    render json: { error: 'conversation changed', **current_state }, status: :conflict
   rescue CustomExceptions::Conversation::AlreadyAssigned => e
     # The inbox only lets the assignee or an administrator take it. Its usual 409 would read here as a
     # conversation that changed, and the caller would retry what can never pass.
@@ -36,9 +30,24 @@ class Api::V1::Accounts::Conversations::AgentBotTransfersController < Api::V1::A
 
   private
 
+  # The service looks the bot up again under the lock and writes nothing when it is gone: it can be
+  # deleted after the validation, while this request waits.
+  def assign_agent_bot
+    assigned = Conversations::AssignmentService.new(
+      conversation: @conversation,
+      assignee_id: params[:agent_bot_id],
+      assignee_type: 'AgentBot'
+    ).perform
+    assigned ? :transferred : :unknown_agent_bot
+  end
+
   def validate_agent_bot
     return if params[:agent_bot_id].is_a?(Integer) && AgentBot.accessible_to(Current.account).exists?(id: params[:agent_bot_id])
 
+    render_unknown_agent_bot
+  end
+
+  def render_unknown_agent_bot
     render_could_not_create_error('agent_bot_id must be the id of an agent bot of this account')
   end
 
