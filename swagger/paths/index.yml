@@ -524,6 +524,13 @@
   post:
     $ref: ./application/conversation/assignments.yml
 
+/api/v1/accounts/{account_id}/conversations/{conversation_id}/agent_bot_transfer:
+  parameters:
+    - $ref: '#/components/parameters/account_id'
+    - $ref: '#/components/parameters/conversation_id'
+  post:
+    $ref: ./application/conversation/agent_bot_transfer.yml
+
 # Conversation Labels
 
 /api/v1/accounts/{account_id}/conversations/{conversation_id}/labels:

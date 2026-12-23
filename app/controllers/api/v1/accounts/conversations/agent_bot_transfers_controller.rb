@@ -1,0 +1,73 @@
+# Hands a conversation to an agent bot only while it is still what the caller read. An integration
+# decides from a snapshot and writes a round trip later, and in between a person can take the
+# conversation or resolve it: the regular assignment then removes the person, or reopens it.
+#
+# A route of its own, and not optional fields on `assignments`: a version without it ignores fields it
+# does not know and assigns anyway, while here it answers 404 and writes nothing.
+class Api::V1::Accounts::Conversations::AgentBotTransfersController < Api::V1::Accounts::Conversations::BaseController
+  ASSIGNEE_TYPES = %w[AgentBot User].freeze
+  # A resolved conversation has nothing to hand over, and assigning a bot would reopen it.
+  TRANSFERABLE_STATUSES = %w[open pending snoozed].freeze
+
+  before_action :validate_agent_bot
+  before_action :validate_expectations
+
+  def create
+    # The lock re-reads the row and orders the check and the write against any other write to it.
+    transferred = @conversation.with_lock do
+      next false unless as_expected?
+
+      Conversations::AssignmentService.new(
+        conversation: @conversation,
+        assignee_id: params[:agent_bot_id],
+        assignee_type: 'AgentBot'
+      ).perform
+      true
+    end
+    return render json: current_state if transferred
+
+    render json: { error: 'conversation changed', **current_state }, status: :conflict
+  end
+
+  private
+
+  def validate_agent_bot
+    return if params[:agent_bot_id].is_a?(Integer) && AgentBot.accessible_to(Current.account).exists?(id: params[:agent_bot_id])
+
+    render_could_not_create_error('agent_bot_id must be the id of an agent bot of this account')
+  end
+
+  def validate_expectations
+    unless TRANSFERABLE_STATUSES.include?(params[:expected_status])
+      return render_could_not_create_error("expected_status must be one of #{TRANSFERABLE_STATUSES.join(', ')}")
+    end
+    return if expects_nobody? || expects_an_assignee?
+
+    render_could_not_create_error('expected_assignee_type and expected_assignee_id must name the current assignee, or both be null')
+  end
+
+  # Null is an expectation, so it has to be sent: a missing key is a caller that did not say.
+  def expects_nobody?
+    %i[expected_assignee_type expected_assignee_id].all? { |key| params.key?(key) && params[key].nil? }
+  end
+
+  def expects_an_assignee?
+    ASSIGNEE_TYPES.include?(params[:expected_assignee_type]) && params[:expected_assignee_id].is_a?(Integer)
+  end
+
+  def as_expected?
+    current_state == {
+      current_status: params[:expected_status],
+      current_assignee_type: params[:expected_assignee_type],
+      current_assignee_id: params[:expected_assignee_id]
+    }
+  end
+
+  def current_state
+    {
+      current_status: @conversation.status,
+      current_assignee_type: @conversation.assignee_type,
+      current_assignee_id: @conversation.assigned_entity&.id
+    }
+  end
+end
