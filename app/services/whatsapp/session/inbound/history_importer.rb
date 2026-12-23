@@ -178,7 +178,11 @@ class Whatsapp::Session::Inbound::HistoryImporter
   def fileable(run, contact_inbox)
     return [] if contact_inbox.nil?
 
-    run.reject { |message| Whatsapp::BlockedSender.silenced?(contact_inbox.contact, from_me: !message.incoming?) }
+    contact = contact_inbox.contact
+    run.reject do |message|
+      Whatsapp::BlockedSender.silenced?(contact, from_me: !message.incoming?) ||
+        inbound::HdPair.new(inbox: inbox, message: message, contact: contact).rejoin
+    end
   end
 
   def conversation_for(contact_inbox, message, archived)

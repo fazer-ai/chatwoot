@@ -73,9 +73,23 @@ class Whatsapp::Session::Inbound::HdPair
     return unless same_sender?(row)
 
     point_to(row.source_id, from: message.id)
-    complete(row) unless message.hd_copy?
-    request_file(row)
-    row
+    settle_into(row)
+  end
+
+  # The same for a message of a history slice, but only when this copy is already known to belong
+  # to a row: it has none of its own, so the import would otherwise file it as a message it lacks.
+  def rejoin
+    return unless photo_or_video?
+
+    row = row_kept_for(message.id)
+    settle_into(row) if row.present? && same_sender?(row)
+  end
+
+  # Left before the HD copy's own row is written, so a failure in between cannot leave a row the
+  # standard copy will not find.
+  def expect_standard_copy
+    point_to(message.id, from: message.association.parent_id) if message.hd_copy?
+    nil
   end
 
   private
@@ -89,18 +103,18 @@ class Whatsapp::Session::Inbound::HdPair
   # The standard copy of an HD copy is found by the id the HD copy names, or by the row another
   # HD copy of it wrote. The other way round, only the pointer that HD copy left can tell.
   def other_copy
-    named = message.hd_copy? ? message.association.parent_id : message.id
-    kept = self.class.surviving_id(inbox, named)
-    return if kept == message.id
-
-    inbox.messages.find_by(source_id: kept)
+    row_kept_for(message.hd_copy? ? message.association.parent_id : message.id)
   end
 
-  # Left before the HD copy's own row is written, so a failure in between cannot leave a row the
-  # standard copy will not find.
-  def expect_standard_copy
-    point_to(message.id, from: message.association.parent_id) if message.hd_copy?
-    nil
+  def row_kept_for(source_id)
+    kept = self.class.surviving_id(inbox, source_id)
+    inbox.messages.find_by(source_id: kept) unless kept == message.id
+  end
+
+  def settle_into(row)
+    complete(row) unless message.hd_copy?
+    request_file(row)
+    row
   end
 
   def point_to(source_id, from:)

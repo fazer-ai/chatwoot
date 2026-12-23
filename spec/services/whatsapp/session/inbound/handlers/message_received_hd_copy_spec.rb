@@ -146,6 +146,20 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
       expect(inbox.messages.count).to eq(1)
     end
 
+    it 'keeps the standard file, and the HD one to be tried again, when storing it fails' do
+      deliver(standard_copy)
+      receive_message(hd_copy)
+      hd_fetch = fetches.sole
+      allow(ActiveStorage::Blob.service).to receive(:upload).and_raise(Errno::ENOSPC)
+
+      expect { run_fetch(hd_fetch) }.to raise_error(Errno::ENOSPC)
+      expect(file_of(inbox.messages.sole)).to eq("file of #{standard_id}")
+
+      allow(ActiveStorage::Blob.service).to receive(:upload).and_call_original
+      run_fetch(hd_fetch)
+      expect(file_of(inbox.messages.sole)).to eq("file of #{hd_id}")
+    end
+
     it 'gives no file back to a message deleted while it downloaded' do
       receive_message(standard_copy, hd_copy)
       message = inbox.messages.sole
@@ -220,6 +234,43 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
 
       expect(file_of(inbox.messages.sole)).to eq("file of #{hd_id}")
       expect(inbox.messages.sole.is_unsupported).to be_blank
+    end
+  end
+
+  # The connector publishes a message it could not decrypt in time without its content, and then
+  # again under the same id once it can.
+  it 'joins the standard copy to an HD one that was first published as unreadable' do
+    deliver(hd_copy.with(association: nil, content: model::Content::Unsupported.new(reason: 'undecryptable')), hd_copy, standard_copy)
+
+    expect(inbox.messages.sole.source_id).to eq(hd_id)
+    expect(file_of(inbox.messages.sole)).to eq("file of #{hd_id}")
+  end
+
+  describe 'a history slice with both copies' do
+    def import(*messages)
+      fetch_files do
+        Whatsapp::Session::Inbound::HistoryImporter.new(channel: channel, messages: messages).perform
+      end
+    end
+
+    [true, false].each do |standard_first|
+      it "adds nothing to the pair joined live, the #{standard_first ? 'standard' : 'HD'} one first" do
+        copies = standard_first ? [standard_copy, hd_copy] : [hd_copy, standard_copy]
+        deliver(*copies)
+
+        import(standard_copy, hd_copy)
+
+        expect(inbox.messages.sole.source_id).to eq(copies.first.id)
+        expect(file_of(inbox.messages.sole)).to eq("file of #{hd_id}")
+      end
+    end
+
+    it 'files a message only another chat claimed as its standard copy' do
+      deliver(hd_copy)
+
+      import(standard_copy.with(chat: model::Address.phone('5541988887777'), sender: model::Party.new(phone: '5541988887777')))
+
+      expect(inbox.messages.order(:id).pluck(:source_id)).to eq([hd_id, standard_id])
     end
   end
 
