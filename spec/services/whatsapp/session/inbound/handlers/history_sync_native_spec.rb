@@ -495,6 +495,92 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
     end
   end
 
+  # Cut where a 1:1 chat is (Whatsapp::Session::HistoryWindow). The group is still listed on the
+  # inbox and named, which is all the archive it lost was needed for.
+  describe 'the window on a group' do
+    let(:group) { model::Address.group('120363400000000009') }
+    let(:row) { inbox.contact_inboxes.find_by(source_id: group.id) }
+
+    around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
+
+    before do
+      channel.update!(provider_config: channel.provider_config.merge('history_sync' => true, 'history_sync_days' => 3))
+      allow(Contacts::SyncGroupJob).to receive(:perform_later)
+    end
+
+    after { Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox)) }
+
+    def import(sent, sync: 'bootstrap', exhausted: nil)
+      deliver(slice(sent.map { |id, at| historical(id, at, chat: group) }, sync: sync, chat: group, name: 'Obra da casa', exhausted: exhausted))
+    end
+
+    def filed_ids = Message.where.not(source_id: nil).pluck(:source_id)
+
+    it 'cuts it where a chat is cut, in both pairing dumps' do
+      %w[bootstrap full].each do |sync|
+        import({ "#{sync}-new" => 1.day.ago, "#{sync}-old" => 5.days.ago, "#{sync}-ancient" => Time.zone.local(2014, 6, 1) }, sync: sync)
+      end
+
+      expect(filed_ids).to contain_exactly('bootstrap-new', 'full-new')
+    end
+
+    it 'lists and names it with nothing filed when every slice of it is older than the window' do
+      import({ 'B1' => 40.days.ago, 'B2' => 30.days.ago })
+      import({ 'A1' => 9.days.ago, 'A2' => 5.days.ago })
+      import({ 'C1' => Time.zone.local(2014, 6, 1) })
+
+      expect(filed_ids).to be_empty
+      expect(Conversation.where(contact_id: row.contact_id)).to be_empty
+      expect(row.contact.name).to eq('Obra da casa')
+      expect(row.group_last_activity_at).to be_within(2.seconds).of(5.days.ago)
+      expect(Whatsapp::Session::HistoryImportJob.pending?(inbox)).to be(false)
+    end
+
+    it 'leaves the name of a group that has one' do
+      contact = create(:contact, account: inbox.account, name: 'Nome Atual', identifier: group.to_jid, group_type: :group)
+      create(:contact_inbox, contact: contact, inbox: inbox, source_id: group.id)
+
+      import({ 'OLD' => 5.days.ago })
+
+      expect(contact.reload.name).to eq('Nome Atual')
+    end
+
+    it 'keeps the gap, whatever its age' do
+      cover!(20.days.ago)
+
+      import({ 'GAP' => 10.days.ago, 'OLD' => 40.days.ago })
+
+      expect(filed_ids).to include('GAP')
+      expect(filed_ids).not_to include('OLD')
+    end
+
+    # The phone finished sending the chat, and this inbox did not keep all of it.
+    it 'keeps the button on a thread whose dump was cut' do
+      import({ 'NEW' => 1.day.ago, 'OLD' => 5.days.ago }, exhausted: true)
+
+      expect(exhausted?(Message.find_by(source_id: 'NEW').conversation)).to be(false)
+    end
+
+    it 'pages back from where the window ended' do
+      import({ 'A1' => 6.days.ago, 'A2' => 5.days.ago })
+      import({ 'B1' => 30.days.ago })
+      asked = nil
+      allow(channel.provider_service.backend).to receive(:request_history) { |command| asked = command }
+
+      expect(channel.provider_service.request_history(row.contact)).to be(true)
+      expect(asked.chat).to eq(group)
+      expect(asked.before.id).to eq('A2')
+    end
+
+    it 'registers nothing on an inbox that handles no groups' do
+      allow_any_instance_of(Channel::Whatsapp).to receive(:session_capabilities).and_return(%w[history_sync]) # rubocop:disable RSpec/AnyInstance
+
+      import({ 'OLD' => 5.days.ago })
+
+      expect(row).to be_nil
+    end
+  end
+
   # The connector publishes a slice's media without a reference to its bytes, and nothing
   # follows it the way `media.download_failed` follows a live message.
   describe 'media in a slice' do

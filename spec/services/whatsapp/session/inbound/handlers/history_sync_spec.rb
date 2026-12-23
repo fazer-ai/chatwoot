@@ -353,16 +353,6 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
 
       expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_present
     end
-
-    # Its import is what lists the group on the inbox to be shown.
-    it 'does not cut a group' do
-      allow(Whatsapp::Session::HistoryWindow).to receive(:cutoff).and_call_original
-      group = model::Address.new(kind: 'group', id: '120363000000001060')
-
-      expect { Whatsapp::Session::Inbound::Dispatcher.dispatch(channel, slice([messages.last], chat: group.to_h)) }
-        .to have_enqueued_job(Whatsapp::Session::HistoryImportJob)
-      expect(Whatsapp::Session::HistoryWindow).not_to have_received(:cutoff)
-    end
   end
 
   describe 'the gap half' do
