@@ -35,6 +35,18 @@ module Whatsapp::Session::Inbound::MediaAttachment
     attachment
   end
 
+  # The HD file in place of the standard one, on the attachment the message already shows, or as
+  # its first when it has none.
+  def self.replace(message, media, payload)
+    attachment = message.attachments.first
+    return build(message, media, payload) if attachment.nil?
+
+    attachment.update!(
+      file_type: media.attachment_file_type, extension: nil,
+      file: { io: payload.io, filename: filename(media, payload, message), content_type: payload.mime || media.mime }
+    )
+  end
+
   def self.filename(media, payload, message)
     return media.filename if media.filename.present?
     return payload.filename if payload.filename.present?

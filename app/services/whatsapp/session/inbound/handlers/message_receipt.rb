@@ -26,6 +26,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceipt < Whatsapp::Session::
   def find_messages(source_ids)
     return Message.none if source_ids.blank?
 
+    source_ids = kept_source_ids(source_ids)
     Message.where(inbox_id: inbox.id, source_id: source_ids)
            .or(Message.where(account_id: inbox.account_id, sent_via_inbox_id: inbox.id, source_id: source_ids))
            .order(:id)
