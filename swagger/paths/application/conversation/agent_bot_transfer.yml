@@ -37,7 +37,7 @@ requestBody:
           expected_assignee_type:
             type: string
             nullable: true
-            enum: ['AgentBot', 'User', null]
+            enum: ['AgentBot', 'Captain::Assistant', 'User', null]
             description: The type of the assignee the caller read, or null when there was none
             example: AgentBot
           expected_assignee_id:
@@ -80,6 +80,15 @@ responses:
             current_assignee_id:
               type: integer
               nullable: true
+  '403':
+    description: The inbox prevents taking a conversation from its assignee, and the caller is neither the assignee nor an administrator. Nothing was written
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            error:
+              type: string
   '422':
     description: A field is missing or invalid, or the agent bot does not exist. Nothing was written
     content:

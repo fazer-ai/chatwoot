@@ -75,6 +75,27 @@ RSpec.describe 'Conversation Agent Bot Transfer API', type: :request do
     expect(state).to eq(response.parsed_body.except('error'))
   end
 
+  it 'does not answer as a changed conversation when the inbox refuses the takeover' do
+    conversation.inbox.update!(prevent_assignment_takeover: true)
+    conversation.update!(assignee: person)
+    other = create(:user, account: account, role: :agent)
+    create(:inbox_member, inbox: conversation.inbox, user: other)
+
+    post url, params: body.merge(expected_assignee_type: 'User', expected_assignee_id: person.id),
+              headers: { api_access_token: other.access_token.token }, as: :json
+
+    expect(response).to have_http_status(:forbidden)
+    expect(response.parsed_body.keys).to eq(['error'])
+    expect(conversation.reload.assignee).to eq(person)
+  end
+
+  it 'takes a Captain assistant as an expectation, which a conversation held by a bot does not meet' do
+    transfer(expected_assignee_type: 'Captain::Assistant')
+
+    expect(response).to have_http_status(:conflict)
+    expect(conversation.reload.ai_assignee).to eq(entry_bot)
+  end
+
   it 'does not take a user for the bot of the same id' do
     twin = create(:user, account: account, id: 90_000_001)
     bot = create(:agent_bot, account: account, id: twin.id)

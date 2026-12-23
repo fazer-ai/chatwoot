@@ -5,7 +5,8 @@
 # A route of its own, and not optional fields on `assignments`: a version without it ignores fields it
 # does not know and assigns anyway, while here it answers 404 and writes nothing.
 class Api::V1::Accounts::Conversations::AgentBotTransfersController < Api::V1::Accounts::Conversations::BaseController
-  ASSIGNEE_TYPES = %w[AgentBot User].freeze
+  # Every type `current_assignee_type` can answer, so what a caller read is always a valid expectation.
+  ASSIGNEE_TYPES = %w[AgentBot Captain::Assistant User].freeze
   # A resolved conversation has nothing to hand over, and assigning a bot would reopen it.
   TRANSFERABLE_STATUSES = %w[open pending snoozed].freeze
 
@@ -27,6 +28,10 @@ class Api::V1::Accounts::Conversations::AgentBotTransfersController < Api::V1::A
     return render json: current_state if transferred
 
     render json: { error: 'conversation changed', **current_state }, status: :conflict
+  rescue CustomExceptions::Conversation::AlreadyAssigned => e
+    # The inbox only lets the assignee or an administrator take it. Its usual 409 would read here as a
+    # conversation that changed, and the caller would retry what can never pass.
+    render json: { error: e.message }, status: :forbidden
   end
 
   private

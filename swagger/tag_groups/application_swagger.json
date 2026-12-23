@@ -5440,6 +5440,7 @@
                     "nullable": true,
                     "enum": [
                       "AgentBot",
+                      "Captain::Assistant",
                       "User",
                       null
                     ],
@@ -5513,6 +5514,21 @@
                     "current_assignee_id": {
                       "type": "integer",
                       "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The inbox prevents taking a conversation from its assignee, and the caller is neither the assignee nor an administrator. Nothing was written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
                     }
                   }
                 }
