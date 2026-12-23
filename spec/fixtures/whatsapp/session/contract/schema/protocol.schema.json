@@ -33,7 +33,8 @@
         "phone": { "$ref": "#/definitions/digits" },
         "lid": { "$ref": "#/definitions/digits" },
         "push_name": { "type": ["string", "null"] },
-        "verified_name": { "type": ["string", "null"] }
+        "verified_name": { "type": ["string", "null"] },
+        "saved_name": { "type": ["string", "null"] }
       },
       "anyOf": [{ "required": ["phone"] }, { "required": ["lid"] }],
       "additionalProperties": true
@@ -124,22 +125,58 @@
           "description": "picture width in pixels, for an image, a video or a sticker; both sides or neither" },
         "height": { "type": ["integer", "null"], "minimum": 0,
           "description": "picture height in pixels, for an image, a video or a sticker; both sides or neither" },
-        "waveform": { "type": ["array", "null"], "minItems": 64, "maxItems": 64,
-          "items": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "description": "voice note amplitudes, exactly 64 samples of 0-100" },
+        "waveform": { "anyOf": [
+            { "type": "null" },
+            { "type": "array", "maxItems": 0 },
+            { "type": "array", "minItems": 64, "maxItems": 64,
+              "items": { "type": "integer", "minimum": 0, "maximum": 100 } }
+          ],
+          "description": "voice note amplitudes, exactly 64 samples of 0-100; empty reads as absent" },
         "thumbnail": { "type": ["string", "null"], "description": "data: URI, at most 32 KiB" },
         "ref": { "oneOf": [{ "$ref": "#/definitions/media_ref" }, { "type": "null" }] }
       },
       "required": ["type", "kind"],
       "additionalProperties": true,
-      "if": { "properties": { "video_note": { "const": true } }, "required": ["video_note"] },
-      "then": {
-        "description": "a video note is a video, and the circle has nowhere to show a caption",
-        "properties": {
-          "kind": { "const": "video" },
-          "caption": { "anyOf": [{ "type": "null" }, { "type": "string", "maxLength": 0 }] }
+      "allOf": [
+        {
+          "if": { "properties": { "video_note": { "const": true } }, "required": ["video_note"] },
+          "then": {
+            "description": "a video note is a video, and the circle has nowhere to show a caption",
+            "properties": {
+              "kind": { "const": "video" },
+              "caption": { "anyOf": [{ "type": "null" }, { "type": "string", "maxLength": 0 }] }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "enum": ["audio", "sticker"] } }, "required": ["kind"] },
+          "then": {
+            "description": "an audio, voice note or not, and a sticker have nowhere to put a caption",
+            "properties": {
+              "caption": { "anyOf": [{ "type": "null" }, { "type": "string", "maxLength": 0 }] }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "enum": ["audio", "document"] } }, "required": ["kind"] },
+          "then": {
+            "description": "an audio has no picture and a document is described by its name, so neither carries a size",
+            "properties": {
+              "width": { "anyOf": [{ "type": "null" }, { "const": 0 }] },
+              "height": { "anyOf": [{ "type": "null" }, { "const": 0 }] }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "not": { "const": "audio" } } }, "required": ["kind"] },
+          "then": {
+            "description": "only an audio's bubble draws a waveform",
+            "properties": {
+              "waveform": { "anyOf": [{ "type": "null" }, { "type": "array", "maxItems": 0 }] }
+            }
+          }
         }
-      }
+      ]
     },
 
     "content_location": {
@@ -249,6 +286,8 @@
             "additionalProperties": true
           }
         },
+        "list_label": { "type": ["string", "null"],
+          "description": "what the button that opens the list says, as the sender wrote it; on a list, and on an interactive card, the first single select's. Absent when the sender wrote none (#429)" },
         "product": {
           "description": "The catalog product a card of kind product is, the kind a product sent on its own arrives as. Present, possibly empty, on every such card (#426).",
           "oneOf": [{ "$ref": "#/definitions/product" }, { "type": "null" }]
@@ -324,9 +363,21 @@
         "entry_point": { "description": "where WhatsApp says the conversation started, which it reports on first-contact messages with or without an ad", "oneOf": [{ "$ref": "#/definitions/entry_point" }, { "type": "null" }] },
         "client_ref": { "type": ["string", "null"], "description": "echo correlation token for providers that cannot accept a caller-supplied id" },
         "ephemeral": { "type": ["integer", "null"], "description": "disappearing-message expiration in seconds" },
+        "association": { "description": "the message this one was sent with: the album it is an item of, or the standard copy it is the HD copy of. Absent on every other message", "oneOf": [{ "$ref": "#/definitions/association" }, { "type": "null" }] },
         "raw": { "type": ["object", "null"], "description": "provider node, kept for the rich parser and for debugging" }
       },
       "required": ["id", "chat", "from_me", "timestamp", "content"],
+      "additionalProperties": true
+    },
+
+    "association": {
+      "type": "object",
+      "description": "how a media message is tied to another one WhatsApp sent it with",
+      "properties": {
+        "kind": { "enum": ["hd_copy", "album_item"], "description": "`hd_copy`: a higher-quality copy of the photo or video parent_id names. `album_item`: one item of the album parent_id names" },
+        "parent_id": { "type": "string", "minLength": 1, "description": "the id of the message this one points at, in the same chat" }
+      },
+      "required": ["kind", "parent_id"],
       "additionalProperties": true
     },
 
@@ -491,6 +542,7 @@
             { "properties": { "type": { "const": "presence.update" }, "payload": { "$ref": "#/definitions/event_presence_update" } }, "required": ["type"] },
             { "properties": { "type": { "const": "contact.picture_changed" }, "payload": { "$ref": "#/definitions/event_contact_picture_changed" } }, "required": ["type"] },
             { "properties": { "type": { "const": "contact.identity_changed" }, "payload": { "$ref": "#/definitions/event_contact_identity_changed" } }, "required": ["type"] },
+            { "properties": { "type": { "const": "contact.updated" }, "payload": { "$ref": "#/definitions/event_contact_updated" } }, "required": ["type"] },
             { "properties": { "type": { "const": "group.joined" }, "payload": { "$ref": "#/definitions/event_group_joined" } }, "required": ["type"] },
             { "properties": { "type": { "const": "group.updated" }, "payload": { "$ref": "#/definitions/event_group_updated" } }, "required": ["type"] },
             { "properties": { "type": { "const": "group.picture_changed" }, "payload": { "$ref": "#/definitions/event_group_picture_changed" } }, "required": ["type"] },
@@ -758,6 +810,28 @@
         "timestamp": { "$ref": "#/definitions/timestamp_ms" }
       },
       "required": ["party"],
+      "additionalProperties": true
+    },
+    "event_contact_updated": {
+      "type": "object",
+      "description": "Names the paired phone's address book gave, changed or took away. saved_name null means the contact is no longer saved.",
+      "properties": {
+        "contacts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "properties": {
+              "party": { "$ref": "#/definitions/party" },
+              "saved_name": { "type": ["string", "null"] }
+            },
+            "required": ["party", "saved_name"],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": ["contacts"],
       "additionalProperties": true
     },
     "event_group_joined": {
