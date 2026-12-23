@@ -153,7 +153,7 @@ RSpec.describe Whatsapp::Groups::Replicas do
     deliver_message(channel_y, inbound('3EB0SRC', text: 'azul'))
     deliver(channel_x, model::Events::MessageEdited.new(chat: group, message_id: '3EB0SRC', content: model::Content::Text.new(body: 'verde')))
     deliver(channel_y, model::Events::MessageEdited.new(chat: group, message_id: '3EB0SRC', content: model::Content::Text.new(body: 'roxo')))
-    search = ->(term) { Message.where(Message.content_search_sql('ILIKE :search', account_id: account.id), search: "%#{term}%").pluck(:source_id) }
+    search = ->(term) { Message.where(Message.content_search_sql('ILIKE :search', account_id: account.id, search: "%#{term}%")).pluck(:source_id) }
 
     expect(search.call('verde')).to be_empty
     expect(search.call('roxo')).to eq(%w[3EB0SRC 3EB0SRC])
