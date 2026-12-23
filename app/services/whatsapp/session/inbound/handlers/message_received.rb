@@ -51,6 +51,8 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   # writer decides whether there is anything left to queue.
   def duplicate_of(stored)
     record_first_touch(stored)
+    # A placeholder does not say it stands for an HD copy, so this is the first delivery that can.
+    inbound::HdPair.new(inbox: inbox, message: message, contact: nil).expect_standard_copy unless message.group?
     return recovered(stored) if writer_for(stored).reconcile(stored)
 
     # A row that still owes an announcement, being delivered again: this is the only place that debt

@@ -28,13 +28,14 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     return give_up(message, refusal) if refusal
 
     payload = channel.session_backend.download_media(download_command(media, chat))
+    hd_file = upload_hd(message, media, payload)
     # Re-read under lock, after the download: a deletion that landed while this job was
     # queued or running destroyed the attachments, and attaching now would put the
     # supposedly deleted media back into storage and back on the API.
     message.with_lock do
       next if settled?(message.reload)
 
-      attach(message, media, payload)
+      attach(message, media, payload, hd_file)
       # `MESSAGE_UPDATED` only reaches the open thread, so the conversation card in the
       # list keeps its "no content" preview for a media-only message until something else
       # touches that conversation.
@@ -53,8 +54,10 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     Whatsapp::Session::Inbound::HdPair.settled?(message, @copy_id)
   end
 
-  def hd_copy?(message)
-    Whatsapp::Session::Inbound::HdPair.hd_copy?(message, @copy_id)
+  def upload_hd(message, media, payload)
+    return unless Whatsapp::Session::Inbound::HdPair.hd_copy?(message, @copy_id)
+
+    Whatsapp::Session::Inbound::MediaAttachment.upload(message, media, payload)
   end
 
   def refusal_for(channel, media)
@@ -167,9 +170,9 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     )
   end
 
-  def attach(message, media, payload)
-    if hd_copy?(message)
-      Whatsapp::Session::Inbound::MediaAttachment.replace(message, media, payload)
+  def attach(message, media, payload, hd_file)
+    if hd_file
+      Whatsapp::Session::Inbound::MediaAttachment.replace(message, media, hd_file)
       message.content_attributes = message.content_attributes.merge(Whatsapp::Session::Inbound::HdPair::HD_SOURCE_ID => @copy_id)
     else
       Whatsapp::Session::Inbound::MediaAttachment.build(message, media, payload)

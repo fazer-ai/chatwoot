@@ -35,16 +35,17 @@ module Whatsapp::Session::Inbound::MediaAttachment
     attachment
   end
 
-  # The HD file in place of the standard one, on the attachment the message already shows, or as
-  # its first when it has none.
-  def self.replace(message, media, payload)
-    attachment = message.attachments.first
-    return build(message, media, payload) if attachment.nil?
+  # Stored on its own, before any row points at it: Active Storage uploads an attached io only
+  # after the commit, and by then the row would have let go of the file it had.
+  def self.upload(message, media, payload)
+    ActiveStorage::Blob.create_and_upload!(io: payload.io, filename: filename(media, payload, message), content_type: payload.mime || media.mime)
+  end
 
-    attachment.update!(
-      file_type: media.attachment_file_type, extension: nil,
-      file: { io: payload.io, filename: filename(media, payload, message), content_type: payload.mime || media.mime }
-    )
+  # The HD file, already uploaded, in place of the standard one on the attachment the message
+  # shows, or on its first when it has none.
+  def self.replace(message, media, blob)
+    attachment = message.attachments.first || message.attachments.build(account_id: message.account_id)
+    attachment.update!(file_type: media.attachment_file_type, extension: nil, file: blob)
   end
 
   def self.filename(media, payload, message)
