@@ -20,6 +20,14 @@ module Whatsapp::Baileys::GroupHistoryFiling
     archived ? admission.record_activity!(at: last) : admission.record_message!(sent_at: watermark, at: last)
   end
 
+  # The group the window cut from the dump (MessagingHistorySet#group_seen): listed on the inbox
+  # and named, as its archive would have left it, with nothing filed.
+  def register_group
+    @raw_message = group_seen
+    row, = find_or_create_group_contact
+    Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: row).record_activity!(at: sent_at_of(group_seen))
+  end
+
   def import_group_run(run, archived)
     @group_contact_inbox, @group_contact = find_or_create_group_contact
     admission = Whatsapp::Groups::Admission.new(inbox: inbox, group_contact_inbox: @group_contact_inbox)

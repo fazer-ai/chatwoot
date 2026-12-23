@@ -564,18 +564,17 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
     it 'pages back from where the window ended' do
       import({ 'A1' => 6.days.ago, 'A2' => 5.days.ago })
       import({ 'B1' => 30.days.ago })
+      service = channel.provider_service
       asked = nil
-      allow(channel.provider_service.backend).to receive(:request_history) { |command| asked = command }
+      allow(service.backend).to receive(:request_history) { |command| asked = command }
 
-      expect(channel.provider_service.request_history(row.contact)).to be(true)
+      expect(service.request_history(row.contact)).to be(true)
       expect(asked.chat).to eq(group)
       expect(asked.before.id).to eq('A2')
     end
 
     it 'registers nothing on an inbox that handles no groups' do
-      allow_any_instance_of(Channel::Whatsapp).to receive(:session_capabilities).and_return(%w[history_sync]) # rubocop:disable RSpec/AnyInstance
-
-      import({ 'OLD' => 5.days.ago })
+      with_modified_env(WHATSAPP_GROUPS_ENABLED: 'false') { import({ 'OLD' => 5.days.ago }) }
 
       expect(row).to be_nil
     end

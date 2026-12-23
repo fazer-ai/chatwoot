@@ -23,16 +23,22 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
 
   private
 
+  def queue_import
+    watermark = inbound::Coverage.watermark(inbox)
+    kept, dropped = split_by_window(watermark)
+    remember_anchor(dropped)
+    seen = group_seen(dropped)
+    return if kept.empty? && seen.empty? && !filing.key?(:exhausted)
+
+    enqueue(kept, watermark, **filing, **seen)
+  end
+
   # Registered as pending before it can run, never after: a worker can pick a slice up the
   # moment it is enqueued, and a `finished` that lands before the registration would leave
   # a job that is already done holding every deferred event of the inbox for a day.
-  def queue_import
+  def enqueue(kept, watermark, **filing)
     importer = Whatsapp::Session::HistoryImportJob
-    watermark = inbound::Coverage.watermark(inbox)
-    slice = within_window(watermark)
-    return if slice.empty? && !filing.key?(:exhausted)
-
-    job = importer.new(inbox, slice, watermark, requested?, **filing)
+    job = importer.new(inbox, kept, watermark, requested?, **filing)
     importer.queued(inbox, job.job_id)
     importer.finished(inbox, job.job_id) unless job.enqueue
   rescue StandardError
@@ -47,15 +53,13 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   # else goes through whole for the importer to decide as before. What the window leaves
   # out is remembered the way the importer remembers a dropped archive (HistoryAnchors), so
   # a later request for the chat pages back from where it ended.
-  def within_window(watermark)
+  def split_by_window(watermark)
     cutoff = window_cutoff
-    return messages if cutoff.nil?
+    return [messages, []] if cutoff.nil?
 
-    kept, dropped = messages.partition do |raw|
+    messages.partition do |raw|
       Whatsapp::Session::HistoryWindow.keep?(model::InboundMessage.from_h(raw).sent_at, watermark: watermark, cutoff: cutoff)
     end
-    remember_anchor(dropped)
-    kept
   end
 
   # Only a pairing dump filed on standing consent is cut, and only when the provider says it
@@ -64,10 +68,6 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   # carries, so it is never cut. An answer to a request asked for the older messages
   # themselves. An untyped slice (Uazapi) cannot be told from the answer to a press, so it
   # is not cut either.
-  #
-  # A group goes through whole. Its import is what registers the group on the inbox, so the
-  # Groups tab can list it to be shown, and what names it; and a group is admitted, or not,
-  # by its own setting there rather than by this window.
   PAIRING_SYNCS = %w[bootstrap full].freeze
 
   def window_cutoff
@@ -77,13 +77,27 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   end
 
   def cut_by_window?
-    requested? && PAIRING_SYNCS.include?(data['sync']) && data['chat'].to_h.stringify_keys['kind'] != 'group' &&
-      channel.provider_service.try(:history_sync?)
+    requested? && PAIRING_SYNCS.include?(data['sync']) && channel.provider_service.try(:history_sync?)
   end
 
   def remember_anchor(dropped)
-    newest = dropped.map { |raw| model::InboundMessage.from_h(raw) }.max_by { |message| message.timestamp.to_i }
+    newest = newest_of(dropped)
     Whatsapp::Session::HistoryAnchors.remember(inbox, newest) if newest
+  end
+
+  # The import of a group's archive is also what registers the group on the inbox, so the
+  # Groups tab can list it to be shown, and what names it. So the job of a group the window cut
+  # says when the group last spoke in what was cut, and the importer registers it without
+  # filing any of it.
+  def group_seen(dropped)
+    newest = newest_of(dropped)
+    return {} unless newest&.group?
+
+    { group_seen: { chat: newest.chat.to_h, timestamp: newest.timestamp } }
+  end
+
+  def newest_of(dropped)
+    dropped.map { |raw| model::InboundMessage.from_h(raw) }.max_by { |message| message.timestamp.to_i }
   end
 
   # WhatsApp's own account (0@s.whatsapp.net), which files years of notices in a dump. It is

@@ -72,10 +72,12 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/
   # One job per chat, with what the window lets through and the filing the block says.
   def queue_batches(batches, watermark, requested, since:)
     batches.each do |jid, batch|
-      batch = within_window(jid, batch, watermark, since)
-      next if batch.empty?
+      kept, dropped = split_by_window(batch, watermark, since)
+      remember_anchor(jid, dropped)
+      seen = group_seen(jid, dropped)
+      next if kept.empty? && seen.empty?
 
-      Whatsapp::Baileys::HistoryImportJob.perform_later(inbox, batch, watermark, requested, **yield(jid))
+      Whatsapp::Baileys::HistoryImportJob.perform_later(inbox, kept, watermark, requested, **yield(jid), **seen)
     end
   end
 
@@ -99,23 +101,41 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/
 
   # What of a chat's slice is worth a job: the archive older than the window is not queued,
   # and the gap is always kept.
-  #
-  # A group goes through whole. Its import is what registers the group on the inbox, so the
-  # Groups tab can list it to be shown, and what names it; and a group is admitted, or not, by
-  # its own setting there rather than by this window.
-  #
-  # What it leaves out is remembered (HistoryAnchors) so a request for the chat can page back
-  # from where the window ended even when the thread holds no message of its own to anchor on.
-  def within_window(jid, batch, watermark, since)
-    return batch if since.nil? || jid.to_s.end_with?('@g.us')
+  def split_by_window(batch, watermark, since)
+    return [batch, []] if since.nil?
 
-    kept, dropped = batch.partition do |raw|
+    batch.partition do |raw|
       Whatsapp::Session::HistoryWindow.keep?(sent_at_of(raw), watermark: watermark, cutoff: since)
     end
-    remember_anchor(jid, dropped)
-    kept
   end
 
+  # The import of a group's archive is also what registers the group on the inbox, so the
+  # Groups tab can list it to be shown, and what names it. So the job of a group the window cut
+  # says when the group last spoke in what was cut, and the importer registers it without
+  # filing any of it. Read off the newest entry that is a message: a chat that is all markers
+  # registers nothing (HistoryImporter#file).
+  def group_seen(jid, dropped)
+    return {} unless jid.to_s.end_with?('@g.us')
+
+    newest = dropped.select { |raw| writable?(raw) }.max_by { |raw| sent_at_of(raw) }
+    return {} if newest.nil?
+
+    { group_seen: { key: { remoteJid: jid }, messageTimestamp: sent_at_of(newest).to_i } }
+  end
+
+  # A row that will never become a message: a system marker (`messageStubType`), a revoke
+  # or a reaction removal, which mutate a row that has to exist rather than adding one and
+  # replayed out of a dump would either no-op or act on a row a later message in the same
+  # dump has not written yet, and the markers `ignore_message?` already drops live.
+  def writable?(raw)
+    @raw_message = raw
+    return false if raw[:messageStubType].present?
+
+    !(protocol_revoke? || ignore_message? || reaction_removal?)
+  end
+
+  # What the window leaves out is remembered (HistoryAnchors) so a request for the chat can page
+  # back from where it ended even when the thread holds no message of its own to anchor on.
   def remember_anchor(jid, dropped)
     raw = dropped.select { |message| message.dig(:key, :id).present? && sent_at_of(message) }.max_by { |message| sent_at_of(message) }
     key = raw && raw[:key]

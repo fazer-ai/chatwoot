@@ -70,7 +70,8 @@ class Whatsapp::Session::HistoryImportJob < ApplicationJob
   # `messages` are the slice as the contract puts it on the wire. Everything after
   # `requested` says how to file it rather than what is in it, and is collected rather than
   # listed for the reason the Baileys job gives: a job's arguments outlive the deploy that
-  # queued them.
+  # queued them. `group_seen` is there only for a group the window cut, whose `messages` can
+  # then be empty.
   def perform(inbox, messages, watermark, requested, **filing)
     # Woken out of the waiting queue, it has a slot reserved under its jid (ImportSlots).
     @woken = woken_jid
@@ -133,7 +134,7 @@ class Whatsapp::Session::HistoryImportJob < ApplicationJob
       messages: Array(messages).map { |raw| Whatsapp::Session::Model::InboundMessage.from_h(raw) },
       requested: requested, watermark: watermark,
       announce: filing.fetch(:announce, false), group_name: filing[:group_name],
-      exhausted: filing[:exhausted] && Whatsapp::Session::Model::Address.from_h(filing[:exhausted])
+      exhausted: filing[:exhausted] && Whatsapp::Session::Model::Address.from_h(filing[:exhausted]), group_seen: filing[:group_seen]
     ).perform
   end
 end
