@@ -84,8 +84,13 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
     data['sync'] != 'recent' || Whatsapp::Session::PairingFrontier.known?(inbox)
   end
 
+  # The newest the inbox does not have: a dump repeats what was received before an outage, and
+  # paging back from one of those only brings the others.
   def remember_anchor(dropped)
-    newest = newest_of(dropped)
+    return if dropped.empty?
+
+    stored = inbox.messages.where(source_id: dropped.map { |raw| message_id(raw) }).pluck(:source_id).to_set
+    newest = newest_of(dropped.reject { |raw| stored.include?(message_id(raw)) })
     Whatsapp::Session::HistoryAnchors.remember(inbox, newest) if newest
   end
 
@@ -99,6 +104,8 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
 
     { group_seen: { chat: newest.chat.to_h, timestamp: newest.timestamp } }
   end
+
+  def message_id(raw) = model::InboundMessage.from_h(raw).id
 
   def newest_of(dropped)
     dropped.map { |raw| model::InboundMessage.from_h(raw) }.max_by { |message| message.timestamp.to_i }

@@ -858,6 +858,26 @@ RSpec.describe Whatsapp::Session::Facade do
       expect(backend.last_command.before.id).to eq('3EB0PAGE')
     end
 
+    # What an outage brought is imported too, and it is newer than the live messages before it:
+    # paging back from it brings only what the inbox already has.
+    it 'pages back from the cut when the imported message is newer than a live one' do
+      stored(conversation, '3EB0BEFORE', 20.days.ago)
+      stored(conversation, '3EB0OUTAGE', 10.days.ago).update!(content_attributes: { 'imported' => true })
+      Whatsapp::Session::HistoryAnchors.remember(
+        inbox, model::InboundMessage.new(id: '3EB0CUT', chat: model::Address.phone('5541999990000'), from_me: false,
+                                         timestamp: 30.days.ago.to_i * 1000, content: model::Content::Text.new(body: 'x'))
+      )
+
+      facade.request_history(contact)
+      expect(backend.last_command.before.id).to eq('3EB0CUT')
+
+      stored(conversation, '3EB0ANSWER', 40.days.ago).update!(content_attributes: { 'imported' => true })
+      facade.request_history(contact)
+      expect(backend.last_command.before.id).to eq('3EB0ANSWER')
+    ensure
+      Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox))
+    end
+
     it 'finds the dropped archive under the other spelling of the number' do
       stored(conversation, '3EB0LIVE9', 1.hour.ago)
       Whatsapp::Session::HistoryAnchors.remember(
