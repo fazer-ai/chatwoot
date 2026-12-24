@@ -70,7 +70,7 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     before_update :note_group_revoke, if: :group_shared?
     before_update :route_group_content_change, if: :group_shared?
     include Confirmation
-    include RecoveredEcho
+    include RecoveredRow
     before_destroy :hand_off_group_content, prepend: true, if: :group_shared?
     after_create :claim_group_file, if: -> { @group_file_holder }
     after_destroy_commit :drop_orphan_group_content, if: :group_shared?
@@ -338,6 +338,38 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   end
 
   public
+
+  # This row has just got the message's file: the other rows show it too, open conversations included.
+  def show_group_file
+    rows = GroupMessageContent.locked_rows(group_message_content_id, except: id).reject(&:failed_download?)
+    show_failed_downloads
+    rows.each(&:announce_group_file)
+  end
+
+  def announce_group_file
+    announce_group_file_change
+    refresh_file_card
+  end
+
+  # The conversation's card shows its last message only. The file of an older one (history fetched on
+  # demand) leaves it alone: a refresh scrolls the open conversation to its end, away from who is reading.
+  def refresh_file_card
+    later = conversation.messages.non_activity_messages.where('messages.created_at > ?', created_at)
+    Whatsapp::Session::Inbound::ChatList.refresh(conversation) unless later.exists?
+  end
+
+  def announce_group_file_change
+    # The dashboard drops an update that is not newer than the row it holds.
+    update_columns(updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+    Rails.configuration.dispatcher.dispatch(Events::Types::MESSAGE_UPDATED, Time.zone.now, message: self, previous_changes: {})
+  end
+
+  # Whether another replica already stored the file of this message.
+  def group_file_stored?
+    return false if source_id.blank? || !Whatsapp::Groups::Replicas.conversation?(conversation)
+
+    GroupMessageContent.where(group_contact_id: conversation.contact_id, source_id: source_id).where.not(attachments_message_id: nil).exists?
+  end
 
   # Whether another row's change to the message, its revoke's `flags` included, changed this one. The
   # record's edit is read under this row's lock, not handed over: of two changes spread at once, the one

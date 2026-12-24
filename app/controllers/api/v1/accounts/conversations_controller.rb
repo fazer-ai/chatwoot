@@ -67,7 +67,7 @@ class Api::V1::Accounts::ConversationsController < Api::V1::Accounts::BaseContro
     @attachments_count = @conversation.attachments.count
     @attachments = @conversation.attachments
                                 .includes({ file_attachment: :blob }, message: [:inbox, { sender: { avatar_attachment: :blob } }])
-                                .order(created_at: :desc)
+                                .reorder(created_at: :desc)
                                 .page(attachment_params[:page])
                                 .per(ATTACHMENT_RESULTS_PER_PAGE)
   end

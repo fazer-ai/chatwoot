@@ -11,7 +11,7 @@ module Whatsapp::Session::Inbound::MediaAttachment
   # it as it always did.
   def self.download(message, inbound)
     media = Whatsapp::Session::Inbound::MessageWriter.media_in(inbound)
-    return if media.nil? || media.ref.blank?
+    return if media.nil? || media.ref.blank? || message.group_file_stored?
 
     backend = Whatsapp::Groups::Admission.media_channel(message).session_backend
     return unless backend.class.inline_media?
