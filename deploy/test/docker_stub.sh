@@ -128,6 +128,8 @@ compose_run() {
   esac
   log "$name"
   test ! -e "$STATE/leftover" || { echo "another container is writing to the volume" >&2; exit 1; }
+  # NOTE: a script killed while it sends the snapshot closes the stdin of the container early.
+  if test "$name" = "restore redis" && test -e "$STATE/short-stdin"; then exec < <(head -c 3); fi
   PATH="$STATE/bin:$PATH" sh -c "$code" "$@" || exit 1
   finish
 }

@@ -68,7 +68,7 @@ mkdir -p "$tmp/bin"
 ln -s "$HERE/docker_stub.sh" "$tmp/bin/docker"
 
 # NOTE: a running installation on V1 whose data says A, and the backup file $B, whose data says B. The
-# folder ab is in both, with other content; only-a and only-b are in one each.
+# folder ab and the file both are in the two, with other content; only-a and only-b are in one each.
 setup() {
   rm -rf "$tmp/stub" "$tmp/chat" "$tmp/backups"
   mkdir -p "$tmp/stub"/{db,storage/ab,running,broken,bin}
@@ -76,12 +76,13 @@ setup() {
   echo 'data B' >"$STUB/db/chatwoot_production"
   echo 'queues B' >"$STUB/redis.rdb"
   echo 'file B' >"$STUB/storage/ab/file"
+  echo 'both B' >"$STUB/storage/both"
   echo 'only B' >"$STUB/storage/only-b"
-  # NOTE: an mv that refuses the entry named in no-mv, and kills the script after the move number
+  # NOTE: an mv that refuses to put aside the entry named in no-mv, and kills the script after the move number
   # kill-mv, both files of the stub.
   cat >"$STUB/bin/mv" <<'MV'
 #!/bin/sh
-if test -e "$STUB/no-mv" && test "$(basename "$1")" = "$(cat "$STUB/no-mv")"; then echo "mv: $1: Operation not permitted" >&2; exit 1; fi
+if test -e "$STUB/no-mv" && test "$(basename "$1") $2" = "$(cat "$STUB/no-mv") .restore-old/"; then echo "mv: $1: Operation not permitted" >&2; exit 1; fi
 /bin/mv "$@" || exit 1
 test -e "$STUB/kill-mv" || exit 0
 echo x >>"$STUB/moves"
@@ -95,6 +96,7 @@ MV
   echo 'data A' >"$STUB/db/chatwoot_production"
   echo 'queues A' >"$STUB/redis.rdb"
   echo 'file A' >"$STUB/storage/ab/file"
+  echo 'both A' >"$STUB/storage/both"
   rm "$STUB/storage/only-b"
   echo 'only A' >"$STUB/storage/only-a"
   : >"$STUB/log"
@@ -125,7 +127,7 @@ sh_() {
 try() { OUT=$(sh_ "$@" 2>&1); CODE=$?; }
 has_all() {
   local letter=$1
-  grep -qrx "file $letter" "$STUB/storage" && grep -qrx "only $letter" "$STUB/storage"
+  grep -qrx "file $letter" "$STUB/storage" && grep -qrx "both $letter" "$STUB/storage" && grep -qrx "only $letter" "$STUB/storage"
 }
 db_is() { grep -qx "data $1" "$STUB/db/chatwoot_production" 2>/dev/null; }
 # NOTE: exactly the data of LETTER, running VERSION, with nothing left over.
@@ -134,8 +136,8 @@ state_is() {
   test "$letter" = A || other=b
   db_is "$letter" && test "$(ls "$STUB/db")" = chatwoot_production &&
     grep -qx "queues $letter" "$STUB/redis.rdb" &&
-    test "$(cat "$STUB/storage/ab/file")" = "file $letter" &&
-    test "$(ls -A "$STUB/storage" | tr '\n' ' ')" = "ab only-$other " &&
+    test "$(cat "$STUB/storage/ab/file" "$STUB/storage/both" | tr '\n' ' ')" = "file $letter both $letter " &&
+    test "$(ls -A "$STUB/storage" | tr '\n' ' ')" = "ab both only-$other " &&
     test "$(sort -u "$STUB"/running/{caddy,rails,sidekiq} | tr '\n' ' ')" = "$version " &&
     test "$(ls "$STUB/running" | tr '\n' ' ')" = "caddy postgres rails redis sidekiq " &&
     test "$(sed -n 's/^CHATWOOT_VERSION=//p' "$tmp/chat/.env")" = "$version"
@@ -167,7 +169,7 @@ while at=$((at + 1)); setup; STUB_KILL_AT=$at try restore "$B" --yes; test "$COD
   check "restore killed after \"$point\": the same command finishes it" state_is B "$V1"
 done
 check "a restore was killed after each of its calls, up to the last" eval 'test "$at" -gt 10 && state_is B "$V1"'
-for move in 1 2 3 4; do
+for move in 1 2 3 4 5 6; do
   setup
   echo "$move" >"$STUB/kill-mv"
   try restore "$B" --yes
@@ -189,6 +191,11 @@ check "an update is refused after a restore that stopped halfway" test "$CODE" -
 check "neither started nor stopped anything" not grep -Eq '^(start|stop)' "$STUB/log"
 
 setup
+touch "$STUB/short-stdin"
+try restore "$B" --yes
+check "a Redis snapshot that arrives cut short does not replace the live one" grep -qx "queues A" "$STUB/redis.rdb"
+
+setup
 touch "$STUB/leftover"
 try restore "$B" --yes
 check "a restore removes the container that a killed one left writing to the volumes" state_is B "$V1"
@@ -199,15 +206,23 @@ rm -f "$STUB"/running/{caddy,rails,sidekiq,redis}
 try restore "$B" --yes
 check "a restore works without a chatwoot_production" state_is B "$V1"
 
+for entry in ab both; do
+  setup
+  echo "$entry" >"$STUB/no-mv"
+  try restore "$B" --yes
+  check "a restore fails when the upload $entry cannot be moved" test "$CODE" -eq 1
+  check "no upload is lost when $entry cannot be moved" eval 'has_all A && has_all B'
+  check "Chatwoot stays stopped when $entry cannot be moved" not started rails
+  rm "$STUB/no-mv"
+  try restore "$B" --yes
+  check "the same restore finishes once $entry can be moved" state_is B "$V1"
+done
+
 setup
-echo ab >"$STUB/no-mv"
-try restore "$B" --yes
-check "a restore fails when an upload cannot be moved" test "$CODE" -eq 1
-check "no upload is deleted when one cannot be moved" eval 'has_all A && has_all B'
-check "Chatwoot stays stopped when an upload cannot be moved" not started rails
-rm "$STUB/no-mv"
-try restore "$B" --yes
-check "the same restore finishes once the upload can be moved" state_is B "$V1"
+STUB_KILL="^switch uploads" try restore "$B" --yes
+STUB_KILL="^unpack uploads" try restore "$B" --yes
+check "a retry that is killed too keeps the data of before the first restore" \
+  eval 'has_all A && grep -qx "data A" "$STUB/db/chatwoot_old"'
 
 setup
 STUB_FAIL="^pg_restore" try restore "$B" --yes
