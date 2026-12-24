@@ -147,9 +147,12 @@ class Whatsapp::Session::Facade
 
     to = address(recipient_id)
     participant = model::Address.for_contact(message.sender) if to.group? && message.incoming?
-    # A photo or video sent in HD is one message here and two on WhatsApp.
-    Whatsapp::Session::Inbound::HdPair.copy_ids(message.inbox, message.source_id).each do |target_id|
+    # A photo or video sent in HD is one message here and two on WhatsApp, and the second can arrive
+    # after the first was taken back.
+    pair = Whatsapp::Session::Inbound::HdPair
+    pair.unrevoked_ids(message.inbox, message.source_id).each do |target_id|
       backend.revoke_message(model::Commands::MessageRevoke.new(target_id: target_id, to: to, participant: participant))
+      pair.record_revoked(message.inbox, message.source_id, target_id)
     end
   end
 

@@ -17,9 +17,12 @@ class Whatsapp::Session::Inbound::HdPair
   # The id with no row of its own, pointing at the source id of the row that holds the message.
   # Receipts, edits, revokes, reactions and quotes go on naming either one.
   KEPT_KEY = 'WHATSAPP::HD_PAIR::%<inbox_id>s::%<source_id>s'.freeze
-  # The other way: the ids that joined the row, for a command that has to reach every copy. Off the
-  # row, whose content_attributes a deletion wipes before its command goes out.
-  JOINED_KEY = 'WHATSAPP::HD_PAIR_JOINED::%<inbox_id>s::%<source_id>s'.freeze
+  # The other way: the ids that joined the row, for a deletion that has to reach every copy, and
+  # which ids it already took back on WhatsApp. Off the row, whose content_attributes a deletion
+  # wipes before its command goes out.
+  COPIES_KEY = 'WHATSAPP::HD_PAIR_COPIES::%<inbox_id>s::%<source_id>s'.freeze
+  JOINED = 'joined'.freeze
+  REVOKED = 'revoked'.freeze
   TTL = 30.days
 
   # The source id to look a message up by. A stored row always answers for its own id.
@@ -44,13 +47,20 @@ class Whatsapp::Session::Inbound::HdPair
     format(KEPT_KEY, inbox_id: inbox.id, source_id: source_id)
   end
 
-  # Every id WhatsApp knows the message of this row by, its own first.
-  def self.copy_ids(inbox, source_id)
-    [source_id, *Redis::Alfred.with { |redis| redis.smembers(joined_key(inbox, source_id)) }]
+  # The ids WhatsApp knows the message of this row by and still shows, the row's own first.
+  def self.unrevoked_ids(inbox, source_id)
+    copies = Redis::Alfred.with { |redis| redis.hgetall(copies_key(inbox, source_id)) }
+    [source_id, *copies.keys].reject { |copy_id| copies[copy_id] == REVOKED }
   end
 
-  def self.joined_key(inbox, source_id)
-    format(JOINED_KEY, inbox_id: inbox.id, source_id: source_id)
+  def self.record_revoked(inbox, source_id, copy_id)
+    key = copies_key(inbox, source_id)
+    Redis::Alfred.with { |redis| redis.hset(key, copy_id, REVOKED) }
+    Redis::Alfred.expire(key, TTL)
+  end
+
+  def self.copies_key(inbox, source_id)
+    format(COPIES_KEY, inbox_id: inbox.id, source_id: source_id)
   end
 
   # Whether `copy_id` is an HD copy of the message in this row, rather than its standard copy
@@ -134,12 +144,16 @@ class Whatsapp::Session::Inbound::HdPair
     Redis::Alfred.set(self.class.kept_key(inbox, from), source_id, ex: TTL)
   end
 
-  # A row an agent deleted before this copy arrived was taken back on WhatsApp without it.
+  # A row an agent deleted before this copy arrived was taken back on WhatsApp without it. Whether
+  # the copy still has to be is asked of what was revoked, not of whether it joined before: Redis can
+  # fail between the two, and then the event comes again with the copy already joined.
   def record_joined(row)
-    key = self.class.joined_key(inbox, row.source_id)
-    first_time = Redis::Alfred.with { |redis| redis.sadd(key, [message.id]) }.positive?
+    key = self.class.copies_key(inbox, row.source_id)
+    Redis::Alfred.with { |redis| redis.hsetnx(key, message.id, JOINED) }
     Redis::Alfred.expire(key, TTL)
-    Messages::DeleteOnChannelJob.perform_later(row.id) if first_time && row.outgoing? && row.reload.deleted?
+    return unless row.outgoing? && row.reload.deleted?
+
+    Messages::DeleteOnChannelJob.perform_later(row.id) if self.class.unrevoked_ids(inbox, row.source_id).include?(message.id)
   end
 
   # `parent_id` is whatever the sender's device wrote, so it must not reach a message of another
