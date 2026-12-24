@@ -174,6 +174,93 @@ describe('routeGroupMessage', () => {
     });
   });
 
+  // The row the list came with was still unreadable, and its readable copy leaves the timeline by
+  // another way than its own late update (#1216). A reply sent from the dashboard is older than its
+  // echo, so the preview reads the copy that came with the list.
+  describe('the preview of a list loaded while the message was unreadable', () => {
+    const authored = {
+      id: 7,
+      conversation_id: 11,
+      group_content_key: 'g1',
+      content: 'olá',
+      content_attributes: {},
+      created_at: 1,
+    };
+    const listed = {
+      id: 9,
+      conversation_id: 10,
+      content: null,
+      content_attributes: { is_unsupported: true },
+      created_at: 3,
+      in_reply_to_snippet: 'antes',
+    };
+    const readable = {
+      id: 9,
+      conversation_id: 10,
+      group_content_key: 'g1',
+      content: 'olá',
+      content_attributes: { account_author_inbox_id: 3 },
+      created_at: 3,
+    };
+    const openWith = messages => {
+      const open = chat(10, {
+        consolidatedReplicaIds: [10, 11],
+        last_non_activity_message: listed,
+        messages,
+      });
+      return { open, state: { allConversations: [open], selectedChatId: 10 } };
+    };
+    const expectPreview = open => {
+      expect(open.messages.map(m => m.id)).toEqual([7]);
+      expect(getLastMessage(open)).toMatchObject({
+        content: 'olá',
+        content_attributes: { account_author_inbox_id: 3 },
+        in_reply_to_snippet: 'antes',
+      });
+    };
+
+    it('shows the text when the group is opened after it arrived', () => {
+      const { open, state } = openWith([authored, readable]);
+
+      mutations.SET_GROUP_TIMELINE_LOADED(state, {
+        id: 10,
+        consolidated: true,
+        page: [authored],
+      });
+
+      expectPreview(open);
+    });
+
+    it('shows the text when the reply is confirmed after the echo', () => {
+      const pending = {
+        ...authored,
+        group_content_key: undefined,
+        status: 'progress',
+      };
+      const { open, state } = openWith([pending, readable]);
+
+      mutations[types.ADD_MESSAGE](state, authored);
+
+      expectPreview(open);
+    });
+
+    it('shows the text when the row of the author comes after the echo', () => {
+      const { open, state } = openWith([readable]);
+
+      mutations[types.ADD_MESSAGE](state, authored);
+
+      expectPreview(open);
+    });
+
+    it('shows the text when it arrives with the group open', () => {
+      const { open, state } = openWith([authored, listed]);
+
+      mutations[types.ADD_MESSAGE](state, readable);
+
+      expectPreview(open);
+    });
+  });
+
   it('leaves conversations that are not consolidated alone', () => {
     const open = chat(10);
     const state = { allConversations: [open], selectedChatId: 10 };

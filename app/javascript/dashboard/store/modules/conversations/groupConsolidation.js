@@ -31,6 +31,24 @@ export const actionConversationId = (state, chat) => {
 // that first message is the cursor of the next page.
 const placeByTime = insertImported;
 
+// The list's preview merges the row the server sent with the chat and the one the timeline holds under
+// the same id. A consolidated timeline drops that row when another replica's shows the message, so what
+// it held goes to the preview first: the server may have sent it before its content arrived (#1216).
+const keepInPreview = (chat, row) => {
+  const listed = chat.last_non_activity_message;
+  if (!row || listed?.id !== row.id) return;
+  chat.last_non_activity_message = { ...listed, ...row };
+};
+
+const dedupeTimeline = (chat, messages) => {
+  const listedId = chat.last_non_activity_message?.id;
+  keepInPreview(
+    chat,
+    messages.find(({ id }) => id === listedId)
+  );
+  chat.messages = dedupeGroupMessages(messages, chat.id);
+};
+
 // A row of another replica, for the consolidated timeline open on `chat`.
 const mergeSiblingRow = (chat, message) => {
   const pendingIndex = findPendingMessageIndex(chat, message);
@@ -39,7 +57,7 @@ const mergeSiblingRow = (chat, message) => {
     chat.messages[pendingIndex] = message;
     // A reply gets its key only when the provider confirms it, after the echo of it may already be
     // here under the same key (#1186).
-    if (key) chat.messages = dedupeGroupMessages(chat.messages, chat.id);
+    if (key) dedupeTimeline(chat, chat.messages);
     return;
   }
   const sameIndex = key
@@ -48,18 +66,16 @@ const mergeSiblingRow = (chat, message) => {
   if (sameIndex === -1) {
     placeByTime(chat, message);
   } else if (betterGroupRow(message, chat.messages[sameIndex], chat.id)) {
+    keepInPreview(chat, chat.messages[sameIndex]);
     chat.messages[sameIndex] = message;
   }
 };
 
 // The copy of the row the timeline already held goes: one stored with nothing to show has no key until
-// its content arrives (#1216). The list's preview reads the row the server sent with the chat, which is
-// this one when it was the last message.
+// its content arrives (#1216).
 const dropOwnRow = (chat, message) => {
   chat.messages = chat.messages.filter(({ id }) => id !== message.id);
-  if (chat.last_non_activity_message?.id === message.id) {
-    chat.last_non_activity_message = message;
-  }
+  keepInPreview(chat, message);
 };
 
 // Whether the open chat's own row for a group message is to be dropped because the timeline already
@@ -225,11 +241,7 @@ export const groupMutations = {
     chat.messagesConsolidated = consolidated;
     // The page the server answered shows each group message once, but the row the list carried as the
     // chat's last message may be another row of one of them.
-    if (consolidated)
-      chat.messages = dedupeGroupMessages(
-        orderTimeline(chat, page, openedAt),
-        chat.id
-      );
+    if (consolidated) dedupeTimeline(chat, orderTimeline(chat, page, openedAt));
   },
 };
 
