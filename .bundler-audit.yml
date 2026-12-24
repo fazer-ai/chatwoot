@@ -49,3 +49,19 @@ ignore:
   - GHSA-52ff-mjh2-chm5
   - GHSA-8r6w-687c-6m4x
   - GHSA-fmhr-2h97-2qjq
+  # The four entries below were assessed in #1197.
+  # bootsnap 1.16.0 (another local user who can write the compile cache runs code as the app). In the
+  # production image the app is root with umask 022, and no cache entry is writable by group or others.
+  # The Linux script runs it as the chatwoot user, whose group has no other member.
+  # Reassess if BOOTSNAP_CACHE_DIR is ever set. Remove when the upstream sync brings bootsnap >= 1.27.1.
+  - GHSA-g89x-j74c-fw84
+  # rdoc 8.0.0 (cross-site read in `rdoc --server`, path traversal in `ri --server` on Windows). It is
+  # a dependency of irb, and nothing here starts either server.
+  # Remove when the upstream sync brings rdoc >= 8.2.0.
+  - GHSA-f2h7-gh53-jh39
+  - GHSA-r7hm-9qmr-qfh4
+  # tidewave 0.2.0 (remote access to its tools, which run commands). It is in the development group,
+  # which the production image does not install. Reachable in development: docker-compose.yaml and
+  # `make server` listen on 0.0.0.0, so whoever reaches port 3000 can use the tools. `bin/rails s`
+  # listens on loopback only. Remove when the upstream sync brings tidewave >= 0.9.2.
+  - GHSA-9fvq-2m75-4m4w
