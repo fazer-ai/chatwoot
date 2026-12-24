@@ -68,6 +68,10 @@
       "CANCEL": "Cancelar",
       "DELETE": "Excluir"
     },
+    "CANNED_FILES": {
+      "ALREADY_HAS_FILE": "Esta mensagem agendada já tem um arquivo. Nenhum arquivo da resposta pronta foi anexado.",
+      "ONLY_ONE_FILE": "Uma mensagem agendada leva um arquivo só. {fileName} foi anexado, e os outros arquivos da resposta pronta ficaram de fora."
+    },
     "ERRORS": {
       "CONTENT_REQUIRED": "Adicione uma mensagem, template ou anexo antes de salvar.",
       "CONTENT_TOO_LONG": "A mensagem é muito longa. Máximo de {maxLength} caracteres permitidos.",

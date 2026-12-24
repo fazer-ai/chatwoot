@@ -75,6 +75,10 @@
       "AUTOMATION": "Automation",
       "UNKNOWN_AUTHOR": "Unknown"
     },
+    "CANNED_FILES": {
+      "ALREADY_HAS_FILE": "This scheduled message already has a file. No file from the canned response was attached.",
+      "ONLY_ONE_FILE": "A scheduled message carries one file. {fileName} was attached, and the other files of the canned response were left out."
+    },
     "ERRORS": {
       "CONTENT_REQUIRED": "Add a message, template, or attachment before saving.",
       "CONTENT_TOO_LONG": "Message is too long. Maximum {maxLength} characters allowed.",

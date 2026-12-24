@@ -1,5 +1,6 @@
 class ScheduledMessages::SendScheduledMessageJob < ApplicationJob
   include Events::Types
+  include ScheduledMessages::MessageParts
 
   queue_as :medium
 
@@ -43,7 +44,9 @@ class ScheduledMessages::SendScheduledMessageJob < ApplicationJob
     params[:attachments] = [scheduled_message.attachment.blob.signed_id] if scheduled_message.attachment.attached?
     params.merge!(scheduled_message_content_attributes(scheduled_message))
 
-    Messages::MessageBuilder.new(message_author(scheduled_message), scheduled_message.conversation, params).perform
+    message_parts(scheduled_message, params).map do |part|
+      Messages::MessageBuilder.new(message_author(scheduled_message), scheduled_message.conversation, part).perform
+    end.first
   end
 
   def message_author(scheduled_message)

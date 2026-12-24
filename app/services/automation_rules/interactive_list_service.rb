@@ -57,8 +57,8 @@ class AutomationRules::InteractiveListService
     body.strip.present? && body.length <= MAX_BODY_LENGTH
   end
 
-  # Built here and not through Messages::MessageBuilder: the builder replaces `content_attributes`
-  # with the automation rule id alone, which would drop the items and the button text.
+  # Built here and not through Messages::MessageBuilder: the builder takes `items` only from a request's
+  # params, and would clear the ones given here.
   # Built apart from `@conversation.messages` so that a body sent as text leaves no unsaved list behind.
   def build_list_message
     Message.new(

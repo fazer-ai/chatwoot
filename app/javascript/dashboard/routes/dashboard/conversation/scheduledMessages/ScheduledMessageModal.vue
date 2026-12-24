@@ -1,11 +1,13 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import FileUpload from 'vue-upload-component';
 
 import { useAlert } from 'dashboard/composables';
 import { useStore, useMapGetter } from 'dashboard/composables/store';
 import { useFileUpload } from 'dashboard/composables/useFileUpload';
+import { useScheduledCannedFile } from 'dashboard/composables/useScheduledCannedFile';
+import { getCannedAttachments } from 'dashboard/helper/cannedResponseHelper';
 import { ALLOWED_FILE_TYPES } from 'shared/constants/messages';
 import { MESSAGE_MAX_LENGTH } from 'shared/helpers/MessageTypeHelper';
 
@@ -55,9 +57,11 @@ const emit = defineEmits(['update:show', 'close', 'scheduledMessageCreated']);
 
 const { t } = useI18n();
 const store = useStore();
+const { pickCannedFile } = useScheduledCannedFile();
 
 const inboxGetter = useMapGetter('inboxes/getInbox');
 const uiFlags = useMapGetter('scheduledMessages/getUIFlags');
+const currentChat = useMapGetter('getSelectedChat');
 
 const isEditing = computed(() => !!props.scheduledMessage?.id);
 const isEditingRecurring = computed(
@@ -69,6 +73,22 @@ const isCreating = computed(() => uiFlags.value.isCreating);
 const isUpdating = computed(() => uiFlags.value.isUpdating);
 const isSubmitting = computed(() => isCreating.value || isUpdating.value);
 const currentInbox = computed(() => inboxGetter.value(props.inboxId));
+
+// Provided here because the reply box, when it is the one that opens this modal, provides the
+// channel of its own mode (a private note accepts files the channel does not).
+// Null, as in the reply box, when the TikTok conversation takes no image: no file is offered.
+const attachmentChannel = computed(() => {
+  const { type, tiktok_capabilities: tiktok } =
+    currentChat.value?.additional_attributes ?? {};
+  if (tiktok?.image_send === false) return null;
+
+  return {
+    channelType: currentInbox.value?.channel_type,
+    medium: currentInbox.value?.medium,
+    conversationType: type,
+  };
+});
+provide('attachmentChannel', attachmentChannel);
 
 const whatsAppTemplates = computed(() => {
   return store.getters['inboxes/getWhatsAppTemplates'](props.inboxId) || [];
@@ -313,6 +333,26 @@ const onDisplayAttachmentsChange = value => {
   } else {
     onAttachmentsChange(value);
   }
+};
+
+// Canned response files are already uploaded, so they attach by signed id
+const attachCannedFiles = response => {
+  if (!attachmentChannel.value) return;
+
+  const { attachments: files, blockedFiles } = getCannedAttachments(
+    response,
+    attachmentChannel.value
+  );
+  const file = pickCannedFile({
+    files,
+    blockedFiles,
+    hasFile: hasNewAttachment.value || hasExistingAttachment.value,
+  });
+  if (!file) return;
+
+  attachments.value = [
+    { resource: file, thumb: file.file_url, blobSignedId: file.signed_id },
+  ];
 };
 
 const resolveAttachmentPayload = () => {
@@ -596,6 +636,7 @@ watch(
               contentLengthError = false;
             }
           "
+          @attach-canned-files="attachCannedFiles"
         />
         <span v-if="contentError" class="text-xs text-n-ruby-9">
           {{ t('SCHEDULED_MESSAGES.ERRORS.CONTENT_REQUIRED') }}

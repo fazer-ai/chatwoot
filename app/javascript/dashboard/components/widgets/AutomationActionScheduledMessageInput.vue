@@ -1,8 +1,10 @@
 <script setup>
-import { computed, ref, onBeforeMount } from 'vue';
+import { computed, nextTick, onBeforeMount, provide, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useStore } from 'dashboard/composables/store';
 import { useAlert } from 'dashboard/composables';
+import { useScheduledCannedFile } from 'dashboard/composables/useScheduledCannedFile';
+import { INBOX_TYPES } from 'dashboard/helper/inbox';
 import FileUpload from 'vue-upload-component';
 
 import WootMessageEditor from 'dashboard/components/widgets/WootWriter/Editor.vue';
@@ -33,6 +35,11 @@ const MAX_DELAY_MINUTES = 999 * 24 * 60; // 999 days
 
 const { t } = useI18n();
 const store = useStore();
+const { pickCannedFile } = useScheduledCannedFile();
+
+// The rule may send through several inboxes, so the picker shows the files under the rules of the
+// channel that takes them all, the same as the file attached by hand below.
+provide('attachmentChannel', ref({ channelType: INBOX_TYPES.WEB }));
 
 const showWhatsAppTemplatesModal = ref(false);
 
@@ -195,6 +202,22 @@ const showActionButtons = computed(
   () => !hasAttachment.value && !hasTemplate.value && !isUploading.value
 );
 
+// Canned response files are already uploaded, so the signed id goes as the blob_id
+const attachCannedFiles = async ({ files = [] }) => {
+  // The editor has just emitted the text, and the params only have it after the parent updates
+  await nextTick();
+
+  const file = pickCannedFile({
+    files,
+    hasFile: hasAttachment.value || isUploading.value,
+  });
+  if (!file) return;
+
+  updateParams({ blob_id: file.signed_id });
+  attachmentState.value = 'uploaded';
+  attachmentFileName.value = file.filename;
+};
+
 const openWhatsAppTemplatesModal = () => {
   showWhatsAppTemplatesModal.value = true;
 };
@@ -244,6 +267,7 @@ const clearTemplate = () => {
       class="action-message"
       :class="hasTemplate ? 'opacity-60 cursor-not-allowed' : ''"
       :disabled="hasTemplate"
+      @attach-canned-files="attachCannedFiles"
     />
 
     <div

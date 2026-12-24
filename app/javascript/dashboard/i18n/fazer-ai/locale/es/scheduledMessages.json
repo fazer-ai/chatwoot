@@ -75,6 +75,10 @@
       "AUTOMATION": "Automatización",
       "UNKNOWN_AUTHOR": "Desconocido"
     },
+    "CANNED_FILES": {
+      "ALREADY_HAS_FILE": "Este mensaje programado ya tiene un archivo. No se adjuntó ningún archivo de la respuesta predefinida.",
+      "ONLY_ONE_FILE": "Un mensaje programado lleva un solo archivo. Se adjuntó {fileName} y los demás archivos de la respuesta predefinida quedaron fuera."
+    },
     "ERRORS": {
       "CONTENT_REQUIRED": "Añada un mensaje, una plantilla o un archivo adjunto antes de guardar.",
       "CONTENT_TOO_LONG": "El mensaje es demasiado largo. Se permiten {maxLength} caracteres como máximo.",
