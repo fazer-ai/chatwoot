@@ -201,6 +201,22 @@ RSpec.describe MessageGroupContent do
     expect(ActiveStorage::Blob.count).to eq(1)
   end
 
+  # The move to replicas leaves the file of a reply with no id on the hidden system row, and points both
+  # at a record keyed by that row (Whatsapp::Groups::ReplicaMigration::Copier).
+  it 'keeps the file of a reply that another row held when its send is confirmed' do
+    record = GroupMessageContent.create!(account_id: account.id, group_contact_id: replica(channel_x).contact_id, source_id: 'migrated:1',
+                                         content: 'foto')
+    held, sent = Array.new(2) { reply(nil).tap { |message| message.update_columns(group_message_content_id: record.id) } } # rubocop:disable Rails/SkipsModelValidations
+    attach(Message.find(held.id), 'um')
+
+    confirm(sent)
+
+    expect(sent.reload.group_message_content.source_id).to eq(id)
+    expect(sent.attachments.sole.file.download).to eq('um')
+    expect(sent.content).to eq('foto')
+    expect(held.reload.attachments.sole.file.download).to eq('um')
+  end
+
   describe 'the file' do
     it 'is kept once, held by the reply, when the confirmation comes first' do
       sent = reply('foto')
@@ -342,6 +358,7 @@ RSpec.describe MessageGroupContent do
       attach(sent, 'um')
       confirm(sent)
       echo(channel_y)
+      row(channel_y).update!(translations: { 'en' => 'Answer' })
       Current.user = agent
 
       mine = row(channel_x)
@@ -352,7 +369,7 @@ RSpec.describe MessageGroupContent do
       expect(other).to be_deleted
       expect(other.content).to eq(I18n.t('conversations.messages.deleted'))
       expect(other.attachments).to be_empty
-      expect(other.content_attributes[Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR]).to eq(channel_x.inbox.id)
+      expect(other.content_attributes).to eq('deleted' => true, Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => channel_x.inbox.id)
       expect(other.group_message_content_id).to eq(mine.reload.group_message_content_id).and be_present
     end
 

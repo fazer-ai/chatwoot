@@ -27,26 +27,30 @@ module MessageGroupContent::Confirmation
     claim_sent_file(record)
   end
 
-  # A reply sent again (Retry clears its id) still points at the content of the id that failed. It takes
-  # its text and its file along, and a replica that did get the failed one keeps a copy of the file, on
-  # the same blob.
+  # A reply sent again (Retry clears its id), or moved to replicas before it had one, points at the
+  # content of an id that is not this one. It leaves with its text and its file. Whichever of the two
+  # sides does not hold the file gets a copy, on the same blob: this row, or another replica that did get
+  # the failed send.
   def leave_failed_send
     record = group_message_content
     record.with_lock do
-      next unless record.attachments_message_id == id
+      next if record.attachments_message_id.nil?
+      next copy_files(record.attachments_message, self) unless record.attachments_message_id == id
 
       heir = record.messages.where.not(id: id).order(:id).first
       record.update!(attachments_message_id: heir&.id)
-      Attachment.where(message_id: id).find_each { |file| copy_file(file, heir) } if heir
+      copy_files(self, heir) if heir
     end
     leave_group_content
   end
 
-  def copy_file(file, message)
-    copy = file.dup
-    copy.message = message
-    copy.file.attach(file.file.blob) if file.file.attached?
-    copy.save!
+  def copy_files(holder, message)
+    Attachment.where(message_id: holder).find_each do |file|
+      copy = file.dup
+      copy.message = message
+      copy.file.attach(file.file.blob) if file.file.attached?
+      copy.save!
+    end
   end
 
   # The echo came first. The sender's text replaces the echo's, which is only WhatsApp's rendering of it,
