@@ -271,6 +271,19 @@ RSpec.describe Whatsapp::Groups::Replicas do
       expect(masked.reload.is_unsupported).to be(true)
     end
 
+    it 'leaves the card and the reading place of the other inbox alone when it belongs to an older message' do
+      deliver_photo(channel_x, '3EB0P10')
+      older = rows('3EB0P10').sole
+      older.update!(created_at: 1.hour.ago)
+      deliver_message(channel_x, inbound('3EB0P11'))
+      card = older.conversation.reload.updated_at
+
+      deliver_photo(channel_y, '3EB0P10')
+
+      expect(older.conversation.reload.updated_at).to eq(card)
+      expect(Message.find(older.id).attachments.count).to eq(1)
+    end
+
     it 'is not downloaded by an inbox that delivers the message with it already stored, however often' do
       deliver_photo(channel_x, '3EB0P3')
       fetch(rows('3EB0P3').sole)
