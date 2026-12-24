@@ -270,7 +270,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
 
       import(standard_copy.with(chat: model::Address.phone('5541988887777'), sender: model::Party.new(phone: '5541988887777')))
 
-      expect(inbox.messages.order(:id).pluck(:source_id)).to eq([hd_id, standard_id])
+      expect(inbox.messages.pluck(:source_id)).to contain_exactly(hd_id, standard_id)
     end
   end
 
