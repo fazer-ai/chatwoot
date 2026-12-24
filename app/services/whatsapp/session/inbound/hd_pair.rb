@@ -85,7 +85,6 @@ class Whatsapp::Session::Inbound::HdPair
     return unless same_sender?(row)
 
     point_to(row.source_id, from: message.id)
-    record_joined(row)
     settle_into(row)
   end
 
@@ -125,6 +124,7 @@ class Whatsapp::Session::Inbound::HdPair
   end
 
   def settle_into(row)
+    record_joined(row)
     complete(row) unless message.hd_copy?
     request_file(row)
     row
@@ -134,10 +134,12 @@ class Whatsapp::Session::Inbound::HdPair
     Redis::Alfred.set(self.class.kept_key(inbox, from), source_id, ex: TTL)
   end
 
+  # A row an agent deleted before this copy arrived was taken back on WhatsApp without it.
   def record_joined(row)
     key = self.class.joined_key(inbox, row.source_id)
-    Redis::Alfred.with { |redis| redis.sadd(key, [message.id]) }
+    first_time = Redis::Alfred.with { |redis| redis.sadd(key, [message.id]) }.positive?
     Redis::Alfred.expire(key, TTL)
+    Messages::DeleteOnChannelJob.perform_later(row.id) if first_time && row.outgoing? && row.reload.deleted?
   end
 
   # `parent_id` is whatever the sender's device wrote, so it must not reach a message of another

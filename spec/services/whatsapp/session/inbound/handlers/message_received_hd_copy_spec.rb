@@ -299,6 +299,16 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
       end
     end
 
+    it 'takes back with the message a standard copy only the history brought' do
+      sent = [standard_copy, hd_copy].map { |copy| copy.with(from_me: true, sender: nil) }
+      deliver(sent.last)
+      import(sent.first)
+
+      Whatsapp::Session::Facade.new(channel).delete_message('5541999990000', inbox.messages.sole)
+
+      expect(backend.commands_of('message.revoke').map(&:target_id)).to eq([hd_id, standard_id])
+    end
+
     it 'files a message only another chat claimed as its standard copy' do
       deliver(hd_copy)
 
@@ -359,6 +369,18 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
       Whatsapp::Session::Facade.new(channel).delete_message('5541999990000', message)
 
       expect(backend.commands_of('message.revoke').map(&:target_id)).to eq(sent.map(&:id))
+    end
+
+    it "takes back the #{standard_first ? 'HD' : 'standard'} copy that arrives after an agent deleted the photo, once" do
+      sent = [standard_copy, hd_copy].map { |copy| copy.with(from_me: true, sender: nil) }
+      sent.reverse! unless standard_first
+      deliver(sent.first)
+      inbox.messages.sole.update!(content: 'deleted', content_attributes: { deleted: true })
+
+      perform_enqueued_jobs(only: Messages::DeleteOnChannelJob) { receive_message(sent.last) }
+      expect(backend.commands_of('message.revoke').map(&:target_id)).to eq(sent.map(&:id))
+
+      expect { receive_message(sent.last) }.not_to have_enqueued_job(Messages::DeleteOnChannelJob)
     end
 
     it "moves a photo sent from the phone forward on a receipt for the #{standard_first ? 'HD' : 'standard'} copy that was not kept" do
