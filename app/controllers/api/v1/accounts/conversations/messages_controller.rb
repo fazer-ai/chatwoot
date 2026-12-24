@@ -41,9 +41,11 @@ class Api::V1::Accounts::Conversations::MessagesController < Api::V1::Accounts::
       # The split-reply tag too, so the text that waits for this part sees it deleted and goes
       # (Whatsapp::SplitReplyOrder).
       # The origin of a row the move to replicas copied too: a rollback writes the deletion back on it.
+      # The account's number that wrote a group replica's row too: without it the row reads as a customer's.
       deleted_attributes = message.content_attributes.slice('forwarded_message_id', Whatsapp::Groups::Admission::DELIVERED_BY,
                                                             Whatsapp::SplitReplyOrder::KEY,
-                                                            Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM)
+                                                            Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM,
+                                                            Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR)
                                   .merge(deleted: true, pending_source_id: message.pending_source_id).compact
       message.update!(content: I18n.t('conversations.messages.deleted'), content_type: :text, content_attributes: deleted_attributes)
       message.attachments.destroy_all
