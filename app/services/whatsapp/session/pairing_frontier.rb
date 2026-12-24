@@ -19,8 +19,6 @@
 # not know the pairing does not cut the `recent` part.
 module Whatsapp::Session::PairingFrontier
   TTL = 30.days
-  # Attempts, not dumps: a code nobody scans counts too. The oldest are the ones that matter.
-  MAX_PAIRINGS = 10
   ISSUED_KEYS = %w[qr_data_url pairing_code].freeze
 
   module_function
@@ -51,10 +49,12 @@ module Whatsapp::Session::PairingFrontier
     connection.values_at(*ISSUED_KEYS).any?(&:present?)
   end
 
+  # Codes nobody scans come here too, so an attempt replaces the ones it repeats: those with
+  # the same coverage, and those with none.
   def pairing_started(inbox)
-    coverage = Whatsapp::Session::Inbound::Coverage.watermark(inbox)
-    pairing = { 'started_at' => Time.current.iso8601(6), 'coverage' => coverage&.iso8601(6) }
-    kept = pairings(inbox).first(MAX_PAIRINGS - 1) << pairing
+    coverage = Whatsapp::Session::Inbound::Coverage.watermark(inbox)&.iso8601(6)
+    kept = pairings(inbox).reject { |pairing| pairing['coverage'].nil? || pairing['coverage'] == coverage }
+    kept << { 'started_at' => Time.current.iso8601(6), 'coverage' => coverage }
     Redis::Alfred.with { |conn| conn.set(key(inbox), kept.to_json, ex: TTL.to_i) }
   end
 
