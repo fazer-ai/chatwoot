@@ -105,6 +105,8 @@ const conversationListRequest = useAbortableRequest();
 // windows would otherwise loop here for ever.
 const CATCH_UP_PAGE_SIZE = 100;
 const MAX_CATCH_UP_PAGES = 20;
+// Past `MessageFinder::MESSAGE_ID_MAX`, which the finder reads as "up to the newest message".
+const BEYOND_LAST_MESSAGE = 2 ** 31;
 
 const actions = {
   ...groupActions,
@@ -291,7 +293,15 @@ const actions = {
       return pendingHistoryRequests.get(requestKey);
     }
 
-    const request = MessageApi.getPreviousMessages({ ...data, consolidated })
+    // `after` here is a message to jump to. On its own it asks for what was written after that message and
+    // leaves it out: with a `before`, the answer starts at the message itself.
+    const before =
+      data.before ?? (data.after ? BEYOND_LAST_MESSAGE : undefined);
+    const request = MessageApi.getPreviousMessages({
+      ...data,
+      before,
+      consolidated,
+    })
       .then(({ data: { meta, payload } }) => {
         commit(`conversationMetadata/${types.SET_CONVERSATION_METADATA}`, {
           id: data.conversationId,
