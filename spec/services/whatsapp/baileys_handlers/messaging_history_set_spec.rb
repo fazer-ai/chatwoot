@@ -339,6 +339,21 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
         expect(queued_ids).to contain_exactly('GAP')
       end
 
+      # A plain reconnect brings no dump, so the first outage is still missing at the pairing.
+      it 'keeps an outage that ended in a plain reconnect with live traffic, along with the next one' do
+        live!(14.days.ago)
+        travel_to(14.days.ago) { connection({ connection: 'open' }) }
+        travel_to(14.days.ago) { connection({ connection: 'close' }) }
+        travel_to(10.days.ago) { connection({ connection: 'open' }) }
+        live!(10.days.ago)
+        pair!(10.minutes.ago)
+        live!(5.minutes.ago)
+
+        recent({ 'GAP1' => 12.days.ago, 'GAP2' => 9.days.ago, 'OLD' => 40.days.ago })
+
+        expect(queued_ids).to contain_exactly('GAP1', 'GAP2')
+      end
+
       it 'keeps reading the same outage across a reconnect that is not a pairing' do
         live!(20.days.ago)
         pair!(2.hours.ago)
