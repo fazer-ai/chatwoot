@@ -90,7 +90,7 @@ exec_postgres() {
     createdb) log "createdb $last"; test ! -e "$STATE/db/$last" || exit 1; : >"$STATE/db/$last"; finish ;;
     psql)
       case $all in
-        *shobj_description*) test ! -e "$STATE/db/chatwoot_old" || cat "$STATE/comment" ;;
+        *shobj_description*) test ! -e "$STATE/db/chatwoot_old" || cat "$STATE/comment" 2>/dev/null || echo "a backup" ;;
         *"SELECT datname FROM pg_database"*) for name in "$STATE"/db/*; do basename "$name"; done ;;
         *schema_migrations*) grep -c migration "$STATE/db/chatwoot_production" || true ;;
         *) log "switch databases"; sql "$file" || exit 1; finish ;;

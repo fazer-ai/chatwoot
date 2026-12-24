@@ -81,6 +81,8 @@ O arquivo tem o banco (`pg_dump` no formato custom), o volume `storage` (anexos 
 
 O restore confere o arquivo inteiro antes de mexer em qualquer coisa (checksums, o gzip dos uploads e o índice do dump), e funciona com a instalação parada. Depois para o app, restaura o banco num nome novo e os uploads numa pasta nova, e só troca os dados vivos quando os dois deram certo. O Redis volta ao snapshot do mesmo momento, para que as filas batam com o banco, e sobe a versão que gravou aquele banco, mesmo que a instalação esteja em outra.
 
+Só um `backup`, `update` ou `restore` roda por vez em cada instalação. O segundo é recusado enquanto o primeiro não termina.
+
 Um restore interrompido se retoma com o mesmo comando, em qualquer ponto. Os dois bancos trocam de nome numa transação só, e o que estava no ar fica guardado até tudo estar no lugar: o banco como `chatwoot_old` e os uploads em `.restore-old`, no volume `storage`. Enquanto o `chatwoot_old` existir, `backup` e `update` se recusam a rodar e dizem qual restore repetir. Se um upload não puder ser movido, o script para sem apagar nada.
 
 ## Chamadas de WhatsApp

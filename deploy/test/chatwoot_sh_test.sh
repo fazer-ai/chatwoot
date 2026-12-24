@@ -206,6 +206,28 @@ rm -f "$STUB"/running/{caddy,rails,sidekiq,redis}
 try restore "$B" --yes
 check "a restore works without a chatwoot_production" state_is B "$V1"
 
+setup
+mv "$STUB/db/chatwoot_production" "$STUB/db/chatwoot_restore"
+STUB_KILL="^switch uploads" try restore "$B" --yes
+try update --version "$V1"
+check "a restore without a chatwoot_production leaves the mark too when it stops halfway" \
+  eval 'test "$CODE" -eq 1 && test ! -e "$STUB/running/rails" && has_all A'
+try restore "$B" --yes
+check "and the same command finishes it" state_is B "$V1"
+
+# NOTE: flock is on every Linux server, and not on a Mac.
+if command -v flock >/dev/null; then
+  setup
+  for cmd in "backup" "update --version $V2" "restore $B --yes"; do
+    # shellcheck disable=SC2086
+    OUT=$(exec 8<"$tmp/chat" && flock 8 && sh_ $cmd 8<&-)
+    CODE=$?
+    check "${cmd%% *} is refused while another chatwoot.sh runs on the folder" eval 'test "$CODE" -eq 1 && test ! -s "$STUB/log"'
+  done
+else
+  echo "skip the lock on the folder: no flock here"
+fi
+
 for entry in ab both; do
   setup
   echo "$entry" >"$STUB/no-mv"
@@ -252,6 +274,9 @@ try update --version "$V2"
 check "the same update again fails while the migration is broken" test "$CODE" -eq 1
 check "the same update again starts neither Sidekiq nor Caddy" eval '! started sidekiq && ! started caddy'
 check "the same update again leaves Chatwoot stopped" test ! -e "$STUB/running/rails"
+rm -r "$tmp/backups"
+try update --version "$V2"
+check "and says so when no backup was ever taken" eval 'case $OUT in *"Chatwoot stays stopped"*) true ;; *) false ;; esac'
 rm "$STUB/broken/migration"
 : >"$STUB/log"
 try update --version "$V2"

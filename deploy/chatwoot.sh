@@ -336,6 +336,13 @@ in_dir() {
   cd "$DIR"
   test -f compose.yaml && test -f .env || die "$DIR has no compose.yaml and .env of this script"
   test -n "$(env_get CHATWOOT_IMAGE)" || die "$DIR/.env names no CHATWOOT_IMAGE: this folder was not installed by this script"
+  # NOTE: one backup, update or restore at a time: a backup from cron would start the Redis that a
+  # running restore stopped. The lock is on the folder itself, and the kernel drops it when the script
+  # and the docker commands it started are gone, killed or not.
+  if command -v flock >/dev/null 2>&1; then
+    exec 9<.
+    flock -n 9 || die "another chatwoot.sh is running on $DIR: wait for it to finish. Nothing was changed"
+  fi
   # NOTE: a variable exported in the shell wins over .env in every docker compose call.
   local k
   for k in CHATWOOT_IMAGE CHATWOOT_VERSION DOMAIN COMPOSE_PROJECT_NAME COMPOSE_FILE $SECRETS; do
@@ -640,7 +647,8 @@ drop_db() {
 
 # NOTE: chatwoot_restore becomes chatwoot_production, and the live database becomes chatwoot_old with
 # FILE in its comment, in one transaction, so there is never a moment without the one or the other.
-# On a retry chatwoot_old already holds the data of before the first attempt, and stays. A database
+# On a retry chatwoot_old already holds the data of before the first attempt, and stays. With no live
+# database, chatwoot_old is an empty one, since it is also the mark of an unfinished restore. A database
 # with an open session cannot be renamed, so the sessions are ended first, again when a client
 # reconnected in between.
 switch_databases() {
@@ -652,6 +660,8 @@ switch_databases() {
     else
       aside="ALTER DATABASE chatwoot_production RENAME TO chatwoot_old;"
     fi
+  elif ! printf '%s\n' "$names" | grep -qx chatwoot_old; then
+    dc exec -T postgres createdb -U postgres -T template0 -O postgres chatwoot_old || return 1
   fi
   for try in 1 2 3 4 5; do
     test "$try" = 1 || sleep 1
@@ -660,7 +670,7 @@ SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('chatwo
 BEGIN;
 $aside
 ALTER DATABASE chatwoot_restore RENAME TO chatwoot_production;
-$(test -z "$aside" || printf '%s' "COMMENT ON DATABASE chatwoot_old IS :'file';")
+COMMENT ON DATABASE chatwoot_old IS :'file';
 COMMIT;
 SQL
   done
@@ -832,7 +842,7 @@ ensure_running() {
     dc stop caddy rails sidekiq
     state=" Chatwoot stays stopped."
   fi
-  backup=$(find "$(backup_dir)" -maxdepth 1 -name 'chatwoot-*.tar' 2>/dev/null | sort | tail -n 1)
+  backup=$(find "$(backup_dir)" -maxdepth 1 -name 'chatwoot-*.tar' 2>/dev/null | sort | tail -n 1) || backup=""
   case $REACHED in
     pending) die "$ref has a migration that does not run (above; docker compose logs rails).$state Fix the cause and run this update again, or go back with \`chatwoot.sh restore\` and the backup taken before the update (the newest is ${backup:-not in $(backup_dir)})" ;;
     caddy) die "$ref runs, but Caddy did not start, so Chatwoot is not reachable (docker compose logs caddy; is another service on port 80 or 443?).$state" ;;
