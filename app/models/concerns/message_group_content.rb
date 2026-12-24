@@ -348,7 +348,14 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
 
   def announce_group_file
     announce_group_file_change
-    Whatsapp::Session::Inbound::ChatList.refresh(conversation)
+    refresh_file_card
+  end
+
+  # The conversation's card shows its last message only. The file of an older one (history fetched on
+  # demand) leaves it alone: a refresh scrolls the open conversation to its end, away from who is reading.
+  def refresh_file_card
+    later = conversation.messages.non_activity_messages.where('messages.created_at > ?', created_at)
+    Whatsapp::Session::Inbound::ChatList.refresh(conversation) unless later.exists?
   end
 
   def announce_group_file_change

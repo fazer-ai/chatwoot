@@ -70,7 +70,7 @@ module MessageGroupContent::RecoveredRow
   def show_failed_download
     marks = ['is_unsupported', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA]
     with_lock { update!(content_attributes: content_attributes.to_h.except(*marks)) if failed_download? }
-    Whatsapp::Session::Inbound::ChatList.refresh(conversation)
+    refresh_file_card
   end
 
   # A row of the group whose own download gave up. Not one that never had a file to fetch, nor one still
