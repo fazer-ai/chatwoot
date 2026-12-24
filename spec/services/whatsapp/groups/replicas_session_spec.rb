@@ -133,6 +133,107 @@ RSpec.describe Whatsapp::Groups::Replicas do
     expect(reaction.conversation).to eq(rows('3EB0RT').first.conversation)
   end
 
+  describe 'the file of a message' do
+    let(:photo) do
+      model::Content::Media.new(kind: 'image', mime: 'image/jpeg', caption: 'foto', filename: 'foto.jpg',
+                                ref: model::MediaRef.url('https://provider.test/foto'))
+    end
+    let(:backends) { { channel_x => fake_backend(inline: false), channel_y => fake_backend(inline: true) } }
+
+    before do
+      allow(Whatsapp::Session::MediaFetchJob).to receive(:perform_later)
+      allow(Whatsapp::Session::Registry).to receive(:backend_for) { |channel| backends.fetch(channel) }
+    end
+
+    def fake_backend(inline:)
+      type = Class.new(Whatsapp::Session::Backend) { define_singleton_method(:inline_media?) { inline } }
+      type.allocate.tap do |backend|
+        allow(backend).to receive(:download_media) do
+          Whatsapp::Session::Model::MediaPayload.new(io: StringIO.new('jpeg'), mime: 'image/jpeg', filename: 'foto.jpg')
+        end
+      end
+    end
+
+    def deliver_photo(channel, id) = deliver_message(channel, inbound(id).with(content: photo))
+    def fetch(row) = Whatsapp::Session::MediaFetchJob.perform_now(row, photo.to_h, group.to_h, row.inbox_id)
+
+    # The files each row was announced with while the block runs.
+    def announced
+      seen = Hash.new { |hash, key| hash[key] = [] }
+      dispatcher = Rails.configuration.dispatcher
+      allow(dispatcher).to receive(:dispatch).and_call_original
+      allow(dispatcher).to receive(:dispatch).with(Events::Types::MESSAGE_UPDATED, anything, hash_including(:message)) do |*_, data|
+        row = data[:message]
+        seen[row.id] << row.push_event_data[:attachments].to_a.pluck(:message_id)
+      end
+      yield
+      seen
+    end
+
+    it 'reaches the open conversation of the inbox that did not download it' do
+      deliver_photo(channel_x, '3EB0P1')
+      waiting = rows('3EB0P1').sole
+      before = waiting.updated_at
+      card = waiting.conversation.updated_at
+
+      seen = announced { deliver_photo(channel_y, '3EB0P1') }
+
+      expect(seen[waiting.id]).to eq([[waiting.id]])
+      expect(waiting.reload.updated_at).to be > before
+      expect(waiting.conversation.reload.updated_at).to be > card
+      fetch(waiting)
+      expect(backends[channel_x]).not_to have_received(:download_media)
+    end
+
+    it 'replaces the notice of an inbox that had given up on it' do
+      deliver_photo(channel_x, '3EB0P2')
+      gave_up = rows('3EB0P2').sole
+      gave_up.update!(is_unsupported: true)
+
+      seen = announced { deliver_photo(channel_y, '3EB0P2') }
+
+      expect(gave_up.reload.is_unsupported).to be_nil
+      expect(seen[gave_up.id]).to eq([[gave_up.id]])
+    end
+
+    it 'is not downloaded by an inbox that delivers the message with it already stored, however often' do
+      deliver_photo(channel_x, '3EB0P3')
+      fetch(rows('3EB0P3').sole)
+
+      2.times { deliver_photo(channel_y, '3EB0P3') }
+
+      expect(backends[channel_y]).not_to have_received(:download_media)
+      expect(Whatsapp::Session::MediaFetchJob).to have_received(:perform_later).once
+      expect(rows('3EB0P3').map { |row| row.attachments.sole.file.download }).to eq(%w[jpeg jpeg])
+      expect(Attachment.count).to eq(1)
+    end
+
+    it 'is downloaded by the inbox that delivers the message first' do
+      deliver_photo(channel_y, '3EB0P4')
+
+      expect(backends[channel_y]).to have_received(:download_media).once
+      expect(rows('3EB0P4').sole.attachments.count).to eq(1)
+    end
+
+    it 'fetched twice at once stays once, and the row that lost is announced with the one that stayed' do
+      deliver_photo(channel_x, '3EB0P5')
+      deliver_message(channel_y, inbound('3EB0P5'))
+      x_row, y_row = rows('3EB0P5')
+      stale = Message.find(y_row.id)
+      stale.attachments.load
+      fetch(x_row)
+      kept = Attachment.sole
+
+      seen = announced do
+        Attachment.create!(message: stale, account_id: account.id, file_type: :image,
+                           file: { io: StringIO.new('outra'), filename: 'foto.jpg', content_type: 'image/jpeg' })
+      end
+
+      expect(Attachment.sole).to eq(kept)
+      expect(seen[y_row.id].last).to eq([y_row.id])
+    end
+  end
+
   it 'keeps the newest edit when an older one reaches another inbox later, and the text before the first edit' do
     deliver_message(channel_x, inbound('3EB0ORD', text: 'um'))
     deliver_message(channel_y, inbound('3EB0ORD', text: 'um'))
