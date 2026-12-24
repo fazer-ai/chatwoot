@@ -15,7 +15,6 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
     # rather than guessed at.
     return :ignored unless payload.kind == 'messages'
 
-    note_delivery
     return :ignored if system_chat?
     return :ignored if messages.empty? && exhausted.nil?
 
@@ -24,11 +23,6 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   end
 
   private
-
-  # The end of the recent part (PairingFrontier), whichever chat this slice is about.
-  def note_delivery
-    Whatsapp::Session::PairingFrontier.dump_delivered(inbox) if data['sync'] == 'recent' && payload.progress.to_i >= 100
-  end
 
   def queue_import
     watermark = inbound::Coverage.watermark(inbox)

@@ -43,24 +43,20 @@ module Whatsapp::Session::Inbound::Coverage
   # was listening all the same. A message another inbox delivered says that inbox was listening,
   # and one sent through another number (Whatsapp::Groups::SendAs) went out while that number was
   # connected, so neither counts for this one.
-  #
-  # `before` reads it as of an earlier moment (Whatsapp::Session::PairingFrontier).
-  def watermark(inbox, before: nil)
-    [own_messages(inbox), group_messages(inbox)].compact.filter_map do |messages|
-      messages = messages.where(created_at: ...before) if before
-      messages.maximum(:created_at)
-    end.max
+  def watermark(inbox)
+    [own_watermark(inbox), group_watermark(inbox)].compact.max
   end
 
-  def own_messages(inbox)
+  def own_watermark(inbox)
     inbox.messages
          .where.not(source_id: nil)
          .where.not(Import::IMPORTED_SQL)
          .where(delivered_by_another_inbox.eq(nil))
          .where(sent_via_inbox_id: [nil, inbox.id])
+         .maximum(:created_at)
   end
 
-  def group_messages(inbox)
+  def group_watermark(inbox)
     system_inbox = Whatsapp::Groups::SystemInbox.find(inbox.account)
     return if system_inbox.nil?
 
@@ -69,6 +65,7 @@ module Whatsapp::Session::Inbound::Coverage
            .where.not(source_id: nil)
            .where.not(Import::IMPORTED_SQL)
            .where(delivered.eq(inbox.id.to_s).or(delivered.eq(nil).and(Message.arel_table[:sent_via_inbox_id].eq(inbox.id))))
+           .maximum(:created_at)
   end
 
   # The relay marker, read off the column the way `store` keeps it (an encoded JSON string).

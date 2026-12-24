@@ -341,16 +341,29 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
         expect(queued_ids).to contain_exactly('GAP')
       end
 
-      it 'starts from its own coverage once the dump before it was delivered' do
+      # The slices are independent jobs, so the last one can be filed first.
+      it 'keeps the rest of a dump whose last part was filed before another pairing started' do
         live!(20.days.ago)
-        pair!(15.days.ago)
-        recent({ 'FIRST' => 16.days.ago }, progress: 100)
+        pair!(2.hours.ago)
         live!(1.hour.ago)
+        recent({ 'END' => 1.day.ago }, progress: 100)
         pair!(10.minutes.ago)
 
-        recent({ 'NEW' => 1.day.ago, 'COVERED' => 10.days.ago })
+        recent({ 'GAP' => 10.days.ago, 'OLD' => 21.days.ago }, progress: 40)
 
-        expect(queued_ids).to contain_exactly('FIRST', 'NEW')
+        expect(queued_ids).to contain_exactly('END', 'GAP')
+      end
+
+      it 'keeps the outage around a reply that failed during it and was sent again after the pairing' do
+        live!(20.days.ago)
+        failed = live!(5.days.ago)
+        failed.update!(source_id: nil, message_type: :outgoing, status: :failed)
+        pair!(10.minutes.ago)
+        failed.update!(source_id: 'SENTAGAIN', status: :sent)
+
+        recent({ 'GAP' => 10.days.ago })
+
+        expect(queued_ids).to contain_exactly('GAP')
       end
 
       it 'leaves the button a place to page back from, and leaves it offered' do
