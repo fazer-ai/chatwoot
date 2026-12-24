@@ -7,6 +7,7 @@ module MessageGroupContent::RecoveredRow
 
   included do
     before_update :join_recovered_row, if: :recovered_row?
+    after_create_commit :take_stored_group_file, if: -> { failed_download? && !written_by_client }
     after_update_commit :show_failed_downloads, if: -> { saved_change_to_source_id? && source_id.present? && group_shared? }
   end
 
@@ -52,13 +53,23 @@ module MessageGroupContent::RecoveredRow
 
     Message.where(conversation_id: conversation.contact.conversations.select(:id), source_id: source_id,
                   group_message_content_id: [nil, group_message_content_id])
-           .where.not(id: id).select(&:failed_download?).each do |row|
-      row.with_lock { row.update!(content_attributes: row.content_attributes.to_h.except('is_unsupported')) if row.failed_download? }
-      Whatsapp::Session::Inbound::ChatList.refresh(row.conversation)
-    end
+           .where.not(id: id).select(&:failed_download?).each(&:show_failed_download)
+  end
+
+  # A row stored as failed when another inbox already had the file: history filed after the fact carries no
+  # bytes. After the commit, so that of this row and a file arriving at once, one sees the other. On a copy
+  # of its own, since this one still has its creation to announce.
+  def take_stored_group_file
+    Message.find(id).show_failed_download if group_file_stored?
   end
 
   public
+
+  def show_failed_download
+    marks = ['is_unsupported', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA]
+    with_lock { update!(content_attributes: content_attributes.to_h.except(*marks)) if failed_download? }
+    Whatsapp::Session::Inbound::ChatList.refresh(conversation)
+  end
 
   # A row of the group whose own download gave up. Not one that never had a file to fetch, nor one still
   # waiting for its message, whose own delivery completes it (Inbound::MessageWriter#reconcile).

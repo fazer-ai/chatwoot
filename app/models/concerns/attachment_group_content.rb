@@ -6,6 +6,7 @@ module AttachmentGroupContent
 
   included do
     after_create_commit :claim_group_file, if: -> { message&.group_shared? }
+    after_update_commit :announce_group_file_change, if: -> { saved_change_to_meta? && message&.group_shared? }
   end
 
   class_methods do
@@ -42,6 +43,11 @@ module AttachmentGroupContent
   end
 
   private
+
+  # A transcription, say. The row that stores the file is announced by whoever changed it.
+  def announce_group_file_change
+    GroupMessageContent.locked_rows(message.group_message_content_id, except: message_id).each(&:announce_group_file)
+  end
 
   def claim_group_file
     return message.show_group_file if message.claim_group_file!
