@@ -150,10 +150,10 @@ class ConversationFinder
     return unless params[:q]
 
     allowed_message_types = [Message.message_types[:incoming], Message.message_types[:outgoing]]
-    matches = Message.content_search_sql('ILIKE :search', account_id: current_account.id)
-    @conversations = conversations.joins(:messages).where(matches, search: "%#{params[:q]}%")
+    matches = Message.content_search_sql('ILIKE :search', account_id: current_account.id, search: "%#{params[:q]}%")
+    @conversations = conversations.joins(:messages).where(matches)
                                   .where(messages: { message_type: allowed_message_types }).includes(:messages)
-                                  .where(matches, search: "%#{params[:q]}%")
+                                  .where(matches)
                                   .where(messages: { message_type: allowed_message_types })
   end
 

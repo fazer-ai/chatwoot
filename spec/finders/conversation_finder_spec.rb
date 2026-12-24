@@ -33,6 +33,21 @@ describe ConversationFinder do
       end
     end
 
+    context 'with a text search' do
+      let(:params) { { q: 'nota fiscal', status: 'open' } }
+
+      it "finds a conversation by its message's own text and by the text a group replica shares" do
+        own, replica, other = account.conversations.where(inbox: inbox).order(:id).first(3)
+        create(:message, account: account, inbox: inbox, conversation: own, content: 'segue a Nota Fiscal 10')
+        create(:message, account: account, inbox: inbox, conversation: other, content: 'bom dia')
+        shared = GroupMessageContent.create!(account_id: account.id, group_contact_id: replica.contact_id, source_id: '3EB', content: 'a nota fiscal')
+        create(:message, account: account, inbox: inbox, conversation: replica)
+          .update_columns(group_message_content_id: shared.id, content: nil) # rubocop:disable Rails/SkipsModelValidations
+
+        expect(conversation_finder.perform[:conversations]).to contain_exactly(own, replica)
+      end
+    end
+
     context 'with inbox' do
       let!(:restricted_conversation) { create(:conversation, account: account, inbox_id: restricted_inbox.id) }
 

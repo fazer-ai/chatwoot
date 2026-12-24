@@ -16,6 +16,8 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   extend ActiveSupport::Concern
 
   SHARED_COLUMNS = %w[content processed_message_content].freeze
+  # How many shared contents a search lists by id before it leaves them to a subquery.
+  SHARED_MATCHES_LISTED = 1000
   # How WhatsApp marks a message its author revoked (`deleted`, the account's number) or a contact
   # deleted for everyone (`deleted_by_contact`).
   REVOKE_FLAGS = %w[deleted deleted_by_contact].freeze
@@ -23,11 +25,21 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   class_methods do
     # A search predicate on the message's text that finds a group replica's row by the text its
     # GroupMessageContent holds, which is the row's text while it points there. `operator` is what
-    # follows the column (`ILIKE :search`), the shared side limited to the account.
-    def content_search_sql(operator, account_id:)
-      shared = 'SELECT group_message_contents.id FROM group_message_contents ' \
-               "WHERE group_message_contents.account_id = #{Integer(account_id)} AND group_message_contents.content #{operator}"
-      "((messages.group_message_content_id IS NULL AND messages.content #{operator}) OR messages.group_message_content_id IN (#{shared}))"
+    # follows the column (`ILIKE :search`), `binds` its values, the shared side limited to the account.
+    #
+    # The matching shared contents are looked up first, because Postgres uses no text index for an `OR`
+    # with an `IN (subquery)`: it reads every message of the account (#1170). Listed as ids, or left out
+    # when none match, both sides use their index. Past SHARED_MATCHES_LISTED the term is common, and
+    # the subquery, which Postgres hashes, is the cheaper form.
+    def content_search_sql(operator, account_id:, **binds)
+      matches = sanitize_sql_array([operator, binds])
+      own = "messages.group_message_content_id IS NULL AND messages.content #{matches}"
+      shared = GroupMessageContent.where(account_id: account_id).where("group_message_contents.content #{matches}")
+      ids = shared.limit(SHARED_MATCHES_LISTED + 1).pluck(:id)
+      return "(#{own})" if ids.empty?
+
+      ids = [shared.select(:id).to_sql] if ids.size > SHARED_MATCHES_LISTED
+      "((#{own}) OR messages.group_message_content_id IN (#{ids.join(', ')}))"
     end
 
     # A message column in SQL as the readers see it: a shared text is the record's while the row points
