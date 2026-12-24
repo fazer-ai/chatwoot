@@ -136,6 +136,8 @@ describe Whatsapp::Groups::AutoShow do
 
   # Each inbox decides for itself: turning the group off in another inbox says nothing about this one.
   it 'turns on a group it lists for the first time even when another inbox turned it off' do
+    # A message's time is cut to the second: were the clock to turn one before the delivery, it would fall before the boundary.
+    freeze_time
     deliver(second_inbox, 'OTHER1')
     Whatsapp::Groups::Enable.new(contact_inbox: row(second_inbox)).perform
     Whatsapp::Groups::Disable.everywhere(group_contact)
