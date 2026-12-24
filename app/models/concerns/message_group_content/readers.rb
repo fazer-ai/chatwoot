@@ -93,8 +93,11 @@ module MessageGroupContent::Readers
     super unless account_echo?
   end
 
-  # Joining the group's shared content empties the row's own text column, which is not an edit.
+  # Joining the group's shared content empties the row's own text column, which is not an edit. Nor does the
+  # column show the edit that made a row readable, whose text went to the record (RecoveredRow).
   def edited_in_place?
+    return true if @recovered_by_edit && previous_changes.key?('group_message_content_id')
+
     super && !(group_shared? && previous_changes.key?('source_id'))
   end
 
