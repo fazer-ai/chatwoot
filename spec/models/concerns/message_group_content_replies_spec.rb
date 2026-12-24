@@ -47,6 +47,13 @@ RSpec.describe MessageGroupContent do
 
   def echo(channel, text: 'Resposta') = receive_message(channel, id, text: text, sender: number_x)
 
+  # The echo of a message this inbox's phone could not decrypt in time.
+  def unreadable_echo(channel)
+    message = model::InboundMessage.new(id: id, chat: group, sender: number_x, from_me: false, timestamp: (1.minute.from_now.to_f * 1000).to_i,
+                                        content: model::Content::Unsupported.new(reason: 'undecryptable'))
+    dispatch(channel, model::Events::MessageReceived.new(message: message))
+  end
+
   def edit(channel, text, message_id = id)
     dispatch(channel, model::Events::MessageEdited.new(chat: group, message_id: message_id, content: model::Content::Text.new(body: text),
                                                        timestamp: 1_000_000))
@@ -154,6 +161,45 @@ RSpec.describe MessageGroupContent do
       confirm(sent)
 
       expect(row(channel_y).group_message_content_id).to eq(sent.reload.group_message_content_id).and be_present
+    end
+
+    it "joins an echo that could not be read at first, once it can, keeping the sender's text" do
+      sent = reply('Olá **time**')
+      unreadable_echo(channel_y)
+      confirm(sent)
+      expect(row(channel_y).group_message_content_id).to be_nil
+
+      echo(channel_y, text: 'Olá *time*')
+
+      expect(row(channel_y).group_message_content_id).to eq(sent.reload.group_message_content_id).and be_present
+      expect(row(channel_y)).to have_attributes(content: 'Olá **time**', is_unsupported: nil)
+      expect(row(channel_y)).to be_account_echo
+      Current.user = agent
+      sent.update!(content: 'apagada', content_attributes: { deleted: true })
+      expect(row(channel_y)).to have_attributes(content: 'apagada', deleted: true)
+    end
+
+    it 'joins an echo that could not be read at first by the edit that made it readable' do
+      sent = reply('Entrega na terça')
+      unreadable_echo(channel_y)
+      confirm(sent)
+
+      seen = announcements { edit(channel_y, 'Entrega na quarta') }
+
+      expect([sent.reload, row(channel_y)]).to all(have_attributes(content: 'Entrega na quarta', is_edited: true,
+                                                                   previous_content: 'Entrega na terça', edited_at: 1_000_000))
+      expect(row(channel_y).group_message_content_id).to eq(sent.group_message_content_id)
+      expect(seen[sent.id]).to eq(1)
+    end
+
+    it 'leaves an unreadable echo out when the message was deleted in its replica' do
+      confirm(reply)
+      unreadable_echo(channel_y)
+
+      revoke(channel_y, by: 'self')
+
+      expect(row(channel_y).group_message_content_id).to be_nil
+      expect(shared.content).to eq('Resposta')
     end
 
     it 'leaves out a reaction, a contact card, a private note and a row that had its id from the start' do
@@ -341,6 +387,22 @@ RSpec.describe MessageGroupContent do
       revoke(channel_x, 'THEIRS')
 
       expect(theirs.map(&:reload)).to all(have_attributes(is_edited: true, previous_content: 'um', deleted_by_contact: true))
+    end
+
+    # A Baileys inbox applies an edit that was on its way when the message was deleted.
+    it 'is not undone by an edit that arrives after it, before or after the row was told' do
+      confirm(reply)
+      echo(channel_y)
+      stale = row(channel_y)
+      Current.user = agent
+      Message.find_by!(source_id: id, inbox: channel_x.inbox).update!(content: 'apagada', content_attributes: { deleted: true })
+      Current.reset
+      told = row(channel_y)
+
+      [stale, told].each { |late| late.update!(content: 'editada', is_edited: true, previous_content: 'Resposta', edited_at: 1_000_000) }
+
+      expect(shared).to have_attributes(content: 'apagada', edited_at: nil, previous_content: nil)
+      expect(channels.first(2).map { |channel| row(channel) }).to all(have_attributes(content: 'apagada', deleted: true, is_edited: nil))
     end
 
     it "is not also the contact's when another inbox hears the account's own revoke" do
