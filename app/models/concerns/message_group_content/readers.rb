@@ -9,9 +9,14 @@ module MessageGroupContent::Readers
   # message the row carries, which the consolidated timeline shows once whatever the number of
   # replicas holding it (Whatsapp::Groups::Consolidation).
   def push_event_data
-    data = super.except(:group_message_content_id)
+    data = with_own_message_id(super.except(:group_message_content_id))
     group_shared? ? data.merge(group_content_key: group_content_key) : data
   end
+
+  def webhook_data = with_own_message_id(super)
+
+  # The files as this message shows them.
+  def attachments_event_data = with_own_message_id(attachments: attachments.map(&:push_event_data))[:attachments]
 
   def group_content_key
     "g#{self[:group_message_content_id]}" if group_shared?
@@ -65,6 +70,13 @@ module MessageGroupContent::Readers
   end
 
   private
+
+  # A shared file is stored on another replica's row, whose id means nothing here.
+  def with_own_message_id(data)
+    return data if !group_shared? || data[:attachments].blank?
+
+    data.merge(attachments: data[:attachments].map { |file| file&.merge(message_id: id) })
+  end
 
   # Another of the account's numbers writing into a group replica is not the customer
   # (Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR): it reopens nothing, starts no reply wait and
