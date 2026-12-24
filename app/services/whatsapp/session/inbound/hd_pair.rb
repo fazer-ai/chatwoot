@@ -56,6 +56,15 @@ class Whatsapp::Session::Inbound::HdPair
     format(GROUP_KEPT_KEY, inbox_id: inbox.id, group: chat.id, source_id: source_id)
   end
 
+  # The ids of the rows a group's inboxes keep for this standard copy, when the HD one reached them first.
+  def self.kept_ids(standard_id, conversations)
+    keys = conversations.includes(:contact_inbox).map do |conversation|
+      group = Whatsapp::Session::Model::Address.group(conversation.contact_inbox.source_id)
+      kept_key(conversation.inbox, standard_id, chat: group)
+    end
+    Redis::Alfred.with { |redis| redis.mget(*keys) }.compact
+  end
+
   # The ids WhatsApp knows the message of this row by and still shows, the row's own first.
   def self.unrevoked_ids(inbox, source_id)
     copies = Redis::Alfred.with { |redis| redis.hgetall(copies_key(inbox, source_id)) }

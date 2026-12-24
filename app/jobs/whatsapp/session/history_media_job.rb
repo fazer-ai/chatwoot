@@ -195,13 +195,22 @@ class Whatsapp::Session::HistoryMediaJob < ApplicationJob
       id = newest
       return finish if id.nil?
 
-      fetch(Message.find_by(id: id))
+      asked = fetch(Message.find_by(id: id))
       Redis::Alfred.with { |conn| conn.zrem(queue_key, id) }
+      track_added(Message.find_by(id: id), asked)
     end
     again
   rescue *TRANSIENT => e
     Rails.logger.warn("[WHATSAPP SESSION] history media of inbox ##{inbox.id} paused: #{e.message}")
     again(UNAVAILABLE_WAIT)
+  end
+
+  # The other copy of a photo sent in HD can join the message while its file downloads, when queuing the
+  # message again changes nothing. Looked at once the message left the queue, so that one of the two sees it.
+  def track_added(message, asked)
+    return if message.nil?
+
+    history_media.track(message) if (Whatsapp::Session::HistoryMediaCopies.to_fetch(message) - Array(asked)).any?
   end
 
   # Before anything queues the next run, which could otherwise start, find this run's claim
