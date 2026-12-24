@@ -53,11 +53,11 @@ RSpec.describe MessageGroupContent do
       expect(search("%50% d'água ? :search%")).to contain_exactly(own, *shared)
     end
 
-    # With sequential scans priced out, Postgres only reads the whole table when no index can serve the
-    # predicate, which does not depend on the size of the table or its statistics.
+    # Only bitmap scans are left, and one needs an index that serves the predicate. A plain index scan can
+    # also walk the whole table in the index's order, which Postgres prefers on a small one.
     describe 'the index it can use' do
       def plan(term)
-        Message.connection.execute('SET LOCAL enable_seqscan = off')
+        %w[seqscan indexscan indexonlyscan].each { |scan| Message.connection.execute("SET LOCAL enable_#{scan} = off") }
         Message.connection.select_values("EXPLAIN #{search(term).to_sql}").join("\n")
       end
 
