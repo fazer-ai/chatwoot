@@ -13,6 +13,9 @@
 #   an answer     the reply to a request somebody made from a thread asks for exactly the
 #                 older messages, so it is filed whole.
 #
+# A group is cut like any chat. Its archive is also what lists it in the inbox's Groups tab and
+# names it, so a group with nothing inside the window is registered without filing any of it.
+#
 # What the window leaves out is still on the phone, and the request inside the thread
 # fetches it on demand.
 #

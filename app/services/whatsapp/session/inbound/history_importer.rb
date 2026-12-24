@@ -23,6 +23,7 @@
 #                    watching the thread for exactly those rows (`announce`).
 class Whatsapp::Session::Inbound::HistoryImporter
   include Import::HistorySettlement
+  include Whatsapp::Session::Inbound::CutGroupRegistration
 
   attr_reader :channel, :messages
 
@@ -39,14 +40,16 @@ class Whatsapp::Session::Inbound::HistoryImporter
   # How the pile is filed, beyond what is in it. `announce` is true for an answer somebody
   # is watching arrive, which files the archive half announcing too; `group_name` is what
   # the phone calls the group the slice is about; `exhausted` is the chat the phone said
-  # it has nothing older for.
-  attr_reader :announce, :group_name, :exhausted
+  # it has nothing older for; `group_seen` is the group whose archive the window cut, with when
+  # it last spoke there, to be listed on the inbox without any of it being filed.
+  attr_reader :announce, :group_name, :exhausted, :group_seen
 
   UNREAD = Object.new.freeze
 
   # `watermark` is read here when the caller did not read it first. A caller filing
   # slices in parallel reads it once and hands it to all of them: see HistoryImportJob.
-  def initialize(channel:, messages:, requested: true, watermark: UNREAD, announce: false, group_name: nil, exhausted: nil) # rubocop:disable Metrics/ParameterLists
+  def initialize(channel:, messages:, requested: true, watermark: UNREAD, announce: false, group_name: nil, exhausted: nil, # rubocop:disable Metrics/ParameterLists
+                 group_seen: nil)
     @channel = channel
     @messages = messages
     @requested = requested
@@ -54,6 +57,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
     @announce = announce
     @group_name = group_name.presence
     @exhausted = exhausted
+    @group_seen = group_seen
     @opened = Set.new
   end
 
@@ -66,6 +70,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
     @coverage = watermark
     Whatsapp::Session::HistoryMediaJob.holding(inbox) do
       Import::SilentWrite.wrap do
+        register_cut_group
         batches.each_value { |batch| import_chat(batch, watermark) }
       end
     end
@@ -90,10 +95,12 @@ class Whatsapp::Session::Inbound::HistoryImporter
   # discover several years of group traffic at once.
   def importable?(message)
     return false if message.id.blank? || message.chat.blank? || message.chat.ignorable?
-    return channel.session_capabilities.include?('groups') if message.group?
+    return handles_groups? if message.group?
 
     true
   end
+
+  def handles_groups? = channel.session_capabilities.include?('groups')
 
   # Oldest first, which is what makes the thread read in the order it happened and what
   # lets `settle` take the last row as the state the conversation ended in. Archive before

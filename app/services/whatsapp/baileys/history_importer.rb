@@ -48,7 +48,7 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
 
   def perform
     @opened = Set.new
-    return if messages.empty?
+    return if messages.empty? && group_seen.nil?
     # The kill switch, asked once for the whole batch rather than at each write. A dump is
     # not filtered by the bridge the way live traffic is, so a build that handles no groups
     # is still sent theirs -- and everything this class would do with them, filing rows and
@@ -61,6 +61,7 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
     ) do
       Import::SilentWrite.wrap do
         rename_group
+        register_group if group_seen
         file
       end
     end
@@ -98,7 +99,14 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   end
 
   def messages = @messages ||= Array(processed_params[:messages])
+
+  # `writable?` (MessagingHistorySet) is asked here, of the whole batch, rather than at the
+  # write: everything between the two -- the contact, its contact_inbox, the conversation -- is
+  # resolved once per chat and created before the first row is written, so a chat whose dump
+  # holds nothing but markers would leave a contact and an empty resolved conversation behind.
+  # Measured on a real pairing: 519 of 614 threads.
   def batch = @batch ||= under_standard_ids(messages.select { |raw| writable?(raw) })
+  def group_seen = processed_params[:group_seen]
   def requested = processed_params[:requested]
   def announce = processed_params[:announce]
   def maybe_announcing(&) = announce ? announcing(&) : yield
@@ -152,23 +160,6 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
     update_group_contact_info(contact)
   end
 
-  # A row that will never become a message: a system marker (`messageStubType`), a revoke
-  # or a reaction removal, which mutate a row that has to exist rather than adding one and
-  # replayed out of a dump would either no-op or act on a row a later message in the same
-  # dump has not written yet, and the markers `ignore_message?` already drops live.
-  #
-  # Asked here, of the whole batch, rather than at the write: everything between the two
-  # -- the contact, its contact_inbox, the conversation -- is resolved once per chat and
-  # created before the first row is written, so a chat whose dump holds nothing but markers
-  # would leave a contact and an empty resolved conversation behind. Measured on a real
-  # pairing: 519 of 614 threads.
-  def writable?(raw)
-    @raw_message = raw
-    return false if raw[:messageStubType].present?
-
-    !(protocol_revoke? || ignore_message? || reaction_removal?)
-  end
-
   # The HD copy of a photo or video (HdCopyHandler) is the same message the phone shows once,
   # and history carries no file for either copy, so it takes the standard copy's id. Beside
   # its standard copy it is then a repeat, which `unstored` drops (the standard one is sent
@@ -196,7 +187,7 @@ class Whatsapp::Baileys::HistoryImporter < Whatsapp::IncomingMessageBaileysServi
   # One batch is one chat: the handler groups a frame by `remoteJid` before enqueueing it,
   # so the first message answers this for all of them.
   def group?
-    @raw_message = messages.first
+    @raw_message = messages.first || group_seen
     jid_type == 'group'
   end
 

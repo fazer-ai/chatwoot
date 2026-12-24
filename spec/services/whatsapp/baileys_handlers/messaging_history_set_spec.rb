@@ -259,18 +259,88 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
       expect(queued_ids).to contain_exactly('OLD')
     end
 
-    # Its import is what lists the group on the inbox to be shown, and what names it.
-    it 'does not cut a group' do
-      consent!(3)
-      group_id = '120363000000001060'
-      group_jid = "#{group_id}@g.us"
-      old = raw_message('OLD', group_jid, timestamp: 5.days.ago.to_i).deep_merge(key: { participant: jid })
+    describe 'a group' do
+      let(:group_id) { '120363000000001060' }
+      let(:group_jid) { "#{group_id}@g.us" }
+      let(:row) { inbox.contact_inboxes.find_by(source_id: group_id) }
 
-      perform({ syncType: 0, messages: [old], groupNames: { group_jid => 'Obra da casa' } })
+      around { |example| with_modified_env(WHATSAPP_GROUPS_ENABLED: 'true') { example.run } }
 
-      expect(queued_ids).to contain_exactly('OLD')
-      expect(Whatsapp::Baileys::HistoryImportJob)
-        .to have_been_enqueued.with(inbox, anything, anything, true, hash_including(group_name: 'Obra da casa'))
+      before { consent!(3) }
+
+      after do
+        Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox))
+        Redis::Alfred.delete(Whatsapp::Session::Inbound::ImportSlots::KEY)
+      end
+
+      def group_message(id, at, **extra)
+        raw_message(id, group_jid, timestamp: at.to_i).deep_merge(key: { participant: jid }, **extra)
+      end
+
+      def import(messages, sync_type: 0)
+        perform_enqueued_jobs(only: Whatsapp::Baileys::HistoryImportJob) do
+          perform({ syncType: sync_type, messages: messages, groupNames: { group_jid => 'Obra da casa' } })
+        end
+      end
+
+      def filed_ids = Message.where.not(source_id: nil).pluck(:source_id)
+
+      it 'is cut where a chat is, in both pairing dumps' do
+        [0, 2].each do |type|
+          import([group_message("NEW#{type}", 1.day.ago), group_message("OLD#{type}", 5.days.ago),
+                  group_message("ANCIENT#{type}", Time.zone.local(2014, 6, 1))], sync_type: type)
+        end
+
+        expect(filed_ids).to contain_exactly('NEW0', 'NEW2')
+      end
+
+      # The frames of one dump carry no order, and each can hold a slice of the same group.
+      it 'is listed and named with nothing filed when every slice of it is older than the window' do
+        import([group_message('B1', 40.days.ago), group_message('B2', 30.days.ago)])
+        import([group_message('A1', 9.days.ago), group_message('A2', 5.days.ago)])
+        import([group_message('C1', Time.zone.local(2014, 6, 1))])
+
+        expect(filed_ids).to be_empty
+        expect(Conversation.where(contact_id: row.contact_id)).to be_empty
+        expect(row.contact.name).to eq('Obra da casa')
+        expect(row.group_last_activity_at).to be_within(2.seconds).of(5.days.ago)
+      end
+
+      it 'keeps the gap, whatever its age' do
+        conversation = create(:conversation, inbox: inbox, account: inbox.account)
+        create(:message, conversation: conversation, inbox: inbox, source_id: 'LIVE', created_at: 20.days.ago)
+
+        import([group_message('GAP', 10.days.ago), group_message('OLD', 40.days.ago)])
+
+        expect(filed_ids).to contain_exactly('LIVE', 'GAP')
+      end
+
+      # A marker never became a message, so it never listed a group either.
+      it 'is listed by its newest message, not by a marker' do
+        import([group_message('MARKER', 5.days.ago, messageStubType: 27)])
+        expect(row).to be_nil
+
+        import([group_message('MARKER2', 5.days.ago, messageStubType: 27), group_message('REAL', 8.days.ago)])
+        expect(inbox.contact_inboxes.find_by(source_id: group_id).group_last_activity_at).to be_within(2.seconds).of(8.days.ago)
+      end
+
+      # What is inside the window can be all markers, which file nothing and list nothing.
+      it 'is listed when only markers are inside the window' do
+        import([group_message('MARKER', 1.day.ago, messageStubType: 27), group_message('REAL', 8.days.ago)])
+
+        expect(row.contact.name).to eq('Obra da casa')
+        expect(filed_ids).to be_empty
+      end
+
+      it 'pages back from where the window ended' do
+        import([group_message('OLD', 5.days.ago), group_message('OLDER', 9.days.ago)])
+        request = stub_request(:post, %r{/fetch-message-history\z})
+                  .with { |req| JSON.parse(req.body)['oldestMsgKey'].slice('id', 'remoteJid') == { 'id' => 'OLD', 'remoteJid' => group_jid } }
+                  .to_return(status: 200)
+
+        expect(whatsapp_channel.provider_service.request_history(row.contact)).to be(true)
+        expect(request).to have_been_requested
+      end
     end
   end
 

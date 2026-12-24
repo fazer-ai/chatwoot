@@ -41,7 +41,8 @@ class Whatsapp::Baileys::HistoryImportJob < ApplicationJob
   #
   # `announce` is false for every dump the phone volunteers, which is all of them but the
   # answer to a press. `group_name` is absent for a bridge too old to send it, and then the
-  # importer falls back to naming a group by its jid, exactly as before.
+  # importer falls back to naming a group by its jid, exactly as before. `group_seen` is there
+  # only for a group the window cut, whose `messages` can then be empty.
   def perform(inbox, messages, watermark, requested, **filing)
     # A woken batch comes out of the waiting queue still naming it, and anything it files
     # from here -- the chat lock's retries above -- has to run rather than wait again. Woken,
@@ -93,7 +94,7 @@ class Whatsapp::Baileys::HistoryImportJob < ApplicationJob
       inbox: inbox,
       params: {
         messages: messages, watermark: watermark, requested: requested,
-        announce: filing.fetch(:announce, false), group_name: filing[:group_name]
+        announce: filing.fetch(:announce, false), group_name: filing[:group_name], group_seen: filing[:group_seen]
       }
     ).perform
   end
