@@ -54,6 +54,17 @@ RSpec.describe Whatsapp::Session::PairingFrontier do
     expect(described_class.read(inbox)).to be_within(1.second).of(before.created_at)
   end
 
+  it 'reads from the first pairing on when no live message came between it and the next ones' do
+    [12.days.ago, 5.days.ago, 1.hour.ago].each do |at|
+      write(at: at, connection: 'connecting', qr_data_url: 'data:QR')
+      write(at: at, connection: 'open')
+      write(at: at, connection: 'close')
+    end
+    live!(5.minutes.ago)
+
+    expect(described_class.read(inbox)).to be_within(1.second).of(12.days.ago)
+  end
+
   it 'reads the coverage of a later pairing when the inbox had nothing before the first' do
     write(at: 2.days.ago, connection: 'connecting', qr_data_url: 'data:QR1')
     write(at: 2.days.ago, connection: 'open')
@@ -69,7 +80,6 @@ RSpec.describe Whatsapp::Session::PairingFrontier do
       write(at: at, connection: 'connecting', qr_data_url: 'data:QR')
       write(at: at, connection: 'close')
     end
-    12.times { |attempt| offer.call(5.days.ago + attempt.minutes) }
     before = live!(4.days.ago)
     12.times { |attempt| offer.call(2.hours.ago + attempt.minutes) }
     expect(described_class.pairings(inbox).size).to eq(1)
