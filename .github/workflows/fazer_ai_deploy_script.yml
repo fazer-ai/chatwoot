@@ -1,0 +1,30 @@
+# Fork-only workflow: tests deploy/chatwoot.sh, the installer that needs no Coolify.
+name: fazer.ai deploy script
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/**'
+      - '.github/workflows/fazer_ai_deploy_script.yml'
+  # No branch filter: a stacked PR targets another feature branch.
+  pull_request:
+    paths:
+      - 'deploy/**'
+      - '.github/workflows/fazer_ai_deploy_script.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-script:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint
+        run: shellcheck -S warning deploy/chatwoot.sh deploy/test/*.sh
+
+      - name: Test
+        run: bash deploy/test/chatwoot_sh_test.sh
