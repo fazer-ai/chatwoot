@@ -166,6 +166,49 @@ RSpec.describe Whatsapp::Session::Inbound::HdPair do
     expect(told).to include(rows(inbox_y).sole.id)
   end
 
+  # Filed before the row said which its standard copy is, or by the Baileys provider, which never says.
+  describe 'an old message that holds only the HD copy' do
+    def purge(&) = perform_enqueued_jobs(only: [ActiveStorage::PurgeJob], &)
+
+    { 'a 1:1 chat' => -> { Whatsapp::Session::Model::Address.phone('5541999990000') },
+      'a group' => -> { Whatsapp::Session::Model::Address.group('120363041234567890') } }.each do |place, address|
+      context "with #{place}" do
+        let(:standard) { photo('3EB0SD', chat: address.call, caption: 'olha isso') }
+        let(:row) { rows(inbox_x).sole }
+        let!(:blob) do
+          deliver(channel_x, hd.with(association: nil, content: hd.content.with(caption: nil)))
+          row.attachments.sole.file.blob
+        end
+
+        orders.each do |order|
+          it "keeps its file when a history brings both copies, the #{order.first} one first" do
+            purge { import_and_drain(channel_x, *order.map { |copy| public_send(copy) }) }
+
+            expect(shown(inbox_x)).to eq([['file of 3EB0SDHD']])
+            expect(ActiveStorage::Blob.exists?(blob.id)).to be(true)
+            expect(rows(inbox_x).sole.content).to eq('olha isso')
+          end
+        end
+
+        it 'keeps its file when both copies are delivered again' do
+          purge { deliver(channel_x, hd, standard) }
+
+          expect(shown(inbox_x)).to eq([['file of 3EB0SDHD']])
+          expect(downloaded).not_to include(standard.id)
+        end
+
+        it 'keeps an HD file when another HD copy of the same photo comes before the standard one' do
+          purge do
+            import_and_drain(channel_x, hd)
+            deliver(channel_x, hd_of(standard, id: '3EB0OTHERHD'), standard)
+          end
+
+          expect(shown(inbox_x)).to eq([['file of 3EB0OTHERHD']])
+        end
+      end
+    end
+  end
+
   it 'gives the file of the standard copy to an inbox that only imported the HD one and lost it' do
     unavailable.replace([hd.id])
     import_and_drain(channel_x, hd)
