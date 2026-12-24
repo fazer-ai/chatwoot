@@ -634,7 +634,7 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
       headers: api_headers,
       body: {
         count: (count || HISTORY_REQUEST_COUNT).to_i.clamp(1, HISTORY_REQUEST_COUNT),
-        oldestMsgKey: { id: key[:id], remoteJid: jid, fromMe: key[:from_me] },
+        oldestMsgKey: { id: key[:id], remoteJid: history_chat(jid, key), fromMe: key[:from_me] },
         oldestMsgTimestamp: key[:timestamp]
       }.to_json,
       **BAILEYS_REQUEST_OPTIONS
@@ -820,6 +820,14 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     "#{phone}@s.whatsapp.net" if phone.present?
   end
 
+  # The address the request names. A LID stays, even for a cut kept under the phone: chats
+  # asked by LID were measured to answer, and to answer named by the phone. Without one, the
+  # spelling the phone used in the dump is known to be its own, and the one on the contact
+  # may have been typed by somebody.
+  def history_chat(jid, key)
+    jid.end_with?('@lid') ? jid : key.fetch(:chat, jid)
+  end
+
   # The oldest stored message of the chat, or where the import window cut it (HistoryAnchors)
   # when that is further back and the stored one arrived live: the phone pages back only from
   # a message of the dump. An imported one is already where the last answer ended.
@@ -828,13 +836,18 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     stored = oldest && message_anchor_key(oldest)
     return stored if oldest&.content_attributes.to_h['imported']
 
-    cut = cut_anchor_key(jid)
-    [stored, cut].compact.min_by { |key| key[:timestamp] }
+    cut_anchor_key(contact, jid, stored) || stored
   end
 
-  def cut_anchor_key(jid)
-    known = Whatsapp::Session::HistoryAnchors.read(whatsapp_channel.inbox, jid)
-    { id: known['id'], from_me: known['from_me'] == true, timestamp: known['timestamp'].to_i } if known
+  # A chat dumped under two addresses was cut in two places. The answer is what came before
+  # the anchor, so the newest leaves out the least.
+  def cut_anchor_key(contact, jid, stored)
+    anchors = Whatsapp::Session::HistoryAnchors
+    cuts = [jid, *anchors.addresses_of(contact).map(&:to_jid)].uniq.filter_map do |chat|
+      known = anchors.read(whatsapp_channel.inbox, chat)
+      { chat: chat, id: known['id'], from_me: known['from_me'] == true, timestamp: known['timestamp'].to_i } if known
+    end
+    cuts.reject { |cut| stored && cut[:timestamp] >= stored[:timestamp] }.max_by { |cut| cut[:timestamp] }
   end
 
   def message_anchor_key(message)

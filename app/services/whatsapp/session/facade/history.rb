@@ -66,20 +66,11 @@ module Whatsapp::Session::Facade::History
     imported_anchor = model::Commands::HistoryAnchor.for_message(imported)
     return imported_anchor if imported && imported == oldest
 
-    cut = Whatsapp::Session::HistoryAnchors.recall(channel.inbox, addresses_of(contact))
+    anchors = Whatsapp::Session::HistoryAnchors
+    cut = anchors.recall(channel.inbox, anchors.addresses_of(contact))
     return cut || model::Commands::HistoryAnchor.for_message(oldest) if imported.nil?
 
     [imported_anchor, cut].compact.min_by(&:timestamp)
-  end
-
-  # Every address the chat may have been dumped under: the dump names it the way the phone
-  # holds it, which is not always the way the contact row does.
-  # The other spelling of a Brazilian or Argentinian mobile number too, which is how a dump
-  # can name a contact stored under the first.
-  def addresses_of(contact)
-    lid = model::Address.lid(contact.identifier) if contact.identifier.to_s.end_with?('@lid')
-    phones = Whatsapp::Session::PhoneMatch.variants(contact.phone_number).map { |number| model::Address.phone(number) }
-    [model::Address.for_contact(contact), *phones, lid].compact.uniq(&:to_jid)
   end
 
   def stored_messages(contact)
