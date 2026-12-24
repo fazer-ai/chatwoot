@@ -38,7 +38,7 @@ class Whatsapp::Session::Inbound::MessageAttributes
   def source_inbox = @relay&.delivered_by || @via
 
   def to_h
-    origin.merge(quote, body, delivery).compact
+    origin.merge(quote, body, delivery, hd_pair).compact
   end
 
   def incoming?
@@ -75,6 +75,13 @@ class Whatsapp::Session::Inbound::MessageAttributes
     return @relay.replica_stamp if @relay&.replica?
 
     { Whatsapp::Groups::Admission::DELIVERED_BY => @relay&.delivered_by&.id }
+  end
+
+  # Kept for an HD copy written before its standard copy, in the 1:1 chats where the two are joined.
+  def hd_pair
+    return {} unless inbound.hd_copy? && @relay.nil? && !imported
+
+    { Whatsapp::Session::Inbound::HdPair::PARENT_ID => inbound.association.parent_id }
   end
 
   # A card with readable text stays a card: only its header is missing, and marking the whole
@@ -120,7 +127,14 @@ class Whatsapp::Session::Inbound::MessageAttributes
   def quote
     return { quoted_product: inbound.quoted_product.to_h } if inbound.quoted_product
 
-    { in_reply_to_external_id: inbound.quoted_id.presence }
+    { in_reply_to_external_id: quoted_source_id }
+  end
+
+  # The row a 1:1 chat kept, when the quote names the other copy of a photo sent in HD.
+  def quoted_source_id
+    return inbound.quoted_id.presence if @relay
+
+    Whatsapp::Session::Inbound::HdPair.surviving_id(@via, inbound.quoted_id.presence)
   end
 
   # What the row says about a body it does not have, and what a later fetch would need to

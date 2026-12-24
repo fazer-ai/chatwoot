@@ -179,6 +179,20 @@ module Whatsapp::Session::Model::Events
     coerce party: Party
   end
 
+  # Names the paired phone's address book gave, changed or took away: `saved_name` is nil for a
+  # contact that is no longer saved.
+  class ContactUpdated < Data.define(:contacts)
+    include Serializable
+    wire_type 'contact.updated'
+
+    class Entry < Data.define(:party, :saved_name)
+      include Serializable
+      coerce party: Party
+    end
+
+    coerce contacts: [Entry]
+  end
+
   class GroupJoined < Data.define(:info)
     include Serializable
     wire_type 'group.joined'
@@ -271,7 +285,7 @@ module Whatsapp::Session::Model::Events
     PairingQr, PairingCode, PairingSuccess, PairingError, PairingPasskeyRequest,
     PairingPasskeyConfirmation, MessageReceived, MessageReceipt, MessageEdited, MessageRevoked, MessageReaction,
     MediaDownloadFailed, CommandFailed, ChatPresence, PresenceUpdate, ContactPictureChanged, ContactIdentityChanged,
-    GroupJoined, GroupUpdated, GroupPictureChanged, GroupActivity,
+    ContactUpdated, GroupJoined, GroupUpdated, GroupPictureChanged, GroupActivity,
     CallOffer, CallTerminate, CallAnswered, HistorySync, Raw
   ].freeze
 

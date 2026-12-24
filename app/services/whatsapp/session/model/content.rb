@@ -93,7 +93,7 @@ module Whatsapp::Session::Model::Content
   # client refuses a content type it does not know. Its title and footer are the
   # connector's English fallback ("3 items", "(estimated total)"), so the text
   # of those two kinds is written here, in the locale the caller set, from the data.
-  class Rich < Data.define(:kind, :title, :body, :footer, :buttons, :media, :product, :order)
+  class Rich < Data.define(:kind, :title, :body, :footer, :list_label, :buttons, :media, :product, :order)
     include Serializable
     wire_type 'rich', embed: true
     coerce media: Media, product: Whatsapp::Session::Model::Product, order: Whatsapp::Session::Model::Order
