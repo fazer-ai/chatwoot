@@ -2088,23 +2088,56 @@ describe Whatsapp::Providers::WhatsappBaileysService do
         Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(whatsapp_channel.inbox))
       end
 
-      # The phone does not page back from a message that arrived live.
-      it 'pages back from where the import window ended before an older live message, and from an imported one first' do
-        asked = []
-        stub_request(:post, history_url).to_return do |sent|
-          asked << JSON.parse(sent.body).dig('oldestMsgKey', 'id')
-          { status: 200 }
-        end
-        create(:message, conversation: conversation, inbox: whatsapp_channel.inbox, source_id: 'LIVE', created_at: 5.days.ago)
-        Whatsapp::Session::HistoryAnchors.store(whatsapp_channel.inbox, '99887766@lid', id: 'CUT', timestamp: 300_000, from_me: false)
-        service.request_history(contact)
-        create(:message, conversation: conversation, inbox: whatsapp_channel.inbox, source_id: 'IMPORTED', created_at: 2.days.ago,
-                         content_attributes: { imported: true })
-        service.request_history(contact)
+      # The phone does not page back from a message that arrived live, and an outage filed after
+      # the live messages is newer than them: neither may hold the button on the same page.
+      describe 'with a cut kept for the chat' do
+        let(:inbox) { whatsapp_channel.inbox }
 
-        expect(asked).to eq(%w[CUT IMPORTED])
-      ensure
-        Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(whatsapp_channel.inbox))
+        after { Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox)) }
+
+        def stored(source_id, at, **attributes)
+          create(:message, conversation: conversation, inbox: inbox, source_id: source_id, created_at: at, content_attributes: attributes)
+        end
+
+        def cut_at(at)
+          Whatsapp::Session::HistoryAnchors.store(inbox, '99887766@lid', id: 'CUT', timestamp: at.to_i * 1000, from_me: false)
+        end
+
+        def asked
+          request = nil
+          stub_request(:post, history_url).to_return do |sent|
+            request = JSON.parse(sent.body).dig('oldestMsgKey', 'id')
+            { status: 200 }
+          end
+          service.request_history(contact)
+          request
+        end
+
+        it 'pages back from the cut when the stored messages are live, or an outage imported after them' do
+          cut_at(30.days.ago)
+          stored('LIVE', 20.days.ago)
+          expect(asked).to eq('CUT')
+
+          stored('OUTAGE', 10.days.ago, imported: true)
+          expect(asked).to eq('CUT')
+
+          stored('ANSWER', 40.days.ago, imported: true)
+          expect(asked).to eq('ANSWER')
+        end
+
+        it 'pages back from an imported message newer than the cut, so nothing in between is skipped' do
+          cut_at(30.days.ago)
+          stored('KEPT', 2.days.ago, imported: true)
+
+          expect(asked).to eq('KEPT')
+        end
+
+        it 'pages back from a stored message older than the cut' do
+          cut_at(30.days.ago)
+          stored('LIVE', 60.days.ago)
+
+          expect(asked).to eq('LIVE')
+        end
       end
 
       it 'asks nothing for a contact with no stored message to anchor on' do
