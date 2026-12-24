@@ -15,6 +15,15 @@ RSpec.describe Whatsapp::Session::PairingFrontier do
     expect(described_class.known?(inbox)).to be(false)
   end
 
+  it 'keeps nothing for a provider that brings no history' do
+    zapi = create(:channel_whatsapp, provider: 'zapi', validate_provider_config: false, sync_templates: false)
+
+    zapi.update_provider_connection!(connection: 'open')
+    zapi.update_provider_connection!(connection: 'close')
+
+    expect(described_class.known?(zapi.inbox)).to be(false)
+  end
+
   it 'asks the messages once a day for a session that flaps, and keeps the first answer' do
     before = live!(3.days.ago)
     allow(Whatsapp::Session::Inbound::Coverage).to receive(:watermark).and_call_original

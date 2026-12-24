@@ -91,9 +91,10 @@ module Whatsapp::Session::ChannelExtension # rubocop:disable Metrics/ModuleLengt
   end
 
   # Every connection state of every paired phone is written here, the legacy provider's
-  # included, so this is where a session is seen to drop and a pairing to start.
+  # included, so this is where a session is seen to drop and a pairing to start. Only a
+  # provider that brings the phone's history has a use for it.
   def update_provider_connection!(provider_connection)
-    Whatsapp::Session::PairingFrontier.observe(self, provider_connection) if session_family?
+    Whatsapp::Session::PairingFrontier.observe(self, provider_connection) if session_capabilities.include?('history_sync')
     super
   end
 
