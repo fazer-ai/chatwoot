@@ -309,6 +309,11 @@ try update --version "$V2"
 check "the compose.yaml of an update that stopped before recording it is accepted" test "$CODE" -eq 0
 
 setup
+mkdir "$tmp/chat/compose.yaml.new"
+try update --version "$V2"
+check "an update that cannot write compose.yaml starts the old version again" eval 'test "$CODE" -eq 1 && state_is A "$V1"'
+
+setup
 touch "$STUB/broken/worker"
 try update --version "$V2"
 check "an update whose new worker started and failed stays on the new version" \

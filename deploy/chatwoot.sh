@@ -828,7 +828,7 @@ back_up_failed() {
 # interrupted is run again. A Rails left running by it already tried its migrations, which only a new
 # start tries again. What did not serve before this command is stopped again when it fails.
 ensure_running() {
-  local ref=$1 serving rails_was state="" backup
+  local ref=$1 serving rails_was state=""
   serving=$(dc ps -q --status running caddy)
   rails_was=$(dc ps -q --status running rails)
   bring_up "$ref" || true
@@ -842,9 +842,8 @@ ensure_running() {
     dc stop caddy rails sidekiq
     state=" Chatwoot stays stopped."
   fi
-  backup=$(find "$(backup_dir)" -maxdepth 1 -name 'chatwoot-*.tar' 2>/dev/null | sort | tail -n 1) || backup=""
   case $REACHED in
-    pending) die "$ref has a migration that does not run (above; docker compose logs rails).$state Fix the cause and run this update again, or go back with \`chatwoot.sh restore\` and the backup taken before the update (the newest is ${backup:-not in $(backup_dir)})" ;;
+    pending) die "$ref has a migration that does not run (above; docker compose logs rails).$state Fix the cause and run this update again, or go back with \`chatwoot.sh restore\` and the backup taken before the update ($(backup_dir) keeps them by date)" ;;
     caddy) die "$ref runs, but Caddy did not start, so Chatwoot is not reachable (docker compose logs caddy; is another service on port 80 or 443?).$state" ;;
     *) die "$ref did not become healthy (docker compose ps; docker compose logs rails sidekiq).$state" ;;
   esac
@@ -902,7 +901,8 @@ cmd_update() {
   before=$(schema_state) || before=""
 
   step "updating $current to $VERSION (migrations run on the way up)"
-  write_compose compose.yaml.new && mv compose.yaml.new compose.yaml
+  write_compose compose.yaml.new && mv compose.yaml.new compose.yaml ||
+    back_up_failed "compose.yaml could not be written (is the disk full?)"
   env_set COMPOSE_SUM "$(file_sum compose.yaml)"
   env_set CHATWOOT_VERSION "$VERSION"
   if bring_up "$image:$VERSION"; then
