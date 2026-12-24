@@ -5,6 +5,8 @@ import {
   routeGroupMessage,
 } from '../groupConsolidation';
 import { mutations } from '..';
+import actions from '../actions';
+import MessageApi from '../../../../api/inbox/message';
 import types from '../../../mutation-types';
 
 vi.mock('dashboard/api/inbox/conversation', () => ({
@@ -296,5 +298,108 @@ describe('a replica changing hands while the consolidated view is open', () => {
       assignee_type: 'User',
       updated_at: 300,
     });
+  });
+});
+
+// Opening the group loads the server's page over the row the conversation list seeded the chat with,
+// the opened replica's last message (#1196).
+describe('the order of a consolidated timeline as its pages load', () => {
+  const row = (id, createdAt, conversationId = 10, extra = {}) => ({
+    id,
+    conversation_id: conversationId,
+    created_at: createdAt,
+    ...extra,
+  });
+  const load = async (
+    held,
+    page,
+    { currentInbox = null, after, ...extra } = {}
+  ) => {
+    const open = chat(10, {
+      group_replica: true,
+      messages: [...held],
+      ...extra,
+    });
+    const state = { allConversations: [open], currentInbox };
+    const commit = (type, payload) => mutations[type]?.(state, payload);
+    vi.spyOn(MessageApi, 'getPreviousMessages').mockResolvedValue({
+      data: { meta: {}, payload: page },
+    });
+    await actions.fetchPreviousMessages(
+      { commit, dispatch: vi.fn(), state },
+      { conversationId: 10, after }
+    );
+    return open.messages.map(message => message.id);
+  };
+
+  it("files another replica's newer note after the row the list seeded", async () => {
+    const seed = row(3, 300);
+    const page = [row(1, 100), seed, row(4, 400, 11, { private: true })];
+    expect(await load([seed], page)).toEqual([1, 3, 4]);
+  });
+
+  it("keeps the server's order inside one second", async () => {
+    const seed = row(9, 100);
+    const page = [row(1, 50), seed, row(8, 100, 11)];
+    expect(await load([seed], page)).toEqual([1, 9, 8]);
+  });
+
+  it('keeps a row that arrived while the page was on its way at its time', async () => {
+    const live = row(5, 400);
+    const page = [row(1, 100), row(4, 400, 11)];
+    expect(await load([row(1, 100), live], page)).toEqual([1, 4, 5]);
+  });
+
+  // The first row is the cursor older pages are read from: with the seed there, the rows between it
+  // and the page would never be asked for.
+  it('leaves a seed older than the first page to the paging back', async () => {
+    const page = Array.from({ length: 20 }, (_, i) =>
+      row(100 + i, 1000 + i, 11)
+    );
+    expect(await load([row(3, 300)], page)).toEqual(page.map(({ id }) => id));
+  });
+
+  // The page after a message opened by its link starts past that message, so the seed is its only row.
+  it('keeps the seed when it is the message the chat was opened at', async () => {
+    const page = [row(4, 400, 11), row(5, 500, 11)];
+    expect(await load([row(3, 300)], page, { after: '3' })).toEqual([3, 4, 5]);
+    expect(await load([row(3, 300)], page, { after: '2' })).toEqual([4, 5]);
+  });
+
+  // That page comes in the order the rows were written, where imported history is newer than its time.
+  it('keeps every row of a page that starts with a newer one', async () => {
+    const page = [row(4, 400, 11), row(5, 350, 11)];
+    expect(await load([row(3, 300)], page, { after: '3' })).toEqual([3, 5, 4]);
+    expect(await load([row(2, 370)], page, { after: '3' })).toEqual([5, 2, 4]);
+  });
+
+  it('keeps the seed when the page comes empty', async () => {
+    expect(await load([row(3, 300)], [], { after: '9' })).toEqual([3]);
+  });
+
+  it('keeps what is loaded when an older or a later page comes in', async () => {
+    const held = [row(3, 300), row(4, 400, 11)];
+    expect(
+      await load(held, [row(1, 100, 11), row(2, 200)], { dataFetched: true })
+    ).toEqual([1, 2, 3, 4]);
+    expect(await load(held, [row(5, 500, 11)], { dataFetched: true })).toEqual([
+      3, 4, 5,
+    ]);
+  });
+
+  it('shows once a group message the seed holds another row of', async () => {
+    const echo = row(3, 300, 10, {
+      group_content_key: 'g1',
+      content_attributes: { account_author_inbox_id: 2 },
+    });
+    const page = [row(2, 299, 11, { group_content_key: 'g1' }), row(4, 400)];
+    expect(await load([echo], page)).toEqual([2, 4]);
+  });
+
+  it('leaves a plain timeline as the page and the held rows came', async () => {
+    const page = [row(1, 100), row(4, 400)];
+    expect(await load([row(3, 300)], page, { currentInbox: 1 })).toEqual([
+      1, 4, 3,
+    ]);
   });
 });

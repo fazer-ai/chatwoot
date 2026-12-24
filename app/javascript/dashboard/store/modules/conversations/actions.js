@@ -305,6 +305,8 @@ const actions = {
           commit('SET_GROUP_TIMELINE_LOADED', {
             id: data.conversationId,
             consolidated,
+            page: payload,
+            openedAt: data.after,
           });
         }
         dispatch('autoTranslateMessages', data.conversationId);
