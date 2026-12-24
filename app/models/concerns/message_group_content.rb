@@ -352,9 +352,9 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     Whatsapp::Session::Inbound::ChatList.refresh(conversation)
   end
 
-  # Whether another replica already stored the file of this message, which is not saved yet.
+  # Whether another replica already stored the file of this message.
   def group_file_stored?
-    return false unless group_message?
+    return false if source_id.blank? || !Whatsapp::Groups::Replicas.conversation?(conversation)
 
     GroupMessageContent.where(group_contact_id: conversation.contact_id, source_id: source_id).where.not(attachments_message_id: nil).exists?
   end

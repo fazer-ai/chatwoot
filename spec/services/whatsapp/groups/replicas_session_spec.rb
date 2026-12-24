@@ -213,6 +213,22 @@ RSpec.describe Whatsapp::Groups::Replicas do
       expect(group_x.attachments.pluck(:message_id)).to eq([failed.id])
     end
 
+    # History carries no bytes, so an inbox back from an outage files the photo as failed.
+    it 'reaches an inbox that files the message as failed after another one has it' do
+      deliver_photo(channel_x, '3EB0P8')
+      fetch(rows('3EB0P8').sole)
+      deliver_message(channel_y, inbound('3EB0P8B'))
+      group_y = rows('3EB0P8B').sole.conversation
+
+      late = create(:message, account: account, inbox: inbox_y, conversation: group_y, message_type: :incoming, content: 'foto',
+                              sender: group_y.contact, source_id: '3EB0P8',
+                              content_attributes: { is_unsupported: true, history_media: true, imported: true })
+
+      stored = Message.find(late.id)
+      expect(stored.content_attributes).to eq('imported' => true)
+      expect(group_y.attachments.pluck(:message_id)).to eq([late.id])
+    end
+
     it 'does not uncover a message the phone was never given' do
       deliver_photo(channel_x, '3EB0P7')
       masked = rows('3EB0P7').sole

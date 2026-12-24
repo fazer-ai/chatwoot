@@ -98,13 +98,15 @@ RSpec.describe 'WhatsApp group shared media', type: :request do
     expect(row.webhook_data[:attachments].pluck(:message_id)).to eq([row.id])
   end
 
-  it 'answers a change to the file with the message it was asked through' do
+  it 'answers a change to the file with the message it was asked through, and announces it there' do
     row = shared_photo('PIC')[1].then { |stored| Message.find(stored.id) }
     base = "/api/v1/accounts/#{account.id}/conversations/#{replica_y.display_id}/messages/#{row.id}/attachments"
+    before = row.updated_at
 
     patch "#{base}/#{row.attachments.sole.id}", params: { meta: { note: 'ok' } }, headers: agent_y.create_new_auth_token, as: :json
 
     expect(response.parsed_body['message_id']).to eq(row.id)
+    expect(row.reload.updated_at).to be > before
   end
 
   it 'reads the files only: saving one would move it to the row it is shown with' do
