@@ -167,7 +167,7 @@ module Whatsapp::Session::HistoryMedia
   # Newest first and within the caller's time budget: on a large inbox it stops at the
   # deadline and returns the id to resume from (that message included), nil once done.
   def requeue(inbox, from: nil, deadline: nil)
-    scope = Message.history_media_of(inbox).history_media_pending.where.missing(:attachments).where(created_at: cutoff(inbox.channel)..)
+    scope = Message.history_media_of(inbox).history_media_pending.where(created_at: cutoff(inbox.channel)..)
     scope = scope.where(id: ..from) if from
     scope.find_each(order: :desc) do |message|
       return message.id if deadline && Time.current >= deadline
