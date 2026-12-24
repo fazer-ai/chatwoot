@@ -64,18 +64,22 @@ RSpec.describe Whatsapp::Session::PairingFrontier do
     expect(described_class.read(inbox)).to be_within(1.second).of(before.created_at)
   end
 
-  # The oldest attempt is the one with the outage behind it.
-  it 'keeps the first pairing through more attempts than it has room for' do
-    before = live!(3.days.ago)
-    (described_class::MAX_PAIRINGS + 3).times do |attempt|
-      at = (40 - attempt).minutes.ago
-      write(at: at, connection: 'connecting', qr_data_url: "data:#{attempt}")
+  it 'keeps the outage behind any number of codes nobody scanned and of pairings that dropped' do
+    offer = lambda do |at|
+      write(at: at, connection: 'connecting', qr_data_url: 'data:QR')
       write(at: at, connection: 'close')
-      live!(at + 10.seconds)
+    end
+    12.times { |attempt| offer.call(5.days.ago + attempt.minutes) }
+    before = live!(4.days.ago)
+    12.times { |attempt| offer.call(2.hours.ago + attempt.minutes) }
+    expect(described_class.pairings(inbox).size).to eq(1)
+
+    12.times do |attempt|
+      live!(1.hour.ago + attempt.minutes)
+      offer.call(1.hour.ago + attempt.minutes + 10.seconds)
     end
 
     expect(described_class.read(inbox)).to be_within(1.second).of(before.created_at)
-    expect(described_class.pairings(inbox).size).to eq(described_class::MAX_PAIRINGS)
   end
 
   it 'forgets a pairing older than a phone could still be answering' do
