@@ -166,6 +166,25 @@ RSpec.describe Whatsapp::Session::Inbound::HdPair do
     expect(told).to include(rows(inbox_y).sole.id)
   end
 
+  it 'gives the file of the standard copy to an inbox that only imported the HD one and lost it' do
+    unavailable.replace([hd.id])
+    import_and_drain(channel_x, hd)
+    expect(rows(inbox_x).sole.is_unsupported).to be(true)
+
+    deliver(channel_y, standard)
+
+    expect([shown(inbox_x), shown(inbox_y)]).to all(eq([['file of 3EB0SD']]))
+    expect(rows(inbox_x).sole.is_unsupported).to be_blank
+  end
+
+  it 'asks for the copy that joins while the file of the other one downloads' do
+    import(channel_x, standard)
+    during_download[standard.id] = -> { import(channel_x, hd) }
+    drain
+
+    expect(shown(inbox_x)).to eq([['file of 3EB0SDHD']])
+  end
+
   describe 'an HD file the history brought while the operator kept the files off' do
     before do
       channel_x.update!(provider_config: channel_x.provider_config.merge('history_media_fetch' => false))

@@ -248,6 +248,22 @@ RSpec.describe Whatsapp::Session::Inbound::HdPair do
       expect([shown(inbox_x), shown(inbox_y)]).to all(eq([['file of 3EB0SD']]))
     end
 
+    it 'attaches nothing through a row that never joined the message the account deleted' do
+      rows(inbox_y).sole.destroy!
+      receive_message(channel_y, standard.with(content: model::Content::Unsupported.new(reason: 'undecryptable')))
+      placeholder = rows(inbox_y).sole
+      expect(placeholder.is_unsupported).to be(true)
+      receive_message(channel_y, hd)
+      job = fetches.last
+      deleted = rows(inbox_x).sole
+      deleted.update!(content_attributes: { 'deleted' => true })
+      deleted.attachments.destroy_all
+
+      run_fetch(job)
+
+      expect(Attachment.count).to eq(0)
+    end
+
     it 'attaches nothing through a row that was not told yet of the deletion another one took' do
       receive_message(channel_y, hd)
       job = fetches.last

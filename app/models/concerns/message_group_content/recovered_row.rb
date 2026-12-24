@@ -28,7 +28,7 @@ module MessageGroupContent::RecoveredRow
     give_missing_text(record, own_group_text)
     follow_group_state(record, flags)
     MessageGroupContent::SHARED_COLUMNS.each { |column| self[column] = nil }
-    share_recovered_file(record)
+    share_recovered_file(record, flags)
   end
 
   # The text is the record's, unless what made this row readable is an edit the record does not have.
@@ -40,11 +40,15 @@ module MessageGroupContent::RecoveredRow
     note_group_text_change(record)
   end
 
-  def share_recovered_file(record)
+  # Nothing brings a file back to a message the account deleted.
+  def share_recovered_file(record, flags)
     mine = Attachment.where(message_id: id)
     return if mine.none?
-    return record.update!(attachments_message_id: id) if record.attachments_message_id.nil?
-    return take_group_file_over(record) if hd_file_over_standard?(record)
+
+    unless flags.key?('deleted')
+      return record.update!(attachments_message_id: id) if record.attachments_message_id.nil?
+      return take_group_file_over(record) if hd_file_over_standard?(record)
+    end
 
     mine.find_each(&:destroy!)
     association(:attachments).reset
@@ -64,7 +68,8 @@ module MessageGroupContent::RecoveredRow
   # The ids of this message, the two copies of a photo sent in HD included.
   def pair_source_ids
     pair = Whatsapp::Session::Inbound::HdPair
-    [source_id, pair.standard_id(self), *attachments.map { |file| file.meta.to_h[pair::HD_SOURCE_ID] }].compact.uniq
+    kept = pair.kept_ids(pair.standard_id(self), conversation.contact.conversations)
+    [source_id, pair.standard_id(self), *kept, *attachments.map { |file| file.meta.to_h[pair::HD_SOURCE_ID] }].compact.uniq
   end
 
   def same_group_message?(row)
