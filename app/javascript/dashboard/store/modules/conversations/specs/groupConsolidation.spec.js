@@ -252,6 +252,46 @@ describe('routeGroupMessage', () => {
       expectPreview(open);
     });
 
+    it('shows the text when the timeline is thrown away to load again', () => {
+      const { open, state } = openWith([readable]);
+
+      mutations.RESET_GROUP_TIMELINE(state, 10);
+      open.messages = [authored];
+
+      expectPreview(open);
+    });
+
+    it('keeps the newer text when an older update arrives after it', () => {
+      const { open, state } = openWith([authored]);
+      open.last_non_activity_message = {
+        ...readable,
+        content: 'editada',
+        updated_at: '2026-12-24T12:00:02.000Z',
+      };
+
+      mutations[types.ADD_MESSAGE](state, {
+        ...readable,
+        updated_at: '2026-12-24T12:00:01.000Z',
+      });
+
+      expect(getLastMessage(open).content).toBe('editada');
+    });
+
+    it('takes the text of a newer update', () => {
+      const { open, state } = openWith([authored]);
+      open.last_non_activity_message = {
+        ...listed,
+        updated_at: '2026-12-24T12:00:01.000Z',
+      };
+
+      mutations[types.ADD_MESSAGE](state, {
+        ...readable,
+        updated_at: '2026-12-24T12:00:02.000Z',
+      });
+
+      expectPreview(open);
+    });
+
     it('shows the text when it arrives with the group open', () => {
       const { open, state } = openWith([authored, listed]);
 

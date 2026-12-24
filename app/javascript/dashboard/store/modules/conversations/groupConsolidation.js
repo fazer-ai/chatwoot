@@ -34,18 +34,24 @@ const placeByTime = insertImported;
 // The list's preview merges the row the server sent with the chat and the one the timeline holds under
 // the same id. A consolidated timeline drops that row when another replica's shows the message, so what
 // it held goes to the preview first: the server may have sent it before its content arrived (#1216).
+// Unless it is older than what the preview shows: updates can arrive out of order.
 const keepInPreview = (chat, row) => {
   const listed = chat.last_non_activity_message;
   if (!row || listed?.id !== row.id) return;
+  if (Date.parse(row.updated_at) < Date.parse(listed.updated_at)) return;
   chat.last_non_activity_message = { ...listed, ...row };
 };
 
-const dedupeTimeline = (chat, messages) => {
+const keepListedInPreview = chat => {
   const listedId = chat.last_non_activity_message?.id;
   keepInPreview(
     chat,
-    messages.find(({ id }) => id === listedId)
+    chat.messages.find(({ id }) => id === listedId)
   );
+};
+
+const dedupeTimeline = (chat, messages) => {
+  keepListedInPreview(chat);
   chat.messages = dedupeGroupMessages(messages, chat.id);
 };
 
@@ -230,6 +236,7 @@ export const groupMutations = {
   RESET_GROUP_TIMELINE(state, id) {
     const chat = state.allConversations.find(c => c.id === id);
     if (!chat) return;
+    keepListedInPreview(chat);
     chat.messages = [];
     chat.dataFetched = undefined;
     chat.allMessagesLoaded = false;
