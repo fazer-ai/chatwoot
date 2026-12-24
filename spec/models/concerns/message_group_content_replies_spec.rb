@@ -54,9 +54,9 @@ RSpec.describe MessageGroupContent do
     dispatch(channel, model::Events::MessageReceived.new(message: message))
   end
 
-  def edit(channel, text, message_id = id)
+  def edit(channel, text, message_id = id, at: 1_000_000)
     dispatch(channel, model::Events::MessageEdited.new(chat: group, message_id: message_id, content: model::Content::Text.new(body: text),
-                                                       timestamp: 1_000_000))
+                                                       timestamp: at))
   end
 
   def revoke(channel, message_id = id, by: 'contact')
@@ -140,6 +140,22 @@ RSpec.describe MessageGroupContent do
       expect(row(channel_y)).to have_attributes(content: 'Entrega na quarta', is_edited: true, previous_content: 'Entrega na terça')
     end
 
+    it 'keeps a deletion, whichever side made it before the confirmation' do
+      sent = reply('Olá')
+      echo(channel_y, text: 'Olá')
+      revoke(channel_y, by: 'self')
+      confirm(sent)
+      expect(sent.reload).to have_attributes(deleted: true, content: row(channel_y).content)
+      expect(sent.content).not_to eq('Olá')
+
+      other = reply('Olá')
+      receive_message(channel_y, 'OTHER', text: 'Olá', sender: number_x)
+      edit(channel_y, 'Oi', 'OTHER')
+      other.update!(content: 'apagada', content_attributes: { deleted: true })
+      confirm(other, 'OTHER')
+      expect(channel_y.inbox.messages.find_by!(source_id: 'OTHER')).to have_attributes(content: 'apagada', deleted: true, is_edited: nil)
+    end
+
     it 'takes a reply deleted while it was being sent off every replica' do
       sent = reply
       attach(sent, 'um')
@@ -190,6 +206,34 @@ RSpec.describe MessageGroupContent do
                                                                    previous_content: 'Entrega na terça', edited_at: 1_000_000))
       expect(row(channel_y).group_message_content_id).to eq(sent.group_message_content_id)
       expect(seen[sent.id]).to eq(1)
+    end
+
+    it 'joins such an echo as the message is by then, whatever each side heard meanwhile' do
+      sent = reply('Entrega na terça')
+      unreadable_echo(channel_y)
+      confirm(sent)
+      edit(channel_x, 'Entrega na quinta', at: 2_000_000)
+      edit(channel_y, 'Entrega na quarta')
+      expect(row(channel_y)).to have_attributes(content: 'Entrega na quinta', edited_at: 2_000_000, previous_content: 'Entrega na terça')
+
+      unreadable_echo(channels[2])
+      Current.user = agent
+      sent.reload.update!(content: 'apagada', content_attributes: { deleted: true })
+      Current.reset
+      edit(channels[2], 'Entrega na sexta', at: 3_000_000)
+      expect(shared.content).to eq('apagada')
+      expect(row(channels[2])).to have_attributes(content: 'apagada', deleted: true, is_edited: nil)
+    end
+
+    it 'tells the reply of a revoke that such an echo heard before it could be read' do
+      sent = reply
+      unreadable_echo(channel_y)
+      confirm(sent)
+      revoke(channel_y)
+
+      echo(channel_y)
+
+      expect(sent.reload.deleted_by_contact).to be(true)
     end
 
     it 'leaves an unreadable echo out when the message was deleted in its replica' do
@@ -263,6 +307,50 @@ RSpec.describe MessageGroupContent do
     expect(held.reload.attachments.sole.file.download).to eq('um')
   end
 
+  it "shows the sender's file in a replica that had given up on its own copy" do
+    sent = reply('foto')
+    attach(sent, 'um')
+    echo(channel_y, text: 'foto')
+    row(channel_y).update!(is_unsupported: true)
+
+    confirm(sent)
+
+    expect(row(channel_y).is_unsupported).to be_nil
+    expect(row(channel_y).attachments.sole.file.download).to eq('um')
+  end
+
+  it 'stays as the echo brought it, or failed to, when the reply has none' do
+    [%w[A dois], ['B', nil]].each do |source_id, bytes|
+      sent = reply('foto')
+      receive_message(channel_y, source_id, text: 'foto', sender: number_x)
+      theirs = channel_y.inbox.messages.find_by!(source_id: source_id)
+      bytes ? attach(theirs, bytes) : theirs.update!(is_unsupported: true)
+
+      confirm(sent, source_id)
+
+      expect(theirs.reload.is_unsupported).to eq(bytes ? nil : true)
+      expect(sent.reload.attachments.map { |file| file.file.download }).to eq([bytes].compact)
+    end
+  end
+
+  # An HD copy gives a row whose download failed its file (Whatsapp::BaileysHandlers::Concerns::HdCopyHandler).
+  it 'is one for every replica when an echo that could not be shown gets its own' do
+    sent = reply('foto')
+    attach(sent, 'um')
+    [channel_y, channels[2]].each { |channel| unreadable_echo(channel) }
+    attach(row(channel_y), 'dois')
+    row(channel_y).update!(is_unsupported: false)
+    expect(shared.attachments_message_id).to eq(row(channel_y).id)
+
+    confirm(sent)
+    expect(row(channels[2])).to have_attributes(is_unsupported: true, group_message_content_id: nil)
+    attach(row(channels[2]), 'três')
+    row(channels[2]).update!(is_unsupported: false)
+
+    expect(Attachment.all.map(&:message_id)).to eq([sent.id])
+    expect(row(channels[2]).attachments.sole.file.download).to eq('um')
+  end
+
   describe 'the file' do
     it 'is kept once, held by the reply, when the confirmation comes first' do
       sent = reply('foto')
@@ -281,8 +369,9 @@ RSpec.describe MessageGroupContent do
       echo(channel_y, text: 'foto')
       attach(row(channel_y), 'um')
 
-      confirm(sent)
+      seen = announcements { confirm(sent) }
 
+      expect(seen[row(channel_y).id]).to eq(1)
       expect(Attachment.pluck(:id)).to eq([file.id])
       expect(shared.attachments_message_id).to eq(sent.id)
       expect(row(channel_y).attachments.map(&:id)).to eq([file.id])
@@ -372,8 +461,10 @@ RSpec.describe MessageGroupContent do
       confirm(reply)
       channels.drop(1).each { |channel| echo(channel) }
 
+      before = row(channels[2]).updated_at
       seen = announcements { revoke(channel_y) }
 
+      expect(row(channels[2]).updated_at).to be > before
       expect(channels.map { |channel| row(channel).deleted_by_contact }).to all(be(true))
       expect(seen).to eq(channels.to_h { |channel| [row(channel).id, 1] })
     end
@@ -403,6 +494,7 @@ RSpec.describe MessageGroupContent do
 
       expect(shared).to have_attributes(content: 'apagada', edited_at: nil, previous_content: nil)
       expect(channels.first(2).map { |channel| row(channel) }).to all(have_attributes(content: 'apagada', deleted: true, is_edited: nil))
+      expect(row(channel_y).read_attribute(:content)).to be_nil
     end
 
     it "is not also the contact's when another inbox hears the account's own revoke" do
@@ -443,6 +535,20 @@ RSpec.describe MessageGroupContent do
 
       expect(row(channel_y)).to be_deleted
       expect(row(channel_y)).to be_account_echo
+    end
+
+    it 'leaves no file, not even the one a later delivery brings' do
+      confirm(reply)
+      revoke(channel_x, by: 'self')
+      late = build(:message, account: account, inbox: channel_y.inbox, conversation: replica(channel_y), message_type: :incoming,
+                             sender: replica(channel_y).contact, source_id: id, content: 'Resposta')
+      late.attachments.build(account_id: account.id, file_type: :image,
+                             file: { io: StringIO.new('um'), filename: 'foto.png', content_type: 'image/png' })
+      late.save!
+
+      expect(row(channel_y)).to be_deleted
+      expect(row(channel_y).attachments).to be_empty
+      expect(shared.attachments_message_id).to be_nil
     end
 
     it 'is there from the start in a replica that receives the message after it' do
