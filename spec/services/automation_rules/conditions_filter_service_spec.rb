@@ -60,10 +60,6 @@ RSpec.describe AutomationRules::ConditionsFilterService do
         described_class.new(rule, conversation, { changed_attributes: { status: %w[open resolved] } }).perform
       end
 
-      # Answering false is what the swallowed exception already amounted to, and holding that
-      # answer is the point: the fix is not allowed to make a rule fire that does not fire
-      # today. Whether false is *right* for a rule whose other conditions could stand on
-      # their own is #468, which this method cannot decide.
       it 'does not fire when the event never touched the attribute' do
         rule.update!(conditions: two_conditions('AND'))
 
@@ -76,6 +72,98 @@ RSpec.describe AutomationRules::ConditionsFilterService do
         expect(
           described_class.new(rule, conversation, { changed_attributes: { assignee_id: [nil, '1'], status: %w[open resolved] } }).perform
         ).to be(true)
+      end
+    end
+
+    # Each condition keeps its place in the rule's AND/OR chain, an attribute_changed one included (#468).
+    context 'when attribute_changed conditions sit in the AND/OR chain' do
+      # A letter is a condition: S and P are about the record (its status and priority) and A, B and C
+      # about the event. Lower case is that same condition unmet, and A?, B? or C? one whose attribute
+      # the event does not carry.
+      def condition(letter)
+        case letter
+        when 'S', 's' then { 'attribute_key' => 'status', 'filter_operator' => 'equal_to', 'values' => [letter == 'S' ? 'open' : 'resolved'] }
+        when 'P', 'p' then { 'attribute_key' => 'priority', 'filter_operator' => 'equal_to', 'values' => [letter == 'P' ? 'high' : 'low'] }
+        else
+          { 'attribute_key' => { 'A' => 'status', 'B' => 'assignee_id', 'C' => 'team_id' }[letter[0].upcase],
+            'filter_operator' => 'attribute_changed', 'values' => { 'from' => ['x'], 'to' => ['y'] } }
+        end
+      end
+
+      def changed_attributes(letters)
+        letters.grep(/\A[ABC]\z/i).to_h { |letter| [condition(letter)['attribute_key'], ['x', letter == letter.upcase ? 'y' : 'z']] }
+      end
+
+      # `chain` alternates conditions and operators; `_` is an operator left out and `-` a blank one.
+      def fires?(chain, **options)
+        blank = { '_' => nil, '-' => '' }
+        letters, operators = chain.split.partition { |token| token.match?(/\A[SPABC]\??\z/i) }
+        conditions = letters.each_with_index.map do |letter, index|
+          condition(letter).merge('query_operator' => blank.fetch(operators[index], operators[index]))
+        end
+        conversation.update!(status: :open, priority: :high)
+        rule.update!(conditions: conditions)
+        described_class.new(rule, conversation, { changed_attributes: changed_attributes(letters) }.merge(options)).perform
+      end
+
+      {
+        'two changes with AND' => { 'A AND B' => true, 'A AND b' => false, 'a AND B' => false, 'A AND B?' => false, 'A? AND B' => false },
+        'two changes with OR' => { 'A OR b' => true, 'a OR B' => true, 'a OR b' => false, 'A OR B?' => true, 'A? OR B' => true },
+        'a lower case operator' => { 'A and S' => true, 'A and s' => false, 'S and a' => false, 'a or S' => true },
+        'a condition on the record first' => { 'S AND A' => true, 's AND A' => false, 'S AND a' => false, 'S OR A?' => true, 's OR A' => true },
+        'AND before OR, as in SQL' => {
+          'S OR a AND p' => true, 'A OR s AND P' => true, 'a OR S AND b' => false, 'A OR b AND C' => true,
+          's AND A OR P' => true, 'A AND s OR b' => false, 'a AND S OR B' => true, 'A? AND S OR P' => true
+        },
+        'an operator left over at the end' => { 'A AND S _' => true, 'A OR s AND' => true, 'S AND A AND' => true, 'S AND a OR' => false },
+        'an operator missing in the middle' => {
+          'S _ A AND' => true, 's _ A AND' => false, 'S _ a AND' => false, 'S _ A AND b OR' => true, 'S AND P _ A AND' => true, 's _ A OR' => true
+        },
+        'no operator at all, as an AND' => { 'A - S _' => true, 'A - s _' => false, 'S - A -' => true, 'S - a -' => false }
+      }.each do |arrangement, chains|
+        it "answers #{arrangement}" do
+          expect(chains.keys.index_with { |chain| fires?(chain) }).to eq(chains)
+        end
+      end
+
+      it 'fires for the change, the inbox and the assignee together, whatever the case of the operator' do
+        rest = [{ 'attribute_key' => 'inbox_id', 'filter_operator' => 'equal_to', 'values' => [conversation.inbox_id], 'query_operator' => 'and' },
+                { 'attribute_key' => 'assignee_id', 'filter_operator' => 'is_present', 'values' => [], 'query_operator' => nil }]
+        reopened = { 'attribute_key' => 'status', 'filter_operator' => 'attribute_changed',
+                     'values' => { 'from' => ['resolved'], 'to' => ['pending'] } }
+        event = { changed_attributes: { 'status' => %w[resolved pending] } }
+        agent = create(:user, account: account)
+        create(:inbox_member, inbox: conversation.inbox, user: agent)
+
+        %w[and AND].each do |operator|
+          rule.update!(conditions: [reopened.merge('query_operator' => operator), *rest])
+          conversation.update!(assignee: nil)
+          expect(described_class.new(rule, conversation, event).perform).to be(false)
+
+          conversation.update!(assignee: agent)
+          expect(described_class.new(rule, conversation, event).perform).to be(true)
+        end
+      end
+
+      it 'takes an event that carries no changes as nothing changed' do
+        expect(fires?('S OR A', changed_attributes: nil)).to be(true)
+        expect(fires?('S AND A', changed_attributes: nil)).to be(false)
+      end
+
+      it 'leaves the query of a rule without them as it is, a stray operator included' do
+        conditions = [condition('S').merge('query_operator' => 'or'), condition('p').merge('query_operator' => 'AND'),
+                      condition('s').merge('query_operator' => 'AND')]
+        rule.update!(conditions: conditions)
+        relation = Conversation.where(id: conversation.id)
+        allow(Conversation).to receive(:where).and_return(relation)
+        allow(relation).to receive(:joins).and_return(relation)
+        allow(relation).to receive(:where).and_call_original
+
+        described_class.new(rule, conversation, { changed_attributes: {} }).perform
+
+        expect(relation).to have_received(:where).with(
+          ' conversations.status IN (:value_0) or  conversations.priority IN (:value_1) AND  conversations.status IN (:value_2) AND ', anything
+        )
       end
     end
 
@@ -183,6 +271,17 @@ RSpec.describe AutomationRules::ConditionsFilterService do
                      ])
 
         expect(described_class.new(rule, conversation, { changed_attributes: {} }).perform).to be(true)
+      end
+
+      it 'asks Captain beside an attribute_changed condition only when its answer decides' do
+        change = { 'values': { 'from': ['pending'], 'to': ['open'] }, 'attribute_key': 'status', 'query_operator': 'AND',
+                   'filter_operator': 'attribute_changed' }
+        rule.update!(conditions: [change, captain_condition])
+
+        expect(described_class.new(rule, conversation, { changed_attributes: { status: %w[resolved open] } }).perform).to be(false)
+        expect(Captain::AutomationConditionService).not_to have_received(:new)
+        expect(described_class.new(rule, conversation, { changed_attributes: { status: %w[pending open] } }).perform).to be(true)
+        expect(Captain::AutomationConditionService).to have_received(:new).once
       end
 
       it 'does not match when Captain does not detect the condition' do
