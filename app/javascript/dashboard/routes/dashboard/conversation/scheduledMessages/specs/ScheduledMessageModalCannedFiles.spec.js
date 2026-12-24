@@ -8,6 +8,7 @@ import ScheduledMessageModal from '../ScheduledMessageModal.vue';
 const alert = vi.hoisted(() => vi.fn());
 const dispatch = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const inbox = vi.hoisted(() => ({ current: {} }));
+const chat = vi.hoisted(() => ({ attributes: {} }));
 
 vi.mock('dashboard/composables', () => ({ useAlert: alert }));
 vi.mock('dashboard/composables/store', () => ({
@@ -19,7 +20,7 @@ vi.mock('dashboard/composables/store', () => ({
     value:
       {
         'inboxes/getInbox': () => inbox.current,
-        getSelectedChat: { additional_attributes: { type: 'some_type' } },
+        getSelectedChat: { additional_attributes: chat.attributes },
       }[getter] ?? {},
   }),
 }));
@@ -107,6 +108,7 @@ describe('ScheduledMessageModal with a canned response that has files', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     inbox.current = { channel_type: 'Channel::Whatsapp' };
+    chat.attributes = { type: 'some_type' };
   });
 
   it('attaches the file and saves it by its signed id, with the text', async () => {
@@ -171,6 +173,20 @@ describe('ScheduledMessageModal with a canned response that has files', () => {
 
     expect(attachedNames(wrapper)).toEqual([]);
     expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('offers and attaches no file in a TikTok conversation that takes no image', async () => {
+    inbox.current = { channel_type: 'Channel::Tiktok' };
+    chat.attributes = { tiktok_capabilities: { image_send: false } };
+    const wrapper = await openModal();
+    await pickCanned(wrapper, [png]);
+    expect(editor(wrapper).vm.attachmentChannel).toBeNull();
+    expect(attachedNames(wrapper)).toEqual([]);
+
+    chat.attributes = { tiktok_capabilities: { image_send: true } };
+    const allowed = await openModal();
+    await pickCanned(allowed, [png]);
+    expect(attachedNames(allowed)).toEqual(['photo.png']);
   });
 
   it('shows the picker the channel of the inbox, not the one of the private note it was opened from', async () => {

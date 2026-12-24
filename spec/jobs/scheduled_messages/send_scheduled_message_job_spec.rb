@@ -48,6 +48,15 @@ RSpec.describe ScheduledMessages::SendScheduledMessageJob, type: :job do
         travel_to(messages.last.created_at) { expect(Whatsapp::SplitReplyOrder.wait?(messages.last)).to be(true) }
       end
 
+      it 'holds the text behind the audio when an automation scheduled them' do
+        channel = create(:channel_whatsapp, account: account, sync_templates: false, validate_provider_config: false)
+        rule = create(:automation_rule, account: account)
+        _, messages = sent_by(channel, audio, author: rule)
+
+        expect(messages.map { |message| message.content_attributes['automation_rule_id'] }).to eq([rule.id, rule.id])
+        travel_to(messages.last.created_at) { expect(Whatsapp::SplitReplyOrder.wait?(messages.last)).to be(true) }
+      end
+
       it 'sends an image on TikTok and then the text' do
         _, messages = sent_by(create(:channel_tiktok, account: account), image)
 

@@ -76,11 +76,18 @@ const currentInbox = computed(() => inboxGetter.value(props.inboxId));
 
 // Provided here because the reply box, when it is the one that opens this modal, provides the
 // channel of its own mode (a private note accepts files the channel does not).
-const attachmentChannel = computed(() => ({
-  channelType: currentInbox.value?.channel_type,
-  medium: currentInbox.value?.medium,
-  conversationType: currentChat.value?.additional_attributes?.type,
-}));
+// Null, as in the reply box, when the TikTok conversation takes no image: no file is offered.
+const attachmentChannel = computed(() => {
+  const { type, tiktok_capabilities: tiktok } =
+    currentChat.value?.additional_attributes ?? {};
+  if (tiktok?.image_send === false) return null;
+
+  return {
+    channelType: currentInbox.value?.channel_type,
+    medium: currentInbox.value?.medium,
+    conversationType: type,
+  };
+});
 provide('attachmentChannel', attachmentChannel);
 
 const whatsAppTemplates = computed(() => {
@@ -330,6 +337,8 @@ const onDisplayAttachmentsChange = value => {
 
 // Canned response files are already uploaded, so they attach by signed id
 const attachCannedFiles = response => {
+  if (!attachmentChannel.value) return;
+
   const { attachments: files, blockedFiles } = getCannedAttachments(
     response,
     attachmentChannel.value
