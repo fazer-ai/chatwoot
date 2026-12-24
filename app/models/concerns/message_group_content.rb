@@ -70,7 +70,7 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     before_update :note_group_revoke, if: :group_shared?
     before_update :route_group_content_change, if: :group_shared?
     include Confirmation
-    include RecoveredEcho
+    include RecoveredRow
     before_destroy :hand_off_group_content, prepend: true, if: :group_shared?
     after_create :claim_group_file, if: -> { @group_file_holder }
     after_destroy_commit :drop_orphan_group_content, if: :group_shared?

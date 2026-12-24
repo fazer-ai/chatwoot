@@ -189,11 +189,38 @@ RSpec.describe Whatsapp::Groups::Replicas do
       deliver_photo(channel_x, '3EB0P2')
       gave_up = rows('3EB0P2').sole
       gave_up.update!(is_unsupported: true)
+      card = gave_up.conversation.updated_at
 
       seen = announced { deliver_photo(channel_y, '3EB0P2') }
 
       expect(gave_up.reload.is_unsupported).to be_nil
       expect(seen[gave_up.id]).to eq([[gave_up.id]])
+      expect(gave_up.conversation.reload.updated_at).to be > card
+    end
+
+    # Baileys gives up before the message is stored, so the row never joined the group's shared content.
+    it 'reaches an inbox that stored the message as already failed' do
+      deliver_message(channel_x, inbound('3EB0P5B'))
+      group_x = rows('3EB0P5B').sole.conversation
+      failed = create(:message, account: account, inbox: inbox_x, conversation: group_x, message_type: :incoming, content: nil,
+                                sender: group_x.contact, source_id: '3EB0P6', content_attributes: { is_unsupported: true })
+      expect(failed.group_message_content_id).to be_nil
+
+      seen = announced { deliver_photo(channel_y, '3EB0P6') }
+
+      expect(failed.reload).to have_attributes(is_unsupported: nil, content: 'foto')
+      expect(seen[failed.id]).to eq([[failed.id]])
+      expect(group_x.attachments.pluck(:message_id)).to eq([failed.id])
+    end
+
+    it 'does not uncover a message the phone was never given' do
+      deliver_photo(channel_x, '3EB0P7')
+      masked = rows('3EB0P7').sole
+      masked.update!(is_unsupported: true, is_view_once: true)
+
+      deliver_photo(channel_y, '3EB0P7')
+
+      expect(masked.reload.is_unsupported).to be(true)
     end
 
     it 'is not downloaded by an inbox that delivers the message with it already stored, however often' do

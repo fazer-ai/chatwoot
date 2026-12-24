@@ -1,22 +1,22 @@
-# An echo of a reply that another of the account's numbers first stored with nothing to show (#1186): a
-# message it could not decrypt yet, or a photo whose download failed. Such a row stays out of the group's
-# shared content (MessageGroupContent#group_message?) and joins it once it can be shown, by its own text or
-# by the file of the reply it echoes.
-module MessageGroupContent::RecoveredEcho
+# A group message an inbox first stored with nothing to show (#1186, #1188): one it could not decrypt yet, or
+# a photo whose download failed. Such a row stays out of the group's shared content
+# (MessageGroupContent#group_message?) and joins it once it can be shown, by its own text or by the file
+# another inbox got.
+module MessageGroupContent::RecoveredRow
   extend ActiveSupport::Concern
 
   included do
-    before_update :join_recovered_echo, if: :recovered_echo?
+    before_update :join_recovered_row, if: :recovered_row?
     after_update_commit :show_failed_downloads, if: -> { saved_change_to_source_id? && source_id.present? && group_shared? }
   end
 
   private
 
-  def recovered_echo?
-    account_echo? && !group_shared? && !deleted? && content_attributes_in_database.to_h['is_unsupported'].present? && group_message?
+  def recovered_row?
+    !group_shared? && !deleted? && content_attributes_in_database.to_h['is_unsupported'].present? && group_message?
   end
 
-  def join_recovered_echo
+  def join_recovered_row
     record = GroupMessageContent.for!(group_contact: conversation.contact, source_id: source_id, attributes: own_group_text)
     @group_revoke = content_attributes.to_h.slice(*MessageGroupContent::REVOKE_FLAGS).compact_blank.presence
     flags = record.revoke_flags
@@ -54,6 +54,7 @@ module MessageGroupContent::RecoveredEcho
                   group_message_content_id: [nil, group_message_content_id])
            .where.not(id: id).select(&:failed_download?).each do |row|
       row.with_lock { row.update!(content_attributes: row.content_attributes.to_h.except('is_unsupported')) if row.failed_download? }
+      Whatsapp::Session::Inbound::ChatList.refresh(row.conversation)
     end
   end
 
@@ -63,8 +64,6 @@ module MessageGroupContent::RecoveredEcho
   # waiting for its message, whose own delivery completes it (Inbound::MessageWriter#reconcile).
   def failed_download?
     attributes = content_attributes.to_h
-    return false unless (group_shared? || account_echo?) && attributes['is_unsupported'].present?
-
-    attributes.values_at('unsupported_reason', 'is_masked', 'is_view_once').none?(&:present?)
+    attributes['is_unsupported'].present? && attributes.values_at('unsupported_reason', 'is_masked', 'is_view_once').none?(&:present?)
   end
 end

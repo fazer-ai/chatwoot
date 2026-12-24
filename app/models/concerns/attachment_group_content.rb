@@ -12,8 +12,8 @@ module AttachmentGroupContent
     # The files the messages of these conversations show, a group's shared ones included (#1188). A shared
     # file is stored on one replica's row, which may be in a conversation the reader cannot open, so
     # `message_id` is read as the row of the conversations given: nothing else is reachable from the result.
-    # Each file comes once. With several of a group's replicas at hand, it comes with the row the
-    # consolidated view shows: the reply itself before its echo, then the row that holds the file.
+    # Each file comes once. With several of a group's replicas at hand, a reply comes with the message the
+    # account sent, as in the consolidated view, not with its echo in another inbox.
     def shown_in(conversations)
       columns = (column_names - ['message_id']).map { |name| "files.#{connection.quote_column_name(name)}" }.join(', ')
       from(<<~SQL.squish).readonly
@@ -21,7 +21,7 @@ module AttachmentGroupContent
          FROM (#{own_files_sql(conversations)} UNION ALL #{shared_files_sql(conversations)}) AS pairs
          INNER JOIN attachments files ON files.id = pairs.file_id
          INNER JOIN messages shown ON shown.id = pairs.shown_id
-         ORDER BY files.id, (shown.message_type = #{Message.message_types[:incoming]}), (shown.id = files.message_id) DESC, shown.id
+         ORDER BY files.id, (shown.message_type = #{Message.message_types[:incoming]}), shown.id
         ) attachments
       SQL
     end
@@ -37,7 +37,6 @@ module AttachmentGroupContent
       Message.unscoped.where(conversation_id: conversations.where(group_type: :group).select(:id))
              .joins(:group_message_content)
              .joins('INNER JOIN attachments ON attachments.message_id = group_message_contents.attachments_message_id')
-             .where('group_message_contents.attachments_message_id <> messages.id')
              .select('attachments.id AS file_id, messages.id AS shown_id').to_sql
     end
   end
