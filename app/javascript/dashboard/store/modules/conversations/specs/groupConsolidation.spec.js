@@ -8,6 +8,10 @@ import { mutations } from '..';
 import actions from '../actions';
 import MessageApi from '../../../../api/inbox/message';
 import types from '../../../mutation-types';
+import {
+  filterDuplicateSourceMessages,
+  getLastMessage,
+} from 'dashboard/helper/conversationHelper';
 
 vi.mock('dashboard/api/inbox/conversation', () => ({
   default: { getConsolidatedGroupReplicas: vi.fn() },
@@ -99,6 +103,203 @@ describe('routeGroupMessage', () => {
       expect(open.messages.map(m => m.id)).toEqual([7]);
     }
   );
+
+  // The number open on screen could not read the message at first (#1216). `created_at` puts its row
+  // before the author's (written on the phone) or after it (sent from the dashboard).
+  describe.each([
+    ['written on the phone', 5],
+    ['sent from the dashboard', 1],
+  ])('a message of another number %s, readable late', (_, sentAt) => {
+    const authored = {
+      id: 7,
+      conversation_id: 11,
+      source_id: 'M1',
+      group_content_key: 'g1',
+      content: 'olá',
+      content_attributes: {},
+      created_at: sentAt,
+    };
+    const unreadable = {
+      id: 9,
+      conversation_id: 10,
+      source_id: 'M1',
+      content: null,
+      content_attributes: { account_author_inbox_id: 3, is_unsupported: true },
+      created_at: 3,
+    };
+    const readable = {
+      ...unreadable,
+      group_content_key: 'g1',
+      content: 'olá',
+      content_attributes: { account_author_inbox_id: 3 },
+    };
+    const openWith = extra => {
+      const open = chat(10, {
+        consolidatedReplicaIds: [10, 11],
+        messages: [authored, unreadable].sort(
+          (a, b) => a.created_at - b.created_at
+        ),
+        ...extra,
+      });
+      return { open, state: { allConversations: [open], selectedChatId: 10 } };
+    };
+
+    it('leaves the author row alone on screen', () => {
+      const { open, state } = openWith();
+
+      mutations[types.ADD_MESSAGE](state, readable);
+
+      const shown = filterDuplicateSourceMessages(open.messages);
+      expect(open.messages.map(m => m.id)).toEqual([7]);
+      expect(shown.map(m => m.content)).toEqual(['olá']);
+    });
+
+    it('shows its text in the preview of a list loaded before that', () => {
+      const { open, state } = openWith({
+        last_non_activity_message: unreadable,
+      });
+
+      mutations[types.ADD_MESSAGE](state, readable);
+
+      expect(getLastMessage(open).content).toBe('olá');
+    });
+
+    it('leaves the preview on a later message', () => {
+      const later = { id: 12, content: 'depois', created_at: 9 };
+      const { open, state } = openWith({ last_non_activity_message: later });
+
+      mutations[types.ADD_MESSAGE](state, readable);
+
+      expect(getLastMessage(open).content).toBe('depois');
+    });
+  });
+
+  // The row the list came with was still unreadable, and its readable copy leaves the timeline by
+  // another way than its own late update (#1216). A reply sent from the dashboard is older than its
+  // echo, so the preview reads the copy that came with the list.
+  describe('the preview of a list loaded while the message was unreadable', () => {
+    const authored = {
+      id: 7,
+      conversation_id: 11,
+      group_content_key: 'g1',
+      content: 'olá',
+      content_attributes: {},
+      created_at: 1,
+    };
+    const listed = {
+      id: 9,
+      conversation_id: 10,
+      content: null,
+      content_attributes: { is_unsupported: true },
+      created_at: 3,
+      in_reply_to_snippet: 'antes',
+    };
+    const readable = {
+      id: 9,
+      conversation_id: 10,
+      group_content_key: 'g1',
+      content: 'olá',
+      content_attributes: { account_author_inbox_id: 3 },
+      created_at: 3,
+    };
+    const openWith = messages => {
+      const open = chat(10, {
+        consolidatedReplicaIds: [10, 11],
+        last_non_activity_message: listed,
+        messages,
+      });
+      return { open, state: { allConversations: [open], selectedChatId: 10 } };
+    };
+    const expectPreview = open => {
+      expect(open.messages.map(m => m.id)).toEqual([7]);
+      expect(getLastMessage(open)).toMatchObject({
+        content: 'olá',
+        content_attributes: { account_author_inbox_id: 3 },
+        in_reply_to_snippet: 'antes',
+      });
+    };
+
+    it('shows the text when the group is opened after it arrived', () => {
+      const { open, state } = openWith([authored, readable]);
+
+      mutations.SET_GROUP_TIMELINE_LOADED(state, {
+        id: 10,
+        consolidated: true,
+        page: [authored],
+      });
+
+      expectPreview(open);
+    });
+
+    it('shows the text when the reply is confirmed after the echo', () => {
+      const pending = {
+        ...authored,
+        group_content_key: undefined,
+        status: 'progress',
+      };
+      const { open, state } = openWith([pending, readable]);
+
+      mutations[types.ADD_MESSAGE](state, authored);
+
+      expectPreview(open);
+    });
+
+    it('shows the text when the row of the author comes after the echo', () => {
+      const { open, state } = openWith([readable]);
+
+      mutations[types.ADD_MESSAGE](state, authored);
+
+      expectPreview(open);
+    });
+
+    it('shows the text when the timeline is thrown away to load again', () => {
+      const { open, state } = openWith([readable]);
+
+      mutations.RESET_GROUP_TIMELINE(state, 10);
+      open.messages = [authored];
+
+      expectPreview(open);
+    });
+
+    it('keeps the newer text when an older update arrives after it', () => {
+      const { open, state } = openWith([authored]);
+      open.last_non_activity_message = {
+        ...readable,
+        content: 'editada',
+        updated_at: '2026-12-24T12:00:02.000Z',
+      };
+
+      mutations[types.ADD_MESSAGE](state, {
+        ...readable,
+        updated_at: '2026-12-24T12:00:01.000Z',
+      });
+
+      expect(getLastMessage(open).content).toBe('editada');
+    });
+
+    it('takes the text of a newer update', () => {
+      const { open, state } = openWith([authored]);
+      open.last_non_activity_message = {
+        ...listed,
+        updated_at: '2026-12-24T12:00:01.000Z',
+      };
+
+      mutations[types.ADD_MESSAGE](state, {
+        ...readable,
+        updated_at: '2026-12-24T12:00:02.000Z',
+      });
+
+      expectPreview(open);
+    });
+
+    it('shows the text when it arrives with the group open', () => {
+      const { open, state } = openWith([authored, listed]);
+
+      mutations[types.ADD_MESSAGE](state, readable);
+
+      expectPreview(open);
+    });
+  });
 
   it('leaves conversations that are not consolidated alone', () => {
     const open = chat(10);

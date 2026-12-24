@@ -456,6 +456,40 @@ RSpec.describe MessageGroupContent do
     end
   end
 
+  # The other rows are written without callbacks, so nothing else would index them again.
+  describe 'the search index' do
+    let(:indexed) { [] }
+    let!(:sent) { reply('Entrega na terça').tap { |message| confirm(message) } }
+
+    before do
+      echo(channel_y, text: 'Entrega na terça')
+      allow(ChatwootApp).to receive(:advanced_search_allowed?).and_return(true)
+      account.enable_features!('advanced_search_indexing')
+      ids = indexed
+      allow_any_instance_of(Message).to receive(:reindex_for_search) { |message| ids << message.id } # rubocop:disable RSpec/AnyInstance
+    end
+
+    it 'takes the row of every replica again when the reply is edited' do
+      edit(channel_x, 'Entrega na quarta')
+
+      expect(indexed).to contain_exactly(sent.id, row(channel_y).id)
+    end
+
+    it 'takes the row of every replica again when the reply is deleted in the dashboard' do
+      row(channel_x).update!(content: I18n.t('conversations.messages.deleted'), content_attributes: { deleted: true })
+
+      expect(indexed).to contain_exactly(sent.id, row(channel_y).id)
+    end
+
+    it 'leaves the rows of an account that does not index alone' do
+      allow(ChatwootApp).to receive(:advanced_search_allowed?).and_return(false)
+
+      edit(channel_x, 'Entrega na quarta')
+
+      expect(indexed).to be_empty
+    end
+  end
+
   describe 'a deletion' do
     it 'heard by one inbox is written once in each of the others' do
       confirm(reply)
