@@ -46,8 +46,6 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/
     # so it leaves the button to fetch what was cut where it is.
     mark_exhausted(data) unless window_cutoff(sync_type, true)
 
-    note_delivery(data)
-
     batches = importable_batches(data)
     return if batches.empty?
 
@@ -67,11 +65,6 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/
     # somebody writes in it: 34 of 46 groups on a real pairing.
     group_names = Array(data[:groupNames]).to_h
     queue_batches(batches, watermark, requested, since: window_cutoff(sync_type, requested)) { |jid| filing(announce, group_names[jid]) }
-  end
-
-  # RECENT ends on progress 100, which is how Baileys itself tells it is complete.
-  def note_delivery(data)
-    Whatsapp::Session::PairingFrontier.dump_delivered(inbox) if data[:syncType].to_i == RECENT && data[:progress].to_i >= 100
   end
 
   # One job per chat, with what the window lets through and the filing the block says.

@@ -36,36 +36,38 @@ RSpec.describe Whatsapp::Session::PairingFrontier do
 
   # The events of one session are filed by different workers, so a QR can be written last.
   it 'ignores a QR that lands on an open session' do
+    write(at: 2.hours.ago, connection: 'open')
+    live!(1.hour.ago)
+    write(connection: 'connecting', qr_data_url: 'data:QR')
+
+    expect(described_class.known?(inbox)).to be(false)
+  end
+
+  it 'keeps the coverage before the first of two pairings' do
     before = live!(3.days.ago)
     write(at: 2.hours.ago, connection: 'connecting', qr_data_url: 'data:QR1')
     write(at: 2.hours.ago, connection: 'open')
-    described_class.dump_delivered(inbox)
     live!(1.hour.ago)
-    write(connection: 'connecting', qr_data_url: 'data:QR1')
+    write(connection: 'close')
+    write(connection: 'connecting', qr_data_url: 'data:QR2')
 
     expect(described_class.read(inbox)).to be_within(1.second).of(before.created_at)
   end
 
-  it 'asks the messages once for a dump and again after the next pairing' do
-    live!(3.days.ago)
-    write(at: 2.hours.ago, connection: 'connecting', qr_data_url: 'data:QR1')
-    allow(Whatsapp::Session::Inbound::Coverage).to receive(:watermark).and_call_original
-    2.times { described_class.read(inbox) }
-    expect(Whatsapp::Session::Inbound::Coverage).to have_received(:watermark).once
-
-    described_class.dump_delivered(inbox)
-    write(connection: 'open')
-    latest = live!(1.hour.ago)
+  it 'reads the coverage of a later pairing when the inbox had nothing before the first' do
+    write(at: 2.days.ago, connection: 'connecting', qr_data_url: 'data:QR1')
+    write(at: 2.days.ago, connection: 'open')
+    before = live!(1.day.ago)
     write(connection: 'close')
     write(connection: 'connecting', qr_data_url: 'data:QR2')
 
-    expect(described_class.read(inbox)).to be_within(1.second).of(latest.created_at)
+    expect(described_class.read(inbox)).to be_within(1.second).of(before.created_at)
   end
 
   # The oldest attempt is the one with the outage behind it.
   it 'keeps the first pairing through more attempts than it has room for' do
     before = live!(3.days.ago)
-    (described_class::MAX_STARTS + 3).times do |attempt|
+    (described_class::MAX_PAIRINGS + 3).times do |attempt|
       at = (40 - attempt).minutes.ago
       write(at: at, connection: 'connecting', qr_data_url: "data:#{attempt}")
       write(at: at, connection: 'close')
@@ -73,7 +75,7 @@ RSpec.describe Whatsapp::Session::PairingFrontier do
     end
 
     expect(described_class.read(inbox)).to be_within(1.second).of(before.created_at)
-    expect(described_class.starts(inbox).size).to eq(described_class::MAX_STARTS)
+    expect(described_class.pairings(inbox).size).to eq(described_class::MAX_PAIRINGS)
   end
 
   it 'forgets a pairing older than a phone could still be answering' do

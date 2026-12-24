@@ -376,15 +376,15 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
         expect(inbox.messages.where(source_id: %w[OLD GAP1 GAP2]).pluck(:source_id)).to contain_exactly('GAP1', 'GAP2')
       end
 
-      it 'starts from its own coverage once the dump before it was delivered' do
+      it 'keeps the rest of a dump whose last part was filed before another pairing started' do
         pair!(2.hours.ago)
-        recent([historical(id: 'FIRST', at: 1.day.ago, body: 'fim')], progress: 100)
         live!(1.hour.ago)
+        recent([historical(id: 'END', at: 1.day.ago, body: 'fim')], progress: 100)
         pair!(10.minutes.ago)
 
-        recent([historical(id: 'COVERED', at: 10.days.ago, body: 'coberta')])
+        recent([historical(id: 'GAP', at: 10.days.ago, body: 'queda')])
 
-        expect(inbox.messages.find_by(source_id: 'COVERED')).to be_nil
+        expect(inbox.messages.where(source_id: %w[END GAP]).pluck(:source_id)).to contain_exactly('END', 'GAP')
       end
     end
 
