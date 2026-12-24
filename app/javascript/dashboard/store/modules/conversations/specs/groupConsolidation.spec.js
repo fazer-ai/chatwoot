@@ -310,7 +310,11 @@ describe('the order of a consolidated timeline as its pages load', () => {
     created_at: createdAt,
     ...extra,
   });
-  const load = async (held, page, { currentInbox = null, ...extra } = {}) => {
+  const load = async (
+    held,
+    page,
+    { currentInbox = null, after, ...extra } = {}
+  ) => {
     const open = chat(10, {
       group_replica: true,
       messages: [...held],
@@ -323,7 +327,7 @@ describe('the order of a consolidated timeline as its pages load', () => {
     });
     await actions.fetchPreviousMessages(
       { commit, dispatch: vi.fn(), state },
-      { conversationId: 10 }
+      { conversationId: 10, after }
     );
     return open.messages.map(message => message.id);
   };
@@ -353,6 +357,13 @@ describe('the order of a consolidated timeline as its pages load', () => {
       row(100 + i, 1000 + i, 11)
     );
     expect(await load([row(3, 300)], page)).toEqual(page.map(({ id }) => id));
+  });
+
+  // The page after a message opened by its link starts past that message, so the seed is its only row.
+  it('keeps the seed when it is the message the chat was opened at', async () => {
+    const page = [row(4, 400, 11), row(5, 500, 11)];
+    expect(await load([row(3, 300)], page, { after: '3' })).toEqual([3, 4, 5]);
+    expect(await load([row(3, 300)], page, { after: '2' })).toEqual([4, 5]);
   });
 
   it('keeps what is loaded when an older or a later page comes in', async () => {
