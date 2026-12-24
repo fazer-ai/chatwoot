@@ -157,6 +157,9 @@
       "REOPEN": "Reabrir",
       "OPEN_IN_INBOX": "Abrir en esta bandeja",
       "NUMBER_LEFT": "el número salió del grupo",
+      "GROUP_OFF": "grupo desactivado en esta bandeja",
+      "UNSUPPORTED": "esta bandeja no participa en grupos de WhatsApp",
+      "REPLY_CLOSED": "no se puede responder en esta bandeja",
       "NOTE_IN": "Nota en {inboxName}",
       "ACTION_ERROR": "No se pudo actualizar la conversación en {inboxName}",
       "MACRO_TARGET_UNAVAILABLE": "No se pudo cargar la conversación de la bandeja elegida en \"Enviar como\", así que la macro no se ejecutó. Inténtalo de nuevo."

@@ -232,6 +232,7 @@ describe('a replica changing hands while the consolidated view is open', () => {
           status: 'pending',
           assignee_type: 'AgentBot',
           assignee: null,
+          ai_assignee: { id: 3, name: 'Robô' },
         },
       ],
     });
@@ -250,6 +251,7 @@ describe('a replica changing hands while the consolidated view is open', () => {
       status: 'open',
       assignee_type: 'User',
       assignee: { id: 9, name: 'Outra' },
+      ai_assignee: null,
     });
   });
 
@@ -274,6 +276,7 @@ describe('a replica changing hands while the consolidated view is open', () => {
       status: 'pending',
       assignee_type: 'AgentBot',
       assignee: null,
+      ai_assignee: { id: 3, name: 'Robô' },
     });
   });
 

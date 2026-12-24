@@ -7,8 +7,10 @@ import { useRoute } from 'vue-router';
 import { useStore } from 'vuex';
 import { useAlert } from 'dashboard/composables';
 import { useMapGetter } from 'dashboard/composables/store';
+import { useConversationRequiredAttributes } from 'dashboard/composables/useConversationRequiredAttributes';
 import ConversationApi from 'dashboard/api/inbox/conversation';
 import { conversationUrl, frontendURL } from 'dashboard/helper/URLHelper';
+import ConversationResolveAttributesModal from 'dashboard/components-next/ConversationWorkflow/ConversationResolveAttributesModal.vue';
 import Select from 'dashboard/components-next/select/Select.vue';
 import TeleportWithDirection from 'dashboard/components-next/TeleportWithDirection.vue';
 
@@ -27,12 +29,16 @@ const assignableAgents = useMapGetter(
   'inboxAssignableAgents/getAssignableAgents'
 );
 
+const { requiredAttributes, checkMissingAttributes } =
+  useConversationRequiredAttributes();
+
 const replicas = computed(() => props.chat.consolidatedReplicas || []);
 const isConsolidated = computed(() => replicas.value.length > 1);
 const isOpen = ref(false);
 const toggleRef = ref(null);
 const panelStyle = ref({});
 const busyId = ref(null);
+const resolveAttributesModalRef = ref(null);
 let latestAsk = 0;
 
 const load = async () => {
@@ -105,6 +111,26 @@ const STATUS_LABELS = {
 const statusLabel = status =>
   STATUS_LABELS[status] ? t(STATUS_LABELS[status]) : status;
 
+// Why the replica cannot be answered (Whatsapp::Groups::ReplyNotice), in short.
+const replyClosedLabel = replica => {
+  const labels = {
+    number_left: t('CONVERSATION.GROUP_REPLICAS.NUMBER_LEFT'),
+    group_off: t('CONVERSATION.GROUP_REPLICAS.GROUP_OFF'),
+    unsupported: t('CONVERSATION.GROUP_REPLICAS.UNSUPPORTED'),
+  };
+  return (
+    labels[replica.group_reply_reason] ||
+    t('CONVERSATION.GROUP_REPLICAS.REPLY_CLOSED')
+  );
+};
+
+// The option of the bot or assistant holding a replica: shown as who answers, never one to pick.
+const AI_ASSIGNEE = 'ai';
+const assigneeValue = replica => {
+  if (replica.assignee) return String(replica.assignee.id);
+  return replica.ai_assignee ? AI_ASSIGNEE : '';
+};
+
 // Each replica is handed only to the agents its own inbox can assign (administrators included), the
 // same list the conversation's own assignee picker offers.
 const agentOptions = replica => {
@@ -116,6 +142,9 @@ const agentOptions = replica => {
   const current = replica.assignee;
   if (current && !options.some(o => o.value === String(current.id))) {
     options.push({ value: String(current.id), label: current.name });
+  }
+  if (assigneeValue(replica) === AI_ASSIGNEE) {
+    options.unshift({ value: AI_ASSIGNEE, label: replica.ai_assignee.name });
   }
   return [
     { value: '', label: t('CONVERSATION.GROUP_REPLICAS.UNASSIGNED') },
@@ -164,16 +193,50 @@ const act = async (replica, action) => {
   }
 };
 
-const toggleStatus = replica =>
-  act(replica, () =>
-    ConversationApi.toggleStatus({
+const setStatus = (replica, status) =>
+  ConversationApi.toggleStatus({ conversationId: replica.id, status });
+
+// Asks for the required attributes the replica is missing, as the conversation's own resolve button
+// does. They are read from the server: the list may not hold this replica, and without them the
+// prompt would ask for what is already filled. A read that fails resolves nothing.
+const resolve = replica =>
+  act(replica, async () => {
+    if (requiredAttributes.value.length) {
+      const chatId = props.chat.id;
+      const { data } = await ConversationApi.show(replica.id);
+      const customAttributes = data.custom_attributes || {};
+      const { hasMissing, missing } = checkMissingAttributes(customAttributes);
+      if (hasMissing) {
+        // The person moved to another conversation meanwhile: nothing to ask there.
+        if (chatId === props.chat.id) {
+          resolveAttributesModalRef.value?.open(missing, customAttributes, {
+            replica,
+          });
+        }
+        return;
+      }
+    }
+    await setStatus(replica, 'resolved');
+  });
+
+// Only the fields filled in are sent, merged on the server into what the replica has by then.
+const resolveWithAttributes = ({ attributes, context: { replica } }) =>
+  act(replica, async () => {
+    await store.dispatch('updateCustomAttributes', {
       conversationId: replica.id,
-      status: replica.status === 'resolved' ? 'open' : 'resolved',
-    })
-  );
+      customAttributes: attributes,
+      merge: true,
+    });
+    await setStatus(replica, 'resolved');
+  });
+
+const toggleStatus = replica =>
+  replica.status === 'resolved'
+    ? act(replica, () => setStatus(replica, 'open'))
+    : resolve(replica);
 
 const assign = (replica, agentId) => {
-  if (String(replica.assignee?.id ?? '') === String(agentId ?? '')) return;
+  if (assigneeValue(replica) === String(agentId ?? '')) return;
   act(replica, () =>
     ConversationApi.assignAgent({
       conversationId: replica.id,
@@ -244,12 +307,16 @@ const linkTo = replica =>
               {{ statusLabel(replica.status) }}
             </span>
           </div>
-          <span v-if="!replica.reply_open" class="text-xs text-n-slate-10">
-            {{ t('CONVERSATION.GROUP_REPLICAS.NUMBER_LEFT') }}
+          <span
+            v-if="!replica.reply_open"
+            class="text-xs text-n-slate-10"
+            :data-test-id="`group-replica-closed-${replica.inbox_id}`"
+          >
+            {{ replyClosedLabel(replica) }}
           </span>
           <div class="flex items-center gap-2">
             <Select
-              :model-value="String(replica.assignee?.id ?? '')"
+              :model-value="assigneeValue(replica)"
               :options="agentOptions(replica)"
               :aria-label="t('CONVERSATION.GROUP_REPLICAS.ASSIGNEE')"
               :disabled="busyId === replica.id"
@@ -274,5 +341,9 @@ const linkTo = replica =>
         </div>
       </div>
     </TeleportWithDirection>
+    <ConversationResolveAttributesModal
+      ref="resolveAttributesModalRef"
+      @submit="resolveWithAttributes"
+    />
   </span>
 </template>

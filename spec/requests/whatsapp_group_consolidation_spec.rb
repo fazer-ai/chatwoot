@@ -230,8 +230,9 @@ RSpec.describe 'WhatsApp group consolidated view', type: :request do
 
       rows = response.parsed_body['replicas'].index_by { |row| row['id'] }
       expect(rows[replicas[1].display_id]).to include('status' => 'pending', 'assignee_type' => 'AgentBot',
+                                                      'assignee' => nil, 'ai_assignee' => { 'id' => bot.id, 'name' => bot.name },
                                                       'updated_at' => replicas[1].reload.updated_at.floor(6).to_f)
-      expect(rows[replicas[0].display_id]).to include('assignee_type' => 'User')
+      expect(rows[replicas[0].display_id]).to include('assignee_type' => 'User', 'ai_assignee' => nil)
     end
 
     it 'marks every visible replica seen, and leaves the others alone' do

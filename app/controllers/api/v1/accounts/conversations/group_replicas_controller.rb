@@ -41,6 +41,8 @@ class Api::V1::Accounts::Conversations::GroupReplicasController < Api::V1::Accou
       # An agent bot or an assistant holding a pending replica locks the reply while it is picked under
       # "Send as", as it does in the replica itself (#1158).
       assignee_type: replica.assignee_type,
+      # That bot or assistant, for the panel to name who is answering.
+      ai_assignee: replica.ai_assignee && { id: replica.ai_assignee.id, name: replica.ai_assignee.name },
       # The watermark a later conversation event is ordered against, in the event's own precision
       # (Conversations::EventDataPresenter#push_timestamps).
       updated_at: replica.updated_at&.floor(6).to_f,
