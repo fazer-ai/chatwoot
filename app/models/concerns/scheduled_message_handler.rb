@@ -19,6 +19,9 @@ module ScheduledMessageHandler
   def update_scheduled_message_status
     scheduled_message = conversation.scheduled_messages.find_by(id: scheduled_message_id)
     return unless scheduled_message
+    # A text sent apart from its file (ScheduledMessages::MessageParts) answers for itself: delivered,
+    # it would turn a schedule whose file failed back into sent.
+    return unless scheduled_message.message_id.in?([nil, id])
 
     new_status = determine_scheduled_message_status
     return unless new_status
