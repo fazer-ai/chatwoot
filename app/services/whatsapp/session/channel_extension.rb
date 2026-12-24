@@ -90,6 +90,13 @@ module Whatsapp::Session::ChannelExtension # rubocop:disable Metrics/ModuleLengt
     @session_teardown = true
   end
 
+  # Every connection state of every paired phone is written here, the legacy provider's
+  # included, so this is where a pairing is seen to start.
+  def update_provider_connection!(provider_connection)
+    Whatsapp::Session::PairingFrontier.observe(self, provider_connection) if session_family?
+    super
+  end
+
   # A session provider fetches outbound media from Rails itself, so on an installation
   # where it cannot reach the public frontend URL (local Active Storage behind a private
   # network) the operator points INTERNAL_HOST_URL at something it can. Setting it is the
