@@ -44,9 +44,10 @@ module AttachmentGroupContent
 
   private
 
-  # A transcription, say. The row that stores the file is announced by whoever changed it.
+  # A transcription, say. The row that stores the file is announced by whoever changed it. No conversation
+  # card shows it, and refreshing one scrolls the open conversation to its end.
   def announce_group_file_change
-    GroupMessageContent.locked_rows(message.group_message_content_id, except: message_id).each(&:announce_group_file)
+    GroupMessageContent.locked_rows(message.group_message_content_id, except: message_id).each(&:announce_group_file_change)
   end
 
   def claim_group_file

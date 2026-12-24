@@ -347,10 +347,14 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   end
 
   def announce_group_file
+    announce_group_file_change
+    Whatsapp::Session::Inbound::ChatList.refresh(conversation)
+  end
+
+  def announce_group_file_change
     # The dashboard drops an update that is not newer than the row it holds.
     update_columns(updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
     Rails.configuration.dispatcher.dispatch(Events::Types::MESSAGE_UPDATED, Time.zone.now, message: self, previous_changes: {})
-    Whatsapp::Session::Inbound::ChatList.refresh(conversation)
   end
 
   # Whether another replica already stored the file of this message.

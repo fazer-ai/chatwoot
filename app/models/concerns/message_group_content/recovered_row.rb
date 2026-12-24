@@ -7,7 +7,8 @@ module MessageGroupContent::RecoveredRow
 
   included do
     before_update :join_recovered_row, if: :recovered_row?
-    after_create_commit :take_stored_group_file, if: -> { failed_download? && !written_by_client }
+    after_commit :take_stored_group_file, on: %i[create update],
+                                          if: -> { saved_change_to_content_attributes? && failed_download? && !written_by_client }
     after_update_commit :show_failed_downloads, if: -> { saved_change_to_source_id? && source_id.present? && group_shared? }
   end
 
@@ -18,6 +19,7 @@ module MessageGroupContent::RecoveredRow
   end
 
   def join_recovered_row
+    @recovered_by_edit = is_edited && will_save_change_to_content?
     record = GroupMessageContent.for!(group_contact: conversation.contact, source_id: source_id, attributes: own_group_text)
     @group_revoke = content_attributes.to_h.slice(*MessageGroupContent::REVOKE_FLAGS).compact_blank.presence
     flags = record.revoke_flags
@@ -56,9 +58,9 @@ module MessageGroupContent::RecoveredRow
            .where.not(id: id).select(&:failed_download?).each(&:show_failed_download)
   end
 
-  # A row stored as failed when another inbox already had the file: history filed after the fact carries no
-  # bytes. After the commit, so that of this row and a file arriving at once, one sees the other. On a copy
-  # of its own, since this one still has its creation to announce.
+  # A row stored as failed when another inbox already had the file (history filed after the fact carries no
+  # bytes), or whose download gave up while another inbox stored it. After the commit, so that of this row
+  # and a file arriving at once, one sees the other. On a copy, since this row has its own change to announce.
   def take_stored_group_file
     Message.find(id).show_failed_download if group_file_stored?
   end
