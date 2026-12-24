@@ -597,6 +597,16 @@ describe('#mutations', () => {
       mutations[types.SET_ALL_ATTACHMENTS](state, { id: 1, data });
       expect(state.attachments[1]).toEqual(data);
     });
+    it('keeps them from the oldest to the newest, the order new files are added in', () => {
+      const state = { allConversations: [{ id: 1 }], attachments: {} };
+      const data = [
+        { id: 3, created_at: 30 },
+        { id: 1, created_at: 10 },
+        { id: 2, created_at: 20 },
+      ];
+      mutations[types.SET_ALL_ATTACHMENTS](state, { id: 1, data });
+      expect(state.attachments[1].map(({ id }) => id)).toEqual([1, 2, 3]);
+    });
     it('set attachments key even if the attachments are empty', () => {
       const state = {
         allConversations: [{ id: 1 }],
