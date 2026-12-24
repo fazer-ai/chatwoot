@@ -39,7 +39,7 @@ module Whatsapp::Session::PairingFrontier
     pairings(inbox).any?
   end
 
-  # Nil when no pairing is known, and when the inbox had received nothing before any of them.
+  # Nil when no pairing is known, and for the first one of an inbox that had received nothing.
   def read(inbox)
     coverage = pairings(inbox).filter_map { |pairing| pairing['coverage'] }.first
     coverage && Time.zone.parse(coverage)
@@ -49,13 +49,19 @@ module Whatsapp::Session::PairingFrontier
     connection.values_at(*ISSUED_KEYS).any?(&:present?)
   end
 
-  # Codes nobody scans come here too, so an attempt replaces the ones it repeats: those with
-  # the same coverage, and those with none.
+  # Codes nobody scans come here too, so an attempt replaces the one with the same coverage.
   def pairing_started(inbox)
-    coverage = Whatsapp::Session::Inbound::Coverage.watermark(inbox)&.iso8601(6)
-    kept = pairings(inbox).reject { |pairing| pairing['coverage'].nil? || pairing['coverage'] == coverage }
+    known = pairings(inbox)
+    coverage = Whatsapp::Session::Inbound::Coverage.watermark(inbox)&.iso8601(6) || earliest(known.first)
+    kept = known.reject { |pairing| pairing['coverage'] == coverage }
     kept << { 'started_at' => Time.current.iso8601(6), 'coverage' => coverage }
     Redis::Alfred.with { |conn| conn.set(key(inbox), kept.to_json, ex: TTL.to_i) }
+  end
+
+  # An inbox can be paired, drop and be paired again without a single live message. What it
+  # missed then is newer than the first of those pairings.
+  def earliest(pairing)
+    pairing && (pairing['coverage'] || pairing['started_at'])
   end
 
   def pairings(inbox)

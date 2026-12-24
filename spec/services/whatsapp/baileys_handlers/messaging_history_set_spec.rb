@@ -329,6 +329,16 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
         expect(queued_ids).to contain_exactly('GAP')
       end
 
+      it 'keeps what came after a first connection that dropped before any live message' do
+        pair!(12.days.ago)
+        pair!(10.minutes.ago)
+        live!(5.minutes.ago)
+
+        recent({ 'GAP' => 10.days.ago, 'OLD' => 13.days.ago })
+
+        expect(queued_ids).to contain_exactly('GAP')
+      end
+
       it 'keeps reading the same outage across a reconnect that is not a pairing' do
         live!(20.days.ago)
         pair!(2.hours.ago)
