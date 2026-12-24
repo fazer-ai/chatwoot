@@ -1304,12 +1304,13 @@ RSpec.describe 'Conversation Messages API', type: :request do
     # An author deleted later leaves the message with no sender, which is what a message sent
     # from the phone looks like: the marks must never get in from a client to begin with.
     it 'drops the history marks a client sends with a new message' do
-      sent = { 'history_media' => true, 'imported' => true, 'pending_media' => pending_media, 'in_reply_to' => message.id }
+      sent = { 'history_media' => true, 'imported' => true, 'pending_media' => pending_media, 'in_reply_to' => message.id,
+               'hd_pair_pending_media' => { 'HD' => pending_media } }
       post "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}/messages",
            params: { content: 'x', source_id: 'FAKE2', content_attributes: sent }, headers: admin.create_new_auth_token, as: :json
 
       written = conversation.messages.find(response.parsed_body['id'])
-      expect(written.content_attributes).not_to include('history_media', 'imported', 'pending_media')
+      expect(written.content_attributes).not_to include('history_media', 'imported', 'pending_media', 'hd_pair_pending_media')
       expect(written.content_attributes['in_reply_to']).to eq(message.id)
     end
 
