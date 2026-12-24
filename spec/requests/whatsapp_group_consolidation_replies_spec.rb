@@ -134,10 +134,62 @@ RSpec.describe 'WhatsApp group consolidated view: quotes and reactions', type: :
     end
   end
 
-  describe 'a row sent from the dashboard, not linked to the group message yet' do
-    # A reply sent from the dashboard gets its WhatsApp id when the provider confirms it, after the
-    # row was created, so it carries no group message until then. The echo another number heard is
-    # linked as usual.
+  describe 'a reply sent from the dashboard' do
+    def send_reply(text)
+      post "#{base}/#{replicas[0].display_id}/messages", params: { content: text }, headers: headers, as: :json
+      Message.find(response.parsed_body['id'])
+    end
+
+    def echo_of(source_id, text)
+      create(:message, account: account, inbox: inboxes[1], conversation: replicas[1], message_type: :incoming, content: text,
+                       source_id: source_id, sender: group, content_attributes: { Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR => inboxes[0].id })
+    end
+
+    def confirm(message, source_id)
+      Whatsapp::Session::Outbound::SourceIdReservation.assign(message, { source_id: source_id })
+    end
+
+    def timeline(replica)
+      get "#{base}/#{replica.display_id}/messages", params: { consolidated: true }, headers: headers, as: :json
+      response.parsed_body['payload'].map { |message| message.slice('id', 'content') }
+    end
+
+    it 'is one row of the consolidated view, whichever of its confirmation and its echo comes first' do
+      first = send_reply('confirmada **antes**')
+      confirm(first, 'OUT1')
+      echo_of('OUT1', 'confirmada *antes*')
+      second = send_reply('confirmada **depois**')
+      echo_of('OUT2', 'confirmada *depois*')
+      confirm(second, 'OUT2')
+
+      sent = [{ 'id' => first.id, 'content' => 'confirmada **antes**' }, { 'id' => second.id, 'content' => 'confirmada **depois**' }]
+      expect(timeline(replicas[0])).to eq(sent)
+      expect(timeline(replicas[1])).to eq(sent)
+    end
+
+    it 'stays one row, deleted, when a person deletes it' do
+      sent = send_reply('preço errado')
+      confirm(sent, 'OUT3')
+      echo = echo_of('OUT3', 'preço errado')
+
+      delete "#{base}/#{replicas[0].display_id}/messages/#{sent.id}", headers: headers, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(echo.reload).to be_deleted
+      expect(timeline(replicas[1])).to eq([{ 'id' => sent.id, 'content' => I18n.t('conversations.messages.deleted') }])
+    end
+
+    it "keeps the mark of the account's number on an echo a person deletes, so it never reads as a customer's" do
+      echo = echo_of('OUT4', 'oi')
+
+      delete "#{base}/#{replicas[1].display_id}/messages/#{echo.id}", headers: headers, as: :json
+
+      expect(echo.reload).to be_deleted
+      expect(echo).to be_account_echo
+    end
+  end
+
+  describe 'a row the echo is not linked to, sent before replies joined the shared content (#1186)' do
     let!(:sent) do
       row = create(:message, account: account, inbox: inboxes[0], conversation: replicas[0], message_type: :outgoing, content: 'enviada')
       row.update_column(:source_id, 'OUT9') # rubocop:disable Rails/SkipsModelValidations
