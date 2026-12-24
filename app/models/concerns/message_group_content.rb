@@ -333,6 +333,7 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
       # about this replica, and the other rows' agents may not see this inbox.
       Rails.configuration.dispatcher.dispatch(Events::Types::MESSAGE_UPDATED, Time.zone.now, message: sibling,
                                                                                              previous_changes: changes.to_h)
+      sibling.__send__(:reindex_for_search) if sibling.should_index?
     end
   end
 
