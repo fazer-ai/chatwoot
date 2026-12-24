@@ -91,6 +91,12 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
     end
   end
 
+  it 'takes nothing back on WhatsApp when the copies of a photo sent from the phone join' do
+    sent = [standard_copy, hd_copy].map { |copy| copy.with(from_me: true, sender: nil) }
+
+    expect { receive_message(*sent) }.not_to have_enqueued_job(Messages::DeleteOnChannelJob)
+  end
+
   it 'neither reopens the conversation nor files the second copy in another one' do
     deliver(standard_copy)
     inbox.conversations.sole.resolved!
