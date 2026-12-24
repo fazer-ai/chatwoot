@@ -3,7 +3,7 @@
 # rich-message parser and for debugging.
 class Whatsapp::Session::Model::InboundMessage < Data.define(
   :id, :chat, :sender, :from_me, :timestamp, :content, :quoted_id, :quoted_product, :mentions,
-  :referral, :entry_point, :client_ref, :ephemeral, :raw
+  :referral, :entry_point, :client_ref, :ephemeral, :association, :raw
 )
   include Whatsapp::Session::Model::Serializable
 
@@ -11,7 +11,8 @@ class Whatsapp::Session::Model::InboundMessage < Data.define(
          sender: Whatsapp::Session::Model::Party,
          content: Whatsapp::Session::Model::Content,
          quoted_product: Whatsapp::Session::Model::Product,
-         mentions: [Whatsapp::Session::Model::Address]
+         mentions: [Whatsapp::Session::Model::Address],
+         association: Whatsapp::Session::Model::Association
   defaults from_me: false
 
   def group?
@@ -20,6 +21,11 @@ class Whatsapp::Session::Model::InboundMessage < Data.define(
 
   def incoming?
     !from_me
+  end
+
+  # The higher-quality copy of a photo or video, which WhatsApp sends beside the standard one.
+  def hd_copy?
+    association.present? && association.hd_copy?
   end
 
   def sent_at

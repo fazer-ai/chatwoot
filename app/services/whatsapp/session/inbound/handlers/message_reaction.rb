@@ -10,6 +10,12 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
 
   private
 
+  # A reaction is stored under the id of the message it is on, which for a photo or video sent in
+  # HD is the copy that was kept (Whatsapp::Session::Inbound::HdPair).
+  def target_id
+    @target_id ||= kept_source_ids([payload.target_id]).first
+  end
+
   def apply = payload.removal? ? remove : add
 
   # Nothing is filed for a group no number keeps, and its reactions have nothing to land on.
@@ -48,7 +54,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
     known = payload.from_me ? nil : inbound::ContactLookup.contact(inbox: inbox, party: peer_party)
     return :deferred unless recorded?(known)
 
-    unless inbound::ReactionStore.active?(inbox: inbox, target_id: payload.target_id, sender: known, from_me: payload.from_me)
+    unless inbound::ReactionStore.active?(inbox: inbox, target_id: target_id, sender: known, from_me: payload.from_me)
       # Nothing to take away, but the removal still dates the last one: a reaction replayed
       # after it, off the ordered stream, is measured against this.
       store(known).note_removal
@@ -63,7 +69,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   def recorded?(known)
     return false if known.nil? && !payload.from_me
 
-    inbound::ReactionStore.recorded?(inbox: inbox, target_id: payload.target_id,
+    inbound::ReactionStore.recorded?(inbox: inbox, target_id: target_id,
                                      sender: known, from_me: payload.from_me)
   end
 
@@ -81,7 +87,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
     # an avatar job, and a reaction whose target was never stored has nothing to annotate.
     # It is never given a thread of its own to live in; on an unordered transport it waits
     # for the message instead, and is dropped only once the retries are spent.
-    target = find_message(payload.target_id)
+    target = find_message(target_id)
     return :deferred if target.nil?
 
     contact_inbox = resolve_contact_inbox
@@ -171,7 +177,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   def silenced?(contact) = !payload.chat.group? && Whatsapp::BlockedSender.silenced?(contact, from_me: payload.from_me)
 
   def store(sender)
-    inbound::ReactionStore.new(inbox: inbox, reaction: payload, sender: sender)
+    inbound::ReactionStore.new(inbox: inbox, reaction: payload.with(target_id: target_id), sender: sender)
   end
 
   def resolve_contact_inbox

@@ -13,24 +13,29 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # event carried, and `inbox_id` the inbox whose delivery the reference came with: a
   # reference only means something to the session that issued it, and a group message's
   # row can move to another inbox, or be filed by another member, before this runs.
-  def perform(message, content, chat = nil, inbox_id = nil)
+  #
+  # `copy_id` is the message the file came with, when that is not the row's own: the other copy
+  # of a photo or video sent in HD (Whatsapp::Session::Inbound::HdPair).
+  def perform(message, content, chat = nil, inbox_id = nil, copy_id = nil)
     @attempted = content
-    return if message.attachments.any?
-    return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat, inbox_id) } if imported?(message)
+    @copy_id = copy_id || message.source_id
+    return if settled?(message)
+    return Whatsapp::Session::HistoryMedia.as_history(message) { perform(message, content, chat, inbox_id, copy_id) } if imported?(message)
 
     channel = delivering_channel(message, inbox_id)
     media = Whatsapp::Session::Model::Content.from_h(content)
     refusal = refusal_for(channel, media)
     return give_up(message, refusal) if refusal
 
-    payload = channel.session_backend.download_media(download_command(message, media, chat))
+    payload = channel.session_backend.download_media(download_command(media, chat))
+    hd_file = upload_hd(message, media, payload)
     # Re-read under lock, after the download: a deletion that landed while this job was
     # queued or running destroyed the attachments, and attaching now would put the
     # supposedly deleted media back into storage and back on the API.
     message.with_lock do
-      next if message.reload.deleted? || message.attachments.any?
+      next if settled?(message.reload)
 
-      attach(message, media, payload)
+      attach(message, media, payload, hd_file)
       # `MESSAGE_UPDATED` only reaches the open thread, so the conversation card in the
       # list keeps its "no content" preview for a media-only message until something else
       # touches that conversation.
@@ -44,6 +49,16 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   end
 
   private
+
+  def settled?(message)
+    Whatsapp::Session::Inbound::HdPair.settled?(message, @copy_id)
+  end
+
+  def upload_hd(message, media, payload)
+    return unless Whatsapp::Session::Inbound::HdPair.hd_copy?(message, @copy_id)
+
+    Whatsapp::Session::Inbound::MediaAttachment.upload(message, media, payload)
+  end
 
   def refusal_for(channel, media)
     return 'the inbox that issued the reference is gone' if channel.nil?
@@ -99,6 +114,9 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # buttons, only without the picture.
   def give_up(message, reason)
     Rails.logger.warn("[WHATSAPP SESSION] media unavailable for message #{message.id}: #{reason}")
+    # The other copy's file: whether the message has one is the row's own copy to say.
+    return unless @copy_id == message.source_id
+
     return spare_card(message) if message.content_attributes&.dig('imported').present? && Whatsapp::Session::HistoryMedia.readable_card?(message)
 
     # The same file can be asked for twice at once (the drain and the button), and the other
@@ -145,15 +163,22 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # ContactResolver stores the sender's LID as the contact identifier whenever it has
   # one, so rebuilding addresses the refresh to a chat the message does not live in, and
   # the provider answers that it cannot find the message.
-  def download_command(message, media, chat)
+  def download_command(media, chat)
     Whatsapp::Session::Model::Commands::MessageDownloadMedia.new(
       chat: chat.presence && Whatsapp::Session::Model::Address.from_h(chat),
-      message_id: message.source_id, ref: media.ref
+      message_id: @copy_id, ref: media.ref
     )
   end
 
-  def attach(message, media, payload)
-    Whatsapp::Session::Inbound::MediaAttachment.build(message, media, payload)
+  def attach(message, media, payload, hd_file)
+    if hd_file
+      Whatsapp::Session::Inbound::MediaAttachment.replace(message, media, hd_file)
+      message.content_attributes = message.content_attributes.merge(Whatsapp::Session::Inbound::HdPair::HD_SOURCE_ID => @copy_id)
+    else
+      Whatsapp::Session::Inbound::MediaAttachment.build(message, media, payload)
+    end
+    # The row's own copy may have given up on its file before the other one brought this.
+    message.content_attributes = message.content_attributes.except('is_unsupported') unless @copy_id == message.source_id
     # An imported file that was only waiting for its reference is a file again, and so is
     # one another ask had just given up on: two asks for the same file can overlap (the
     # drain and the button), and the one that lost must not leave the file hidden.

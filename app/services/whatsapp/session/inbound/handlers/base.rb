@@ -63,7 +63,7 @@ class Whatsapp::Session::Inbound::Handlers::Base
   def find_messages(source_id)
     return Message.none if source_id.blank?
 
-    own = inbox.messages.where(source_id: source_id).order(:id)
+    own = own_messages(source_id)
     return own unless relay_lookup?
 
     admission = group_admission
@@ -73,6 +73,19 @@ class Whatsapp::Session::Inbound::Handlers::Base
     # there, and its edits and revokes still find it.
     group = group_messages(admission, source_id)
     group.exists? ? group : own
+  end
+
+  def own_messages(source_id)
+    inbox.messages.where(source_id: kept_source_ids([source_id])).order(:id)
+  end
+
+  # The ids an event names, each as the one its message is stored under: a photo or video sent in
+  # HD arrives in a 1:1 chat under two ids and is one message (Whatsapp::Session::Inbound::HdPair).
+  # A group's are left as they are, since nothing in a 1:1 chat may say where they lead.
+  def kept_source_ids(source_ids)
+    return source_ids if payload.try(:chat)&.group?
+
+    inbound::HdPair.surviving_ids(inbox, source_ids)
   end
 
   def group_messages(admission, source_id)
