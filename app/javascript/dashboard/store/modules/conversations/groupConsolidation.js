@@ -52,6 +52,16 @@ const mergeSiblingRow = (chat, message) => {
   }
 };
 
+// The copy of the row the timeline already held goes: one stored with nothing to show has no key until
+// its content arrives (#1216). The list's preview reads the row the server sent with the chat, which is
+// this one when it was the last message.
+const dropOwnRow = (chat, message) => {
+  chat.messages = chat.messages.filter(({ id }) => id !== message.id);
+  if (chat.last_non_activity_message?.id === message.id) {
+    chat.last_non_activity_message = message;
+  }
+};
+
 // Whether the open chat's own row for a group message is to be dropped because the timeline already
 // shows a better row of it, from another replica. A worse one it replaces.
 const ownRowSuperseded = (chat, message) => {
@@ -61,7 +71,10 @@ const ownRowSuperseded = (chat, message) => {
     existing => existing.group_content_key === key && existing.id !== message.id
   );
   if (otherIndex === -1) return false;
-  if (betterGroupRow(chat.messages[otherIndex], message, chat.id)) return true;
+  if (betterGroupRow(chat.messages[otherIndex], message, chat.id)) {
+    dropOwnRow(chat, message);
+    return true;
+  }
   chat.messages.splice(otherIndex, 1);
   return false;
 };

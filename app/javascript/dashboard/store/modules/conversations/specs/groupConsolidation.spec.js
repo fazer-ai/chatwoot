@@ -163,6 +163,15 @@ describe('routeGroupMessage', () => {
 
       expect(getLastMessage(open).content).toBe('olá');
     });
+
+    it('leaves the preview on a later message', () => {
+      const later = { id: 12, content: 'depois', created_at: 9 };
+      const { open, state } = openWith({ last_non_activity_message: later });
+
+      mutations[types.ADD_MESSAGE](state, readable);
+
+      expect(getLastMessage(open).content).toBe('depois');
+    });
   });
 
   it('leaves conversations that are not consolidated alone', () => {
