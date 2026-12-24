@@ -9,7 +9,7 @@ RSpec.describe GroupMessageContent do
       winner = described_class.create!(account_id: account.id, group_contact_id: group_contact.id, source_id: '3EB0RACE', content: 'oi')
       # The first lookup misses, as it did for a delivery that read before the winner committed.
       lookups = 0
-      allow(described_class).to receive(:lock).and_wrap_original { |original| (lookups += 1) == 1 ? original.call.none : original.call }
+      allow(described_class).to(receive(:lock).and_wrap_original { |original| (lookups += 1) == 1 ? original.call.none : original.call })
 
       found = Message.transaction do
         record = described_class.for!(group_contact: group_contact, source_id: '3EB0RACE', attributes: { content: 'oi' })

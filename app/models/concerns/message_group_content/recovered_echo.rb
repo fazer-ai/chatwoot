@@ -7,7 +7,7 @@ module MessageGroupContent::RecoveredEcho
 
   included do
     before_update :join_recovered_echo, if: :recovered_echo?
-    after_update_commit :show_failed_echoes, if: -> { saved_change_to_source_id? && group_shared? }
+    after_update_commit :show_failed_echoes, if: -> { saved_change_to_source_id? && source_id.present? && group_shared? }
   end
 
   private
@@ -30,7 +30,7 @@ module MessageGroupContent::RecoveredEcho
   # The text is the record's, unless what made this row readable is an edit the record does not have.
   def take_recovered_edit(record)
     return mark_group_edit(record) if record.previously_new_record?
-    return if record.edited? && (record.edited_at.nil? || edited_at.to_i <= record.edited_at)
+    return if record.edited? && (record.edited_at.nil? || stale_group_edit?(record))
 
     record.update!(own_group_text.merge(edited_at: edited_at, previous_content: record.previous_content || record.content || ''))
     note_group_text_change(record)
@@ -45,11 +45,13 @@ module MessageGroupContent::RecoveredEcho
     association(:attachments).reset
   end
 
-  # The echoes whose own download failed before this reply was confirmed: its file is theirs now.
+  # The echoes whose own download failed before this reply was confirmed, whether or not the row had joined
+  # the record by then: its file is theirs now.
   def show_failed_echoes
     return if attachments.none?
 
-    Message.where(conversation_id: conversation.contact.conversations.select(:id), source_id: source_id, group_message_content_id: nil)
+    Message.where(conversation_id: conversation.contact.conversations.select(:id), source_id: source_id,
+                  group_message_content_id: [nil, group_message_content_id])
            .where.not(id: id).select(&:failed_echo?).each do |row|
       row.with_lock { row.update!(content_attributes: row.content_attributes.to_h.except('is_unsupported')) if row.failed_echo? }
     end
@@ -60,6 +62,6 @@ module MessageGroupContent::RecoveredEcho
   # Not one still waiting for its message, whose own delivery completes it (Inbound::MessageWriter#reconcile).
   def failed_echo?
     attributes = content_attributes.to_h
-    account_echo? && !group_shared? && attributes['is_unsupported'].present? && attributes['unsupported_reason'].blank?
+    account_echo? && attributes['is_unsupported'].present? && attributes['unsupported_reason'].blank?
   end
 end

@@ -217,7 +217,7 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   def write_group_content_change
     record = group_message_content
     record.with_lock do
-      next keep_group_deletion if already_deleted?(record)
+      next keep_group_deletion if record.revoke_flags.key?('deleted')
       next keep_newer_group_edit(record) if stale_group_edit?(record)
 
       record.update!(SHARED_COLUMNS.index_with { |column| will_save_change_to_attribute?(column) ? self[column] : record.public_send(column) }
@@ -232,13 +232,8 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     @group_text_change = record.saved_changes.slice(*SHARED_COLUMNS) if record.saved_changes?
   end
 
-  # Deleted by the account before this change, in whichever replica: the record is asked, since the row may
-  # not have been told yet.
-  def already_deleted?(record)
-    !@group_revoke.to_h.key?('deleted') && record.revoke_flags.key?('deleted')
-  end
-
-  # An edit that arrives after the deletion does not bring the message back.
+  # The account deleted the message before this change, in whichever replica: an edit that arrives late does
+  # not bring it back. The record is asked, since this row may not have been told yet.
   def keep_group_deletion
     restore_attributes(%w[content processed_message_content])
     self.content_attributes = with_revoke_flags(content_attributes.to_h, 'deleted' => true)
