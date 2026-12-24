@@ -389,6 +389,104 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
       expect { receive_message(sent.last) }.not_to have_enqueued_job(Messages::DeleteOnChannelJob)
     end
 
+    context "when Redis fails as the #{standard_first ? 'HD' : 'standard'} copy joins a photo sent from the phone" do
+      let(:sent) do
+        copies = [standard_copy, hd_copy].map { |copy| copy.with(from_me: true, sender: nil) }
+        standard_first ? copies : copies.reverse
+      end
+
+      before { deliver(sent.first) }
+
+      def delete_as_agent
+        message = inbox.messages.sole
+        message.update!(content: 'deleted', content_attributes: { deleted: true })
+        Messages::DeleteOnChannelJob.perform_now(message.id)
+      end
+
+      def fail_once(receiver, method, error, *)
+        down = true
+        allow(receiver).to receive(method).and_call_original
+        allow(receiver).to receive(method).with(*).and_wrap_original do |original, *given, **options|
+          next original.call(*given, **options) unless down
+
+          down = false
+          raise error
+        end
+      end
+
+      def lose_redis_then_redeliver(error)
+        expect { receive_message(sent.last) }.to raise_error(error)
+        # A lock Redis was gone for runs out on its own.
+        Redis::Alfred.delete(Whatsapp::Session::Inbound::Locks.message_key(inbox, sent.last.id))
+        receive_message(sent.last)
+        perform_enqueued_jobs(only: Messages::DeleteOnChannelJob)
+      end
+
+      def revoked
+        backend.commands_of('message.revoke').map(&:target_id)
+      end
+
+      it 'takes the copy back when the event comes again, and only it' do
+        delete_as_agent
+        fail_once(Redis::Alfred, :expire, Redis::CannotConnectError, /HD_PAIR/, anything)
+        lose_redis_then_redeliver(Redis::CannotConnectError)
+
+        expect(revoked).to eq(sent.map(&:id))
+        expect { receive_message(sent.last) }.not_to have_enqueued_job(Messages::DeleteOnChannelJob)
+      end
+
+      it 'takes the copy back when what failed was queueing the deletion' do
+        delete_as_agent
+        fail_once(Messages::DeleteOnChannelJob, :perform_later, RedisClient::CannotConnectError, inbox.messages.sole.id)
+        lose_redis_then_redeliver(RedisClient::CannotConnectError)
+
+        expect(revoked).to eq(sent.map(&:id))
+      end
+
+      it 'takes the copy back once when the deletion was already queued' do
+        delete_as_agent
+        fail_once(Redis::Alfred, :delete_if_equals, Redis::CannotConnectError, /MESSAGE_SOURCE_KEY/, anything)
+        lose_redis_then_redeliver(Redis::CannotConnectError)
+
+        expect(revoked).to eq(sent.map(&:id))
+      end
+
+      it 'takes the copy back when the agent deletes the photo while the copy joins' do
+        message = inbox.messages.sole
+        allow(Redis::Alfred).to receive(:expire).and_wrap_original do |original, key, ttl|
+          Message.find(message.id).update!(content: 'deleted', content_attributes: { deleted: true }) if key.include?('HD_PAIR')
+          original.call(key, ttl)
+        end
+
+        receive_message(sent.last)
+        perform_enqueued_jobs(only: Messages::DeleteOnChannelJob)
+
+        expect(revoked).to eq(sent.map(&:id))
+      end
+
+      it 'forgets what was taken back after as long as the pair itself' do
+        delete_as_agent
+
+        key = Whatsapp::Session::Inbound::HdPair.copies_key(inbox, sent.first.id)
+        expect(Redis::Alfred.ttl(key)).to be_within(60).of(30.days.to_i)
+      end
+
+      it 'takes nothing back from a photo the agent did not delete' do
+        fail_once(Redis::Alfred, :expire, Redis::CannotConnectError, /HD_PAIR/, anything)
+        lose_redis_then_redeliver(Redis::CannotConnectError)
+
+        expect(revoked).to be_empty
+      end
+    end
+
+    it "takes back nothing the contact sent when the #{standard_first ? 'HD' : 'standard'} copy of a photo the agent deleted arrives" do
+      copies = standard_first ? [standard_copy, hd_copy] : [hd_copy, standard_copy]
+      deliver(copies.first)
+      inbox.messages.sole.update!(content: 'deleted', content_attributes: { deleted: true })
+
+      expect { receive_message(copies.last) }.not_to have_enqueued_job(Messages::DeleteOnChannelJob)
+    end
+
     it "moves a photo sent from the phone forward on a receipt for the #{standard_first ? 'HD' : 'standard'} copy that was not kept" do
       sent = [standard_copy, hd_copy].map { |copy| copy.with(from_me: true, sender: nil) }
       sent.reverse! unless standard_first
