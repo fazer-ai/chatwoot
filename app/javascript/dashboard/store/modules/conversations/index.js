@@ -160,7 +160,11 @@ export const mutations = {
     }
   },
   [types.SET_ALL_ATTACHMENTS](_state, { id, data }) {
-    _state.attachments[id] = [...data];
+    // The gallery opened from a bubble goes from the oldest file to the newest, where a file that arrives
+    // is added. The endpoint answers the newest first.
+    _state.attachments[id] = [...data].sort(
+      (a, b) => (a.created_at || 0) - (b.created_at || 0)
+    );
   },
   [types.SET_MISSING_MESSAGES](_state, { id, data }) {
     const [chat] = _state.allConversations.filter(c => c.id === id);

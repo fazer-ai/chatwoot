@@ -154,6 +154,29 @@ RSpec.describe 'WhatsApp group shared media', type: :request do
     expect(in_contact(admin)['payload'].pluck('message_id')).to eq([photo[1].id])
   end
 
+  # What the dashboard asks for when a file of the media tab is opened in its conversation.
+  it 'leads to the message in the conversation, consolidated or not' do
+    photo = shared_photo('PIC')
+    sent = sent_photo('SENT')
+    message(replica_x, 'LAST')
+
+    { agent_y => [replica_y, 1], admin => [replica_x, 0] }.each do |user, (conversation, index)|
+      [photo, sent].each do |rows|
+        page = files_of("conversations/#{conversation.display_id}/messages", user,
+                        consolidated: true, after: rows[index].id, before: MessageFinder::MESSAGE_ID_MAX + 1)['payload']
+        expect(page.first['id']).to eq(rows[index].id)
+        expect(page.first['attachments'].pluck('message_id')).to eq([rows[index].id])
+      end
+    end
+  end
+
+  it 'lists the files of an ordinary conversation from the newest, as a group' do
+    ordinary = create(:conversation, account: account)
+    files = [2, 1].map { |hours| attach(create(:message, account: account, conversation: ordinary, created_at: hours.hours.ago)) }
+
+    expect(in_conversation(ordinary, admin)['payload'].pluck('id')).to eq(files.reverse.map(&:id))
+  end
+
   it 'counts and pages the files wherever each is stored' do
     stub_const('Api::V1::Accounts::ConversationsController::ATTACHMENT_RESULTS_PER_PAGE', 2)
     rows = %w[A B C].map.with_index do |source_id, index|

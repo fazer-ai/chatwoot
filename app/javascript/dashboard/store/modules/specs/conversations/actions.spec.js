@@ -169,6 +169,33 @@ describe('#actions', () => {
     );
   });
 
+  describe('#fetchPreviousMessages to jump to a message', () => {
+    const request = async params => {
+      const state = { allConversations: [{ id: 42, messages: [] }] };
+      axios.get.mockResolvedValue({ data: { meta: {}, payload: [] } });
+      await actions.fetchPreviousMessages(
+        { commit, dispatch, state },
+        { conversationId: 42, ...params }
+      );
+      return axios.get.mock.calls.at(-1)[1].params;
+    };
+
+    it('asks for everything from the message on, itself included', async () => {
+      expect(await request({ after: 70 })).toMatchObject({
+        after: 70,
+        before: 2147483648,
+      });
+    });
+
+    it('keeps the cursor it is given, and none for the newest page', async () => {
+      expect(await request({ after: 70, before: 90 })).toMatchObject({
+        after: 70,
+        before: 90,
+      });
+      expect(await request({})).toEqual({ before: undefined });
+    });
+  });
+
   describe('#getConversation', () => {
     it('sends correct actions if API is success', async () => {
       axios.get.mockResolvedValue({
