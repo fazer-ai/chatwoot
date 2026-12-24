@@ -17,6 +17,6 @@ json.sent_via_inbox_id message.sent_via_inbox_id if message.sent_via_inbox_id
 # Named here because an agent's inbox list holds only their own inboxes.
 json.sent_via_inbox_name message.sent_via_inbox&.name if message.sent_via_inbox_id
 json.sender local_assigns[:sender_data] || message.sender.push_event_data if message.sender
-json.attachments message.attachments.map(&:push_event_data) if message.attachments.present?
+json.attachments message.attachments_event_data if message.attachments.present?
 
 json.set! :call, message.call.push_event_data if message.content_type == 'voice_call' && message.respond_to?(:call) && message.call.present?

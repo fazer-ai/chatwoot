@@ -33,6 +33,11 @@ module ConversationGroupReplica
     Thread.current[ECHO_OPENED] = previous
   end
 
+  # A group message's file is stored on one replica's row and is the file of them all.
+  def attachments
+    group_type_group? ? Attachment.shown_in(Conversation.where(id: id)) : super
+  end
+
   def opened_by_account_echo?
     additional_attributes.to_h[ECHO_OPENED] == true
   end
