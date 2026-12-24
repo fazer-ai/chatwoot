@@ -8,6 +8,10 @@ import { mutations } from '..';
 import actions from '../actions';
 import MessageApi from '../../../../api/inbox/message';
 import types from '../../../mutation-types';
+import {
+  filterDuplicateSourceMessages,
+  getLastMessage,
+} from 'dashboard/helper/conversationHelper';
 
 vi.mock('dashboard/api/inbox/conversation', () => ({
   default: { getConsolidatedGroupReplicas: vi.fn() },
@@ -99,6 +103,67 @@ describe('routeGroupMessage', () => {
       expect(open.messages.map(m => m.id)).toEqual([7]);
     }
   );
+
+  // The number open on screen could not read the message at first (#1216). `created_at` puts its row
+  // before the author's (written on the phone) or after it (sent from the dashboard).
+  describe.each([
+    ['written on the phone', 5],
+    ['sent from the dashboard', 1],
+  ])('a message of another number %s, readable late', (_, sentAt) => {
+    const authored = {
+      id: 7,
+      conversation_id: 11,
+      source_id: 'M1',
+      group_content_key: 'g1',
+      content: 'olá',
+      content_attributes: {},
+      created_at: sentAt,
+    };
+    const unreadable = {
+      id: 9,
+      conversation_id: 10,
+      source_id: 'M1',
+      content: null,
+      content_attributes: { account_author_inbox_id: 3, is_unsupported: true },
+      created_at: 3,
+    };
+    const readable = {
+      ...unreadable,
+      group_content_key: 'g1',
+      content: 'olá',
+      content_attributes: { account_author_inbox_id: 3 },
+    };
+    const openWith = extra => {
+      const open = chat(10, {
+        consolidatedReplicaIds: [10, 11],
+        messages: [authored, unreadable].sort(
+          (a, b) => a.created_at - b.created_at
+        ),
+        ...extra,
+      });
+      return { open, state: { allConversations: [open], selectedChatId: 10 } };
+    };
+
+    it('leaves the author row alone on screen', () => {
+      const { open, state } = openWith();
+
+      mutations[types.ADD_MESSAGE](state, readable);
+
+      const shown = filterDuplicateSourceMessages(open.messages);
+      expect(open.messages.map(m => m.id)).toEqual([7]);
+      expect(shown.map(m => m.content)).toEqual(['olá']);
+    });
+
+    it('shows its text in the preview of a list loaded before that', () => {
+      const { open, state } = openWith({
+        last_non_activity_message: unreadable,
+      });
+
+      mutations[types.ADD_MESSAGE](state, readable);
+
+      expect(getLastMessage(open).content).toBe('olá');
+    });
+  });
 
   it('leaves conversations that are not consolidated alone', () => {
     const open = chat(10);
