@@ -8,7 +8,7 @@ class Api::V1::Accounts::Contacts::AttachmentsController < Api::V1::Accounts::Co
       Current.account
     ).perform
 
-    @attachments = Attachment.where(message_id: Message.where(conversation_id: conversations).select(:id))
+    @attachments = Attachment.shown_in(conversations)
                              .includes({ file_attachment: :blob }, message: [:conversation, :inbox, { sender: { avatar_attachment: :blob } }])
                              .order(created_at: :desc)
                              .page(params[:page])

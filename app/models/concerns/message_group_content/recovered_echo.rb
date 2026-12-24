@@ -7,7 +7,7 @@ module MessageGroupContent::RecoveredEcho
 
   included do
     before_update :join_recovered_echo, if: :recovered_echo?
-    after_update_commit :show_failed_echoes, if: -> { saved_change_to_source_id? && source_id.present? && group_shared? }
+    after_update_commit :show_failed_downloads, if: -> { saved_change_to_source_id? && source_id.present? && group_shared? }
   end
 
   private
@@ -45,23 +45,26 @@ module MessageGroupContent::RecoveredEcho
     association(:attachments).reset
   end
 
-  # The echoes whose own download failed before this reply was confirmed, whether or not the row had joined
-  # the record by then: its file is theirs now.
-  def show_failed_echoes
+  # The rows whose own download failed before this one had the file, whether or not they had joined the
+  # record by then: the file is theirs now.
+  def show_failed_downloads
     return if attachments.none?
 
     Message.where(conversation_id: conversation.contact.conversations.select(:id), source_id: source_id,
                   group_message_content_id: [nil, group_message_content_id])
-           .where.not(id: id).select(&:failed_echo?).each do |row|
-      row.with_lock { row.update!(content_attributes: row.content_attributes.to_h.except('is_unsupported')) if row.failed_echo? }
+           .where.not(id: id).select(&:failed_download?).each do |row|
+      row.with_lock { row.update!(content_attributes: row.content_attributes.to_h.except('is_unsupported')) if row.failed_download? }
     end
   end
 
   public
 
-  # Not one still waiting for its message, whose own delivery completes it (Inbound::MessageWriter#reconcile).
-  def failed_echo?
+  # A row of the group whose own download gave up. Not one that never had a file to fetch, nor one still
+  # waiting for its message, whose own delivery completes it (Inbound::MessageWriter#reconcile).
+  def failed_download?
     attributes = content_attributes.to_h
-    account_echo? && attributes['is_unsupported'].present? && attributes['unsupported_reason'].blank?
+    return false unless (group_shared? || account_echo?) && attributes['is_unsupported'].present?
+
+    attributes.values_at('unsupported_reason', 'is_masked', 'is_view_once').none?(&:present?)
   end
 end

@@ -338,6 +338,27 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
 
   public
 
+  # This row has just got the message's file: the other rows show it too, open conversations included.
+  def show_group_file
+    rows = GroupMessageContent.locked_rows(group_message_content_id, except: id).reject(&:failed_download?)
+    show_failed_downloads
+    rows.each(&:announce_group_file)
+  end
+
+  def announce_group_file
+    # The dashboard drops an update that is not newer than the row it holds.
+    update_columns(updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+    Rails.configuration.dispatcher.dispatch(Events::Types::MESSAGE_UPDATED, Time.zone.now, message: self, previous_changes: {})
+    Whatsapp::Session::Inbound::ChatList.refresh(conversation)
+  end
+
+  # Whether another replica already stored the file of this message, which is not saved yet.
+  def group_file_stored?
+    return false unless group_message?
+
+    GroupMessageContent.where(group_contact_id: conversation.contact_id, source_id: source_id).where.not(attachments_message_id: nil).exists?
+  end
+
   # Whether another row's change to the message, its revoke's `flags` included, changed this one. The
   # record's edit is read under this row's lock, not handed over: of two changes spread at once, the one
   # that writes last must not write what it read before the other. Only a new text takes an edit's marks
