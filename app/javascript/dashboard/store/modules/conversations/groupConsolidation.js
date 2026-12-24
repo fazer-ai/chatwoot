@@ -142,6 +142,25 @@ export const refreshReplicaSnapshots = (state, conversation) => {
   });
 };
 
+// A consolidated timeline's rows by time, after `page` was merged into it. The merge puts a page in
+// front of the rows held, which is its place only when the page holds nothing newer than them, and
+// another replica's rows can be (#1196). Rows of the same second keep the server's order.
+const orderTimeline = (chat, page) => {
+  const [oldest] = page;
+  const position = new Map(page.map((message, index) => [message.id, index]));
+  const positionOf = message => position.get(message.id) ?? page.length;
+  // Before the first page the chat holds the opened replica's last message, from the conversation
+  // list, and what arrived meanwhile. A row older than that page is left to the paging back: as the
+  // first row it would be the cursor of the next page, which would skip the rows in between.
+  const awaitsPaging = message =>
+    chat.dataFetched === undefined && message.created_at < oldest?.created_at;
+  return chat.messages
+    .filter(message => !awaitsPaging(message))
+    .sort(
+      (a, b) => a.created_at - b.created_at || positionOf(a) - positionOf(b)
+    );
+};
+
 const sameIds = (a, b) =>
   a.length === b.length && a.every(id => b.includes(id));
 
@@ -175,14 +194,14 @@ export const groupMutations = {
     chat.allMessagesLoaded = false;
     chat.groupTimelineStale = false;
   },
-  SET_GROUP_TIMELINE_LOADED(state, { id, consolidated }) {
+  SET_GROUP_TIMELINE_LOADED(state, { id, consolidated, page = [] }) {
     const chat = state.allConversations.find(c => c.id === id);
     if (!chat) return;
     chat.messagesConsolidated = consolidated;
     // The page the server answered shows each group message once, but the row the list carried as the
     // chat's last message may be another row of one of them.
     if (consolidated)
-      chat.messages = dedupeGroupMessages(chat.messages, chat.id);
+      chat.messages = dedupeGroupMessages(orderTimeline(chat, page), chat.id);
   },
 };
 
