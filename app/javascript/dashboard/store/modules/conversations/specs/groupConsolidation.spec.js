@@ -69,6 +69,35 @@ describe('routeGroupMessage', () => {
     expect(routeGroupMessage(state, echo)).toBe(true);
   });
 
+  it.each([
+    ['the replica that answered', 11],
+    ['the replica that heard the echo', 10],
+  ])(
+    'joins a reply and its echo into one row when the reply is confirmed, seen from %s',
+    (_, openId) => {
+      const reply = { id: 7, conversation_id: 11, content_attributes: {} };
+      const echo = {
+        id: 9,
+        conversation_id: 10,
+        group_content_key: 'g1',
+        content_attributes: { account_author_inbox_id: 3 },
+      };
+      const open = chat(openId, {
+        consolidatedReplicaIds: [10, 11],
+        messages: [reply, echo],
+      });
+      const state = { allConversations: [open], selectedChatId: openId };
+
+      mutations[types.ADD_MESSAGE](state, {
+        ...reply,
+        updated_at: '2026-12-24T00:00:00Z',
+        group_content_key: 'g1',
+      });
+
+      expect(open.messages.map(m => m.id)).toEqual([7]);
+    }
+  );
+
   it('leaves conversations that are not consolidated alone', () => {
     const open = chat(10);
     const state = { allConversations: [open], selectedChatId: 10 };
