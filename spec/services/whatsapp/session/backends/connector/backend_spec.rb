@@ -292,6 +292,12 @@ RSpec.describe Whatsapp::Session::Backends::Connector::Backend do
     expect(result.message_id).to eq('3EB0AAAA')
   end
 
+  it 'deletes a message under an idempotency key, so the same deletion asked for again is not sent twice' do
+    expect(client).to receive(:call).with(anything, idempotency_key: 'revoke:3EB0AAAA').and_return({})
+
+    backend.revoke_message(model::Commands::MessageRevoke.new(target_id: '3EB0AAAA', to: model::Address.phone('5541999990000')))
+  end
+
   # The connector records a group creation before asking WhatsApp, and a retry under the same key collects the
   # group the first attempt made. Retried under a fresh key it makes a second group.
   describe 'a group creation' do
