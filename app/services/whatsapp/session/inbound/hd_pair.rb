@@ -165,10 +165,21 @@ class Whatsapp::Session::Inbound::HdPair
   end
 
   def settle_into(row)
+    name_standard_copy(row) unless message.hd_copy?
     record_joined(row)
     complete(row) unless message.hd_copy?
     request_file(row)
     row
+  end
+
+  # The row this standard copy joins holds the HD one, and an old one, or one the Baileys provider filed,
+  # does not say of which standard copy. Unnamed, the standard file would pass for the HD one and take its place.
+  def name_standard_copy(row)
+    return if row.content_attributes.to_h[PARENT_ID].present?
+
+    row.with_lock do
+      row.update_columns(content_attributes: row.content_attributes.merge(PARENT_ID => message.id)) # rubocop:disable Rails/SkipsModelValidations
+    end
   end
 
   def point_to(source_id, from:)
