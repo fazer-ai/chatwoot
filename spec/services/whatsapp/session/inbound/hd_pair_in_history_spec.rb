@@ -155,6 +155,39 @@ RSpec.describe Whatsapp::Session::Inbound::HdPair do
     expect([inbox_x, inbox_y].map { |inbox| rows(inbox).sole.is_unsupported }).to all(be_blank)
   end
 
+  it 'keeps the caption one inbox imports on a photo another received in HD without it' do
+    captioned = standard.with(content: standard.content.with(caption: 'olha isso'))
+    deliver(channel_y, hd)
+
+    told = updates { import_and_drain(channel_x, captioned) }
+
+    expect([inbox_x, inbox_y].map { |inbox| rows(inbox).sole.content }).to all(eq('olha isso'))
+    expect([shown(inbox_x), shown(inbox_y)]).to all(eq([['file of 3EB0SDHD']]))
+    expect(told).to include(rows(inbox_y).sole.id)
+  end
+
+  describe 'an HD file the history brought while the operator kept the files off' do
+    before do
+      channel_x.update!(provider_config: channel_x.provider_config.merge('history_media_fetch' => false))
+      deliver(channel_x, standard)
+      import(channel_x, hd)
+    end
+
+    it 'comes when the option is turned on' do
+      channel_x.update!(provider_config: channel_x.provider_config.merge('history_media_fetch' => true))
+      Whatsapp::Session::HistoryMedia.requeue(channel_x.reload.inbox)
+      drain
+
+      expect(shown(inbox_x)).to eq([['file of 3EB0SDHD']])
+    end
+
+    it "comes when the conversation's files are asked for" do
+      Whatsapp::Session::ConversationHistoryMediaJob.perform_now(rows(inbox_x).sole.conversation)
+
+      expect(shown(inbox_x)).to eq([['file of 3EB0SDHD']])
+    end
+  end
+
   it 'gives the HD file one inbox imports to the one that already shows the standard one' do
     import_and_drain(channel_x, standard)
     import_and_drain(channel_y, hd)

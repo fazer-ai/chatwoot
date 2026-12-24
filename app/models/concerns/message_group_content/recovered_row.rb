@@ -25,6 +25,7 @@ module MessageGroupContent::RecoveredRow
     flags = record.revoke_flags
     self.group_message_content = record
     take_recovered_edit(record) if is_edited && !flags.key?('deleted')
+    give_missing_text(record, own_group_text)
     follow_group_state(record, flags)
     MessageGroupContent::SHARED_COLUMNS.each { |column| self[column] = nil }
     share_recovered_file(record)
