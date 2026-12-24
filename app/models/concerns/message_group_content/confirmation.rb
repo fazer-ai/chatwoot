@@ -15,18 +15,38 @@ module MessageGroupContent::Confirmation
   private
 
   def confirmed_in_group?
-    outgoing? && will_save_change_to_source_id? && source_id_in_database.blank? && group_message?
+    will_save_change_to_source_id? && source_id_in_database.blank? && group_message?
   end
 
-  # A reply sent again (Retry clears its id) still points at the content of the id that failed, which it
-  # leaves first, taking its text and its file along.
   def join_group_content
-    leave_group_content if group_shared?
+    leave_failed_send if group_shared?
     record = GroupMessageContent.for!(group_contact: conversation.contact, source_id: source_id, attributes: own_group_text)
     self.group_message_content = record
     record.previously_new_record? ? mark_group_edit(record) : join_echo(record)
     MessageGroupContent::SHARED_COLUMNS.each { |column| self[column] = nil }
     claim_sent_file(record)
+  end
+
+  # A reply sent again (Retry clears its id) still points at the content of the id that failed. It takes
+  # its text and its file along, and a replica that did get the failed one keeps a copy of the file, on
+  # the same blob.
+  def leave_failed_send
+    record = group_message_content
+    record.with_lock do
+      next unless record.attachments_message_id == id
+
+      heir = record.messages.where.not(id: id).order(:id).first
+      record.update!(attachments_message_id: heir&.id)
+      Attachment.where(message_id: id).find_each { |file| copy_file(file, heir) } if heir
+    end
+    leave_group_content
+  end
+
+  def copy_file(file, message)
+    copy = file.dup
+    copy.message = message
+    copy.file.attach(file.file.blob) if file.file.attached?
+    copy.save!
   end
 
   # The echo came first. The sender's text replaces the echo's, which is only WhatsApp's rendering of it,

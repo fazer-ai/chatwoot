@@ -136,7 +136,14 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   # What the other replicas already know about the message, for a row that joins them: that it was
   # edited, and that it was revoked.
   def follow_group_state(record, flags)
-    self.content_attributes = content_attributes.to_h.merge(record.edit_marks, flags)
+    self.content_attributes = with_revoke_flags(content_attributes.to_h.merge(record.edit_marks), flags)
+  end
+
+  # A message the account deleted is not also one its contact deleted: the inboxes that did not delete it
+  # hear the same revoke from WhatsApp as somebody else's.
+  def with_revoke_flags(attributes, flags)
+    attributes = attributes.merge(flags)
+    attributes['deleted'].present? ? attributes.except('deleted_by_contact') : attributes
   end
 
   # The first row to carry the file holds it for every replica. A row created with a file the
@@ -195,7 +202,7 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   # deletion that arrives from WhatsApp (no person acting) is the message's, like an edit, and so is one
   # of the account's own message, which is revoked on WhatsApp (Messages::DeleteOnChannelJob).
   def deleted_here?
-    Current.user.present? && content_attributes.to_h['deleted'].present? && !(outgoing? && source_id.present?)
+    Current.user.present? && content_attributes.to_h['deleted'].present? && (incoming? || source_id.blank?)
   end
 
   # The message's new text: the record takes it, and the other rows announce it. An edit is ordered
@@ -208,7 +215,7 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
 
       record.update!(SHARED_COLUMNS.index_with { |column| will_save_change_to_attribute?(column) ? self[column] : record.public_send(column) }
                                    .merge(group_edit_watermark(record)))
-      self.previous_content = record.previous_content if is_edited && record.previous_content
+      self.previous_content = record.previous_content if is_edited && record.previous_content.present?
     end
     note_group_text_change(record)
   end
@@ -286,23 +293,27 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   def note_group_revoke
     return if deleted_here? || !will_save_change_to_content_attributes?
 
-    before, after = content_attributes_change_to_be_saved.map(&:to_h)
-    flags = after.slice(*REVOKE_FLAGS).select { |flag, value| value.present? && before[flag].blank? }
+    self.content_attributes = with_revoke_flags(content_attributes.to_h, {})
+    flags = new_revoke_flags
     @group_revoke = flags if flags.any?
+  end
+
+  def new_revoke_flags
+    before, after = (content_attributes_change_to_be_saved || [{}, {}]).map(&:to_h)
+    after.slice(*REVOKE_FLAGS).select { |flag, value| value.present? && before[flag].blank? }
   end
 
   # Tells every other row what changed in the message. Written without callbacks, because a row's own
   # would spread it again, and announced once per row.
   #
-  # The rows are listed, and the record read, under the record's lock: a row joining at the same time
-  # either is listed here or finds this row's change already committed.
+  # The rows are listed under the record's lock: a row joining at the same time either is listed here or
+  # finds this row's change already committed.
   def spread_group_change
     changes = @group_text_change
     flags = @group_revoke || {}
     @group_text_change = @group_revoke = nil
-    record, siblings = GroupMessageContent.lock_with_rows(group_message_content_id, except: id)
-    siblings.each do |sibling|
-      next unless sibling.take_group_change(record.edit_marks, flags) || changes
+    GroupMessageContent.locked_rows(group_message_content_id, except: id).each do |sibling|
+      next unless sibling.take_group_change(flags, text_changed: changes.present?) || changes
 
       # Only what the record changed: the rest of this row's changes (its attributes, its replies) is
       # about this replica, and the other rows' agents may not see this inbox.
@@ -313,11 +324,17 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
 
   public
 
-  # Whether another row's change to the message (`marks` of its edit, `flags` of its revoke) changed
-  # this one.
-  def take_group_change(marks, flags)
+  # Whether another row's change to the message, its revoke's `flags` included, changed this one. The
+  # record's edit is read under this row's lock, not handed over: of two changes spread at once, the one
+  # that writes last must not write what it read before the other. Only a new text takes an edit's marks
+  # away, since the record of a message edited before it moved to replicas does not know of the edit.
+  def take_group_change(flags, text_changed:)
     with_lock do
-      attributes = content_attributes.to_h.except(*EDIT_MARKS).merge(marks, flags)
+      next false unless group_shared?
+
+      kept = content_attributes.to_h
+      kept = kept.except(*EDIT_MARKS) if text_changed
+      attributes = with_revoke_flags(kept.merge(group_message_content.edit_marks), flags)
       next false if attributes == content_attributes.to_h
 
       update_columns(content_attributes: attributes, updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations

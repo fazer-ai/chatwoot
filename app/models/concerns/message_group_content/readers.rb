@@ -43,7 +43,11 @@ module MessageGroupContent::Readers
     super
   end
 
+  # Every save derives it from the text the row read, which another replica may have changed since: with
+  # no new text of this row's own, the record's stays.
   def processed_message_content=(value)
+    return if shared_text? && !attribute_changed?('content')
+
     align_with_group_text('processed_message_content')
     super
   end

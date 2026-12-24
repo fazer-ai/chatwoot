@@ -49,12 +49,9 @@ class GroupMessageContent < ApplicationRecord
     lock.find_by!(key)
   end
 
-  # The record as committed and the rows pointing at it, but `except`, read under its lock.
-  def self.lock_with_rows(id, except:)
-    transaction do
-      record = lock.find_by(id: id)
-      [record, record ? record.messages.where.not(id: except).order(:id).to_a : []]
-    end
+  # The rows pointing at the record, but `except`, read under its lock.
+  def self.locked_rows(id, except:)
+    transaction { lock.find_by(id: id)&.messages&.where&.not(id: except).to_a }
   end
 
   # An edit always leaves the text before it (MessageGroupContent#group_edit_watermark).
