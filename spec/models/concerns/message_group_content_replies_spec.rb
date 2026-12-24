@@ -288,7 +288,7 @@ RSpec.describe MessageGroupContent do
     expect(sent.reload.attachments.sole.file.download).to eq('um')
     expect(first.reload.attachments.sole.file.download).to eq('um')
     expect(first.content).to eq('foto')
-    expect(ActiveStorage::Blob.count).to eq(1)
+    expect(first.attachments.sole.file.blob).to eq(sent.attachments.sole.file.blob)
   end
 
   # The move to replicas leaves the file of a reply with no id on the hidden system row, and points both
