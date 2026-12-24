@@ -4,6 +4,8 @@
 #
 #  id                        :bigint           not null, primary key
 #  content                   :text
+#  edited_at                 :bigint
+#  previous_content          :text
 #  processed_message_content :text
 #  created_at                :datetime         not null
 #  updated_at                :datetime         not null
@@ -34,14 +36,34 @@ class GroupMessageContent < ApplicationRecord
   # thread's page preloads it (MessageFinder).
   belongs_to :attachments_message, class_name: 'Message', optional: true
 
-  # The record for this group message, created by the first replica to store it. Concurrent
-  # deliveries of the same message through two inboxes race on the unique index, and the loser reads
-  # the winner's record. The insert runs in a savepoint: it runs inside the message's save, and a
-  # failed statement would otherwise abort that whole transaction.
+  # The record for this group message, created by the first replica to store it, and locked until the
+  # caller's transaction ends, so that a row joining it and a change being spread to its rows
+  # (MessageGroupContent#spread_group_change) never miss each other, and the last row leaving it cannot
+  # remove it meanwhile. Concurrent deliveries of the same message through two inboxes race on the
+  # unique index, and the loser reads the winner's record. The insert runs in a savepoint: it runs
+  # inside the message's save, and a failed statement would otherwise abort that whole transaction.
   def self.for!(group_contact:, source_id:, attributes:)
     key = { group_contact_id: group_contact.id, source_id: source_id }
-    find_by(key) || transaction(requires_new: true) { create!(account_id: group_contact.account_id, **key, **attributes) }
+    lock.find_by(key) || transaction(requires_new: true) { create!(account_id: group_contact.account_id, **key, **attributes) }
   rescue ActiveRecord::RecordNotUnique
-    find_by!(key)
+    lock.find_by!(key)
+  end
+
+  # The rows pointing at the record, but `except`, read under its lock.
+  def self.locked_rows(id, except:)
+    transaction { lock.find_by(id: id)&.messages&.where&.not(id: except).to_a }
+  end
+
+  # An edit always leaves the text before it (MessageGroupContent#group_edit_watermark).
+  def edited? = edited_at.present? || !previous_content.nil?
+
+  # What a row says about the message's edit.
+  def edit_marks
+    edited? ? { 'is_edited' => true, 'previous_content' => previous_content, 'edited_at' => edited_at }.compact : {}
+  end
+
+  # What the rows say about the message's revoke.
+  def revoke_flags
+    messages.reload.map { |row| row.content_attributes.to_h.slice(*MessageGroupContent::REVOKE_FLAGS).compact_blank }.reduce({}, :merge)
   end
 end

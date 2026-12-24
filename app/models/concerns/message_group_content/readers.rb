@@ -43,7 +43,11 @@ module MessageGroupContent::Readers
     super
   end
 
+  # Every save derives it from the text the row read, which another replica may have changed since: with
+  # no new text of this row's own, the record's stays.
   def processed_message_content=(value)
+    return if shared_text? && !attribute_changed?('content')
+
     align_with_group_text('processed_message_content')
     super
   end
@@ -75,6 +79,11 @@ module MessageGroupContent::Readers
 
   def execute_message_template_hooks
     super unless account_echo?
+  end
+
+  # Joining the group's shared content empties the row's own text column, which is not an edit.
+  def edited_in_place?
+    super && !(group_shared? && previous_changes.key?('source_id'))
   end
 
   def shared_text?

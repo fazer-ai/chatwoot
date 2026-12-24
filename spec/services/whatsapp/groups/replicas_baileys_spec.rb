@@ -108,6 +108,48 @@ describe Whatsapp::Groups::Replicas do
       expect(GroupMessageContent.where(source_id: 'PIC1')).to be_empty
     end
 
+    # A Baileys send reserves its id, so the phone's own echo confirms a reply whose response was lost.
+    it 'stores a reply once, edited once, whichever of its own echo and the other number\'s comes first' do
+      deliver(inbox_x, group_message('M0'))
+      deliver(inbox_y, group_message('M0'))
+      number_x = %w[5511900000001 5511900000001].map { |phone| "#{phone}@s.whatsapp.net" }
+
+      { 'R1' => [inbox_x, inbox_y], 'R2' => [inbox_y, inbox_x] }.each do |id, order|
+        create(:message, account: account, inbox: inbox_x, conversation: replica(inbox_x), message_type: :outgoing, content: 'Olá **time**',
+                         content_attributes: { pending_source_id: id })
+        order.each { |inbox| deliver(inbox, group_message(id, text: 'Olá *time*', from_me: inbox == inbox_x, author: number_x)) }
+
+        order.reverse_each do |inbox|
+          deliver(inbox, { key: group_message(id, from_me: inbox == inbox_x, author: number_x)[:key],
+                           update: { message: { editedMessage: { message: { conversation: 'Olá *equipe*' } } }, messageTimestamp: timestamp } },
+                  event: 'messages.update')
+        end
+
+        rows = Message.where(source_id: id)
+        expect(rows.map(&:inbox_id)).to contain_exactly(inbox_x.id, inbox_y.id)
+        expect(rows.map(&:group_message_content_id).uniq).to contain_exactly(be_present)
+        expect(rows.map { |row| [row.content, row.is_edited, row.previous_content] }).to all(eq(['Olá *equipe*', true, 'Olá **time**']))
+      end
+    end
+
+    it "shows the sender's photo in the replica whose own download of it failed before the reply was confirmed" do
+      [inbox_x, inbox_y].each { |inbox| deliver(inbox, group_message('M0')) }
+      stub_request(:get, channel_y.media_url('R1')).to_return(status: 500)
+      sent = create(:message, account: account, inbox: inbox_x, conversation: replica(inbox_x), message_type: :outgoing, content: 'foto')
+      sent.attachments.create!(account_id: account.id, file_type: :image,
+                               file: { io: StringIO.new('jpeg'), filename: 'foto.jpg', content_type: 'image/jpeg' })
+      number_x = %w[5511900000001 5511900000001].map { |phone| "#{phone}@s.whatsapp.net" }
+      deliver(inbox_y, group_message('R1', author: number_x,
+                                           message: { imageMessage: { caption: 'foto', mimetype: 'image/jpeg', url: 'https://x/y' } }))
+      y_row = Message.find_by!(source_id: 'R1')
+      expect(y_row).to have_attributes(is_unsupported: true, group_message_content_id: nil)
+
+      Whatsapp::Session::Outbound::SourceIdReservation.assign(Message.find(sent.id), { source_id: 'R1' })
+
+      expect(y_row.reload).to have_attributes(is_unsupported: nil, group_message_content_id: sent.reload.group_message_content_id)
+      expect(y_row.attachments.map(&:id)).to eq(sent.attachments.map(&:id)).and be_present
+    end
+
     it 'keeps every card of a shared list of contacts' do
       card = ->(name, phone) { "BEGIN:VCARD\nVERSION:3.0\nFN:#{name}\nTEL;type=Mobile;waid=#{phone}:+#{phone}\nEND:VCARD" }
       cards = { contactsArrayMessage: { displayName: '2 contatos', contacts: [
