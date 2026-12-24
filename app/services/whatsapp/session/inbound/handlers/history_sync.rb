@@ -14,6 +14,8 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
     # labels. Only messages are imported, and a kind this layer does not know is dropped
     # rather than guessed at.
     return :ignored unless payload.kind == 'messages'
+
+    note_delivery
     return :ignored if system_chat?
     return :ignored if messages.empty? && exhausted.nil?
 
@@ -22,6 +24,11 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   end
 
   private
+
+  # The end of the recent part (PairingFrontier), whichever chat this slice is about.
+  def note_delivery
+    Whatsapp::Session::PairingFrontier.dump_delivered(inbox) if data['sync'] == 'recent' && payload.progress.to_i >= 100
+  end
 
   def queue_import
     watermark = inbound::Coverage.watermark(inbox)
@@ -57,18 +64,19 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
     cutoff = window_cutoff
     return [messages, []] if cutoff.nil?
 
+    gap_start = Whatsapp::Session::HistoryWindow.gap_start(inbox, watermark)
     messages.partition do |raw|
-      Whatsapp::Session::HistoryWindow.keep?(model::InboundMessage.from_h(raw).sent_at, watermark: watermark, cutoff: cutoff)
+      Whatsapp::Session::HistoryWindow.keep?(model::InboundMessage.from_h(raw).sent_at, watermark: gap_start, cutoff: cutoff)
     end
   end
 
   # Only a pairing dump filed on standing consent is cut, and only when the provider says it
-  # is one. `recent` is the replay of what arrived while the device was offline: live
-  # traffic can resume before it lands and move the coverage boundary past the messages it
-  # carries, so it is never cut. An answer to a request asked for the older messages
-  # themselves. An untyped slice (Uazapi) cannot be told from the answer to a press, so it
-  # is not cut either.
-  PAIRING_SYNCS = %w[bootstrap full].freeze
+  # is one. The connector's contract counts `recent` as part of that dump. It is also what
+  # brings back an outage, and live traffic can resume before it lands and move the coverage
+  # past the messages it carries, so it is cut only when the pairing it came with is known
+  # (PairingFrontier). An answer to a request asked for the older messages themselves. An
+  # untyped slice (Uazapi) cannot be told from the answer to a press, so it is not cut.
+  PAIRING_SYNCS = %w[bootstrap recent full].freeze
 
   def window_cutoff
     return @window_cutoff if defined?(@window_cutoff)
@@ -77,7 +85,9 @@ class Whatsapp::Session::Inbound::Handlers::HistorySync < Whatsapp::Session::Inb
   end
 
   def cut_by_window?
-    requested? && PAIRING_SYNCS.include?(data['sync']) && channel.provider_service.try(:history_sync?)
+    return false unless requested? && PAIRING_SYNCS.include?(data['sync']) && channel.provider_service.try(:history_sync?)
+
+    data['sync'] != 'recent' || Whatsapp::Session::PairingFrontier.known?(inbox)
   end
 
   def remember_anchor(dropped)

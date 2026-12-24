@@ -11,10 +11,9 @@
 # them is whether the inbox was covering the channel when it arrived, and the inbox knows
 # that: the newest message it holds is the last moment it can prove it was listening.
 #
-# WhatsApp draws the same line itself, incidentally. Its history sync is typed, and
-# `RECENT` means exactly "what arrived while this device was offline" as opposed to the
-# bootstrap dump. Uazapi does not pass the type through (the frames carry `messages`,
-# `chats` or `labels` and nothing else), so the line is redrawn here from what we hold.
+# WhatsApp does not draw this line for us. Its history sync is typed, but every type a
+# phone volunteers belongs to a pairing, and `RECENT` carries old archive beside what
+# arrived while the device was offline (#1199). So the line is drawn here from what we hold.
 module Whatsapp::Session::Inbound::Coverage
   module_function
 
@@ -44,20 +43,24 @@ module Whatsapp::Session::Inbound::Coverage
   # was listening all the same. A message another inbox delivered says that inbox was listening,
   # and one sent through another number (Whatsapp::Groups::SendAs) went out while that number was
   # connected, so neither counts for this one.
-  def watermark(inbox)
-    [own_watermark(inbox), group_watermark(inbox)].compact.max
+  #
+  # `before` reads it as of an earlier moment (Whatsapp::Session::PairingFrontier).
+  def watermark(inbox, before: nil)
+    [own_messages(inbox), group_messages(inbox)].compact.filter_map do |messages|
+      messages = messages.where(created_at: ...before) if before
+      messages.maximum(:created_at)
+    end.max
   end
 
-  def own_watermark(inbox)
+  def own_messages(inbox)
     inbox.messages
          .where.not(source_id: nil)
          .where.not(Import::IMPORTED_SQL)
          .where(delivered_by_another_inbox.eq(nil))
          .where(sent_via_inbox_id: [nil, inbox.id])
-         .maximum(:created_at)
   end
 
-  def group_watermark(inbox)
+  def group_messages(inbox)
     system_inbox = Whatsapp::Groups::SystemInbox.find(inbox.account)
     return if system_inbox.nil?
 
@@ -66,7 +69,6 @@ module Whatsapp::Session::Inbound::Coverage
            .where.not(source_id: nil)
            .where.not(Import::IMPORTED_SQL)
            .where(delivered.eq(inbox.id.to_s).or(delivered.eq(nil).and(Message.arel_table[:sent_via_inbox_id].eq(inbox.id))))
-           .maximum(:created_at)
   end
 
   # The relay marker, read off the column the way `store` keeps it (an encoded JSON string).
