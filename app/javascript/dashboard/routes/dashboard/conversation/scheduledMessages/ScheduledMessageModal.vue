@@ -428,6 +428,7 @@ const submit = async status => {
         scheduledAt: scheduledAt.value ? scheduledAt.value.toISOString() : null,
         recurrenceRule: recurrenceRule.value,
         attachment: resolveAttachmentPayload(),
+        removeAttachment: removedExistingAttachment.value,
         templateParams: templateParams.value,
         holdOnReply: holdOnReply.value,
         status: 'active',
