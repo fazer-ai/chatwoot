@@ -77,6 +77,11 @@ module MessageGroupContent::Readers
     super unless account_echo?
   end
 
+  # Joining the group's shared content empties the row's own text column, which is not an edit.
+  def edited_in_place?
+    super && !(group_shared? && previous_changes.key?('source_id'))
+  end
+
   def shared_text?
     group_shared? && group_message_content.present?
   end

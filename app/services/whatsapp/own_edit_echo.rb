@@ -13,8 +13,9 @@ module Whatsapp::OwnEditEcho
 
   def match?(message, content)
     # Not `is_edited`: that flag is per row, and a group message shared by several inboxes was
-    # edited through one of them while the echo reaches every one.
-    return false unless message.outgoing?
+    # edited through one of them while the echo reaches every one, as an incoming row where another
+    # of the account's numbers wrote it.
+    return false unless message.outgoing? || message.account_echo?
 
     content == Messages::MarkdownRendererService.new(message.content, 'Channel::Whatsapp').render
   end

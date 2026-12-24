@@ -33,11 +33,14 @@ const placeByTime = insertImported;
 // A row of another replica, for the consolidated timeline open on `chat`.
 const mergeSiblingRow = (chat, message) => {
   const pendingIndex = findPendingMessageIndex(chat, message);
+  const key = message.group_content_key;
   if (pendingIndex !== -1) {
     chat.messages[pendingIndex] = message;
+    // A reply gets its key only when the provider confirms it, after the echo of it may already be
+    // here under the same key (#1186).
+    if (key) chat.messages = dedupeGroupMessages(chat.messages, chat.id);
     return;
   }
-  const key = message.group_content_key;
   const sameIndex = key
     ? chat.messages.findIndex(existing => existing.group_content_key === key)
     : -1;
