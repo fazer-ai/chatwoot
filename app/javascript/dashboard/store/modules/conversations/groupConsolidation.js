@@ -146,7 +146,7 @@ export const refreshReplicaSnapshots = (state, conversation) => {
 // front of the rows held, which is its place only when the page holds nothing newer than them, and
 // another replica's rows can be (#1196). Rows of the same second keep the server's order.
 const orderTimeline = (chat, page, openedAt) => {
-  const [oldest] = page;
+  const pageStart = Math.min(...page.map(message => message.created_at));
   const position = new Map(page.map((message, index) => [message.id, index]));
   const positionOf = message => position.get(message.id) ?? page.length;
   // Before the first page the chat holds the opened replica's last message, from the conversation
@@ -156,7 +156,8 @@ const orderTimeline = (chat, page, openedAt) => {
   const awaitsPaging = message =>
     chat.dataFetched === undefined &&
     message.id !== Number(openedAt) &&
-    message.created_at < oldest?.created_at;
+    page.length > 0 &&
+    message.created_at < pageStart;
   return chat.messages
     .filter(message => !awaitsPaging(message))
     .sort(

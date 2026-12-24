@@ -366,6 +366,17 @@ describe('the order of a consolidated timeline as its pages load', () => {
     expect(await load([row(3, 300)], page, { after: '2' })).toEqual([4, 5]);
   });
 
+  // That page comes in the order the rows were written, where imported history is newer than its time.
+  it('keeps every row of a page that starts with a newer one', async () => {
+    const page = [row(4, 400, 11), row(5, 350, 11)];
+    expect(await load([row(3, 300)], page, { after: '3' })).toEqual([3, 5, 4]);
+    expect(await load([row(2, 370)], page, { after: '3' })).toEqual([5, 2, 4]);
+  });
+
+  it('keeps the seed when the page comes empty', async () => {
+    expect(await load([row(3, 300)], [], { after: '9' })).toEqual([3]);
+  });
+
   it('keeps what is loaded when an older or a later page comes in', async () => {
     const held = [row(3, 300), row(4, 400, 11)];
     expect(
