@@ -44,9 +44,7 @@ module Whatsapp::Session::HistoryMedia
   # API stores whatever a client puts in them, and a descriptor an agent wrote would have
   # the provider download any URL with the connector's token.
   def pending?(message)
-    attributes = message.content_attributes || {}
-    from_whatsapp?(message) && attributes[Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA].present? &&
-      attributes['pending_media'].present? && message.attachments.none?
+    from_whatsapp?(message) && Whatsapp::Session::HistoryMediaCopies.to_fetch(message).any?
   end
 
   def from_whatsapp?(message)
@@ -92,6 +90,8 @@ module Whatsapp::Session::HistoryMedia
     if message.content_attributes&.dig('imported').blank?
       return Whatsapp::Session::MediaFetchJob.perform_later(message, media.to_h, inbound.chat&.to_h, inbox&.id)
     end
+
+    return Whatsapp::Session::HistoryMediaCopies.await(message, inbound, inbox: inbox) if message.attachments.any?
 
     defer(message, inbound, inbox: inbox)
     track(message)
@@ -186,10 +186,11 @@ module Whatsapp::Session::HistoryMedia
   # on. Anything else (a misconfigured inbox, storage that is down) is everybody's and
   # fails the caller's run, which keeps its place for the retry.
   def fetch(message)
-    Whatsapp::Session::MediaFetchJob.new.perform(message, message.content_attributes['pending_media'], chat_for(message),
-                                                 pending_inbox_id(message))
-  rescue Whatsapp::Session::Errors::InvalidPayload => e
-    ChatwootExceptionTracker.new(e, account: message.account).capture_exception
+    Whatsapp::Session::HistoryMediaCopies.to_fetch(message).each do |file|
+      Whatsapp::Session::MediaFetchJob.new.perform(message, *file)
+    rescue Whatsapp::Session::Errors::InvalidPayload => e
+      ChatwootExceptionTracker.new(e, account: message.account).capture_exception
+    end
   end
 
   # A descriptor written before the inbox was kept with it is resolved now, alongside the
@@ -201,8 +202,7 @@ module Whatsapp::Session::HistoryMedia
   def enqueue(message)
     # The inbox is read from the same descriptor as the reference, so a redelivery replacing
     # both before the job runs cannot pair one with the other.
-    Whatsapp::Session::MediaFetchJob.perform_later(message, message.content_attributes['pending_media'], chat_for(message),
-                                                   pending_inbox_id(message))
+    Whatsapp::Session::HistoryMediaCopies.to_fetch(message).each { |file| Whatsapp::Session::MediaFetchJob.perform_later(message, *file) }
   end
 
   # The chat the history event carried, which is where the provider files the message. A

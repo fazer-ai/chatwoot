@@ -77,9 +77,10 @@ class Whatsapp::Session::Inbound::MessageAttributes
     { Whatsapp::Groups::Admission::DELIVERED_BY => @relay&.delivered_by&.id }
   end
 
-  # Kept for an HD copy written before its standard copy, in the 1:1 chats where the two are joined.
+  # Kept for an HD copy written before its standard copy, everywhere but in the system inbox, where the
+  # two are not joined.
   def hd_pair
-    return {} unless inbound.hd_copy? && @relay.nil? && !imported
+    return {} unless inbound.hd_copy? && (@relay.nil? || @relay.replica?)
 
     { Whatsapp::Session::Inbound::HdPair::PARENT_ID => inbound.association.parent_id }
   end
@@ -130,11 +131,9 @@ class Whatsapp::Session::Inbound::MessageAttributes
     { in_reply_to_external_id: quoted_source_id }
   end
 
-  # The row a 1:1 chat kept, when the quote names the other copy of a photo sent in HD.
+  # The row that was kept, when the quote names the other copy of a photo sent in HD.
   def quoted_source_id
-    return inbound.quoted_id.presence if @relay
-
-    Whatsapp::Session::Inbound::HdPair.surviving_id(@via, inbound.quoted_id.presence)
+    Whatsapp::Session::Inbound::HdPair.surviving_id(@via, inbound.quoted_id.presence, chat: inbound.chat)
   end
 
   # What the row says about a body it does not have, and what a later fetch would need to

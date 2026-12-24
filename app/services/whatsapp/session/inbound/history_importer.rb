@@ -24,6 +24,8 @@
 class Whatsapp::Session::Inbound::HistoryImporter
   include Import::HistorySettlement
 
+  include HdPairs
+
   attr_reader :channel, :messages
 
   # Threads this run created, which is what tells an artifact from a fact. A new
@@ -137,6 +139,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
     rows = inbox.messages.where(source_id: ordered.map(&:id))
     rows.where.missing(:attachments).find_each { |row| Whatsapp::Session::HistoryMedia.track(row) }
     stored = rows.pluck(:source_id).to_set
+    expect_standard_copies(ordered.select { |message| stored.include?(message.id) })
     ordered.reject { |message| stored.include?(message.id) }
   end
 
@@ -154,7 +157,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
 
     slices(contact_inbox, run, archived).flat_map do |conversation, slice|
       track(conversation)
-      slice.filter_map { |message| write(conversation, contact_inbox.contact, message) }
+      slice.filter_map { |message| write_once(conversation, contact_inbox.contact, message) }
     end
   end
 
@@ -173,15 +176,14 @@ class Whatsapp::Session::Inbound::HistoryImporter
     run.find(&:incoming?) || run.first
   end
 
-  # What of a 1:1 run is filed: nothing without a contact, and what Whatsapp::BlockedSender
-  # lets through for a blocked one.
+  # What of a 1:1 run is filed: nothing without a contact, what Whatsapp::BlockedSender lets through
+  # for a blocked one, and not the second copy of a photo sent in HD, which opens no conversation.
   def fileable(run, contact_inbox)
     return [] if contact_inbox.nil?
 
     contact = contact_inbox.contact
     run.reject do |message|
-      Whatsapp::BlockedSender.silenced?(contact, from_me: !message.incoming?) ||
-        inbound::HdPair.new(inbox: inbox, message: message, contact: contact).rejoin
+      Whatsapp::BlockedSender.silenced?(contact, from_me: !message.incoming?) || hd_pair(message, contact).join
     end
   end
 
@@ -225,6 +227,8 @@ class Whatsapp::Session::Inbound::HistoryImporter
 
   # In this inbox's replica, as this phone saw it, like the live path (MessageReceived#file_replica).
   def import_replica_message(admission, message, sender, author, archived)
+    return if hd_pair(message, admission.group_contact, sender: sender).join
+
     stamp = admission.replica_author_stamp(author)
     relay = Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: message.incoming?, replica_stamp: stamp || {})
     conversation = track(admission.group_conversation(archived: archived, occurred_at: message.sent_at))

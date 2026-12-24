@@ -5,6 +5,10 @@ module AttachmentGroupContent
   extend ActiveSupport::Concern
 
   included do
+    # The row whose own save announces the change being made to the file, when it is not the one that stores
+    # it (Whatsapp::Session::Inbound::MediaAttachment.replace).
+    attr_accessor :changed_through
+
     after_create_commit :claim_group_file, if: -> { message&.group_shared? }
     after_update_commit :announce_group_file_change, if: -> { saved_change_to_meta? && message&.group_shared? }
   end
@@ -44,10 +48,11 @@ module AttachmentGroupContent
 
   private
 
-  # A transcription, say. The row that stores the file is announced by whoever changed it. No conversation
+  # A transcription, or the HD file in place of the standard one. The row the change was made through is
+  # announced by whoever made it. No conversation
   # card shows it, and refreshing one scrolls the open conversation to its end.
   def announce_group_file_change
-    GroupMessageContent.locked_rows(message.group_message_content_id, except: message_id).each(&:announce_group_file_change)
+    GroupMessageContent.locked_rows(message.group_message_content_id, except: (changed_through || message).id).each(&:announce_group_file_change)
   end
 
   def claim_group_file
