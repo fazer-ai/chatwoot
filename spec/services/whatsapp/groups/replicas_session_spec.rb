@@ -133,6 +133,23 @@ RSpec.describe Whatsapp::Groups::Replicas do
     expect(reaction.conversation).to eq(rows('3EB0RT').first.conversation)
   end
 
+  it "announces the edit that makes a customer's unreadable message readable" do
+    %w[3EB0UE 3EB0UR].each do |id|
+      deliver_message(channel_x, inbound(id).with(content: model::Content::Unsupported.new(reason: 'undecryptable')))
+    end
+    edited = []
+    allow(Rails.configuration.dispatcher).to receive(:dispatch).and_call_original
+    allow(Rails.configuration.dispatcher).to receive(:dispatch).with(Events::Types::MESSAGE_EDITED, any_args) { |*, data| edited << data }
+
+    deliver(channel_x, model::Events::MessageEdited.new(chat: group, message_id: '3EB0UE', content: model::Content::Text.new(body: 'agora sim')))
+    edited.first[:message].update!(translations: { 'en' => 'now yes' })
+    deliver_message(channel_x, inbound('3EB0UR', text: 'chegou depois'))
+
+    expect(edited.pluck(:content)).to eq(['agora sim'])
+    expect(rows('3EB0UE').sole).to have_attributes(content: 'agora sim', is_unsupported: nil)
+    expect(rows('3EB0UE').sole.group_message_content_id).to be_present
+  end
+
   describe 'the file of a message' do
     let(:photo) do
       model::Content::Media.new(kind: 'image', mime: 'image/jpeg', caption: 'foto', filename: 'foto.jpg',
@@ -213,6 +230,16 @@ RSpec.describe Whatsapp::Groups::Replicas do
       expect(group_x.attachments.pluck(:message_id)).to eq([failed.id])
     end
 
+    it 'reaches an inbox that gives up while another one stores it' do
+      deliver_photo(channel_x, '3EB0P9')
+      gave_up = Message.find(rows('3EB0P9').sole.id)
+      deliver_photo(channel_y, '3EB0P9')
+
+      gave_up.update!(is_unsupported: true)
+
+      expect(Message.find(gave_up.id).is_unsupported).to be_nil
+    end
+
     # History carries no bytes, so an inbox back from an outage files the photo as failed.
     it 'reaches an inbox that files the message as failed after another one has it' do
       deliver_photo(channel_x, '3EB0P8')
@@ -227,6 +254,11 @@ RSpec.describe Whatsapp::Groups::Replicas do
       stored = Message.find(late.id)
       expect(stored.content_attributes).to eq('imported' => true)
       expect(group_y.attachments.pluck(:message_id)).to eq([late.id])
+
+      by_client = build(:message, account: account, inbox: inbox_y, conversation: group_y, message_type: :incoming, content: 'meu',
+                                  sender: group_y.contact, source_id: '3EB0P8', content_attributes: { is_unsupported: true })
+      by_client.update!(written_by_client: true)
+      expect(Message.find(by_client.id)).to have_attributes(is_unsupported: true, content: 'meu')
     end
 
     it 'does not uncover a message the phone was never given' do
