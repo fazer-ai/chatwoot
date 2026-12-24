@@ -176,12 +176,14 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
 
   # Called when a file is attached to this row, at its creation or later (Attachment, through
   # AttachmentGroupContent): the first row with a file holds it for every row of the record, and a
-  # second copy, fetched by another replica at the same time, is dropped.
+  # second copy, fetched by another replica at the same time, is dropped. So is one that comes for a message
+  # the account deleted.
   def claim_group_file!
     record = group_message_content
     return true if record.nil?
 
     record.with_lock do
+      next false if record.revoke_flags.key?('deleted')
       next true if record.attachments_message_id == id
       next record.update!(attachments_message_id: id) if record.attachments_message_id.nil? || record.attachments_message.nil?
 

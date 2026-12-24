@@ -54,11 +54,13 @@ class Whatsapp::Session::Inbound::HdPair
   end
 
   # The ids of the rows a group's inboxes keep for this standard copy, when the HD one reached them first.
+  # A conversation of an inbox being deleted may have lost its contact_inbox already.
   def self.kept_ids(standard_id, conversations)
-    keys = conversations.includes(:contact_inbox).map do |conversation|
-      group = Whatsapp::Session::Model::Address.group(conversation.contact_inbox.source_id)
-      kept_key(conversation.inbox, standard_id, chat: group)
+    keys = conversations.joins(:contact_inbox).pluck(:inbox_id, 'contact_inboxes.source_id').map do |inbox_id, group|
+      format(GROUP_KEPT_KEY, inbox_id: inbox_id, group: group, source_id: standard_id)
     end
+    return [] if keys.empty?
+
     Redis::Alfred.with { |redis| redis.mget(*keys) }.compact
   end
 

@@ -160,7 +160,8 @@ RSpec.describe Whatsapp::Groups::Admission do
 
   it 'queues a deferred file with the inbox recorded next to its reference' do
     message = create(:message, conversation: system_thread, account: account, inbox: system_row.inbox,
-                               content_attributes: { 'pending_media' => { 'kind' => 'image' }, 'pending_media_inbox' => second_inbox.id })
+                               content_attributes: { 'history_media' => true, 'pending_media' => { 'kind' => 'image' },
+                                                     'pending_media_inbox' => second_inbox.id })
 
     expect { Whatsapp::Session::HistoryMedia.enqueue(message) }
       .to have_enqueued_job(Whatsapp::Session::MediaFetchJob).with(message, { 'kind' => 'image' }, anything, second_inbox.id)

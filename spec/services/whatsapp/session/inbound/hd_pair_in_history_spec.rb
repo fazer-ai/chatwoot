@@ -177,6 +177,30 @@ RSpec.describe Whatsapp::Session::Inbound::HdPair do
     expect(rows(inbox_x).sole.is_unsupported).to be_blank
   end
 
+  it 'attaches nothing to a message the account deleted before an inbox that imported it got the file' do
+    import(channel_y, standard)
+    receive_message(channel_x, standard)
+    rows(inbox_x).sole.update!(content_attributes: { 'deleted' => true })
+
+    told = updates { drain }
+
+    expect(downloaded).not_to be_empty
+    expect(Attachment.count).to eq(0)
+    expect(told).not_to include(rows(inbox_x).sole.id)
+  end
+
+  it 'gives the file to the other inboxes while one of them is being deleted' do
+    unavailable.replace([standard.id])
+    import_and_drain(channel_x, standard)
+    gone = create(:conversation, account: account, contact: rows(inbox_x).sole.conversation.contact)
+    gone.contact_inbox.delete
+    unavailable.clear
+
+    deliver(channel_y, standard)
+
+    expect([shown(inbox_x), shown(inbox_y)]).to all(eq([['file of 3EB0SD']]))
+  end
+
   it 'asks for the copy that joins while the file of the other one downloads' do
     import(channel_x, standard)
     during_download[standard.id] = -> { import(channel_x, hd) }
