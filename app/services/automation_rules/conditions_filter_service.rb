@@ -1,6 +1,6 @@
 require 'json'
 
-class AutomationRules::ConditionsFilterService < FilterService # rubocop:disable Metrics/ClassLength
+class AutomationRules::ConditionsFilterService < FilterService
   ATTRIBUTE_MODEL = 'contact_attribute'.freeze
 
   def initialize(rule, conversation = nil, options = {})
@@ -91,50 +91,6 @@ class AutomationRules::ConditionsFilterService < FilterService # rubocop:disable
   def apply_custom_attribute_filter(query_hash, current_index)
     # send table name according to attribute key right now we are supporting contact based custom attribute filter
     @query_string += custom_attribute_query(query_hash.with_indifferent_access, query_hash['custom_attribute_type'], current_index)
-  end
-
-  # If attribute_changed type filter is present perform this against array
-  def perform_attribute_changed_filter(records)
-    @attribute_changed_records = []
-    current_attribute_changed_record = base_relation
-    filter_based_on_attribute_change(records, current_attribute_changed_record)
-
-    @attribute_changed_records.uniq
-  end
-
-  # Loop through attribute_changed_query_filter
-  def filter_based_on_attribute_change(records, current_attribute_changed_record)
-    @attribute_changed_query_filter.each do |filter|
-      changed_attribute = @changed_attributes.with_indifferent_access[filter['attribute_key']].presence
-      # An event that changed something else carries nothing under this filter's key, and
-      # the line below used to index that nil. `perform`'s rescue swallowed the
-      # NoMethodError, so the rule was abandoned here with its remaining conditions never
-      # evaluated and the whole evaluation answered false -- hundreds of times a day on an
-      # account with one such rule, with a log line the only thing to show for it.
-      #
-      # Answering false directly is what that exception already amounted to, and it is
-      # deliberately all this does: it is not the right answer for a rule whose other
-      # conditions could still be met on their own, but working that out is not something
-      # this method can do. It folds the two halves of a rule -- the conditions that became
-      # SQL and the ones that can only be asked of the event -- after `perform` has already
-      # dropped where each sat in the chain, so `A AND B OR C` cannot be told from
-      # `A AND (B OR C)` here. See #468.
-      return @attribute_changed_records = [] if changed_attribute.blank?
-
-      if changed_attribute[0].in?(filter['values']['from']) && changed_attribute[1].in?(filter['values']['to'])
-        @attribute_changed_records = attribute_changed_filter_query(filter, records, current_attribute_changed_record)
-      end
-      current_attribute_changed_record = @attribute_changed_records
-    end
-  end
-
-  # We intersect with the record if query_operator-AND is present and union if query_operator-OR is present
-  def attribute_changed_filter_query(filter, records, current_attribute_changed_record)
-    if filter['query_operator'] == 'AND'
-      @attribute_changed_records + (current_attribute_changed_record & records)
-    else
-      @attribute_changed_records + (current_attribute_changed_record | records)
-    end
   end
 
   # Captain's answer is bound as a boolean so it takes part in the AND/OR chain like any SQL condition.
@@ -229,18 +185,38 @@ class AutomationRules::ConditionsFilterService < FilterService # rubocop:disable
     @captain_answers = captain_answers
     @query_string = ''
     @filter_values = {}
-    @attribute_changed_query_filter = []
 
-    @rule.conditions.each_with_index do |query_hash, current_index|
-      @attribute_changed_query_filter << query_hash and next if query_hash['filter_operator'] == 'attribute_changed'
+    chained_conditions.each_with_index do |query_hash, current_index|
+      next @query_string += attribute_changed_query_string(query_hash, current_index) if attribute_changed?(query_hash)
 
       apply_filter(query_hash, current_index)
     end
 
-    records = base_relation.where(@query_string, @filter_values.with_indifferent_access)
-    records = perform_attribute_changed_filter(records) if @attribute_changed_query_filter.any?
+    base_relation.where(@query_string, @filter_values.with_indifferent_access).any?
+  end
 
-    records.any?
+  def attribute_changed?(query_hash) = query_hash['filter_operator'] == 'attribute_changed'
+
+  # Only the event can answer attribute_changed, so its answer is bound as a boolean in the condition's own
+  # place and the chain keeps SQL's precedence (#468). An attribute the event does not carry did not change.
+  def attribute_changed_query_string(query_hash, current_index)
+    change = @changed_attributes.to_h.with_indifferent_access[query_hash['attribute_key']].presence
+    @filter_values["value_#{current_index}"] =
+      change.present? && change[0].in?(query_hash['values']['from']) && change[1].in?(query_hash['values']['to'])
+    " :value_#{current_index} #{query_hash['query_operator']} "
+  end
+
+  # A rule may be saved with the operator missing between two conditions or left over after the last one.
+  # One with attribute_changed used to run like that, so its operators are lined up into the N - 1 the
+  # chain needs. Any other rule keeps the query it always had.
+  def chained_conditions
+    conditions = @rule.conditions
+    return conditions if conditions.none? { |query_hash| attribute_changed?(query_hash) }
+
+    operators = conditions.pluck('query_operator').compact_blank
+    conditions.each_with_index.map do |query_hash, index|
+      query_hash.merge('query_operator' => index == conditions.size - 1 ? nil : operators[index] || 'AND')
+    end
   end
 
   def filter_config
