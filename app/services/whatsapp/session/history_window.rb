@@ -8,8 +8,9 @@
 #
 # So the volunteered archive is cut at a window, per inbox. Two things are never cut:
 #
-#   the gap       what arrived while the inbox was not receiving (Inbound::Coverage) is
-#                 work nobody has seen, whatever its age.
+#   the gap       what arrived while the inbox was not receiving (Inbound::Coverage, read
+#                 as of the drop by PairingFrontier) is work nobody has seen, whatever
+#                 its age.
 #   an answer     the reply to a request somebody made from a thread asks for exactly the
 #                 older messages, so it is filed whole.
 #
@@ -33,6 +34,12 @@ module Whatsapp::Session::HistoryWindow
 
   def cutoff(channel, now: Time.current)
     now - days(channel.provider_config).days
+  end
+
+  # Where the gap starts for a pairing dump. The coverage read now is what is left when the
+  # pairing is not known or found the inbox with nothing received.
+  def gap_start(inbox, watermark)
+    Whatsapp::Session::PairingFrontier.read(inbox) || watermark
   end
 
   # Whether a volunteered message makes it in. Without a time it cannot be placed on either

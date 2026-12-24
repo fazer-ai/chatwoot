@@ -2088,6 +2088,106 @@ describe Whatsapp::Providers::WhatsappBaileysService do
         Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(whatsapp_channel.inbox))
       end
 
+      # The phone does not page back from a message that arrived live, and an outage filed after
+      # the live messages is newer than them: neither may hold the button on the same page.
+      describe 'with a cut kept for the chat' do
+        let(:inbox) { whatsapp_channel.inbox }
+
+        after { Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox)) }
+
+        def stored(source_id, at, **attributes)
+          create(:message, conversation: conversation, inbox: inbox, source_id: source_id, created_at: at, content_attributes: attributes)
+        end
+
+        def cut_at(at, chat: '99887766@lid', id: 'CUT')
+          Whatsapp::Session::HistoryAnchors.store(inbox, chat, id: id, timestamp: at.to_i * 1000, from_me: false)
+        end
+
+        def asked_key(of = contact)
+          request = nil
+          stub_request(:post, history_url).to_return do |sent|
+            request = JSON.parse(sent.body)['oldestMsgKey']
+            { status: 200 }
+          end
+          service.request_history(of)
+          request
+        end
+
+        def asked = asked_key['id']
+
+        it 'pages back from the cut when the stored messages are live, or an outage imported after them' do
+          cut_at(30.days.ago)
+          stored('LIVE', 20.days.ago)
+          expect(asked).to eq('CUT')
+
+          stored('OUTAGE', 10.days.ago, imported: true)
+          expect(asked).to eq('CUT')
+
+          stored('ANSWER', 40.days.ago, imported: true)
+          expect(asked).to eq('ANSWER')
+        end
+
+        it 'pages back from an imported message newer than the cut, so nothing in between is skipped' do
+          cut_at(30.days.ago)
+          stored('KEPT', 2.days.ago, imported: true)
+
+          expect(asked).to eq('KEPT')
+        end
+
+        it 'pages back from a stored message older than the cut' do
+          cut_at(30.days.ago)
+          stored('LIVE', 60.days.ago)
+
+          expect(asked).to eq('LIVE')
+        end
+
+        # The contact is '+551187654321' and '99887766@lid' (#1208).
+        %w[551187654321 5511987654321].each do |number|
+          it "finds the cut kept under the phone #{number}, and still asks by the LID" do
+            cut_at(30.days.ago, chat: "#{number}@s.whatsapp.net")
+            stored('LIVE', 1.hour.ago)
+
+            expect(asked_key).to include('id' => 'CUT', 'remoteJid' => '99887766@lid')
+          end
+        end
+
+        it 'pages back from the newest of two cuts, and from the older one when a live message sits between them' do
+          cut_at(30.days.ago, id: 'OLDER')
+          cut_at(10.days.ago, chat: '551187654321@s.whatsapp.net', id: 'NEWER')
+          stored('LIVE', 1.hour.ago)
+          expect(asked).to eq('NEWER')
+
+          stored('BETWEEN', 20.days.ago)
+          expect(asked).to eq('OLDER')
+        end
+
+        it 'asks a contact with no LID by the spelling the dump used' do
+          typed = create(:contact, account: inbox.account, phone_number: '+5511987654321')
+          create(:contact_inbox, inbox: inbox, contact: typed, source_id: '5511987654321')
+          cut_at(30.days.ago, chat: '551187654321@s.whatsapp.net')
+
+          expect(asked_key(typed)).to include('id' => 'CUT', 'remoteJid' => '551187654321@s.whatsapp.net')
+        end
+
+        it 'finds the cut of a group known only by its thread' do
+          group = create(:contact, account: inbox.account, group_type: :group, phone_number: nil, identifier: nil)
+          create(:contact_inbox, inbox: inbox, contact: group, source_id: '120363000000000001')
+          cut_at(30.days.ago, chat: '120363000000000001@g.us')
+
+          expect(asked_key(group)).to include('id' => 'CUT', 'remoteJid' => '120363000000000001@g.us')
+        end
+
+        it 'finds the cut of a contact with no phone, and nobody else\'s' do
+          contact.update!(phone_number: nil)
+          cut_at(30.days.ago, chat: '551187654321@s.whatsapp.net', id: 'SOMEBODY')
+          stored('LIVE', 1.hour.ago)
+          expect(asked).to eq('LIVE')
+
+          cut_at(30.days.ago)
+          expect(asked).to eq('CUT')
+        end
+      end
+
       it 'asks nothing for a contact with no stored message to anchor on' do
         expect(service.request_history(contact)).to be(false)
         expect(a_request(:post, history_url)).not_to have_been_made

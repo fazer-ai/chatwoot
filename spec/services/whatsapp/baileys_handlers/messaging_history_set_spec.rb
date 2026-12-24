@@ -240,15 +240,169 @@ describe Whatsapp::BaileysHandlers::MessagingHistorySet do
       expect(queued_ids).to contain_exactly('NEW')
     end
 
-    # The replay of what arrived while the device was offline. Live traffic can resume before
-    # it lands and move the coverage boundary past what it carries, so the window would take
-    # the outage itself.
-    it 'does not cut the replay of what arrived while the device was offline' do
+    # RECENT is also what brings an outage back, and nothing says when one started.
+    it 'does not cut the recent part when the pairing it came with is not known' do
       consent!(1)
 
       perform({ syncType: 3, messages: [raw_message('SATURDAY', jid, timestamp: 2.days.ago.to_i)] })
 
       expect(queued_ids).to contain_exactly('SATURDAY')
+    end
+
+    # RECENT comes with a pairing and carries old archive beside what the inbox missed (#1199).
+    describe 'the recent part of a pairing' do
+      before { consent!(3) }
+
+      def connection(data)
+        params = { webhookVerifyToken: webhook_verify_token, event: 'connection.update', data: data }
+        Whatsapp::IncomingMessageBaileysService.new(inbox: Inbox.find(inbox.id), params: params).perform
+      end
+
+      def pair!(at)
+        travel_to(at) do
+          connection({ connection: 'close' })
+          connection({ connection: 'connecting', qrDataUrl: 'data:image/png;base64,QR' })
+          connection({ connection: 'open' })
+        end
+      end
+
+      def live!(at)
+        conversation = create(:conversation, inbox: inbox, account: inbox.account)
+        create(:message, conversation: conversation, inbox: inbox, account: inbox.account, source_id: "LIVE#{at.to_i}", created_at: at)
+      end
+
+      def recent(sent, progress: 50)
+        perform({ syncType: 3, progress: progress, messages: sent.map { |id, at| raw_message(id, jid, timestamp: at.to_i) } })
+      end
+
+      it 'is cut at the window on a first connection, though a live message came before it' do
+        pair!(10.minutes.ago)
+        live!(5.minutes.ago)
+
+        recent({ 'NEW' => 1.day.ago, 'OLD' => 5.days.ago, 'ANCIENT' => Time.zone.local(2014, 6, 1) })
+
+        expect(queued_ids).to contain_exactly('NEW')
+      end
+
+      it 'keeps an outage longer than the window after live traffic resumed, whatever the order of its parts' do
+        live!(20.days.ago)
+        pair!(10.minutes.ago)
+        live!(5.minutes.ago)
+
+        recent({ 'GAP3' => 1.day.ago }, progress: 100)
+        recent({ 'GAP1' => 19.days.ago, 'OLD1' => 21.days.ago })
+        recent({ 'GAP2' => 10.days.ago, 'OLD2' => 40.days.ago }, progress: 8)
+
+        expect(queued_ids).to contain_exactly('GAP1', 'GAP2', 'GAP3')
+      end
+
+      it 'keeps the outage in the bootstrap and the full sync that land after live traffic too' do
+        live!(20.days.ago)
+        pair!(10.minutes.ago)
+        live!(5.minutes.ago)
+
+        [0, 2].each { |type| perform({ syncType: type, messages: [raw_message("GAP#{type}", jid, timestamp: 10.days.ago.to_i)] }) }
+
+        expect(queued_ids).to contain_exactly('GAP0', 'GAP2')
+      end
+
+      it 'still looks back past a pairing that ended before its dump was delivered' do
+        live!(20.days.ago)
+        pair!(2.hours.ago)
+        live!(1.hour.ago)
+        recent({ 'PART' => 1.day.ago }, progress: 60)
+        pair!(10.minutes.ago)
+
+        recent({ 'GAP' => 10.days.ago, 'OLD' => 21.days.ago })
+
+        expect(queued_ids).to contain_exactly('PART', 'GAP')
+      end
+
+      it 'keeps an outage that began after a first connection whose dump never came' do
+        pair!(25.days.ago)
+        live!(20.days.ago)
+        pair!(10.minutes.ago)
+        live!(5.minutes.ago)
+
+        recent({ 'GAP' => 10.days.ago, 'OLD' => 22.days.ago })
+
+        expect(queued_ids).to contain_exactly('GAP')
+      end
+
+      it 'keeps what came after a first connection that dropped before any live message' do
+        pair!(12.days.ago)
+        pair!(10.minutes.ago)
+        live!(5.minutes.ago)
+
+        recent({ 'GAP' => 10.days.ago, 'OLD' => 13.days.ago })
+
+        expect(queued_ids).to contain_exactly('GAP')
+      end
+
+      # A plain reconnect brings no dump, so the first outage is still missing at the pairing.
+      it 'keeps an outage that ended in a plain reconnect with live traffic, along with the next one' do
+        live!(14.days.ago)
+        travel_to(14.days.ago) { connection({ connection: 'open' }) }
+        travel_to(14.days.ago) { connection({ connection: 'close' }) }
+        travel_to(10.days.ago) { connection({ connection: 'open' }) }
+        live!(10.days.ago)
+        pair!(10.minutes.ago)
+        live!(5.minutes.ago)
+
+        recent({ 'GAP1' => 12.days.ago, 'GAP2' => 9.days.ago, 'OLD' => 40.days.ago })
+
+        expect(queued_ids).to contain_exactly('GAP1', 'GAP2')
+      end
+
+      it 'keeps reading the same outage across a reconnect that is not a pairing' do
+        live!(20.days.ago)
+        pair!(2.hours.ago)
+        live!(1.hour.ago)
+        connection({ connection: 'reconnecting' })
+        connection({ connection: 'open' })
+
+        recent({ 'GAP' => 10.days.ago })
+
+        expect(queued_ids).to contain_exactly('GAP')
+      end
+
+      # The slices are independent jobs, so the last one can be filed first.
+      it 'keeps the rest of a dump whose last part was filed before another pairing started' do
+        live!(20.days.ago)
+        pair!(2.hours.ago)
+        live!(1.hour.ago)
+        recent({ 'END' => 1.day.ago }, progress: 100)
+        pair!(10.minutes.ago)
+
+        recent({ 'GAP' => 10.days.ago, 'OLD' => 21.days.ago }, progress: 40)
+
+        expect(queued_ids).to contain_exactly('END', 'GAP')
+      end
+
+      it 'keeps the outage around a reply that failed during it and was sent again after the pairing' do
+        live!(20.days.ago)
+        failed = live!(5.days.ago)
+        failed.update!(source_id: nil, message_type: :outgoing, status: :failed)
+        pair!(10.minutes.ago)
+        failed.update!(source_id: 'SENTAGAIN', status: :sent)
+
+        recent({ 'GAP' => 10.days.ago })
+
+        expect(queued_ids).to contain_exactly('GAP')
+      end
+
+      it 'leaves the button a place to page back from, and leaves it offered' do
+        pair!(10.minutes.ago)
+        allow(Whatsapp::Session::HistoryAnchors).to receive(:store)
+        contact = create(:contact, account: inbox.account, phone_number: '+5511912345678')
+        contact_inbox = create(:contact_inbox, inbox: inbox, contact: contact, source_id: '5511912345678')
+        conversation = create(:conversation, inbox: inbox, account: inbox.account, contact: contact, contact_inbox: contact_inbox)
+
+        perform({ syncType: 3, exhausted: [jid], messages: [raw_message('OLD', jid, timestamp: 5.days.ago.to_i)] })
+
+        expect(Whatsapp::Session::HistoryAnchors).to have_received(:store).with(inbox, jid, hash_including(id: 'OLD'))
+        expect(conversation.reload.additional_attributes['history_exhausted']).to be_nil
+      end
     end
 
     it 'does not cut a dump from a bridge that does not type it' do

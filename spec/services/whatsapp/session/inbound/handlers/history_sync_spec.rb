@@ -338,13 +338,54 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
       expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_present
     end
 
-    # The replay of what arrived while the device was offline. Live traffic can resume before
-    # it lands and move the coverage boundary past what it carries, so the window would take
-    # the outage itself.
-    it 'does not cut the replay of what arrived while the device was offline' do
+    # It is also what brings an outage back, and nothing says when one started.
+    it 'does not cut the recent part when the pairing it came with is not known' do
       deliver(slice(messages, sync: 'recent'))
 
       expect(inbox.messages.find_by(source_id: 'OUTSIDE')).to be_present
+    end
+
+    # The contract counts `recent` as part of the dump a pairing brings.
+    describe 'the recent part of a pairing' do
+      def pair!(at)
+        travel_to(at) do
+          [model::Events::SessionLoggedOut.new(reason: 'device_removed'),
+           model::Events::PairingQr.new(png_data_url: 'data:image/png;base64,QR'),
+           model::Events::SessionState.new(state: 'open')].each { |payload| deliver(model::Event.build(payload)) }
+        end
+      end
+
+      def live!(at)
+        Message.find_by(source_id: 'LIVE01').dup.update!(source_id: "LIVE#{at.to_i}", created_at: at)
+      end
+
+      def recent(list, progress: 50)
+        data = { 'sync' => 'recent', 'messages' => list.map(&:to_h) }
+        deliver(model::Event.build(model::Events::HistorySync.new(kind: 'messages', progress: progress, data: data)))
+      end
+
+      before { Message.where(source_id: 'LIVE01').update_all(created_at: 20.days.ago) } # rubocop:disable Rails/SkipsModelValidations
+
+      it 'keeps the outage and cuts what is older, though live traffic resumed first' do
+        pair!(10.minutes.ago)
+        live!(5.minutes.ago)
+
+        recent([historical(id: 'GAP2', at: 2.days.ago, body: 'fim')], progress: 100)
+        recent([historical(id: 'OLD', at: 30.days.ago, body: 'arquivo'), historical(id: 'GAP1', at: 10.days.ago, body: 'queda')])
+
+        expect(inbox.messages.where(source_id: %w[OLD GAP1 GAP2]).pluck(:source_id)).to contain_exactly('GAP1', 'GAP2')
+      end
+
+      it 'keeps the rest of a dump whose last part was filed before another pairing started' do
+        pair!(2.hours.ago)
+        live!(1.hour.ago)
+        recent([historical(id: 'END', at: 1.day.ago, body: 'fim')], progress: 100)
+        pair!(10.minutes.ago)
+
+        recent([historical(id: 'GAP', at: 10.days.ago, body: 'queda')])
+
+        expect(inbox.messages.where(source_id: %w[END GAP]).pluck(:source_id)).to contain_exactly('END', 'GAP')
+      end
     end
 
     # An untyped slice cannot be told from the answer to a press of the button.

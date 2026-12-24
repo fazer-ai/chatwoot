@@ -11,10 +11,9 @@
 # them is whether the inbox was covering the channel when it arrived, and the inbox knows
 # that: the newest message it holds is the last moment it can prove it was listening.
 #
-# WhatsApp draws the same line itself, incidentally. Its history sync is typed, and
-# `RECENT` means exactly "what arrived while this device was offline" as opposed to the
-# bootstrap dump. Uazapi does not pass the type through (the frames carry `messages`,
-# `chats` or `labels` and nothing else), so the line is redrawn here from what we hold.
+# WhatsApp does not draw this line for us. Its history sync is typed, but every type a
+# phone volunteers belongs to a pairing, and `RECENT` carries old archive beside what
+# arrived while the device was offline (#1199). So the line is drawn here from what we hold.
 module Whatsapp::Session::Inbound::Coverage
   module_function
 

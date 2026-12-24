@@ -1,10 +1,8 @@
 # WhatsApp's own account of what this inbox missed, and of what came before it existed.
 #
-# The phone sends this on its own after a pairing, and again after every reconnect, and it
-# answers an explicit request with it. Baileys types the dump, which is the fact that makes
-# this provider worth keeping alive for one more feature: `RECENT` is WhatsApp replaying
-# what arrived while the device was offline, so a Baileys inbox can recover a disconnect
-# that no other provider we serve can.
+# The phone sends this on its own after a pairing, not after a plain reconnect, and it
+# answers an explicit request with it. Baileys types the dump. `RECENT` carries what arrived
+# while the device was unpaired and, beside it, archive of any age (#1199).
 #
 # The dump arrives in frames (see historySync.ts on the bridge), each one a slice of one
 # `messaging-history.set` under the byte budget. Every frame is filed on its own: order
@@ -71,8 +69,9 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/
 
   # One job per chat, with what the window lets through and the filing the block says.
   def queue_batches(batches, watermark, requested, since:)
+    gap_start = Whatsapp::Session::HistoryWindow.gap_start(inbox, watermark) if since
     batches.each do |jid, batch|
-      kept, dropped = split_by_window(batch, watermark, since)
+      kept, dropped = split_by_window(batch, gap_start, since)
       remember_anchor(jid, dropped)
       seen = group_seen(jid, dropped)
       next if kept.empty? && seen.empty?
@@ -81,12 +80,11 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/
     end
   end
 
-  # The types that are a pairing dump: the bootstrap a newly linked device receives and the
-  # full sync. RECENT is the replay of what arrived while the device was offline, which is
-  # never cut: live traffic can resume before it lands and move the coverage boundary past
-  # the messages it carries. An untyped dump comes from a bridge too old to say, and is not
-  # cut either.
-  PAIRING_SYNC_TYPES = [INITIAL_BOOTSTRAP, FULL].freeze
+  # The types a pairing brings. RECENT is cut only when the pairing it came with is known
+  # (PairingFrontier): it is also what brings back an outage, and live traffic can resume
+  # before it lands and move the coverage past the messages it carries. An untyped dump comes
+  # from a bridge too old to say, and is not cut.
+  PAIRING_SYNC_TYPES = [INITIAL_BOOTSTRAP, FULL, RECENT].freeze
 
   # Where the archive of this dump is cut (Whatsapp::Session::HistoryWindow): a pairing dump
   # filed on standing consent. An answer to a request asked for exactly the older messages.
@@ -94,6 +92,7 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/
   def window_cutoff(sync_type, requested)
     return unless requested
     return if sync_type.nil? || PAIRING_SYNC_TYPES.exclude?(sync_type.to_i)
+    return if sync_type.to_i == RECENT && !Whatsapp::Session::PairingFrontier.known?(inbox)
     return unless inbox.channel.provider_service.try(:history_sync?)
 
     Whatsapp::Session::HistoryWindow.cutoff(inbox.channel)
@@ -101,11 +100,11 @@ module Whatsapp::BaileysHandlers::MessagingHistorySet # rubocop:disable Metrics/
 
   # What of a chat's slice is worth a job: the archive older than the window is not queued,
   # and the gap is always kept.
-  def split_by_window(batch, watermark, since)
+  def split_by_window(batch, gap_start, since)
     return [batch, []] if since.nil?
 
     batch.partition do |raw|
-      Whatsapp::Session::HistoryWindow.keep?(sent_at_of(raw), watermark: watermark, cutoff: since)
+      Whatsapp::Session::HistoryWindow.keep?(sent_at_of(raw), watermark: gap_start, cutoff: since)
     end
   end
 

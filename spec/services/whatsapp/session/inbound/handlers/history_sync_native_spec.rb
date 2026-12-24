@@ -52,6 +52,30 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::HistorySync do
 
   def exhausted?(conversation) = conversation.reload.additional_attributes&.dig('history_exhausted') == true
 
+  # A dump also carries what the inbox received before the outage. Asked from one of those, the
+  # phone answers with more of the same and the button never gets to the archive.
+  describe 'the button of a chat whose outage was imported' do
+    after { Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(inbox)) }
+
+    it 'pages back from the newest message the window left out and the inbox does not have' do
+      channel.update!(provider_config: channel.provider_config.merge('history_sync' => true))
+      live = threads_of(a_contact(identifier: "#{lid}@lid"), phone, [:open]).first
+      %w[LIVE25 LIVE20].zip([25.days.ago, 20.days.ago]) do |id, at|
+        create(:message, conversation: live, inbox: inbox, account: inbox.account, source_id: id, created_at: at)
+      end
+      dump = { 'OLD40' => 40.days.ago, 'OLD30' => 30.days.ago, 'LIVE25' => 25.days.ago, 'LIVE20' => 20.days.ago, 'GAP' => 10.days.ago }
+      deliver(slice(dump.map { |id, at| historical(id, at) }, sync: 'bootstrap'))
+      asked = nil
+      service = channel.provider_service
+      allow(service.backend).to receive(:request_history) { |command| asked = command }
+
+      service.request_history(live.contact)
+
+      expect(inbox.messages.pluck(:source_id)).to contain_exactly('LIVE25', 'LIVE20', 'GAP')
+      expect(asked.before.id).to eq('OLD30')
+    end
+  end
+
   describe 'off the consumer thread' do
     let(:frame) { slice(Array.new(100) { |index| historical(format('3EB0S%03d', index), (200 - index).minutes.ago) }, sync: 'recent') }
 
