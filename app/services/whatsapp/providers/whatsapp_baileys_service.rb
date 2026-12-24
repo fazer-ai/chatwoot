@@ -626,7 +626,7 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     jid = history_jid(contact)
     return false if jid.blank?
 
-    key = history_anchor_key(before || oldest_stored_message(contact), jid)
+    key = before ? message_anchor_key(before) : history_anchor_key(contact, jid)
     return false if key.nil?
 
     response = HTTParty.post(
@@ -820,22 +820,30 @@ class Whatsapp::Providers::WhatsappBaileysService < Whatsapp::Providers::BaseSer
     "#{phone}@s.whatsapp.net" if phone.present?
   end
 
-  # A stored message of the thread, or else where the import window ended for the chat
-  # (HistoryAnchors), so a thread whose dump was cut whole can still page back from it.
-  def history_anchor_key(anchor, jid)
-    if anchor.present? && anchor.source_id.present?
-      return { id: anchor.source_id, from_me: anchor.outgoing?, timestamp: history_anchor_timestamp(anchor) }
-    end
+  # The oldest imported message, then where the import window ended for the chat
+  # (HistoryAnchors), then whatever is oldest: the order Facade::History asks in, because the
+  # phone pages back only from a message of the dump and not from one that arrived live.
+  def history_anchor_key(contact, jid)
+    stored = stored_messages(contact)
+    imported = stored.where(Import::IMPORTED_SQL).first
+    return message_anchor_key(imported) if imported
 
     known = Whatsapp::Session::HistoryAnchors.read(whatsapp_channel.inbox, jid)
-    { id: known['id'], from_me: known['from_me'] == true, timestamp: known['timestamp'].to_i } if known
+    return { id: known['id'], from_me: known['from_me'] == true, timestamp: known['timestamp'].to_i } if known
+
+    message_anchor_key(stored.first)
   end
 
-  def oldest_stored_message(contact)
+  def message_anchor_key(message)
+    return if message.nil? || message.source_id.blank?
+
+    { id: message.source_id, from_me: message.outgoing?, timestamp: history_anchor_timestamp(message) }
+  end
+
+  def stored_messages(contact)
     Message.where(conversation_id: contact.conversations.where(inbox_id: whatsapp_channel.inbox.id).select(:id))
            .where.not(source_id: nil)
            .reorder(created_at: :asc)
-           .first
   end
 
   # The provider's own clock for the anchor when we have it, since that is the number the

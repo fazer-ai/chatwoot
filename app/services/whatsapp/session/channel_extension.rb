@@ -91,7 +91,7 @@ module Whatsapp::Session::ChannelExtension # rubocop:disable Metrics/ModuleLengt
   end
 
   # Every connection state of every paired phone is written here, the legacy provider's
-  # included, so this is where a pairing is seen to start.
+  # included, so this is where a session is seen to drop and a pairing to start.
   def update_provider_connection!(provider_connection)
     Whatsapp::Session::PairingFrontier.observe(self, provider_connection) if session_family?
     super

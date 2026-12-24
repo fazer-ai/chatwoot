@@ -2088,6 +2088,25 @@ describe Whatsapp::Providers::WhatsappBaileysService do
         Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(whatsapp_channel.inbox))
       end
 
+      # The phone does not page back from a message that arrived live.
+      it 'pages back from where the import window ended before an older live message, and from an imported one first' do
+        asked = []
+        stub_request(:post, history_url).to_return do |sent|
+          asked << JSON.parse(sent.body).dig('oldestMsgKey', 'id')
+          { status: 200 }
+        end
+        create(:message, conversation: conversation, inbox: whatsapp_channel.inbox, source_id: 'LIVE', created_at: 5.days.ago)
+        Whatsapp::Session::HistoryAnchors.store(whatsapp_channel.inbox, '99887766@lid', id: 'CUT', timestamp: 300_000, from_me: false)
+        service.request_history(contact)
+        create(:message, conversation: conversation, inbox: whatsapp_channel.inbox, source_id: 'IMPORTED', created_at: 2.days.ago,
+                         content_attributes: { imported: true })
+        service.request_history(contact)
+
+        expect(asked).to eq(%w[CUT IMPORTED])
+      ensure
+        Redis::Alfred.delete(Whatsapp::Session::HistoryAnchors.key(whatsapp_channel.inbox))
+      end
+
       it 'asks nothing for a contact with no stored message to anchor on' do
         expect(service.request_history(contact)).to be(false)
         expect(a_request(:post, history_url)).not_to have_been_made

@@ -9,7 +9,7 @@
 # So the volunteered archive is cut at a window, per inbox. Two things are never cut:
 #
 #   the gap       what arrived while the inbox was not receiving (Inbound::Coverage, read
-#                 as of the pairing by PairingFrontier) is work nobody has seen, whatever
+#                 as of the drop by PairingFrontier) is work nobody has seen, whatever
 #                 its age.
 #   an answer     the reply to a request somebody made from a thread asks for exactly the
 #                 older messages, so it is filed whole.

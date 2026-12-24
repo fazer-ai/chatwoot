@@ -8,12 +8,33 @@ RSpec.describe Whatsapp::Session::PairingFrontier do
   def live!(at) = create(:message, conversation: conversation, inbox: inbox, account: inbox.account, source_id: "L#{at.to_i}", created_at: at)
   def write(at: Time.current, **state) = travel_to(at) { channel.update_provider_connection!(state) }
 
-  it 'knows no pairing on an inbox that only connects and drops' do
-    write(connection: 'open')
+  it 'knows nothing of an inbox that only came back' do
     write(connection: 'reconnecting')
     write(connection: 'open')
 
     expect(described_class.known?(inbox)).to be(false)
+  end
+
+  it 'asks the messages once a day for a session that flaps, and keeps the first answer' do
+    before = live!(3.days.ago)
+    allow(Whatsapp::Session::Inbound::Coverage).to receive(:watermark).and_call_original
+    noon = 1.day.ago.noon
+    3.times do |drop|
+      write(at: noon + drop.minutes, connection: 'open')
+      write(at: noon + drop.minutes, connection: 'reconnecting')
+      live!(noon + drop.minutes + 5.seconds)
+    end
+
+    expect(Whatsapp::Session::Inbound::Coverage).to have_received(:watermark).once
+    expect(described_class.read(inbox)).to be_within(1.second).of(before.created_at)
+  end
+
+  it 'starts from the drop itself on an inbox that never received anything' do
+    dropped_at = 5.days.ago
+    write(at: 6.days.ago, connection: 'open')
+    write(at: dropped_at, connection: 'close')
+
+    expect(described_class.read(inbox)).to be_within(1.second).of(dropped_at)
   end
 
   [{ qr_data_url: 'data:QR' }, { pairing_code: 'ABCD' }].each do |issued|
@@ -95,7 +116,7 @@ RSpec.describe Whatsapp::Session::PairingFrontier do
     end
     before = live!(4.days.ago)
     12.times { |attempt| offer.call(2.hours.ago + attempt.minutes) }
-    expect(described_class.pairings(inbox).size).to eq(1)
+    expect(described_class.entries(inbox).size).to eq(1)
 
     12.times do |attempt|
       live!(1.hour.ago + attempt.minutes)
@@ -105,9 +126,13 @@ RSpec.describe Whatsapp::Session::PairingFrontier do
     expect(described_class.read(inbox)).to be_within(1.second).of(before.created_at)
   end
 
-  it 'forgets a pairing older than a phone could still be answering' do
-    write(at: 31.days.ago, connection: 'connecting', qr_data_url: 'data:QR')
+  it 'forgets what is older than a phone could still be answering, and keeps the rest' do
+    [40.days.ago, 20.days.ago].each do |at|
+      live!(at - 1.hour)
+      write(at: at, connection: 'connecting', qr_data_url: 'data:QR')
+      write(at: at, connection: 'close')
+    end
 
-    expect(described_class.known?(inbox)).to be(false)
+    expect(described_class.read(inbox)).to be_within(1.minute).of(20.days.ago - 1.hour)
   end
 end
