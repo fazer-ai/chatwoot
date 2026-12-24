@@ -452,7 +452,8 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
     end
   end
 
-  # Not joined yet: each copy goes on as a message of its own.
+  # A group still filed in the system inbox keeps each copy as a message of its own. The ones filed in replicas
+  # are in hd_pair_in_groups_spec.rb.
   describe 'where a pair is left alone' do
     include_context 'with groups kept by the inbox that sees them first'
 
@@ -463,7 +464,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
     before { allow(Contacts::SyncGroupJob).to receive(:perform_later) }
 
     [true, false].each do |standard_first|
-      it "files both copies in a group, the #{standard_first ? 'standard' : 'HD'} one first" do
+      it "files both copies in the system inbox, the #{standard_first ? 'standard' : 'HD'} one first" do
         copies = [standard_copy, hd_copy].map { |copy| copy.with(chat: group) }
         copies.reverse! unless standard_first
 
@@ -474,7 +475,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
         expect(messages.map { |message| message.content_attributes.keys }.flatten).not_to include('hd_parent_id')
 
         receive_message(*copies)
-        expect(Whatsapp::Session::Inbound::HdPair.surviving_id(inbox, standard_id)).to eq(standard_id)
+        expect(Whatsapp::Session::Inbound::HdPair.surviving_id(inbox, standard_id, chat: group)).to eq(standard_id)
       end
     end
 
@@ -486,17 +487,6 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
                                                 content: model::Content::Text.new(body: 'de outro chat')))
 
       expect(inbox.messages.sole.content).to be_blank
-    end
-
-    it 'files the HD copy of a message the history import wrote' do
-      deliver(standard_copy)
-      message = inbox.messages.sole
-      message.update!(content_attributes: message.content_attributes.merge('imported' => true))
-
-      deliver(hd_copy)
-
-      expect(inbox.messages.order(:id).map { |row| [row.source_id, file_of(row)] })
-        .to eq([standard_id, hd_id].map { |id| [id, "file of #{id}"] })
     end
   end
 end
