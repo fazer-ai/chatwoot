@@ -119,7 +119,7 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   end
 
   def contact_card?
-    association(:attachments).load_target.any? { |file| file.file_type.to_s == 'contact' }
+    attachments.any? { |file| file.file_type.to_s == 'contact' }
   end
 
   def share_group_content!
@@ -139,11 +139,16 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     self.content_attributes = with_revoke_flags(content_attributes.to_h.merge(record.edit_marks), flags)
   end
 
-  # A message the account deleted is not also one its contact deleted: the inboxes that did not delete it
-  # hear the same revoke from WhatsApp as somebody else's.
+  # A message the account deleted keeps nothing of what it said (a translation, a card), in any row, as
+  # the row it was deleted in (MessagesController#destroy). It is not also one its contact deleted: the
+  # inboxes that did not delete it hear the same revoke from WhatsApp as somebody else's.
   def with_revoke_flags(attributes, flags)
     attributes = attributes.merge(flags)
-    attributes['deleted'].present? ? attributes.except('deleted_by_contact') : attributes
+    return attributes if attributes['deleted'].blank?
+
+    attributes.slice('deleted', 'pending_source_id', 'forwarded_message_id', Whatsapp::SplitReplyOrder::KEY,
+                     Whatsapp::Groups::Admission::DELIVERED_BY, Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR,
+                     Whatsapp::Groups::ReplicaMigration::Copier::MIGRATED_FROM)
   end
 
   # The first row to carry the file holds it for every replica. A row created with a file the
