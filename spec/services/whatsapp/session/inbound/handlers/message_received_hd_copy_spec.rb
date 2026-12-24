@@ -14,6 +14,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
   let(:standard_id) { hd_copy.association.parent_id }
   let(:standard_copy) { hd_copy.with(id: standard_id, association: nil) }
   let(:unavailable) { [] }
+  let(:during_download) { {} }
 
   before do
     allow(Whatsapp::Session::Registry).to receive(:backend_for).and_return(backend)
@@ -21,6 +22,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
       backend.commands << command
       raise Whatsapp::Session::Errors::MediaUnavailable, 'gone' if unavailable.include?(command.message_id)
 
+      during_download[command.message_id]&.call
       model::MediaPayload.new(io: StringIO.new("file of #{command.message_id}"), mime: command.ref&.mime || 'image/jpeg')
     end
   end
@@ -145,10 +147,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
     it 'keeps the HD file that landed while the standard one was downloading' do
       receive_message(standard_copy, hd_copy)
       standard_fetch, hd_fetch = fetches
-      allow(backend).to receive(:download_media).and_wrap_original do |original, command|
-        run_fetch(hd_fetch) if command.message_id == standard_id
-        original.call(command)
-      end
+      during_download[standard_id] = -> { run_fetch(hd_fetch) }
 
       run_fetch(standard_fetch)
 
@@ -313,24 +312,23 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
   [true, false].each do |standard_first|
     context "with an event under the id of the copy that was not kept, the #{standard_first ? 'HD' : 'standard'} one" do
       let(:order) { standard_first ? [standard_copy, hd_copy] : [hd_copy, standard_copy] }
-      let(:unfiled_id) { order.last.id }
       let(:message) { inbox.messages.order(:id).first }
       let(:reaction) do
-        model::Events::MessageReaction.new(id: 'REACTION', chat: hd_copy.chat, sender: hd_copy.sender, target_id: unfiled_id, emoji: '👍',
+        model::Events::MessageReaction.new(id: 'REACTION', chat: hd_copy.chat, sender: hd_copy.sender, target_id: order.last.id, emoji: '👍',
                                            timestamp: hd_copy.timestamp + 1000)
       end
 
       before { deliver(*order) }
 
       it 'edits the message' do
-        dispatch(model::Events::MessageEdited.new(chat: hd_copy.chat, message_id: unfiled_id, timestamp: 1_755_440_009_000,
+        dispatch(model::Events::MessageEdited.new(chat: hd_copy.chat, message_id: order.last.id, timestamp: 1_755_440_009_000,
                                                   content: model::Content::Text.new(body: 'legenda corrigida')))
 
         expect(message.reload.content).to eq('legenda corrigida')
       end
 
       it 'marks the message deleted by the contact' do
-        dispatch(model::Events::MessageRevoked.new(chat: hd_copy.chat, sender: hd_copy.sender, message_id: unfiled_id, by: 'contact'))
+        dispatch(model::Events::MessageRevoked.new(chat: hd_copy.chat, sender: hd_copy.sender, message_id: order.last.id, by: 'contact'))
 
         expect(message.reload.deleted_by_contact).to be(true)
       end
@@ -345,7 +343,7 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
       end
 
       it 'links a reply to the message' do
-        deliver(hd_copy.with(id: 'REPLY', association: nil, quoted_id: unfiled_id, content: model::Content::Text.new(body: 'essa aqui')))
+        deliver(hd_copy.with(id: 'REPLY', association: nil, quoted_id: order.last.id, content: model::Content::Text.new(body: 'essa aqui')))
 
         expect(inbox.messages.find_by(source_id: 'REPLY').in_reply_to).to eq(message.id)
       end
