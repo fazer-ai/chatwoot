@@ -246,8 +246,10 @@ class Whatsapp::Session::Backends::Connector::Backend < Whatsapp::Session::Backe
     model::SendResult.from_h(client.call(command, idempotency_key: "msg:#{command.message_id}"))
   end
 
+  # Under a key, so a revoke asked for again because Redis failed before it was recorded here is
+  # answered by the connector instead of sent twice.
   def revoke_message(command)
-    client.call(command)
+    client.call(command, idempotency_key: "revoke:#{command.target_id}")
     true
   end
 
