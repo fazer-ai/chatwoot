@@ -147,6 +147,15 @@ RSpec.describe MessageGroupContent do
       expect(Attachment.count).to eq(0)
     end
 
+    it "joins an inbox's automatic message too" do
+      sent = reply('Estamos fechados', message_type: :template)
+      echo(channel_y, text: 'Estamos fechados')
+
+      confirm(sent)
+
+      expect(row(channel_y).group_message_content_id).to eq(sent.reload.group_message_content_id).and be_present
+    end
+
     it 'leaves out a reaction, a contact card, a private note and a row that had its id from the start' do
       card = reply
       card.attachments.create!(account_id: account.id, file_type: :contact, fallback_title: 'Ana')
@@ -174,6 +183,22 @@ RSpec.describe MessageGroupContent do
       expect(sent.attachments.count).to eq(1)
       expect(GroupMessageContent).not_to exist(old.id)
     end
+  end
+
+  it 'keeps the file with a reply sent again and with the replica that got the first send' do
+    sent = reply('foto')
+    attach(sent, 'um')
+    confirm(sent)
+    echo(channel_y, text: 'foto')
+    first = row(channel_y)
+    Message.find(sent.id).update!(source_id: nil)
+
+    confirm(sent, '3EB0AGAIN')
+
+    expect(sent.reload.attachments.sole.file.download).to eq('um')
+    expect(first.reload.attachments.sole.file.download).to eq('um')
+    expect(first.content).to eq('foto')
+    expect(ActiveStorage::Blob.count).to eq(1)
   end
 
   describe 'the file' do
@@ -236,6 +261,18 @@ RSpec.describe MessageGroupContent do
       expect(row(channel_y)).to have_attributes(content: 'Entrega na quarta', is_edited: true, previous_content: 'Entrega na terça')
     end
 
+    it 'survives another replica saving a row it read before the edit' do
+      echo(channel_y, text: 'Entrega na terça')
+      stale = row(channel_y)
+      stale.content
+      edit(channel_x, 'Entrega na quarta')
+
+      stale.update!(status: :read)
+
+      expect(shared).to have_attributes(content: 'Entrega na quarta', processed_message_content: 'Entrega na quarta',
+                                        previous_content: 'Entrega na terça')
+    end
+
     it 'made in the dashboard survives its own echo in every inbox' do
       echo(channel_y, text: 'Entrega na terça')
       sent.reload.update!(content: 'Entrega **hoje**', is_edited: true, previous_content: 'Entrega na terça')
@@ -256,6 +293,16 @@ RSpec.describe MessageGroupContent do
       expect([channel_y, channels[2]].map { |channel| row(channel).slice(:content, :is_edited, :previous_content).values })
         .to all(satisfy { |content, edited, previous| content == 'Entrega na terça' && edited.blank? && previous.nil? })
     end
+
+    # MessagesController#edit_message_on_channel tells a first edit from a later one by it.
+    it 'of a message with no text before it leaves that as it was' do
+      sent.reload.update!(content: nil)
+      sent.update!(content: 'legenda', is_edited: true, previous_content: nil)
+
+      expect(sent.reload.previous_content).to be_nil
+      echo(channel_y)
+      expect(row(channel_y).is_edited).to be(true)
+    end
   end
 
   describe 'a deletion' do
@@ -267,6 +314,27 @@ RSpec.describe MessageGroupContent do
 
       expect(channels.map { |channel| row(channel).deleted_by_contact }).to all(be(true))
       expect(seen).to eq(channels.to_h { |channel| [row(channel).id, 1] })
+    end
+
+    # The record of a message edited before the group moved to replicas holds only its text.
+    it 'keeps the text before an edit the shared content does not know of' do
+      channels.first(2).each { |channel| receive_message(channel, 'THEIRS', text: 'dois') }
+      theirs = Message.where(source_id: 'THEIRS').order(:id).to_a
+      theirs.each { |message| message.update_columns(content_attributes: message.content_attributes.merge(is_edited: true, previous_content: 'um')) } # rubocop:disable Rails/SkipsModelValidations
+
+      revoke(channel_x, 'THEIRS')
+
+      expect(theirs.map(&:reload)).to all(have_attributes(is_edited: true, previous_content: 'um', deleted_by_contact: true))
+    end
+
+    it "is not also the contact's when another inbox hears the account's own revoke" do
+      confirm(reply)
+      channels.drop(1).each { |channel| echo(channel) }
+      revoke(channel_y)
+      revoke(channel_x, by: 'self')
+      revoke(channels[2])
+
+      expect(channels.map { |channel| row(channel).content_attributes.slice('deleted', 'deleted_by_contact') }).to all(eq('deleted' => true))
     end
 
     it 'of the reply by a person in the dashboard reaches the other replicas, file included' do
@@ -286,6 +354,16 @@ RSpec.describe MessageGroupContent do
       expect(other.attachments).to be_empty
       expect(other.content_attributes[Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR]).to eq(channel_x.inbox.id)
       expect(other.group_message_content_id).to eq(mine.reload.group_message_content_id).and be_present
+    end
+
+    it "from the phone keeps the mark of the account's number that wrote the message" do
+      confirm(reply)
+      echo(channel_y)
+
+      revoke(channel_y, by: 'self')
+
+      expect(row(channel_y)).to be_deleted
+      expect(row(channel_y)).to be_account_echo
     end
 
     it 'is there from the start in a replica that receives the message after it' do
