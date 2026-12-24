@@ -59,7 +59,7 @@ class Whatsapp::Session::Inbound::MessageWriter
     # that follows this message is what knows the difference, and Handlers::
     # MediaDownloadFailed queues the fetch for the one file worth asking about.
     return if media.nil? || media.ref.blank?
-    return if message.attachments.any? || Whatsapp::Session::Inbound::MessageAttributes.given_up?(message)
+    return if Whatsapp::Session::Inbound::HdPair.settled?(message, inbound.id) || Whatsapp::Session::Inbound::MessageAttributes.given_up?(message)
 
     Whatsapp::Session::HistoryMedia.route(message, inbound, media, inbox: inbox)
   end

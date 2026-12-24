@@ -156,7 +156,7 @@ RSpec.describe Whatsapp::Session::Inbound::HdPair do
       it 'takes both copies back on WhatsApp when an agent deletes a photo the phone sent' do
         deliver(channel_x, *copies.map { |copy| from_x(channel_x, copy) })
 
-        expect(described_class.unrevoked_ids(inbox_x, rows(inbox_x).sole.source_id)).to contain_exactly(standard.id, hd.id)
+        expect(described_class.copy_ids(inbox_x, rows(inbox_x).sole.source_id)).to contain_exactly(standard.id, hd.id)
       end
     end
   end

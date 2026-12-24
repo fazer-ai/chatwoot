@@ -125,21 +125,22 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
   end
 
   def group_reaction_scope(admission, reactor, author)
-    { inbox: reaction_inbox(admission), target_id: payload.target_id, sender: reactor, from_me: author.present?,
+    { inbox: reaction_inbox(admission), target_id: target_id, sender: reactor, from_me: author.present?,
       sent_via: reaction_sent_via(admission, author) }
   end
 
   # In a replica, another of the account's numbers is stamped like its messages (Replicas::ACCOUNT_AUTHOR).
   def group_reaction_store(admission, reactor, author, account_author)
     stamp = admission.replica? ? admission.replica_author_stamp(account_author) : nil
-    inbound::ReactionStore.new(inbox: reaction_inbox(admission), reaction: payload.with(from_me: author.present?), sender: reactor,
-                               delivered_by: inbox, sent_via: reaction_sent_via(admission, author)).stamped(stamp)
+    reaction = payload.with(from_me: author.present?, target_id: target_id)
+    inbound::ReactionStore.new(inbox: reaction_inbox(admission), reaction: reaction, sender: reactor, delivered_by: inbox,
+                               sent_via: reaction_sent_via(admission, author)).stamped(stamp)
   end
 
   # The inbox of the message reacted to: after the account turned replicas off, a message a replica
   # filed before stays there, and so do its reactions.
   def reaction_inbox(admission)
-    admission.stored_message(payload.target_id)&.inbox || admission.filing_inbox
+    admission.stored_message(target_id)&.inbox || admission.filing_inbox
   end
 
   # A replica has one number, its own, which reacts like a 1:1 chat's (no `sent_via`, as the
@@ -163,7 +164,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReaction < Whatsapp::Session:
     return :duplicate if admission.stored_message(payload.id)
     return :handled if from_account && admission.reserved_message(payload.id)
 
-    target = admission.stored_message(payload.target_id)
+    target = admission.stored_message(target_id)
     return :deferred if target.nil?
 
     store.write(target.conversation).nil? ? :ignored : :handled

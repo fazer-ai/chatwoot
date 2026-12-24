@@ -64,7 +64,7 @@ class Messages::MessageBuilder
   # `group_migrated_from` names the system row a moved WhatsApp group message came from, which a rollback
   # of the move writes back to (Whatsapp::Groups::ReplicaMigration::Rollback).
   SERVER_CONTENT_ATTRIBUTES = %w[history_media pending_media pending_chat imported history_archive media_unavailable
-                                 group_migrated_from hd_pair_pending_media].freeze
+                                 group_migrated_from hd_parent_id hd_pair_pending_media hd_pair_history].freeze
 
   def process_attachments
     (Array(@attachments) + forwarded_attachments).each do |uploaded_attachment|

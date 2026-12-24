@@ -33,9 +33,8 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     # queued or running destroyed the attachments, and attaching now would put the
     # supposedly deleted media back into storage and back on the API.
     message.with_lock do
-      next if settled?(message.reload)
+      next unless attach_once(message.reload, media, payload, hd_file)
 
-      attach(message, media, payload, hd_file)
       # `MESSAGE_UPDATED` only reaches the open thread, so the conversation card in the
       # list keeps its "no content" preview for a media-only message until something else
       # touches that conversation.
@@ -114,6 +113,7 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
   # buttons, only without the picture.
   def give_up(message, reason)
     Rails.logger.warn("[WHATSAPP SESSION] media unavailable for message #{message.id}: #{reason}")
+    Whatsapp::Session::HistoryMediaCopies.forget(message, @copy_id)
     # The other copy's file: whether the message has one is the row's own copy to say.
     return unless @copy_id == message.source_id
 
@@ -170,13 +170,18 @@ class Whatsapp::Session::MediaFetchJob < ApplicationJob
     )
   end
 
+  # Whether this download is what gave the message its file.
+  def attach_once(message, media, payload, hd_file)
+    message.with_group_file_lock { attach(message, media, payload, hd_file) unless settled?(message) }
+  end
+
   def attach(message, media, payload, hd_file)
     if hd_file
-      Whatsapp::Session::Inbound::MediaAttachment.replace(message, media, hd_file)
-      message.content_attributes = message.content_attributes.merge(Whatsapp::Session::Inbound::HdPair::HD_SOURCE_ID => @copy_id)
+      Whatsapp::Session::Inbound::MediaAttachment.replace(message, media, hd_file, copy_id: @copy_id)
     else
       Whatsapp::Session::Inbound::MediaAttachment.build(message, media, payload)
     end
+    message.content_attributes = Whatsapp::Session::HistoryMediaCopies.after_file(message, @copy_id)
     # The row's own copy may have given up on its file before the other one brought this.
     message.content_attributes = message.content_attributes.except('is_unsupported') unless @copy_id == message.source_id
     # An imported file that was only waiting for its reference is a file again, and so is

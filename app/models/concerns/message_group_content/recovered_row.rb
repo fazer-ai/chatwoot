@@ -20,7 +20,7 @@ module MessageGroupContent::RecoveredRow
 
   def join_recovered_row
     @recovered_by_edit = is_edited && will_save_change_to_content?
-    record = GroupMessageContent.for!(group_contact: conversation.contact, source_id: source_id, attributes: own_group_text)
+    record = GroupMessageContent.for_row!(self, group_contact: conversation.contact, attributes: own_group_text)
     @group_revoke = content_attributes.to_h.slice(*MessageGroupContent::REVOKE_FLAGS).compact_blank.presence
     flags = record.revoke_flags
     self.group_message_content = record
@@ -43,6 +43,7 @@ module MessageGroupContent::RecoveredRow
     mine = Attachment.where(message_id: id)
     return if mine.none?
     return record.update!(attachments_message_id: id) if record.attachments_message_id.nil?
+    return take_group_file_over(record) if hd_file_over_standard?(record)
 
     mine.find_each(&:destroy!)
     association(:attachments).reset
@@ -53,9 +54,20 @@ module MessageGroupContent::RecoveredRow
   def show_failed_downloads
     return if attachments.none?
 
-    Message.where(conversation_id: conversation.contact.conversations.select(:id), source_id: source_id,
-                  group_message_content_id: [nil, group_message_content_id])
-           .where.not(id: id).select(&:failed_download?).each(&:show_failed_download)
+    group_rows = Message.where(conversation_id: conversation.contact.conversations.select(:id)).where.not(id: id)
+    joined = group_rows.where(group_message_content_id: group_message_content_id)
+    apart = group_rows.where(source_id: pair_source_ids, group_message_content_id: nil)
+    joined.or(apart).select { |row| row.failed_download? && same_group_message?(row) }.each(&:show_failed_download)
+  end
+
+  # The ids of this message, the two copies of a photo sent in HD included.
+  def pair_source_ids
+    pair = Whatsapp::Session::Inbound::HdPair
+    [source_id, pair.standard_id(self), *attachments.map { |file| file.meta.to_h[pair::HD_SOURCE_ID] }].compact.uniq
+  end
+
+  def same_group_message?(row)
+    row.group_shared? || row.source_id == source_id || Whatsapp::Session::Inbound::HdPair.same_author?(self, row)
   end
 
   # A row stored as failed when another inbox already had the file (history filed after the fact carries no
@@ -69,7 +81,7 @@ module MessageGroupContent::RecoveredRow
 
   def show_failed_download
     marks = ['is_unsupported', Whatsapp::Session::Inbound::MessageAttributes::HISTORY_MEDIA]
-    with_lock { update!(content_attributes: content_attributes.to_h.except(*marks)) if failed_download? }
+    with_lock { update!(content_attributes: Whatsapp::Session::HistoryMediaCopies.after_file(self).except(*marks)) if failed_download? }
     refresh_file_card
   end
 

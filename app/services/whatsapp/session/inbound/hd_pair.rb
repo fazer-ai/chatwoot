@@ -3,12 +3,15 @@
 # one message, so whichever copy arrives second joins the row the first one wrote. The row
 # shows the file it has, and the HD one when both came.
 #
-# Only in a 1:1 chat. A group's messages and an imported history file every copy as a
-# message of its own.
+# The same in a 1:1 chat and in a group's replica (Whatsapp::Groups::Replicas), whether each copy
+# arrived live or in an imported history. Each inbox joins the copies its own number received, and the
+# replicas of one group show the same file (GroupMessageContent.for_row!). A group still filed in the
+# system inbox keeps every copy as a message of its own.
 class Whatsapp::Session::Inbound::HdPair
   # On a row the HD copy wrote: the id of its standard copy.
   PARENT_ID = 'hd_parent_id'.freeze
-  # The HD copy whose file the row holds. Absent while the row has no file, or the standard one.
+  # On the attachment: the HD copy its file came with. Absent from the standard file. It goes with the
+  # file, which a group's replicas hand from one row to another.
   HD_SOURCE_ID = 'hd_source_id'.freeze
   # What the file of the copy with no row of its own was, by that copy's id, for a copy
   # published without its file. MediaDownloadFailed reads it to ask for the file again.
@@ -17,22 +20,26 @@ class Whatsapp::Session::Inbound::HdPair
   # The id with no row of its own, pointing at the source id of the row that holds the message.
   # Receipts, edits, revokes, reactions and quotes go on naming either one.
   KEPT_KEY = 'WHATSAPP::HD_PAIR::%<inbox_id>s::%<source_id>s'.freeze
+  # A group's, apart from every other chat's: a sender names whatever parent id they like, and nothing
+  # said in one chat may decide where an event of another one lands.
+  GROUP_KEPT_KEY = 'WHATSAPP::GROUP_HD_PAIR::%<inbox_id>s::%<group>s::%<source_id>s'.freeze
   # The other way: the ids that joined the row, for a command that has to reach every copy. Off the
   # row, whose content_attributes a deletion wipes before its command goes out.
   JOINED_KEY = 'WHATSAPP::HD_PAIR_JOINED::%<inbox_id>s::%<source_id>s'.freeze
   TTL = 30.days
 
-  # The source id to look a message up by. A stored row always answers for its own id.
-  def self.surviving_id(inbox, source_id)
+  # The source id to look a message up by. A stored row always answers for its own id. `chat` is the
+  # address the event came from, which only matters for a group.
+  def self.surviving_id(inbox, source_id, chat: nil)
     return source_id if source_id.blank?
 
-    surviving_ids(inbox, [source_id]).first
+    surviving_ids(inbox, [source_id], chat: chat).first
   end
 
-  def self.surviving_ids(inbox, source_ids)
+  def self.surviving_ids(inbox, source_ids, chat: nil)
     return source_ids if source_ids.empty?
 
-    keys = source_ids.map { |source_id| kept_key(inbox, source_id) }
+    keys = source_ids.map { |source_id| kept_key(inbox, source_id, chat: chat) }
     kept = source_ids.zip(Redis::Alfred.with { |redis| redis.mget(*keys) }).to_h.compact
     return source_ids if kept.empty?
 
@@ -40,8 +47,10 @@ class Whatsapp::Session::Inbound::HdPair
     source_ids.map { |source_id| stored.include?(source_id) ? source_id : kept.fetch(source_id, source_id) }
   end
 
-  def self.kept_key(inbox, source_id)
-    format(KEPT_KEY, inbox_id: inbox.id, source_id: source_id)
+  def self.kept_key(inbox, source_id, chat: nil)
+    return format(KEPT_KEY, inbox_id: inbox.id, source_id: source_id) unless chat&.group?
+
+    format(GROUP_KEPT_KEY, inbox_id: inbox.id, group: chat.id, source_id: source_id)
   end
 
   # Every id WhatsApp knows the message of this row by, its own first.
@@ -53,26 +62,56 @@ class Whatsapp::Session::Inbound::HdPair
     format(JOINED_KEY, inbox_id: inbox.id, source_id: source_id)
   end
 
+  # The id of the standard copy of the message in this row, which is the row's own for a message with
+  # only one copy.
+  def self.standard_id(row) = row.content_attributes.to_h[PARENT_ID].presence || row.source_id
+
   # Whether `copy_id` is an HD copy of the message in this row, rather than its standard copy
   # or a message that has only one.
-  def self.hd_copy?(row, copy_id)
-    copy_id != (row.content_attributes.to_h[PARENT_ID].presence || row.source_id)
-  end
+  def self.hd_copy?(row, copy_id) = copy_id != standard_id(row)
+
+  def self.hd_file?(attachment) = attachment.meta.to_h[HD_SOURCE_ID].present?
 
   # Whether the row has nothing to gain from the file of `copy_id`: the HD file takes the place
-  # of the standard one, and the standard one only fills a row with no file.
+  # of the standard one, and the standard one only fills a row with no file. A message its sender
+  # deleted keeps the file it was showing.
   def self.settled?(row, copy_id)
     return true if row.deleted?
-    return row.attachments.any? unless hd_copy?(row, copy_id)
 
-    row.content_attributes.to_h[HD_SOURCE_ID] == copy_id
+    file = row.attachments.first
+    return false if file.nil?
+
+    !hd_copy?(row, copy_id) || row.deleted_by_contact.present? || file.meta.to_h[HD_SOURCE_ID] == copy_id
   end
 
-  # `contact` is the other side of the 1:1 chat the message arrived in.
-  def initialize(inbox:, message:, contact:)
+  # Whether two rows were written by the same person: by the same number of the account, when both say
+  # so, else by the same contact or the same address WhatsApp named. The rows can be in different
+  # inboxes, where one number's message is outgoing in its own and incoming in the others.
+  def self.same_author?(one, other)
+    numbers = [one, other].map { |row| row.outgoing? ? row.inbox_id : row.content_attributes.to_h[Whatsapp::Groups::Replicas::ACCOUNT_AUTHOR] }
+    return numbers.uniq.one? if numbers.all?
+    return true if one.sender.is_a?(::Contact) && one.sender == other.sender
+
+    same_party?(*[one, other].map { |row| row.content_attributes.to_h['external_author'].to_h })
+  end
+
+  # Each namespace against itself: a LID and a phone with the same digits are different people.
+  def self.same_party?(one, other)
+    return true if one['lid'].present? && one['lid'].to_s == other['lid'].to_s
+
+    phone = Whatsapp::Session::PhoneMatch.digits(one['phone'])
+    phone.present? && Whatsapp::Session::PhoneMatch.variants(other['phone']).include?(phone)
+  end
+
+  # `contact` is who the chat is with: the other side of a 1:1 chat, or the group, and then `sender` is
+  # the contact of the participant who wrote the message. `history` marks a message of an imported
+  # history, whose file is asked for through the inbox's drain (Whatsapp::Session::HistoryMedia).
+  def initialize(inbox:, message:, contact:, sender: nil, history: false)
     @inbox = inbox
     @message = message
     @contact = contact
+    @sender = sender
+    @history = history
   end
 
   # Joins the message to the row that already holds its other copy, and returns that row. Nil
@@ -88,25 +127,16 @@ class Whatsapp::Session::Inbound::HdPair
     settle_into(row)
   end
 
-  # The same for a message of a history slice, but only when this copy is already known to belong
-  # to a row: it has none of its own, so the import would otherwise file it as a message it lacks.
-  def rejoin
-    return unless photo_or_video?
-
-    row = row_kept_for(message.id)
-    settle_into(row) if row.present? && same_sender?(row)
-  end
-
   # Left before the HD copy's own row is written, so a failure in between cannot leave a row the
-  # standard copy will not find.
+  # standard copy will not find. Another row already answering for the standard copy goes on doing it.
   def expect_standard_copy
-    point_to(message.id, from: message.association.parent_id) if message.hd_copy?
+    point_to(message.id, from: message.association.parent_id) if message.hd_copy? && other_copy.nil?
     nil
   end
 
   private
 
-  attr_reader :inbox, :message, :contact
+  attr_reader :inbox, :message, :contact, :sender, :history
 
   def photo_or_video?
     message.content&.wire_type == 'media' && %w[image video].include?(message.content.kind)
@@ -119,7 +149,7 @@ class Whatsapp::Session::Inbound::HdPair
   end
 
   def row_kept_for(source_id)
-    kept = self.class.surviving_id(inbox, source_id)
+    kept = self.class.surviving_id(inbox, source_id, chat: message.chat)
     inbox.messages.find_by(source_id: kept) unless kept == message.id
   end
 
@@ -131,7 +161,7 @@ class Whatsapp::Session::Inbound::HdPair
   end
 
   def point_to(source_id, from:)
-    Redis::Alfred.set(self.class.kept_key(inbox, from), source_id, ex: TTL)
+    Redis::Alfred.set(self.class.kept_key(inbox, from, chat: message.chat), source_id, ex: TTL)
   end
 
   # A row an agent deleted before this copy arrived was taken back on WhatsApp without it.
@@ -143,22 +173,32 @@ class Whatsapp::Session::Inbound::HdPair
   end
 
   # `parent_id` is whatever the sender's device wrote, so it must not reach a message of another
-  # chat or of the other side of this one.
+  # chat, of the other side of this one or, in a group, of another participant.
   def same_sender?(row)
-    row.conversation.contact_id == contact.id && row.incoming? == message.incoming? && row.content_attributes.to_h['imported'].blank?
+    return false unless row.conversation.contact_id == contact.id && row.incoming? == message.incoming?
+
+    !message.group? || row.outgoing? || same_participant?(row)
+  end
+
+  def same_participant?(row)
+    return true if sender.present? && row.sender == sender
+
+    self.class.same_party?(row.content_attributes.to_h['external_author'].to_h,
+                           { 'phone' => message.sender&.phone, 'lid' => message.sender&.lid })
   end
 
   # What the standard copy says that the HD copy that arrived before it did not.
   def complete(row)
     row.with_lock do
       row.content = message.content.caption if row.content.blank? && !row.is_edited
-      row.in_reply_to_external_id ||= self.class.surviving_id(inbox, message.quoted_id.presence)
+      row.in_reply_to_external_id ||= self.class.surviving_id(inbox, message.quoted_id.presence, chat: message.chat)
       row.save! if row.changed?
     end
   end
 
   def request_file(row)
     return if self.class.settled?(row, message.id)
+    return Whatsapp::Session::HistoryMediaCopies.await(row, message, inbox: inbox) if history
     return keep_description(row) if message.content.ref.blank?
 
     Whatsapp::Session::MediaFetchJob.perform_later(row, message.content.to_h, message.chat.to_h, inbox.id, message.id)

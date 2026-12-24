@@ -52,7 +52,7 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
   def duplicate_of(stored)
     record_first_touch(stored)
     # A placeholder does not say it stands for an HD copy, so this is the first delivery that can.
-    inbound::HdPair.new(inbox: inbox, message: message, contact: nil).expect_standard_copy unless message.group?
+    inbound::HdPair.new(inbox: inbox, message: message, contact: nil).expect_standard_copy if stored.inbox_id == inbox.id
     return recovered(stored) if writer_for(stored).reconcile(stored)
 
     # A row that still owes an announcement, being delivered again: this is the only place that debt
@@ -241,8 +241,8 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
 
   # Before a conversation is looked for: the message is in one already, and its second copy is no
   # reason to reopen it or to open another.
-  def joined_hd_pair?(contact)
-    kept = inbound::HdPair.new(inbox: inbox, message: message, contact: contact).join
+  def joined_hd_pair?(contact, sender: nil)
+    kept = inbound::HdPair.new(inbox: inbox, message: message, contact: contact, sender: sender).join
     return false if kept.nil?
 
     record_first_touch(kept)
@@ -302,7 +302,10 @@ class Whatsapp::Session::Inbound::Handlers::MessageReceived < Whatsapp::Session:
     return duplicate_of(stored) if stored
     return :handled if !message.incoming? && reserved_group_echo?(admission)
 
-    write_replica(resolver.perform, resolver, admission)
+    group = resolver.perform
+    return :handled if joined_hd_pair?(admission.group_contact, sender: group.sender_contact)
+
+    write_replica(group, resolver, admission)
     :handled
   end
 
