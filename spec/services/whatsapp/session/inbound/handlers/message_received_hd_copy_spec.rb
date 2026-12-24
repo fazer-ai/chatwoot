@@ -109,6 +109,16 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
     expect(message.in_reply_to).to eq(inbox.messages.find_by(source_id: 'QUOTED').id)
   end
 
+  it 'does not put back a caption an edit took away' do
+    captioned = standard_copy.with(content: standard_copy.content.with(caption: 'olha isso'))
+    deliver(hd_copy, captioned)
+    inbox.messages.sole.update!(content: '', is_edited: true)
+
+    deliver(captioned)
+
+    expect(inbox.messages.sole.content).to be_blank
+  end
+
   describe 'the two downloads' do
     it 'keeps the HD file when the standard one lands last' do
       receive_message(standard_copy, hd_copy)
@@ -339,6 +349,18 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
 
         expect(inbox.messages.find_by(source_id: 'REPLY').in_reply_to).to eq(message.id)
       end
+    end
+
+    it "deletes both copies on WhatsApp when an agent deletes the photo, the #{standard_first ? 'standard' : 'HD'} one first" do
+      sent = [standard_copy, hd_copy].map { |copy| copy.with(from_me: true, sender: nil) }
+      sent.reverse! unless standard_first
+      deliver(*sent)
+      message = inbox.messages.sole
+      message.update!(content: 'deleted', content_attributes: { deleted: true })
+
+      Whatsapp::Session::Facade.new(channel).delete_message('5541999990000', message)
+
+      expect(backend.commands_of('message.revoke').map(&:target_id)).to eq(sent.map(&:id))
     end
 
     it "moves a photo sent from the phone forward on a receipt for the #{standard_first ? 'HD' : 'standard'} copy that was not kept" do

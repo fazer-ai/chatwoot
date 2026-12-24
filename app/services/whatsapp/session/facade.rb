@@ -146,12 +146,11 @@ class Whatsapp::Session::Facade
     return if message.source_id.blank?
 
     to = address(recipient_id)
-    backend.revoke_message(
-      model::Commands::MessageRevoke.new(
-        target_id: message.source_id, to: to,
-        participant: (model::Address.for_contact(message.sender) if to.group? && message.incoming?)
-      )
-    )
+    participant = model::Address.for_contact(message.sender) if to.group? && message.incoming?
+    # A photo or video sent in HD is one message here and two on WhatsApp.
+    Whatsapp::Session::Inbound::HdPair.copy_ids(message.inbox, message.source_id).each do |target_id|
+      backend.revoke_message(model::Commands::MessageRevoke.new(target_id: target_id, to: to, participant: participant))
+    end
   end
 
   # One command per participant in a group. A receipt on WhatsApp is addressed by the
