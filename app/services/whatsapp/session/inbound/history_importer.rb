@@ -183,16 +183,6 @@ class Whatsapp::Session::Inbound::HistoryImporter
     run.find(&:incoming?) || run.first
   end
 
-  # What of a 1:1 run is filed: nothing without a contact, what Whatsapp::BlockedSender lets through
-  # for a blocked one, and not the second copy of a photo sent in HD, which opens no conversation.
-  def fileable(run, contact_inbox)
-    return [] if contact_inbox.nil?
-
-    run.reject do |message|
-      Whatsapp::BlockedSender.silenced?(contact_inbox.contact, from_me: !message.incoming?) || hd_pair(message, contact_inbox.contact).join
-    end
-  end
-
   def conversation_for(contact_inbox, message, archived)
     inbound::ConversationFinder.new(
       inbox: inbox, contact: contact_inbox.contact, contact_inbox: contact_inbox,

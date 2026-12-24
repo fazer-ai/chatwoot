@@ -2,6 +2,16 @@
 module Whatsapp::Session::Inbound::HistoryImporter::HdPairs
   private
 
+  # What of a 1:1 run is filed: nothing without a contact, what Whatsapp::BlockedSender lets through
+  # for a blocked one, and not the second copy of a photo sent in HD, which opens no conversation.
+  def fileable(run, contact_inbox)
+    return [] if contact_inbox.nil?
+
+    run.reject do |message|
+      Whatsapp::BlockedSender.silenced?(contact_inbox.contact, from_me: !message.incoming?) || hd_pair(message, contact_inbox.contact).join
+    end
+  end
+
   # Asked again, message by message: the other copy of a photo sent in HD may be in this same slice.
   def write_once(conversation, contact, message)
     write(conversation, contact, message) unless hd_pair(message, contact).join
