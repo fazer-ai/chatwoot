@@ -130,8 +130,6 @@ class Whatsapp::Session::Inbound::HdPair
   # What the standard copy says that the HD copy that arrived before it did not.
   def complete(row)
     row.with_lock do
-      next if row.deleted? || row.is_edited
-
       row.content = message.content.caption if row.content.blank?
       row.in_reply_to_external_id ||= self.class.surviving_id(inbox, message.quoted_id.presence)
       row.save! if row.changed?

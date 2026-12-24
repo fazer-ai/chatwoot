@@ -132,6 +132,19 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
       expect(file_of(inbox.messages.sole)).to eq("file of #{hd_id}")
     end
 
+    it 'keeps the HD file that landed while the standard one was downloading' do
+      receive_message(standard_copy, hd_copy)
+      standard_fetch, hd_fetch = fetches
+      allow(backend).to receive(:download_media).and_wrap_original do |original, command|
+        run_fetch(hd_fetch) if command.message_id == standard_id
+        original.call(command)
+      end
+
+      run_fetch(standard_fetch)
+
+      expect(file_of(inbox.messages.sole)).to eq("file of #{hd_id}")
+    end
+
     it 'asks for each file by the id of the copy that carried it' do
       deliver(standard_copy, hd_copy)
 
@@ -201,6 +214,18 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
 
       media_failed(standard_id)
       expect(inbox.messages.sole.is_unsupported).to be(true)
+    end
+
+    it 'does not mark a message whose standard file is still on its way when the HD one is given up on' do
+      unavailable << hd_id
+      receive_message(standard_copy, hd_copy)
+      standard_fetch, hd_fetch = fetches
+
+      run_fetch(hd_fetch)
+      run_fetch(standard_fetch)
+
+      expect(file_of(inbox.messages.sole)).to eq("file of #{standard_id}")
+      expect(inbox.messages.sole.is_unsupported).to be_blank
     end
 
     it 'does not mark the message when the HD copy came without a file it can recover' do
@@ -345,6 +370,20 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
         .to eq([standard_id, hd_id, 'HD2', 'SD2'].map { |id| [id, "file of #{id}"] })
     end
 
+    it 'goes on answering for a message by its own id after an HD copy of another chat named it' do
+      deliver(hd_copy.with(**other_chat), standard_copy)
+
+      deliver(hd_copy.with(id: 'REPLY', association: nil, quoted_id: standard_id, content: model::Content::Text.new(body: 'essa aqui')))
+
+      expect(inbox.messages.find_by(source_id: 'REPLY').in_reply_to).to eq(inbox.messages.find_by(source_id: standard_id).id)
+    end
+
+    it 'files a document an HD copy named as its standard one' do
+      deliver(hd_copy, standard_copy.with(content: standard_copy.content.with(kind: 'document', mime: 'application/pdf')))
+
+      expect(inbox.messages.order(:id).pluck(:source_id)).to eq([hd_id, standard_id])
+    end
+
     it 'files every item of an album' do
       items = %w[ITEM1 ITEM2].map do |id|
         standard_copy.with(id: id, association: model::Association.new(kind: 'album_item', parent_id: 'ALBUM'))
@@ -385,20 +424,20 @@ RSpec.describe Whatsapp::Session::Inbound::Handlers::MessageReceived do
         messages = Message.where(source_id: [standard_id, hd_id]).order(:id)
         expect(messages.map { |message| [message.source_id, file_of(message)] }).to eq(copies.map { |copy| [copy.id, "file of #{copy.id}"] })
         expect(messages.map { |message| message.content_attributes.keys }.flatten).not_to include('hd_parent_id')
+
+        receive_message(*copies)
+        expect(Whatsapp::Session::Inbound::HdPair.surviving_id(inbox, standard_id)).to eq(standard_id)
       end
     end
 
-    # A participant can read the id of a group's message and name it from a chat of their own.
-    it 'does not let a copy sent in a 1:1 chat answer for a message of a group' do
-      deliver(hd_copy)
-      reaction = model::Events::MessageReaction.new(id: 'REACTION', chat: group, sender: hd_copy.sender, target_id: standard_id, emoji: '👍',
-                                                    timestamp: hd_copy.timestamp)
-      deliver(standard_copy.with(chat: group))
+    # A participant can name any id in a group, a 1:1 chat's included.
+    it "does not let a group's event reach a 1:1 message through the copy that was not kept" do
+      deliver(hd_copy, standard_copy)
 
-      dispatch(reaction)
+      dispatch(model::Events::MessageEdited.new(chat: group, sender: hd_copy.sender, message_id: standard_id, timestamp: 1_755_440_009_000,
+                                                content: model::Content::Text.new(body: 'de outro chat')))
 
-      grouped = Message.find_by(source_id: standard_id)
-      expect(Message.find_by(source_id: 'REACTION').in_reply_to).to eq(grouped.id)
+      expect(inbox.messages.sole.content).to be_blank
     end
 
     it 'files the HD copy of a message the history import wrote' do
