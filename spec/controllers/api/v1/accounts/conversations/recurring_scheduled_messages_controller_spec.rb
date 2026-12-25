@@ -97,6 +97,17 @@ RSpec.describe 'Recurring Scheduled Messages API', type: :request do
       expect(before.attachments.first.file.download).to eq('content of prices.pdf')
     end
 
+    it 'says whether the series waits for no reply from the customer, on the update and on the list' do
+      answers = [true, false].map do |hold|
+        update_series(hold_on_reply: hold)
+        updated = response.parsed_body['hold_on_reply']
+        get series_url, headers: admin.create_new_auth_token, as: :json
+        [updated, response.parsed_body['payload'].first['hold_on_reply']]
+      end
+
+      expect(answers).to eq([[true, true], [false, false]])
+    end
+
     it 'keeps the file when only the text changes' do
       update_series(content: 'New text')
 

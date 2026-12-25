@@ -39,6 +39,16 @@ RSpec.describe 'Scheduled Messages API', type: :request do
       expect(response).to have_http_status(:success)
       expect(response.parsed_body['payload'].pluck('id')).to eq([later.id, earlier.id])
     end
+
+    # The edit form sends back the value it was given, so a missing one turns the option off.
+    it 'says which messages wait for no reply from the customer' do
+      [true, false].each { |hold| create(:scheduled_message, conversation: conversation, inbox: inbox, account: account, hold_on_reply: hold) }
+
+      get scheduled_messages_url, headers: agent.create_new_auth_token, as: :json
+
+      held_on_reply = response.parsed_body['payload'].to_h { |message| [message['id'], message['hold_on_reply']] }
+      expect(held_on_reply).to eq(conversation.scheduled_messages.to_h { |message| [message.id, message.hold_on_reply] })
+    end
   end
 
   describe 'POST #create' do
