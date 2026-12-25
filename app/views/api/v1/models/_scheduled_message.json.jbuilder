@@ -9,6 +9,7 @@ json.template_params scheduled_message.template_params
 json.author_id scheduled_message.author_id
 json.author_type scheduled_message.author_type
 json.message_id scheduled_message.message_id
+json.hold_on_reply scheduled_message.hold_on_reply
 json.sent_via_inbox_id scheduled_message.sent_via_inbox_id
 json.failure_reason scheduled_message.failure_reason
 json.created_at scheduled_message.created_at.to_i
