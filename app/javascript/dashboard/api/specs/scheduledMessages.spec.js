@@ -31,6 +31,20 @@ describe('#ScheduledMessagesAPI', () => {
       expect(formPayload.get('content')).toEqual('Hello');
     });
 
+    it.each([
+      ['scheduled', buildScheduledMessagePayload],
+      ['recurring', buildRecurringScheduledMessagePayload],
+    ])(
+      'clears the text of a %s message that gets a file, and only when the text was sent',
+      (_, build) => {
+        const attachment = 'signed-id';
+
+        expect(build({ content: '', attachment }).get('content')).toBe('');
+        expect(build({ content: null, attachment }).has('content')).toBe(false);
+        expect(build({ attachment }).has('content')).toBe(false);
+      }
+    );
+
     it('carries no group number, in either format', () => {
       expect(
         buildScheduledMessagePayload({ content: 'Hi', sendAsInboxId: 7 })
