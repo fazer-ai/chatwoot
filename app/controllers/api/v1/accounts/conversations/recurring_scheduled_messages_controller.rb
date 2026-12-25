@@ -93,7 +93,20 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
     scheduled_at = params[:scheduled_at]
     return if scheduled_at.blank?
 
-    sm = @recurring_scheduled_message.scheduled_messages.create!(
+    create_occurrence(scheduled_at)
+  end
+
+  def reschedule_pending_occurrence
+    @recurring_scheduled_message.scheduled_messages.pending.destroy_all
+
+    next_scheduled_at = compute_next_valid_date
+    return if next_scheduled_at.blank?
+
+    create_occurrence(next_scheduled_at)
+  end
+
+  def create_occurrence(scheduled_at)
+    occurrence = @recurring_scheduled_message.scheduled_messages.new(
       content: @recurring_scheduled_message.content,
       template_params: @recurring_scheduled_message.template_params,
       scheduled_at: scheduled_at,
@@ -104,27 +117,9 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
       inbox: @recurring_scheduled_message.inbox,
       author: @recurring_scheduled_message.author
     )
-    copy_attachment(sm) if @recurring_scheduled_message.attachment.attached?
-  end
-
-  def reschedule_pending_occurrence
-    @recurring_scheduled_message.scheduled_messages.pending.destroy_all
-
-    next_scheduled_at = compute_next_valid_date
-    return if next_scheduled_at.blank?
-
-    sm = @recurring_scheduled_message.scheduled_messages.create!(
-      content: @recurring_scheduled_message.content,
-      template_params: @recurring_scheduled_message.template_params,
-      scheduled_at: next_scheduled_at,
-      status: :pending,
-      hold_on_reply: @recurring_scheduled_message.hold_on_reply,
-      account: @recurring_scheduled_message.account,
-      conversation: @recurring_scheduled_message.conversation,
-      inbox: @recurring_scheduled_message.inbox,
-      author: @recurring_scheduled_message.author
-    )
-    copy_attachment(sm) if @recurring_scheduled_message.attachment.attached?
+    # Before the save: without a text, the file is what makes the occurrence valid.
+    copy_attachment(occurrence) if @recurring_scheduled_message.attachment.attached?
+    occurrence.save!
   end
 
   def compute_next_valid_date

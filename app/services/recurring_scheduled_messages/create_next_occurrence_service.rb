@@ -50,7 +50,7 @@ class RecurringScheduledMessages::CreateNextOccurrenceService
     next_date = calculate_next_date
     return nil if next_date.nil?
 
-    scheduled_message = @recurring.scheduled_messages.create!(
+    scheduled_message = @recurring.scheduled_messages.new(
       content: @recurring.content,
       template_params: @recurring.template_params,
       scheduled_at: next_date,
@@ -62,8 +62,10 @@ class RecurringScheduledMessages::CreateNextOccurrenceService
       inbox: @recurring.inbox,
       author: @recurring.author
     )
-
+    # Before the save: without a text, the file is what makes the occurrence valid.
     copy_attachment(scheduled_message) if @recurring.attachment.attached?
+    scheduled_message.save!
+
     dispatch_event(Events::Types::RECURRING_SCHEDULED_MESSAGE_UPDATED)
     scheduled_message
   end

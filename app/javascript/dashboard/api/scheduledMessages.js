@@ -22,7 +22,8 @@ export const buildScheduledMessagePayload = ({
   }
 
   const payload = new FormData();
-  if (content) payload.append('content', content);
+  // An empty text is sent too: left out, the server keeps the one it has.
+  if (typeof content === 'string') payload.append('content', content);
   if (scheduledAt) payload.append('scheduled_at', scheduledAt);
   if (status) payload.append('status', status);
   payload.append('attachment', attachment);

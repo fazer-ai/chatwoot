@@ -482,10 +482,15 @@ const submit = async status => {
           payload: recurringPayload,
         });
       } else {
-        // Create new recurring series (new message or standalone gaining recurrence)
+        // Create new recurring series (new message or standalone gaining recurrence).
+        // The series starts without the file the standalone already has, so it is sent along.
         await store.dispatch('recurringScheduledMessages/create', {
           conversationId: props.conversationId,
-          payload: recurringPayload,
+          payload: {
+            ...recurringPayload,
+            attachment:
+              recurringPayload.attachment || existingAttachment.value?.blob_id,
+          },
         });
         // If converting a standalone message, delete the old one
         if (isEditing.value) {
