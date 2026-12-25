@@ -53,7 +53,7 @@ class Api::V1::Accounts::Conversations::ScheduledMessagesController < Api::V1::A
   end
 
   def scheduled_message_params
-    params.permit(
+    permitted = params.permit(
       :content,
       :scheduled_at,
       :status,
@@ -61,6 +61,9 @@ class Api::V1::Accounts::Conversations::ScheduledMessagesController < Api::V1::A
       :hold_on_reply,
       template_params: {}
     )
+    # permit drops an empty template that is not a hash, and the message would keep the old one.
+    permitted[:template_params] = {} if params.key?(:template_params) && params[:template_params].blank?
+    permitted
   end
 
   def dispatch_event(event_name, data)

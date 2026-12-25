@@ -95,6 +95,29 @@ RSpec.describe 'Recurring Scheduled Messages API', type: :request do
     end
   end
 
+  describe 'PATCH with an empty template' do
+    before do
+      template = { name: 'prices', language: 'en' }
+      [series, pending.first].each { |record| record.update!(template_params: template) }
+    end
+
+    it 'takes the template out of the series and of the next occurrence' do
+      [nil, ''].each do |empty|
+        series.update!(template_params: { name: 'prices' })
+        update_series(template_params: empty)
+
+        expect(response).to have_http_status(:success)
+        expect([series.reload, pending.first].map(&:template_params)).to eq([{}, {}])
+      end
+    end
+
+    it 'keeps the template when the request does not mention it' do
+      update_series(content: 'New text')
+
+      expect(pending.first.template_params).to include('name' => 'prices')
+    end
+  end
+
   describe 'a series with only a file' do
     let(:content) { nil }
 

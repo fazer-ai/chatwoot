@@ -94,6 +94,16 @@ RSpec.describe 'Scheduled Messages API', type: :request do
       end
     end
 
+    it 'takes the template out only when it is sent empty' do
+      scheduled_message.update!(template_params: { name: 'prices' })
+      results = [{ content: 'New text' }, { template_params: nil }].map do |params|
+        patch scheduled_message_url(scheduled_message), params: params, headers: agent.create_new_auth_token, as: :json
+        scheduled_message.reload.template_params
+      end
+
+      expect(results).to eq([{ 'name' => 'prices' }, {}])
+    end
+
     it 'rejects updates for sent messages' do
       scheduled_message.update!(status: :sent)
 

@@ -71,6 +71,8 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
                         :year_day, :year_month, { week_days: [] }]
     )
 
+    # permit drops an empty template that is not a hash, and the series would keep the old one.
+    permitted[:template_params] = {} if params.key?(:template_params) && params[:template_params].blank?
     permitted[:recurrence_rule] = cast_recurrence_rule(permitted[:recurrence_rule].to_h) if permitted[:recurrence_rule].present?
 
     permitted

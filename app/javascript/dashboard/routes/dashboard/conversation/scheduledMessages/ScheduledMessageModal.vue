@@ -415,11 +415,8 @@ const buildPayload = status => {
     scheduledAt: scheduledAt.value ? scheduledAt.value.toISOString() : null,
     holdOnReply: holdOnReply.value,
     private: false,
+    templateParams: hasTemplate.value ? templateParams.value : null,
   };
-
-  if (templateParams.value && Object.keys(templateParams.value).length) {
-    payload.templateParams = templateParams.value;
-  }
 
   const attachmentPayload = resolveAttachmentPayload();
   if (attachmentPayload) {
@@ -469,7 +466,7 @@ const submit = async status => {
         recurrenceRule: recurrenceRule.value,
         attachment: resolveAttachmentPayload(),
         removeAttachment: removedExistingAttachment.value,
-        templateParams: templateParams.value,
+        templateParams: hasTemplate.value ? templateParams.value : null,
         holdOnReply: holdOnReply.value,
         status: 'active',
       };
