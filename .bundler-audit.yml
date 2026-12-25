@@ -65,3 +65,9 @@ ignore:
   # `make server` listen on 0.0.0.0, so whoever reaches port 3000 can use the tools. `bin/rails s`
   # listens on loopback only. Remove when the upstream sync brings tidewave >= 0.9.2.
   - GHSA-9fvq-2m75-4m4w
+  # The entry below was assessed in #1221.
+  # simplecov 0.22.0 (a coverage resultset altered by someone else can pull a file from outside the
+  # project into the report). It is in the development and test groups, which the production image does
+  # not install. It merges the resultsets left in coverage/, which git ignores and no workflow fills
+  # with one from another run. Reassess if a workflow starts to bring them in. Remove when the upstream sync brings simplecov >= 1.3.3.
+  - GHSA-v34c-wjr3-v6v9
