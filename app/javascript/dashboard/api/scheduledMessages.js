@@ -10,25 +10,26 @@ export const buildScheduledMessagePayload = ({
   removeAttachment,
   holdOnReply,
 } = {}) => {
-  if (!attachment) {
+  // Only a file still to be uploaded needs a form. One already uploaded goes by its signed id.
+  if (!(attachment instanceof Blob)) {
     return {
       content,
       status,
       scheduled_at: scheduledAt,
       template_params: templateParams,
-      remove_attachment: removeAttachment || undefined,
+      attachment: attachment || undefined,
+      remove_attachment: (!attachment && removeAttachment) || undefined,
       hold_on_reply: holdOnReply,
     };
   }
 
   const payload = new FormData();
-  if (content) payload.append('content', content);
+  // An empty text or template is sent too: left out, the server keeps the one it has.
+  if (typeof content === 'string') payload.append('content', content);
   if (scheduledAt) payload.append('scheduled_at', scheduledAt);
   if (status) payload.append('status', status);
   payload.append('attachment', attachment);
-  if (templateParams) {
-    payload.append('template_params', JSON.stringify(templateParams));
-  }
+  if (templateParams === null) payload.append('template_params', '');
   if (holdOnReply !== undefined) {
     payload.append('hold_on_reply', holdOnReply);
   }

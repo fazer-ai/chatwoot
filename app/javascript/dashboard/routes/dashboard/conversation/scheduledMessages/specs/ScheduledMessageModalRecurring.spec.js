@@ -3,6 +3,8 @@ import { nextTick } from 'vue';
 import { shallowMount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { buildRecurringScheduledMessagePayload } from 'dashboard/api/recurringScheduledMessages';
+import { buildScheduledMessagePayload } from 'dashboard/api/scheduledMessages';
+import RecurrenceDropdown from '../RecurrenceDropdown.vue';
 import ScheduledMessageModal from '../ScheduledMessageModal.vue';
 
 const dispatch = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -46,7 +48,7 @@ const seriesWithFile = content => ({
   attachment: { id: 3, filename: 'prices.pdf', file_type: 'application/pdf' },
 });
 
-const editSeries = async content => {
+const openForm = async scheduledMessage => {
   const wrapper = shallowMount(ScheduledMessageModal, {
     props: { conversationId: 1, inboxId: 1, show: false },
     global: {
@@ -56,12 +58,10 @@ const editSeries = async content => {
       stubs: { WootModal: slot, AttachmentPreviews: PreviewsStub },
     },
   });
-  await wrapper.setProps({
-    show: true,
-    scheduledMessage: seriesWithFile(content),
-  });
+  await wrapper.setProps({ show: true, scheduledMessage });
   return wrapper;
 };
+const editSeries = content => openForm(seriesWithFile(content));
 const removeFile = async wrapper => {
   wrapper.findComponent(PreviewsStub).vm.$emit('update:attachments', []);
   await nextTick();
@@ -109,8 +109,8 @@ describe('ScheduledMessageModal editing a recurring series that has a file', () 
     );
 
     const request = await save(wrapper);
-    expect(request.get('attachment')).toBe('signed-new');
-    expect(request.has('remove_attachment')).toBe(false);
+    expect(request.attachment).toBe('signed-new');
+    expect(request.remove_attachment).toBeUndefined();
   });
 
   it('does not save a series left with neither text nor file', async () => {
@@ -118,5 +118,85 @@ describe('ScheduledMessageModal editing a recurring series that has a file', () 
     await removeFile(wrapper);
 
     expect(await save(wrapper)).toBeNull();
+  });
+});
+
+describe('ScheduledMessageModal making a scheduled message with a file repeat', () => {
+  const message = {
+    id: 5,
+    content: 'Our prices',
+    scheduled_at: Math.floor(Date.now() / 1000) + 86400,
+    attachment: {
+      id: 3,
+      blob_id: 'signed-prices',
+      filename: 'prices.pdf',
+      file_type: 'application/pdf',
+    },
+  };
+  const repeatDaily = async wrapper => {
+    wrapper.findComponent(RecurrenceDropdown).vm.$emit('update:modelValue', {
+      frequency: 'daily',
+      interval: 1,
+      end_type: 'never',
+    });
+    await nextTick();
+  };
+  const actions = () => dispatch.mock.calls.map(([action]) => action);
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('creates the series with the file, then deletes the message', async () => {
+    const wrapper = await openForm(message);
+    await repeatDaily(wrapper);
+    await wrapper.vm.$.setupState.submit('pending');
+
+    expect(actions()).toEqual([
+      'recurringScheduledMessages/create',
+      'scheduledMessages/delete',
+    ]);
+    const request = buildRecurringScheduledMessagePayload(
+      dispatch.mock.calls[0][1].payload
+    );
+    expect(request).toMatchObject({
+      attachment: 'signed-prices',
+      content: 'Our prices',
+    });
+  });
+
+  it('drops the template taken out of the form when it does not repeat', async () => {
+    const wrapper = await openForm({
+      id: 5,
+      content: 'Template text',
+      scheduled_at: message.scheduled_at,
+      template_params: { name: 'prices' },
+    });
+    wrapper.vm.$.setupState.clearTemplate();
+    wrapper.vm.$.setupState.messageContent = 'Plain text';
+    await wrapper.vm.$.setupState.submit('pending');
+
+    const [action, { payload }] = dispatch.mock.lastCall;
+    expect(action).toBe('scheduledMessages/update');
+    expect(buildScheduledMessagePayload(payload)).toMatchObject({
+      content: 'Plain text',
+      template_params: null,
+    });
+  });
+
+  it('creates the series without the file when it was taken out of the form', async () => {
+    const wrapper = await openForm(message);
+    await removeFile(wrapper);
+    await repeatDaily(wrapper);
+    await wrapper.vm.$.setupState.submit('pending');
+
+    expect(dispatch.mock.calls[0][1].payload.attachment).toBeFalsy();
+  });
+
+  it('keeps the message when the series is refused', async () => {
+    dispatch.mockRejectedValueOnce(new Error('refused'));
+    const wrapper = await openForm(message);
+    await repeatDaily(wrapper);
+    await wrapper.vm.$.setupState.submit('pending');
+
+    expect(actions()).toEqual(['recurringScheduledMessages/create']);
   });
 });

@@ -31,6 +31,42 @@ describe('#ScheduledMessagesAPI', () => {
       expect(formPayload.get('content')).toEqual('Hello');
     });
 
+    describe.each([
+      ['scheduled', buildScheduledMessagePayload],
+      ['recurring', buildRecurringScheduledMessagePayload],
+    ])('for a %s message that gets a file', (_, build) => {
+      const attachment = new Blob(['file'], { type: 'application/pdf' });
+
+      it('clears the text and the template taken out of the form', () => {
+        const request = build({
+          content: '',
+          templateParams: null,
+          attachment,
+        });
+
+        expect(request.get('content')).toBe('');
+        expect(request.get('template_params')).toBe('');
+      });
+
+      it('says nothing of a text or a template it was not given', () => {
+        const request = build({ attachment });
+
+        expect(request.has('content')).toBe(false);
+        expect(request.has('template_params')).toBe(false);
+      });
+
+      it('keeps the template as an object next to a file already uploaded', () => {
+        const templateParams = { name: 'prices' };
+
+        expect(
+          build({ templateParams, attachment: 'signed-id' })
+        ).toMatchObject({
+          template_params: templateParams,
+          attachment: 'signed-id',
+        });
+      });
+    });
+
     it('carries no group number, in either format', () => {
       expect(
         buildScheduledMessagePayload({ content: 'Hi', sendAsInboxId: 7 })

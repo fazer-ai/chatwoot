@@ -31,7 +31,6 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
 
     ActiveRecord::Base.transaction do
       @recurring_scheduled_message.save!
-      @recurring_scheduled_message.attachment.purge if params[:remove_attachment].present? && @recurring_scheduled_message.attachment.attached?
 
       if @recurring_scheduled_message.active?
         reschedule_pending_occurrence
@@ -71,6 +70,10 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
                         :year_day, :year_month, { week_days: [] }]
     )
 
+    # permit drops an empty template that is not a hash, and the series would keep the old one.
+    permitted[:template_params] = {} if params.key?(:template_params) && params[:template_params].blank?
+    # Part of the save, so an edit that is refused keeps the file.
+    permitted[:attachment] = nil if params[:remove_attachment].present? && permitted[:attachment].blank?
     permitted[:recurrence_rule] = cast_recurrence_rule(permitted[:recurrence_rule].to_h) if permitted[:recurrence_rule].present?
 
     permitted
@@ -93,7 +96,20 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
     scheduled_at = params[:scheduled_at]
     return if scheduled_at.blank?
 
-    sm = @recurring_scheduled_message.scheduled_messages.create!(
+    create_occurrence(scheduled_at)
+  end
+
+  def reschedule_pending_occurrence
+    @recurring_scheduled_message.scheduled_messages.pending.destroy_all
+
+    next_scheduled_at = compute_next_valid_date
+    return if next_scheduled_at.blank?
+
+    create_occurrence(next_scheduled_at)
+  end
+
+  def create_occurrence(scheduled_at)
+    occurrence = @recurring_scheduled_message.scheduled_messages.new(
       content: @recurring_scheduled_message.content,
       template_params: @recurring_scheduled_message.template_params,
       scheduled_at: scheduled_at,
@@ -104,27 +120,9 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
       inbox: @recurring_scheduled_message.inbox,
       author: @recurring_scheduled_message.author
     )
-    copy_attachment(sm) if @recurring_scheduled_message.attachment.attached?
-  end
-
-  def reschedule_pending_occurrence
-    @recurring_scheduled_message.scheduled_messages.pending.destroy_all
-
-    next_scheduled_at = compute_next_valid_date
-    return if next_scheduled_at.blank?
-
-    sm = @recurring_scheduled_message.scheduled_messages.create!(
-      content: @recurring_scheduled_message.content,
-      template_params: @recurring_scheduled_message.template_params,
-      scheduled_at: next_scheduled_at,
-      status: :pending,
-      hold_on_reply: @recurring_scheduled_message.hold_on_reply,
-      account: @recurring_scheduled_message.account,
-      conversation: @recurring_scheduled_message.conversation,
-      inbox: @recurring_scheduled_message.inbox,
-      author: @recurring_scheduled_message.author
-    )
-    copy_attachment(sm) if @recurring_scheduled_message.attachment.attached?
+    # Before the save: without a text, the file is what makes the occurrence valid.
+    copy_attachment(occurrence) if @recurring_scheduled_message.attachment.attached?
+    occurrence.save!
   end
 
   def compute_next_valid_date

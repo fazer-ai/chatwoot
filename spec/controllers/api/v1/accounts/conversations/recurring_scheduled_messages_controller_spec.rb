@@ -75,17 +75,6 @@ RSpec.describe 'Recurring Scheduled Messages API', type: :request do
       expect(filenames([send_next_occurrence])).to eq([['prices.pdf']])
       expect(price_list.reload.download).to eq('content of prices.pdf')
     end
-
-    it 'takes a text in place of the file of a series that had only the file' do
-      # The API refuses to save a series without a text, so the row is written directly.
-      [series, pending.first].each { |record| record.update_columns(content: nil) } # rubocop:disable Rails/SkipsModelValidations
-      update_series(content: 'Now a text', remove_attachment: true)
-
-      expect(response).to have_http_status(:success)
-      sent = send_next_occurrence
-      expect(sent.content).to eq('Now a text')
-      expect(filenames([sent])).to eq([[]])
-    end
   end
 
   describe 'PATCH without remove_attachment' do
@@ -114,6 +103,58 @@ RSpec.describe 'Recurring Scheduled Messages API', type: :request do
       sent = send_next_occurrence
       expect(sent.content).to eq('New text')
       expect(filenames([sent])).to eq([['prices.pdf']])
+    end
+  end
+
+  describe 'PATCH with an empty template' do
+    before do
+      template = { name: 'prices', language: 'en' }
+      [series, pending.first].each { |record| record.update!(template_params: template) }
+    end
+
+    it 'takes the template out of the series and of the next occurrence' do
+      [nil, ''].each do |empty|
+        series.update!(template_params: { name: 'prices' })
+        update_series(template_params: empty)
+
+        expect(response).to have_http_status(:success)
+        expect([series.reload, pending.first].map(&:template_params)).to eq([{}, {}])
+      end
+    end
+
+    it 'keeps the template when the request does not mention it' do
+      update_series(content: 'New text')
+
+      expect(pending.first.template_params).to include('name' => 'prices')
+    end
+  end
+
+  describe 'a series with only a file' do
+    let(:content) { nil }
+
+    it 'is accepted, and every occurrence goes out with the file' do
+      expect(response).to have_http_status(:success)
+      sent = Array.new(2) { send_next_occurrence }
+      expect(sent.map(&:content)).to eq([nil, nil])
+      expect(filenames(sent)).to eq([['prices.pdf'], ['prices.pdf']])
+    end
+
+    it 'keeps the file when it is rescheduled' do
+      new_time = 3.days.from_now.change(usec: 0)
+      update_series(scheduled_at: new_time.iso8601)
+
+      expect(response).to have_http_status(:success)
+      expect(pending.pluck(:scheduled_at)).to eq([new_time])
+      expect(filenames([send_next_occurrence])).to eq([['prices.pdf']])
+    end
+
+    it 'takes a text in place of the file' do
+      update_series(content: 'Now a text', remove_attachment: true)
+
+      expect(response).to have_http_status(:success)
+      sent = send_next_occurrence
+      expect(sent.content).to eq('Now a text')
+      expect(filenames([sent])).to eq([[]])
     end
   end
 end
