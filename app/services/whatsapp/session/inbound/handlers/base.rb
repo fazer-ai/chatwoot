@@ -80,12 +80,9 @@ class Whatsapp::Session::Inbound::Handlers::Base
   end
 
   # The ids an event names, each as the one its message is stored under: a photo or video sent in
-  # HD arrives in a 1:1 chat under two ids and is one message (Whatsapp::Session::Inbound::HdPair).
-  # A group's are left as they are, since nothing in a 1:1 chat may say where they lead.
+  # HD arrives under two ids and is one message (Whatsapp::Session::Inbound::HdPair).
   def kept_source_ids(source_ids)
-    return source_ids if payload.try(:chat)&.group?
-
-    inbound::HdPair.surviving_ids(inbox, source_ids)
+    inbound::HdPair.surviving_ids(inbox, source_ids, chat: payload.try(:chat))
   end
 
   def group_messages(admission, source_id)

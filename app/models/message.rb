@@ -183,7 +183,11 @@ class Message < ApplicationRecord
              .where("COALESCE(#{delivered}, #{delivered}) = ?", 'pending_media_inbox', Whatsapp::Groups::Admission::DELIVERED_BY, inbox.id.to_s)
     where(inbox_id: inbox.id).or(groups)
   }
-  scope :history_media_pending, -> { where("(messages.content_attributes #>> '{}')::jsonb ->> 'history_media' = 'true'") }
+  # With no file yet, or waiting for the HD one of a photo that shows its standard one (Whatsapp::Session::HistoryMediaCopies).
+  scope :history_media_pending, lambda {
+    where("(messages.content_attributes #>> '{}')::jsonb ->> 'history_media' = 'true' " \
+          "OR (messages.content_attributes #>> '{}')::jsonb ? :copies", copies: Whatsapp::Session::HistoryMediaCopies::KEY)
+  }
   # Excludes reactions whose user-facing state is invisible (toggled off or
   # blank). Used when picking a "last meaningful message" for chat list
   # previews — a removed reaction shouldn't drive the preview text.

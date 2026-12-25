@@ -49,6 +49,47 @@ class GroupMessageContent < ApplicationRecord
     lock.find_by!(key)
   end
 
+  # The record of the message in this row, a photo or video sent in HD included: whichever of its two
+  # copies each inbox kept (Whatsapp::Session::Inbound::HdPair), its record is the standard copy's. The HD
+  # copy names that one, and the name is only the sender's word, so it is taken when the same person wrote
+  # what the record holds. Someone else's message found under its own id gets the record, and what had
+  # claimed the id moves to a record of its own.
+  def self.for_row!(row, group_contact:, attributes:)
+    pair_id = Whatsapp::Session::Inbound::HdPair.standard_id(row)
+    record = for!(group_contact: group_contact, source_id: pair_id, attributes: attributes)
+    return record if record.previously_new_record? || record.message_of?(row)
+
+    record.release_id! if pair_id == row.source_id
+    for!(group_contact: group_contact, source_id: row.source_id, attributes: attributes)
+  end
+
+  # The same, without creating one or changing any.
+  def self.find_for_row(row, group_contact:)
+    by_id = ->(source_id) { find_by(group_contact_id: group_contact.id, source_id: source_id) }
+    pair_id = Whatsapp::Session::Inbound::HdPair.standard_id(row)
+    record = by_id.call(pair_id)
+    return record if record.nil? || record.message_of?(row)
+
+    by_id.call(row.source_id) unless pair_id == row.source_id
+  end
+
+  # Whether the record is of the message this row carries. The same WhatsApp id is the same message, and
+  # so is the other copy of a photo sent in HD by the same person.
+  def message_of?(row)
+    return true if row.source_id == source_id && messages.exists?(source_id: source_id)
+
+    holder = messages.order(:id).first
+    holder.nil? || Whatsapp::Session::Inbound::HdPair.same_author?(holder, row)
+  end
+
+  # The rows here only named the id as their standard copy's. Their own can be taken by a row that was
+  # stored without naming one.
+  def release_id!
+    own = messages.order(:id).first.source_id
+    own = "#{own}:#{id}" if self.class.exists?(group_contact_id: group_contact_id, source_id: own)
+    update!(source_id: own)
+  end
+
   # The rows pointing at the record, but `except`, read under its lock.
   def self.locked_rows(id, except:)
     transaction { lock.find_by(id: id)&.messages&.where&.not(id: except).to_a }

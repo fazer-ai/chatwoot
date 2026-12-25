@@ -42,10 +42,12 @@ module Whatsapp::Session::Inbound::MediaAttachment
   end
 
   # The HD file, already uploaded, in place of the standard one on the attachment the message
-  # shows, or on its first when it has none.
-  def self.replace(message, media, blob)
+  # shows, or on its first when it has none. In a group that attachment can be another replica's.
+  def self.replace(message, media, blob, copy_id:)
     attachment = message.attachments.first || message.attachments.build(account_id: message.account_id)
-    attachment.update!(file_type: media.attachment_file_type, extension: nil, file: blob)
+    attachment.changed_through = message
+    attachment.update!(file_type: media.attachment_file_type, extension: nil, file: blob,
+                       meta: attachment.meta.to_h.merge(Whatsapp::Session::Inbound::HdPair::HD_SOURCE_ID => copy_id))
   end
 
   def self.filename(media, payload, message)

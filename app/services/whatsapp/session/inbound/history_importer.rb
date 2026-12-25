@@ -25,6 +25,8 @@ class Whatsapp::Session::Inbound::HistoryImporter
   include Import::HistorySettlement
   include Whatsapp::Session::Inbound::CutGroupRegistration
 
+  include HdPairs
+
   attr_reader :channel, :messages
 
   # Threads this run created, which is what tells an artifact from a fact. A new
@@ -144,6 +146,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
     rows = inbox.messages.where(source_id: ordered.map(&:id))
     rows.where.missing(:attachments).find_each { |row| Whatsapp::Session::HistoryMedia.track(row) }
     stored = rows.pluck(:source_id).to_set
+    expect_standard_copies(ordered.select { |message| stored.include?(message.id) })
     ordered.reject { |message| stored.include?(message.id) }
   end
 
@@ -161,7 +164,7 @@ class Whatsapp::Session::Inbound::HistoryImporter
 
     slices(contact_inbox, run, archived).flat_map do |conversation, slice|
       track(conversation)
-      slice.filter_map { |message| write(conversation, contact_inbox.contact, message) }
+      slice.filter_map { |message| write_once(conversation, contact_inbox.contact, message) }
     end
   end
 
@@ -178,17 +181,6 @@ class Whatsapp::Session::Inbound::HistoryImporter
   # addressed by, which can be a LID with no number behind it.
   def identifying(run)
     run.find(&:incoming?) || run.first
-  end
-
-  # What of a 1:1 run is filed: nothing without a contact, and what Whatsapp::BlockedSender
-  # lets through for a blocked one.
-  def fileable(run, contact_inbox)
-    return [] if contact_inbox.nil?
-
-    run.reject do |message|
-      Whatsapp::BlockedSender.silenced?(contact_inbox.contact, from_me: !message.incoming?) ||
-        inbound::HdPair.new(inbox: inbox, message: message, contact: contact_inbox.contact).rejoin
-    end
   end
 
   def conversation_for(contact_inbox, message, archived)
@@ -231,6 +223,8 @@ class Whatsapp::Session::Inbound::HistoryImporter
 
   # In this inbox's replica, as this phone saw it, like the live path (MessageReceived#file_replica).
   def import_replica_message(admission, message, sender, author, archived)
+    return if hd_pair(message, admission.group_contact, sender: sender).join
+
     stamp = admission.replica_author_stamp(author)
     relay = Whatsapp::Groups::Relay.new(delivered_by: inbox, incoming: message.incoming?, replica_stamp: stamp || {})
     conversation = track(admission.group_conversation(archived: archived, occurred_at: message.sent_at))

@@ -71,10 +71,11 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     before_update :route_group_content_change, if: :group_shared?
     include Confirmation
     include RecoveredRow
+    include SharedFile
     before_destroy :hand_off_group_content, prepend: true, if: :group_shared?
     after_create :claim_group_file, if: -> { @group_file_holder }
     after_destroy_commit :drop_orphan_group_content, if: :group_shared?
-    after_update_commit :spread_group_change, if: -> { @group_text_change || @group_revoke }
+    after_commit :spread_group_change, on: %i[create update], if: -> { @group_text_change || @group_revoke }
     after_update_commit :drop_left_group_content, if: -> { @left_group_content_id }
   end
 
@@ -124,13 +125,14 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
   end
 
   def share_group_content!
-    record = GroupMessageContent.for!(
-      group_contact: conversation.contact, source_id: source_id,
-      attributes: { content: self[:content], processed_message_content: self[:processed_message_content] }
-    )
+    text = { content: self[:content], processed_message_content: self[:processed_message_content] }
+    record = GroupMessageContent.for_row!(self, group_contact: conversation.contact, attributes: text)
     self.group_message_content = record
     SHARED_COLUMNS.each { |column| self[column] = nil }
-    follow_group_state(record, record.revoke_flags) unless record.previously_new_record?
+    unless record.previously_new_record?
+      follow_group_state(record, record.revoke_flags)
+      give_missing_text(record, text)
+    end
     adopt_group_file(record)
   end
 
@@ -174,12 +176,14 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
 
   # Called when a file is attached to this row, at its creation or later (Attachment, through
   # AttachmentGroupContent): the first row with a file holds it for every row of the record, and a
-  # second copy, fetched by another replica at the same time, is dropped.
+  # second copy, fetched by another replica at the same time, is dropped. So is one that comes for a message
+  # the account deleted.
   def claim_group_file!
     record = group_message_content
     return true if record.nil?
 
     record.with_lock do
+      next false if record.revoke_flags.key?('deleted')
       next true if record.attachments_message_id == id
       next record.update!(attachments_message_id: id) if record.attachments_message_id.nil? || record.attachments_message.nil?
 
@@ -362,13 +366,6 @@ module MessageGroupContent # rubocop:disable Metrics/ModuleLength
     # The dashboard drops an update that is not newer than the row it holds.
     update_columns(updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
     Rails.configuration.dispatcher.dispatch(Events::Types::MESSAGE_UPDATED, Time.zone.now, message: self, previous_changes: {})
-  end
-
-  # Whether another replica already stored the file of this message.
-  def group_file_stored?
-    return false if source_id.blank? || !Whatsapp::Groups::Replicas.conversation?(conversation)
-
-    GroupMessageContent.where(group_contact_id: conversation.contact_id, source_id: source_id).where.not(attachments_message_id: nil).exists?
   end
 
   # Whether another row's change to the message, its revoke's `flags` included, changed this one. The
