@@ -35,7 +35,7 @@ class ScheduledMessages::SendScheduledMessageJob < ApplicationJob
 
   def send_message(scheduled_message)
     params = {
-      content: scheduled_message.content,
+      content: scheduled_message.content.presence,
       private: false,
       message_type: 'outgoing',
       scheduled_message: scheduled_message

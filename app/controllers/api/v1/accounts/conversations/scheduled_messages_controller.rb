@@ -23,10 +23,6 @@ class Api::V1::Accounts::Conversations::ScheduledMessagesController < Api::V1::A
 
   def update
     @scheduled_message.assign_attributes(scheduled_message_params)
-    # Validated first: the purge is final, and an edit refused after it would leave the schedule
-    # without its file.
-    @scheduled_message.validate!
-    @scheduled_message.attachment.purge if params[:remove_attachment].present? && @scheduled_message.attachment.attached?
     @scheduled_message.save!
     dispatch_event(SCHEDULED_MESSAGE_UPDATED, scheduled_message: @scheduled_message)
   end
@@ -63,6 +59,8 @@ class Api::V1::Accounts::Conversations::ScheduledMessagesController < Api::V1::A
     )
     # permit drops an empty template that is not a hash, and the message would keep the old one.
     permitted[:template_params] = {} if params.key?(:template_params) && params[:template_params].blank?
+    # Part of the save, so an edit that is refused keeps the file.
+    permitted[:attachment] = nil if params[:remove_attachment].present? && permitted[:attachment].blank?
     permitted
   end
 

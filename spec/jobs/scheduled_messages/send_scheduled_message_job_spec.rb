@@ -74,6 +74,8 @@ RSpec.describe ScheduledMessages::SendScheduledMessageJob, type: :job do
         channel = create(:channel_whatsapp, account: account, sync_templates: false, validate_provider_config: false)
 
         expect(content_and_files(sent_by(channel, audio, content: nil).last)).to eq([[nil, 1]])
+        # LINE refuses a push with an empty text, and tells a file on its own by the missing one.
+        expect(content_and_files(sent_by(channel, audio, content: '').last)).to eq([[nil, 1]])
         template = { 'name' => 'sample_template', 'language' => 'en' }
         expect(content_and_files(sent_by(channel, audio, template_params: template).last)).to eq([['Listen', 1]])
       end

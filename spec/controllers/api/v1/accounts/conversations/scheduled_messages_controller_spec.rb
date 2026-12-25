@@ -94,6 +94,36 @@ RSpec.describe 'Scheduled Messages API', type: :request do
       end
     end
 
+    describe 'with remove_attachment' do
+      let(:file) { ActiveStorage::Blob.create_and_upload!(io: StringIO.new('prices'), filename: 'prices.pdf', content_type: 'application/pdf') }
+
+      before { scheduled_message.update!(content: 'Our prices', attachment: file.signed_id) }
+
+      def remove_file(params = {})
+        perform_enqueued_jobs(only: ActiveStorage::PurgeJob) do
+          patch scheduled_message_url(scheduled_message),
+                params: { remove_attachment: true }.merge(params), headers: agent.create_new_auth_token, as: :json
+        end
+      end
+
+      it 'keeps the text and the file when nothing would be left' do
+        remove_file(content: '')
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(scheduled_message.reload.content).to eq('Our prices')
+        expect(scheduled_message.attachment.download).to eq('prices')
+      end
+
+      it 'takes the file out, and out of the storage, when the text stays' do
+        remove_file
+
+        expect(response).to have_http_status(:success)
+        expect(response.parsed_body).not_to have_key('attachment')
+        expect(scheduled_message.reload.attachment).not_to be_attached
+        expect(ActiveStorage::Blob.exists?(file.id)).to be(false)
+      end
+    end
+
     it 'takes the template out only when it is sent empty' do
       scheduled_message.update!(template_params: { name: 'prices' })
       results = [{ content: 'New text' }, { template_params: nil }].map do |params|

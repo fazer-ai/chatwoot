@@ -31,7 +31,6 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
 
     ActiveRecord::Base.transaction do
       @recurring_scheduled_message.save!
-      @recurring_scheduled_message.attachment.purge if params[:remove_attachment].present? && @recurring_scheduled_message.attachment.attached?
 
       if @recurring_scheduled_message.active?
         reschedule_pending_occurrence
@@ -73,6 +72,8 @@ class Api::V1::Accounts::Conversations::RecurringScheduledMessagesController < A
 
     # permit drops an empty template that is not a hash, and the series would keep the old one.
     permitted[:template_params] = {} if params.key?(:template_params) && params[:template_params].blank?
+    # Part of the save, so an edit that is refused keeps the file.
+    permitted[:attachment] = nil if params[:remove_attachment].present? && permitted[:attachment].blank?
     permitted[:recurrence_rule] = cast_recurrence_rule(permitted[:recurrence_rule].to_h) if permitted[:recurrence_rule].present?
 
     permitted
