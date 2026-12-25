@@ -96,6 +96,17 @@ RSpec.describe 'Conversation Agent Bot Transfer API', type: :request do
     expect(conversation.reload.ai_assignee).to eq(entry_bot)
   end
 
+  it 'leaves the conversation with another bot that took it meanwhile' do
+    other_bot = create(:agent_bot, account: account)
+    conversation.update!(ai_assignee: other_bot)
+
+    transfer
+
+    expect(response).to have_http_status(:conflict)
+    expect(response.parsed_body['current_assignee_id']).to eq(other_bot.id)
+    expect(conversation.reload.ai_assignee).to eq(other_bot)
+  end
+
   it 'does not take a user for the bot of the same id' do
     twin = create(:user, account: account, id: 90_000_001)
     bot = create(:agent_bot, account: account, id: twin.id)
