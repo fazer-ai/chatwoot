@@ -3,6 +3,7 @@ module AccessTokenAuthHelper
     'api/v1/accounts/conversations' => %w[show toggle_status toggle_typing_status toggle_priority create update custom_attributes read_receipt],
     'api/v1/accounts/conversations/messages' => ['create'],
     'api/v1/accounts/conversations/assignments' => ['create'],
+    'api/v1/accounts/conversations/agent_bot_transfers' => ['create'],
     'api/v1/accounts/conversations/labels' => %w[index create]
   }.freeze
 

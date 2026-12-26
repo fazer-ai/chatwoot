@@ -5377,6 +5377,202 @@
         }
       }
     },
+    "/api/v1/accounts/{account_id}/conversations/{conversation_id}/agent_bot_transfer": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/account_id"
+        },
+        {
+          "$ref": "#/components/parameters/conversation_id"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Conversation Assignments"
+        ],
+        "operationId": "transfer-a-conversation-to-an-agent-bot",
+        "summary": "Transfer to Agent Bot",
+        "description": "Hand a conversation to an agent bot only if its status and assignee are\nstill the ones the caller read. The check and the write happen under the\nsame lock. Otherwise nothing changes and the answer is 409 with the current\nstate. The conversation becomes pending and leaves whoever held it. A\nresolved conversation is never transferred.",
+        "security": [
+          {
+            "userBearerAuth": []
+          },
+          {
+            "agentBotBearerAuth": []
+          },
+          {
+            "userApiKey": []
+          },
+          {
+            "agentBotApiKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agent_bot_id",
+                  "expected_status",
+                  "expected_assignee_type",
+                  "expected_assignee_id"
+                ],
+                "properties": {
+                  "agent_bot_id": {
+                    "type": "integer",
+                    "description": "Id of the agent bot that takes the conversation",
+                    "example": 1
+                  },
+                  "expected_status": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "pending",
+                      "snoozed"
+                    ],
+                    "description": "The status the caller read before deciding",
+                    "example": "pending"
+                  },
+                  "expected_assignee_type": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [
+                      "AgentBot",
+                      "Captain::Assistant",
+                      "User",
+                      null
+                    ],
+                    "description": "The type of the assignee the caller read, or null when there was none",
+                    "example": "AgentBot"
+                  },
+                  "expected_assignee_id": {
+                    "type": "integer",
+                    "nullable": true,
+                    "description": "Id of the assignee the caller read, or null when there was none",
+                    "example": 2
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The conversation was as expected and the agent bot holds it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current_status": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "resolved",
+                        "pending",
+                        "snoozed"
+                      ]
+                    },
+                    "current_assignee_type": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "current_assignee_id": {
+                      "type": "integer",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The conversation is not as expected, a resolved one included. Nothing was written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "current_status": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "resolved",
+                        "pending",
+                        "snoozed"
+                      ]
+                    },
+                    "current_assignee_type": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "current_assignee_id": {
+                      "type": "integer",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The inbox prevents taking a conversation from its assignee, and the caller is neither the assignee nor an administrator. Nothing was written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is missing or invalid, or the agent bot does not exist. Nothing was written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bad_request_error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bad_request_error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/accounts/{account_id}/conversations/{conversation_id}/labels": {
       "parameters": [
         {

@@ -235,6 +235,7 @@ Rails.application.routes.draw do
                 post :seen
               end
               resources :assignments, only: [:create]
+              resource :agent_bot_transfer, only: [:create]
               resources :labels, only: [:create, :index]
               resource :participants, only: [:show, :create, :update, :destroy]
               resource :direct_uploads, only: [:create]
