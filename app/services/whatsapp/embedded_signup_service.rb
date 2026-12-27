@@ -64,7 +64,7 @@ class Whatsapp::EmbeddedSignupService
           waba_id: @waba_id
         ).perform(access_token, phone_info)
       else
-        convert_channel_to_cloud(channel, access_token)
+        convert_channel_to_cloud(channel, access_token, phone_info)
       end
     else
       waba_info = { waba_id: @waba_id, business_name: phone_info[:business_name] }
@@ -72,12 +72,12 @@ class Whatsapp::EmbeddedSignupService
     end
   end
 
-  def convert_channel_to_cloud(channel, access_token)
+  def convert_channel_to_cloud(channel, access_token, phone_info)
     channel.convert_provider!(
       new_provider: 'whatsapp_cloud',
       new_provider_config: {
         'api_key' => access_token,
-        'phone_number_id' => @phone_number_id,
+        'phone_number_id' => phone_info[:phone_number_id],
         'business_account_id' => @waba_id,
         'source' => 'embedded_signup'
       }

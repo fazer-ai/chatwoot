@@ -226,6 +226,33 @@ describe Whatsapp::EmbeddedSignupService do
       end
     end
 
+    # Meta's coexistence completion event documents waba_id alone, so the dashboard posts a blank phone_number_id.
+    context 'with provider conversion flow when Meta omits phone_number_id' do
+      let(:params) { super().merge(phone_number_id: '', is_coexistence: true) }
+      let(:phone_info) { super().merge(phone_number_id: 'fetched_phone_number_id') }
+      let(:baileys_channel) do
+        create(:channel_whatsapp, account: account, provider: 'baileys', phone_number: '+1234567890',
+                                  validate_provider_config: false, sync_templates: false)
+      end
+
+      before do
+        graph_waba_url = "https://graph.facebook.com/v14.0/#{params[:waba_id]}"
+        stub_request(:get, %r{#{Regexp.escape(graph_waba_url)}/message_templates})
+          .to_return(status: 200, body: { data: [] }.to_json, headers: { 'Content-Type' => 'application/json' })
+        stub_request(:get, %r{#{Regexp.escape(graph_waba_url)}/phone_numbers})
+          .to_return(status: 200, body: { data: [{ id: 'fetched_phone_number_id' }] }.to_json, headers: { 'Content-Type' => 'application/json' })
+        allow_any_instance_of(Channel::Whatsapp).to receive(:disconnect_previous_provider) # rubocop:disable RSpec/AnyInstance
+        allow_any_instance_of(Channel::Whatsapp).to receive(:setup_webhooks) # rubocop:disable RSpec/AnyInstance
+      end
+
+      it 'converts the inbox with the phone_number_id fetched from the WABA' do
+        described_class.new(account: account, params: params, inbox_id: baileys_channel.inbox.id).perform
+
+        expect(baileys_channel.reload.provider).to eq('whatsapp_cloud')
+        expect(baileys_channel.provider_config['phone_number_id']).to eq('fetched_phone_number_id')
+      end
+    end
+
     context 'with reauthorization flow' do
       let(:inbox_id) { 123 }
       let(:cloud_inbox) { instance_double(Inbox) }
