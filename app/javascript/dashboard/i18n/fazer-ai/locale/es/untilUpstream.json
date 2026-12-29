@@ -1,0 +1,26 @@
+{
+  "CHAT_LIST": {
+    "SORT_MENU": {
+      "GROUPS": {
+        "LAST_ACTIVITY": "Última actividad",
+        "LAST_MESSAGE": "Último mensaje",
+        "DATE_CREATED": "Fecha de creación",
+        "PRIORITY": "Prioridad",
+        "UNREAD_COUNT": "No leídos",
+        "PENDING_RESPONSE": "Respuesta pendiente"
+      },
+      "ORDERS": {
+        "MOST_RECENT": "Más recientes primero",
+        "LEAST_RECENT": "Más antiguas primero",
+        "NEWEST_CONVERSATION": "Conversaciones más nuevas primero",
+        "OLDEST_CONVERSATION": "Conversaciones más antiguas primero",
+        "HIGHEST_PRIORITY": "Mayor prioridad primero",
+        "LOWEST_PRIORITY": "Menor prioridad primero",
+        "PRIORITY_THEN_AGE": "Mayor prioridad, luego más antiguas",
+        "HIGHEST_UNREAD": "Más no leídos primero",
+        "LONGEST_WAITING": "Mayor espera primero",
+        "SHORTEST_WAITING": "Menor espera primero"
+      }
+    }
+  }
+}

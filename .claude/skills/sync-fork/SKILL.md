@@ -319,6 +319,7 @@ Upstream's locale files (`config/locales/<locale>.yml`, `app/javascript/dashboar
 - A conflict there at all means the fork side still has a stray key. Resolve as TU, then run `check` to find where it should have lived.
 - Our own files (`fazer_ai.*.yml`, `fazer-ai/locale/**`) are ours alone. Upstream never touches them, so they only conflict on a CE → Pro merge, resolved as **CO** like any other fork file.
 - After the merge, bump `UPSTREAM_BASE` in `scripts/i18n/fork_translations.rb` to the new tag and run `check` and `drift`.
+- `check` failing on `untilUpstream.json` with "ja foram traduzidas pelo upstream" is expected after a sync: upstream translated a string we had translated early. Delete the listed keys from our file (and the file, once empty), in every language it names.
 
 Upstream adding an `en.yml` key without the `pt_BR.yml` counterpart is still upstream's business: match their scope and do not invent translations for their files. Our own three languages are a different rule, and `check` enforces them (see **Fork translations** in `AGENTS.md`).
 

@@ -27,6 +27,9 @@ FE_UPSTREAM = FE_TREES.first[:upstream]
 FE_FORK = FE_TREES.first[:fork]
 BE_FORK_GLOB = 'config/locales/fazer_ai*.yml'
 OVERRIDES = 'overrides.json'
+# Upstream strings we translated because upstream shipped them in English only. Each one is
+# on loan: `check` fails as soon as upstream translates it, and the fix is deleting ours.
+UNTIL_UPSTREAM = 'untilUpstream.json'
 REFERENCE_LOCALE = 'en'
 
 # The Chatwoot release whose translations this fork currently carries.
@@ -42,6 +45,7 @@ class ForkTranslations # rubocop:disable Metrics/ClassLength
     check_reference_locale_exists
     check_fork_files_have_no_duplicated_keys
     check_fork_keys_are_not_duplicated_upstream
+    check_until_upstream_keys_are_still_needed
     check_every_key_exists_in_reference
     check_reference_keys_are_translated_everywhere
     check_upstream_indexes_ignore_the_fork
@@ -151,7 +155,8 @@ class ForkTranslations # rubocop:disable Metrics/ClassLength
     end
   end
 
-  # Overrides are upstream keys we replace, so they are deliberately absent from
+  # Overrides are upstream keys we replace, and the until-upstream ones are upstream keys
+  # we translate early, so both are deliberately absent from
   # the fork's own key set and never count towards translation coverage.
   # Coverage is measured per bundle, not on the union: the dashboard and the survey load
   # different message trees at runtime, so one having a key translated says nothing about
@@ -162,7 +167,7 @@ class ForkTranslations # rubocop:disable Metrics/ClassLength
   end
 
   def tree_fork_paths(tree, locale)
-    tree_paths(tree[:fork], tree[:layout], locale).reject { |path| File.basename(path) == OVERRIDES }
+    tree_paths(tree[:fork], tree[:layout], locale).reject { |path| [OVERRIDES, UNTIL_UPSTREAM].include?(File.basename(path)) }
   end
 
   # Only a directory-layout tree can carry overrides; a single-file tree has nowhere to
@@ -223,6 +228,29 @@ class ForkTranslations # rubocop:disable Metrics/ClassLength
     return if dangling.empty?
 
     @errors << "#{tree[:fork]} #{locale}: #{dangling.size} overrides nao existem no upstream (#{dangling.first(3).join(', ')})"
+  end
+
+  # An upstream value equal to the English one is not a translation: Crowdin exports some
+  # untranslated strings that way, and dropping ours then would bring the English back.
+  def check_until_upstream_keys_are_still_needed
+    FE_TREES.select { |tree| tree[:layout] == :directory }.product(fork_locales).each do |tree, locale|
+      path = File.join(tree[:fork], locale, UNTIL_UPSTREAM)
+      check_until_upstream_file(tree, locale, path) if File.exist?(path)
+    end
+  end
+
+  def check_until_upstream_file(tree, locale, path)
+    english, upstream = [REFERENCE_LOCALE, locale].map { |name| keys_in(tree_paths(tree[:upstream], tree[:layout], name)) }
+    known, gone = keys_in([path]).keys.partition { |key| english.key?(key) }
+
+    report_until_upstream(path, gone, 'nao existem mais no upstream')
+    report_until_upstream(path, known.reject { |key| upstream.fetch(key, english[key]) == english[key] }, 'ja foram traduzidas pelo upstream')
+  end
+
+  def report_until_upstream(path, keys, reason)
+    return if keys.empty?
+
+    @errors << "#{path}: #{keys.size} chaves #{reason}, apague-as daqui (#{keys.join(', ')})"
   end
 
   # Anything translated in another language but absent from the reference is
