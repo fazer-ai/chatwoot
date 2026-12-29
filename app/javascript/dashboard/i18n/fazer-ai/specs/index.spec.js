@@ -96,6 +96,23 @@ describe('fazer.ai translation overlay', () => {
     });
   });
 
+  it('shows the conversation sort menu translated in pt_BR and es', () => {
+    const labels = locale => {
+      const { GROUPS, ORDERS } = messages[locale].CHAT_LIST.SORT_MENU;
+      return { ...GROUPS, ...ORDERS };
+    };
+    const english = labels('en');
+
+    ['pt_BR', 'es'].forEach(locale => {
+      const translated = labels(locale);
+      const untranslated = Object.keys(english).filter(
+        key => !translated[key] || translated[key] === english[key]
+      );
+
+      expect({ locale, untranslated }).toEqual({ locale, untranslated: [] });
+    });
+  });
+
   it('leaves languages without a fork folder untouched', () => {
     expect(messages.fr).toEqual(upstreamFr);
   });
